@@ -647,16 +647,36 @@ describe('Crop perspective correction', () => {
     expect(root.querySelector('.perspective-toolbar')).toBeTruthy();
     expect(root.querySelector('polygon.perspective-quad')).toBeTruthy();
 
-    // Quad defaults to the image rect inset by 4%: (24,16)-(576,384)
+    // Quad defaults to a centered rect spanning 20% of the image:
+    // center (300,200), half extents (60,40) → (240,160)-(360,240)
     const quad = (crop as any).perspectiveQuad;
-    expect(quad[0].x).toBeCloseTo(24);
-    expect(quad[0].y).toBeCloseTo(16);
-    expect(quad[2].x).toBeCloseTo(576);
-    expect(quad[2].y).toBeCloseTo(384);
+    expect(quad[0].x).toBeCloseTo(240);
+    expect(quad[0].y).toBeCloseTo(160);
+    expect(quad[2].x).toBeCloseTo(360);
+    expect(quad[2].y).toBeCloseTo(240);
 
-    // Live preview applies a matrix3d transform
+    // The image itself stays unwarped while placing corners, so a
+    // placed handle stays on the pixel it was dropped on.
     const img = root.querySelector('.crop-original-image') as HTMLImageElement;
+    expect(img.style.transform).not.toContain('matrix3d');
+    expect(root.querySelector('.perspective-preview-button')).toBeTruthy();
+  });
+
+  it('Preview toggle applies matrix3d to the image and restores it on toggle off', async () => {
+    const { crop, root, button } = await openPerspectiveReady();
+    button.click();
+
+    const img = root.querySelector('.crop-original-image') as HTMLImageElement;
+    const previewBtn = root.querySelector('.perspective-preview-button') as HTMLButtonElement;
+    expect(img.style.transform).not.toContain('matrix3d');
+
+    previewBtn.click();
     expect(img.style.transform).toContain('matrix3d');
+    expect((crop as any).perspectivePreviewOn).toBe(true);
+
+    previewBtn.click();
+    expect(img.style.transform).not.toContain('matrix3d');
+    expect((crop as any).perspectivePreviewOn).toBe(false);
   });
 
   it('Dragging a handle updates the quad and the polygon', async () => {

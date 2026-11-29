@@ -279,7 +279,98 @@ export function warpPerspective(
 	if (!inverse) {
 		throw new Error('Perspective quad is degenerate');
 	}
+	return renderWarped(source, inverse, outputWidth, outputHeight);
+}
 
+/** Upper bound on either output axis, to stay inside canvas limits. */
+const MAX_OUTPUT_PX = 16384;
+
+/**
+ * Warps the whole source canvas by the homography that rectifies `quad`.
+ *
+ * The quad only defines the correction: the output is the bounding box
+ * of the four transformed image corners, so pixels outside the quad are
+ * preserved (shifted/keystoned along with everything else). The quad
+ * region itself keeps the resolution implied by `outputSizeFor`.
+ *
+ * @throws When the quad is not convex or degenerate.
+ */
+export function warpPerspectiveWholeImage(
+	source: HTMLCanvasElement,
+	quad: PerspectiveQuad,
+): HTMLCanvasElement {
+	if (!isConvexQuad(quad)) {
+		throw new Error('Perspective quad must be convex');
+	}
+	const { width, height } = outputSizeFor(quad);
+	const rect: PerspectiveQuad = [
+		{ x: 0, y: 0 },
+		{ x: width, y: 0 },
+		{ x: width, y: height },
+		{ x: 0, y: height },
+	];
+	const forward = homographyFromPoints(quad, rect);
+	if (!forward) {
+		throw new Error('Perspective quad is degenerate');
+	}
+
+	// Where do the source corners land? Output covers that bounding box.
+	const corners = [
+		{ x: 0, y: 0 },
+		{ x: source.width, y: 0 },
+		{ x: source.width, y: source.height },
+		{ x: 0, y: source.height },
+	].map(point => applyH(forward, point));
+	const minX = Math.min(...corners.map(point => point.x));
+	const minY = Math.min(...corners.map(point => point.y));
+	const maxX = Math.max(...corners.map(point => point.x));
+	const maxY = Math.max(...corners.map(point => point.y));
+	let boundW = maxX - minX;
+	let boundH = maxY - minY;
+	if (!(boundW > 0) || !(boundH > 0) || !isFinite(boundW) || !isFinite(boundH)) {
+		throw new Error('Perspective quad is degenerate');
+	}
+
+	// Translate the bounding box to the origin; shrink if it exceeds limits.
+	const shifted = mat3Multiply(mat3Translate(-minX, -minY), forward);
+	let scale = 1;
+	const longest = Math.max(boundW, boundH);
+	if (longest > MAX_OUTPUT_PX) {
+		scale = MAX_OUTPUT_PX / longest;
+	}
+	const combined = mat3Multiply(mat3Scale(scale, scale), shifted);
+	const inverse = mat3Invert(combined);
+	if (!inverse) {
+		throw new Error('Perspective quad is degenerate');
+	}
+	boundW *= scale;
+	boundH *= scale;
+	return renderWarped(
+		source,
+		inverse,
+		Math.max(1, Math.round(boundW)),
+		Math.max(1, Math.round(boundH)),
+	);
+}
+
+/**
+ * Renders `source` into a new canvas of `outputWidth` × `outputHeight`,
+ * where `inverse` maps output coordinates back into source coordinates.
+ *
+ * Canvas 2D has no projective transform, so the output is drawn cell by
+ * cell: each small output cell's corners are mapped back to the source
+ * through the inverse homography and drawn with an affine
+ * `setTransform`. At CELL_PX cells the approximation error is
+ * sub-pixel for typical document photos.
+ *
+ * @throws When no 2D context is given.
+ */
+function renderWarped(
+	source: HTMLCanvasElement,
+	inverse: Mat3,
+	outputWidth: number,
+	outputHeight: number,
+): HTMLCanvasElement {
 	const canvas = document.createElement('canvas');
 	const ctx = canvas.getContext('2d');
 	if (!ctx) {

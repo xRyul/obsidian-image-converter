@@ -2392,6 +2392,14 @@ button.image-converter-encoder-detected:hover,
 	border-color: var(--interactive-accent);
 }
 
+.crop-tool-modal .selection-area.is-hidden {
+	display: none !important;
+}
+
+.crop-tool-modal .perspective-preview {
+	transform-origin: 0 0;
+}
+
 .crop-tool-modal .perspective-overlay {
 	position: absolute;
 	inset: 0;

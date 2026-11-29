@@ -4,10 +4,9 @@ import {
 	PerspectiveQuad,
 	homographyToCssMatrix3d,
 	isConvexQuad,
-	outputSizeFor,
 	previewHomography,
 	quadArea,
-	warpPerspective,
+	warpPerspectiveWholeImage,
 } from './utils/perspectiveTransform';
 import { transferMetadata } from './metadata/transferMetadata';
 import { MetadataMode } from './metadata/types';
@@ -72,6 +71,8 @@ export class Crop extends Modal {
 	private draggingHandle = -1;
 	private perspectiveButton: HTMLButtonElement | null = null;
 	private applyPerspectiveButton: HTMLButtonElement | null = null;
+	private perspectivePreviewButton: HTMLButtonElement | null = null;
+	private perspectivePreviewOn = false;
 	private imageBaked = false;
 
 	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode) {
@@ -907,21 +908,22 @@ export class Crop extends Modal {
 		this.perspectiveButton?.addClass('active');
 		this.isDrawing = false;
 		this.isPanning = false;
-		this.selectionArea.setCssStyles({ display: 'none' });
+		this.selectionArea.addClass('is-hidden');
 
 		const imgRect = this.imageRectInContainer();
-		const insetX = imgRect.width * 0.04;
-		const insetY = imgRect.height * 0.04;
+		const centerX = imgRect.left + imgRect.width / 2;
+		const centerY = imgRect.top + imgRect.height / 2;
+		const halfW = imgRect.width * 0.10;
+		const halfH = imgRect.height * 0.10;
 		this.perspectiveQuad = [
-			{ x: imgRect.left + insetX, y: imgRect.top + insetY },
-			{ x: imgRect.right - insetX, y: imgRect.top + insetY },
-			{ x: imgRect.right - insetX, y: imgRect.bottom - insetY },
-			{ x: imgRect.left + insetX, y: imgRect.bottom - insetY },
+			{ x: centerX - halfW, y: centerY - halfH },
+			{ x: centerX + halfW, y: centerY - halfH },
+			{ x: centerX + halfW, y: centerY + halfH },
+			{ x: centerX - halfW, y: centerY + halfH },
 		];
 
 		this.buildPerspectiveOverlay();
 		this.updatePerspectiveOverlay();
-		this.updatePerspectivePreview();
 	}
 
 	private exitPerspectiveMode() {
@@ -938,7 +940,11 @@ export class Crop extends Modal {
 		this.perspectiveQuadPolygon = null;
 		this.perspectiveHandles = [];
 		this.applyPerspectiveButton = null;
+		this.perspectivePreviewButton = null;
+		this.perspectivePreviewOn = false;
 		this.perspectiveQuad = null;
+		this.selectionArea.removeClass('is-hidden');
+		this.originalImage.removeClass('perspective-preview');
 		this.originalImage.setCssStyles({ transformOrigin: '' });
 		this.applyTransforms();
 	}
@@ -972,14 +978,20 @@ export class Crop extends Modal {
 		}
 
 		const toolbar = this.perspectiveOverlay.createDiv('perspective-toolbar');
+		const previewBtn = toolbar.createEl('button', {
+			text: 'Preview',
+			cls: 'perspective-preview-button'
+		});
 		const applyBtn = toolbar.createEl('button', {
 			text: 'Apply',
 			cls: 'perspective-apply-button'
 		});
 		const cancelBtn = toolbar.createEl('button', { text: 'Cancel' });
+		this.componentContainer.registerDomEvent(previewBtn, 'click', () => this.togglePerspectivePreview());
 		this.componentContainer.registerDomEvent(applyBtn, 'click', () => void this.applyPerspective());
 		this.componentContainer.registerDomEvent(cancelBtn, 'click', () => this.exitPerspectiveMode());
 		this.applyPerspectiveButton = applyBtn;
+		this.perspectivePreviewButton = previewBtn;
 	}
 
 	private updatePerspectiveOverlay() {
@@ -1009,18 +1021,28 @@ export class Crop extends Modal {
 		this.applyPerspectiveButton?.toggleClass('is-disabled', !convex);
 	}
 
+	private togglePerspectivePreview() {
+		this.perspectivePreviewOn = !this.perspectivePreviewOn;
+		this.perspectivePreviewButton?.toggleClass('active', this.perspectivePreviewOn);
+		if (this.perspectivePreviewOn) {
+			this.originalImage.addClass('perspective-preview');
+			this.updatePerspectivePreview();
+		} else {
+			this.originalImage.removeClass('perspective-preview');
+			this.originalImage.setCssStyles({ transformOrigin: '' });
+			this.applyTransforms();
+		}
+	}
+
 	private updatePerspectivePreview() {
-		if (!this.perspectiveQuad || !this.originalImage) {
+		if (!this.perspectivePreviewOn || !this.perspectiveQuad || !this.originalImage) {
 			return;
 		}
 		const matrix = this.perspectivePreviewMatrix();
 		if (!matrix) {
 			return; // keep the last valid preview while the quad is invalid
 		}
-		this.originalImage.setCssStyles({
-			transformOrigin: '0 0',
-			transform: matrix,
-		});
+		this.originalImage.setCssStyles({ transform: matrix });
 	}
 
 	// Homography preview as CSS matrix3d, evaluated about origin '0 0'.
@@ -1087,8 +1109,7 @@ export class Crop extends Modal {
 				y: ((point.y - imgRect.top) / imgRect.height) * rotatedCanvas.height,
 			})) as PerspectiveQuad;
 
-			const { width, height } = outputSizeFor(naturalQuad);
-			const warped = warpPerspective(rotatedCanvas, naturalQuad, width, height);
+			const warped = warpPerspectiveWholeImage(rotatedCanvas, naturalQuad);
 
 			const blob = await new Promise<Blob>((resolve, reject) => {
 				warped.toBlob(
