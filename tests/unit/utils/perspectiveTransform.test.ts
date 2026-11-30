@@ -25,6 +25,8 @@ import {
 	quadArea,
 	quadCentroid,
 	warpPerspective,
+	warpPerspectiveWholeImage,
+	wholeImageWarpPlan,
 } from '../../../src/utils/perspectiveTransform';
 
 function expectPoint(actual: PerspectivePoint, x: number, y: number) {
@@ -35,7 +37,8 @@ function expectPoint(actual: PerspectivePoint, x: number, y: number) {
 /** A fake canvas whose context records clip rects, transforms and draws. */
 function fakeWarpCanvas() {
 	let matrix = [1, 0, 0, 1, 0, 0];
-	const draws: { args: number[]; matrix: number[] }[] = [];
+	let clip = [0, 0, 0, 0];
+	const draws: { args: number[]; matrix: number[]; clip: number[] }[] = [];
 
 	const ctx = {
 		imageSmoothingEnabled: false,
@@ -43,13 +46,15 @@ function fakeWarpCanvas() {
 		save: () => undefined,
 		restore: () => undefined,
 		beginPath: () => undefined,
-		rect: () => undefined,
+		rect: (x: number, y: number, w: number, h: number) => {
+			clip = [x, y, w, h];
+		},
 		clip: () => undefined,
 		setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) => {
 			matrix = [a, b, c, d, e, f];
 		},
 		drawImage: (_source: unknown, ...args: number[]) => {
-			draws.push({ args, matrix: [...matrix] });
+			draws.push({ args, matrix: [...matrix], clip: [...clip] });
 		},
 	};
 
@@ -346,7 +351,9 @@ describe('perspectiveTransform', () => {
 			expect(first.matrix[3]).toBeCloseTo(2);
 			expect(first.matrix[4]).toBeCloseTo(0);
 			expect(first.matrix[5]).toBeCloseTo(0);
-			expect(first.args).toEqual([0, 0, 7, 10, 0, 0, 7, 10]);
+			// Source rect: the cell plus its 0.75px clip overlap, plus 2px
+			// margin, clamped to the source.
+			expect(first.args).toEqual([0, 0, 8, 11, 0, 0, 8, 11]);
 		});
 
 		it('Given a non-convex quad, When warped, Then it throws', () => {
@@ -365,6 +372,159 @@ describe('perspectiveTransform', () => {
 			);
 
 			expect(() => warpPerspective(SOURCE, RECT, 32, 32)).toThrow();
+		});
+	});
+
+	describe('warpPerspective cell coverage', () => {
+		it('Given a strong keystone, When warped, Then each source rect covers the whole clipped cell', () => {
+			const canvas = mockCanvasCreation();
+			const source = { width: 4000, height: 3000 } as HTMLCanvasElement;
+			// Top edge 0.6x the bottom edge. The affine image of a cell is a
+			// parallelogram whose fourth corner can fall outside the box of
+			// the three mapped corners.
+			const quad: PerspectiveQuad = [
+				{ x: 920, y: 300 },
+				{ x: 3080, y: 300 },
+				{ x: 3800, y: 2700 },
+				{ x: 200, y: 2700 },
+			];
+
+			warpPerspective(source, quad, 3600, 2506);
+
+			let uncovered = 0;
+			for (const { args, matrix, clip } of canvas.draws) {
+				const [sx, sy, sw, sh] = args;
+				const [a, b, c, d, e, f] = matrix;
+				const det = a * d - b * c;
+				const toSource = (x: number, y: number) => ({
+					x: (d * (x - e) - c * (y - f)) / det,
+					y: (-b * (x - e) + a * (y - f)) / det,
+				});
+				// Corners of the clipped output cell, inset past the overlap so
+				// only pixels this draw alone must paint are checked.
+				const [cx, cy, cw, ch] = clip;
+				const inset = 1;
+				const corners = [
+					toSource(cx + inset, cy + inset),
+					toSource(cx + cw - inset, cy + inset),
+					toSource(cx + cw - inset, cy + ch - inset),
+					toSource(cx + inset, cy + ch - inset),
+				];
+				const insideSource = (p: PerspectivePoint) =>
+					p.x >= 0 && p.y >= 0 && p.x <= source.width && p.y <= source.height;
+				const insideRect = (p: PerspectivePoint) =>
+					p.x >= sx && p.y >= sy && p.x <= sx + sw && p.y <= sy + sh;
+				if (corners.some(p => insideSource(p) && !insideRect(p))) {
+					uncovered++;
+				}
+			}
+			expect(canvas.draws.length).toBeGreaterThan(1000);
+			expect(uncovered).toBe(0);
+		});
+	});
+
+	describe('wholeImageWarpPlan', () => {
+		const SRC_W = 4000;
+		const SRC_H = 3000;
+
+		/** A centred keystone: top edge `ratio` times the bottom edge. */
+		function keystone(ratio: number, frac = 0.4): PerspectiveQuad {
+			const bottom = SRC_W * frac;
+			const top = bottom * ratio;
+			const y0 = SRC_H * (0.5 - frac / 2);
+			const y1 = SRC_H * (0.5 + frac / 2);
+			return [
+				{ x: SRC_W / 2 - top / 2, y: y0 },
+				{ x: SRC_W / 2 + top / 2, y: y0 },
+				{ x: SRC_W / 2 + bottom / 2, y: y1 },
+				{ x: SRC_W / 2 - bottom / 2, y: y1 },
+			];
+		}
+
+		/** Where the quad lands in the planned output. */
+		function quadInOutput(plan: { forward: number[] }, quad: PerspectiveQuad) {
+			return quad.map(point => applyH(plan.forward as never, point));
+		}
+
+		it('Given a mild keystone, When planned, Then the whole source is kept at full resolution', () => {
+			const quad = keystone(0.9, 0.9);
+			const plan = wholeImageWarpPlan(SRC_W, SRC_H, quad);
+
+			const { width, height } = outputSizeFor(quad);
+			const mapped = quadInOutput(plan, quad);
+			expect(mapped[1].x - mapped[0].x).toBeCloseTo(width, 3);
+			expect(mapped[3].y - mapped[0].y).toBeCloseTo(height, 3);
+			// Every source corner stays inside the output.
+			for (const corner of [{ x: 0, y: 0 }, { x: SRC_W, y: 0 }, { x: SRC_W, y: SRC_H }, { x: 0, y: SRC_H }]) {
+				const p = applyH(plan.forward, corner);
+				expect(p.x).toBeGreaterThanOrEqual(-0.5);
+				expect(p.y).toBeGreaterThanOrEqual(-0.5);
+				expect(p.x).toBeLessThanOrEqual(plan.width + 0.5);
+				expect(p.y).toBeLessThanOrEqual(plan.height + 0.5);
+			}
+		});
+
+		it.each([0.7, 0.6, 0.5])('Given a centred keystone of %s, When planned, Then the output stays bounded and the quad keeps its full size', (ratio) => {
+			const quad = keystone(ratio);
+			const plan = wholeImageWarpPlan(SRC_W, SRC_H, quad);
+
+			const { width, height } = outputSizeFor(quad);
+			const mapped = quadInOutput(plan, quad);
+			expect(mapped[1].x - mapped[0].x).toBeCloseTo(width, 3);
+			expect(mapped[3].y - mapped[0].y).toBeCloseTo(height, 3);
+			expect(plan.width * plan.height).toBeLessThanOrEqual(4 * SRC_W * SRC_H);
+			expect(Math.max(plan.width, plan.height)).toBeLessThanOrEqual(3 * Math.max(SRC_W, SRC_H));
+			// The quad lies fully inside the output.
+			for (const p of mapped) {
+				expect(p.x).toBeGreaterThanOrEqual(-0.5);
+				expect(p.y).toBeGreaterThanOrEqual(-0.5);
+				expect(p.x).toBeLessThanOrEqual(plan.width + 0.5);
+				expect(p.y).toBeLessThanOrEqual(plan.height + 0.5);
+			}
+		});
+
+		it('Given a quad whose horizon crosses the photo, When planned, Then the quad still lands inside the output', () => {
+			const quad: PerspectiveQuad = [
+				{ x: 1700, y: 1200 },
+				{ x: 2300, y: 1200 },
+				{ x: 3000, y: 2400 },
+				{ x: 1000, y: 2400 },
+			];
+			const plan = wholeImageWarpPlan(SRC_W, SRC_H, quad);
+
+			const { width, height } = outputSizeFor(quad);
+			const mapped = quadInOutput(plan, quad);
+			for (const p of mapped) {
+				expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+				expect(p.x).toBeGreaterThanOrEqual(-0.5);
+				expect(p.y).toBeGreaterThanOrEqual(-0.5);
+				expect(p.x).toBeLessThanOrEqual(plan.width + 0.5);
+				expect(p.y).toBeLessThanOrEqual(plan.height + 0.5);
+			}
+			expect(mapped[1].x - mapped[0].x).toBeCloseTo(width, 3);
+			expect(mapped[3].y - mapped[0].y).toBeCloseTo(height, 3);
+			expect(plan.width * plan.height).toBeLessThanOrEqual(4 * SRC_W * SRC_H);
+		});
+
+		it('Given a non-convex quad, When planned, Then it throws', () => {
+			const bowtie: PerspectiveQuad = [
+				{ x: 0, y: 0 },
+				{ x: 10, y: 10 },
+				{ x: 10, y: 0 },
+				{ x: 0, y: 10 },
+			];
+			expect(() => wholeImageWarpPlan(100, 100, bowtie)).toThrow();
+		});
+
+		it('Given a plan, When warping the whole image, Then the output canvas has the planned size', () => {
+			mockCanvasCreation();
+			const quad = keystone(0.6);
+			const plan = wholeImageWarpPlan(SRC_W, SRC_H, quad);
+
+			const result = warpPerspectiveWholeImage({ width: SRC_W, height: SRC_H } as HTMLCanvasElement, quad);
+
+			expect(result.width).toBe(plan.width);
+			expect(result.height).toBe(plan.height);
 		});
 	});
 });

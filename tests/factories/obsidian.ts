@@ -6,7 +6,7 @@
 
 import { pathToFileURL } from 'node:url';
 import { vi } from 'vitest';
-import { Notice, TFile, TFolder, Vault, App, MetadataCache, Workspace, MarkdownView, PluginManifest } from 'obsidian';
+import { Notice, TFile, TFolder, Vault, App, MetadataCache, Workspace, MarkdownView, PluginManifest, Keymap } from 'obsidian';
 
 function makeObsidianFileHref(absolutePath: string): string {
   if (/^[A-Za-z]:\//.test(absolutePath)) {
@@ -468,6 +468,7 @@ export function fakeApp(options: {
     vault: (options.vault ?? fakeVault()) as Vault,
     metadataCache: (options.metadataCache ?? fakeMetadataCache()) as MetadataCache,
     workspace: (options.workspace ?? fakeWorkspace()) as Workspace,
+    keymap: new Keymap(),
     fileManager: options.fileManager ?? {
       getNewFileParent: vi.fn((sourcePath?: string) => {
         return fakeTFolder({ path: 'attachments' });

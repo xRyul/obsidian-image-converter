@@ -66,9 +66,11 @@ export class Modal {
   modalEl: HTMLElement;
   titleEl: HTMLElement;
   contentEl: HTMLElement & { setCssProps: (props: Record<string, string>) => void };
+  scope: Scope;
   
   constructor(app: App) {
     this.app = app;
+    this.scope = new Scope();
     this.modalEl = document.createElement('div');
     this.containerEl = document.createElement('div');
     this.titleEl = document.createElement('div');
@@ -353,6 +355,7 @@ export interface App {
   metadataCache: MetadataCache;
   workspace: Workspace;
   fileManager: FileManager;
+  keymap: Keymap;
   internalPlugins: any;
   plugins: any;
   
@@ -577,9 +580,35 @@ export function getIcon(_name: string): string | null {
   return null;
 }
 
-// Keyboard Scope used by ImageAnnotation
+// Keyboard Scope used by ImageAnnotation and the crop modal. `handle` lets a
+// test fire a key the way Obsidian's keymap would.
 export class Scope {
-  register(_mods: any[] = [], _key: string = '', _handler: (e: KeyboardEvent) => boolean | void = () => {}) { /* no-op */ }
+  keys: { modifiers: any[]; key: string; func: (e: KeyboardEvent) => boolean | void }[] = [];
+  constructor(public parent?: Scope) {}
+  register(mods: any[] = [], key: string = '', handler: (e: KeyboardEvent) => boolean | void = () => {}) {
+    const entry = { modifiers: mods, key, func: handler };
+    this.keys.push(entry);
+    return entry;
+  }
+  unregister(entry: unknown) {
+    this.keys = this.keys.filter(candidate => candidate !== entry);
+  }
+  handle(event: KeyboardEvent): boolean {
+    const match = this.keys.find(entry => entry.key === event.key);
+    if (match) {
+      match.func(event);
+      return true;
+    }
+    return this.parent ? this.parent.handle(event) : false;
+  }
+}
+
+// Keymap scope stack, as on app.keymap.
+export class Keymap {
+  stack: Scope[] = [];
+  pushScope(scope: Scope) { this.stack.push(scope); }
+  popScope(scope: Scope) { this.stack = this.stack.filter(candidate => candidate !== scope); }
+  get activeScope(): Scope | undefined { return this.stack[this.stack.length - 1]; }
 }
 
 // Debouncer type and debounce implementation used by code under test

@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Notice } from 'obsidian';
 import { Crop } from '../../../src/Crop';
+import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
 function setRect(el: Element, rect: Partial<DOMRect>) {
@@ -608,6 +609,9 @@ describe('Crop perspective correction', () => {
 
     Object.defineProperty(originalImg, 'naturalWidth', { value: 600, configurable: true });
     Object.defineProperty(originalImg, 'naturalHeight', { value: 400, configurable: true });
+    // happy-dom does no layout: give the image the box it would have.
+    Object.defineProperty(originalImg, 'offsetWidth', { value: 600, configurable: true });
+    Object.defineProperty(originalImg, 'offsetHeight', { value: 400, configurable: true });
     setRect(container, { left: 0, top: 0, width: 600, height: 400 });
     setRect(originalImg, { left: 0, top: 0, width: 600, height: 400 });
 
@@ -698,16 +702,76 @@ describe('Crop perspective correction', () => {
     expect(handle.style.top).toBe('30px');
   });
 
-  it('Escape exits perspective mode and restores the base transform', async () => {
-    const { crop, root, button, originalImg } = await openPerspectiveReady();
+  it('Escape exits perspective mode, keeps the modal open and restores the base transform', async () => {
+    const { crop, app, root, button, originalImg } = await openPerspectiveReady();
     button.click();
     expect(root.querySelector('.perspective-overlay')).toBeTruthy();
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // Obsidian routes keys to the active keymap scope before any DOM
+    // listener; the modal's own scope would close it on Escape.
+    const keymap = (app as any).keymap;
+    const closeSpy = vi.spyOn(crop, 'close');
+    (crop as any).scope.register([], 'Escape', () => crop.close());
+    keymap.activeScope.handle(new KeyboardEvent('keydown', { key: 'Escape' }));
 
+    expect(closeSpy).not.toHaveBeenCalled();
     expect((crop as any).perspectiveMode).toBe(false);
+    expect(keymap.stack).toHaveLength(0);
     expect(root.querySelector('.perspective-overlay')).toBeNull();
     expect(originalImg.style.transform).not.toContain('matrix3d');
+  });
+
+  it('Closing the modal from perspective mode removes its Escape scope', async () => {
+    const { crop, app, button } = await openPerspectiveReady();
+    button.click();
+    expect((app as any).keymap.stack).toHaveLength(1);
+
+    crop.onClose();
+
+    expect((app as any).keymap.stack).toHaveLength(0);
+  });
+
+  it('Reset after Apply restores the original image, Escape does not', async () => {
+    const { crop, button, originalImg } = await openPerspectiveReady();
+    const restore = stubCanvas();
+    try {
+      button.click();
+      const applyPromise = (crop as any).applyPerspective();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      originalImg.dispatchEvent(new Event('load'));
+      await applyPromise;
+      expect((crop as any).imageBaked).toBe(true);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect((crop as any).imageBaked).toBe(true);
+
+      // The Reset button's listener is attached once the image loads;
+      // call its handler directly.
+      (crop as any).resetAll();
+      expect((crop as any).imageBaked).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('Apply with a 15 degree rotation maps the quad through the real transform, not the bounding box', async () => {
+    const { crop, button } = await openPerspectiveReady();
+    (crop as any).currentRotation = 15;
+    (crop as any).applyTransforms();
+    button.click();
+    // Handles on the displayed (rotated) image corners of a centred box.
+    const toCanvas = (crop as any).containerToTransformedCanvas(600, 400);
+    const angle = 15 * Math.PI / 180;
+    const displayed = (x: number, y: number) => ({
+      x: 300 + (x - 300) * Math.cos(angle) - (y - 200) * Math.sin(angle),
+      y: 200 + (x - 300) * Math.sin(angle) + (y - 200) * Math.cos(angle),
+    });
+    // transformCanvas keeps the 600x400 size and rotates about the
+    // centre, so a displayed point lands on the same rotated pixel.
+    const mapped = applyHForTest(toCanvas, displayed(150, 100));
+    const expected = displayed(150, 100);
+    expect(mapped.x).toBeCloseTo(expected.x, 6);
+    expect(mapped.y).toBeCloseTo(expected.y, 6);
   });
 
   it('Save is blocked while in perspective mode', async () => {
@@ -724,6 +788,7 @@ describe('Crop perspective correction', () => {
   it('Apply bakes the warped image, resets transforms and exits the mode', async () => {
     const { crop, root, button, originalImg } = await openPerspectiveReady();
     (crop as any).currentRotation = 90;
+    (crop as any).applyTransforms();
 
     const restore = stubCanvas();
     try {

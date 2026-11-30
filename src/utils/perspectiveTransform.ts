@@ -286,19 +286,71 @@ export function warpPerspective(
 const MAX_OUTPUT_PX = 16384;
 
 /**
- * Warps the whole source canvas by the homography that rectifies `quad`.
+ * How much larger than the source the whole-image output may get, per
+ * axis and in area. The far side of a strongly keystoned photo stretches
+ * without limit; beyond these bounds it is cut off rather than letting it
+ * shrink the corrected region.
+ */
+const MAX_OUTPUT_AXIS_GROWTH = 3;
+const MAX_OUTPUT_AREA_GROWTH = 4;
+
+/**
+ * Keep only source points whose projective weight is at least this
+ * fraction of the quad's smallest weight. Points near the horizon (weight
+ * 0) map towards infinity and points beyond it map to the wrong side.
+ */
+const MIN_WEIGHT_FRACTION = 0.5;
+
+/** The output size and output-from-source homography for a whole-image warp. */
+export interface WholeImageWarpPlan {
+	width: number;
+	height: number;
+	forward: Mat3;
+}
+
+function projectiveWeight(matrix: Mat3, point: PerspectivePoint): number {
+	return matrix[6] * point.x + matrix[7] * point.y + matrix[8];
+}
+
+/** Clips a polygon to the half-plane where `projectiveWeight >= minWeight`. */
+function clipToWeight(polygon: PerspectivePoint[], matrix: Mat3, minWeight: number): PerspectivePoint[] {
+	const result: PerspectivePoint[] = [];
+	for (let index = 0; index < polygon.length; index++) {
+		const current = polygon[index];
+		const next = polygon[(index + 1) % polygon.length];
+		const currentIn = projectiveWeight(matrix, current) - minWeight;
+		const nextIn = projectiveWeight(matrix, next) - minWeight;
+		if (currentIn >= 0) {
+			result.push(current);
+		}
+		if ((currentIn >= 0) !== (nextIn >= 0)) {
+			const along = currentIn / (currentIn - nextIn);
+			result.push({
+				x: current.x + along * (next.x - current.x),
+				y: current.y + along * (next.y - current.y),
+			});
+		}
+	}
+	return result;
+}
+
+/**
+ * Plans a whole-image warp: the rectifying homography of `quad`, and the
+ * output rectangle it is rendered into.
  *
- * The quad only defines the correction: the output is the bounding box
- * of the four transformed image corners, so pixels outside the quad are
- * preserved (shifted/keystoned along with everything else). The quad
- * region itself keeps the resolution implied by `outputSizeFor`.
+ * The output is the bounding box of the transformed source, except that
+ * the part of the source near or past the horizon line is dropped, and
+ * the box is cropped around the quad when it would grow beyond
+ * MAX_OUTPUT_AXIS_GROWTH / MAX_OUTPUT_AREA_GROWTH of the source. The quad
+ * itself always keeps the size from `outputSizeFor`.
  *
  * @throws When the quad is not convex or degenerate.
  */
-export function warpPerspectiveWholeImage(
-	source: HTMLCanvasElement,
+export function wholeImageWarpPlan(
+	sourceWidth: number,
+	sourceHeight: number,
 	quad: PerspectiveQuad,
-): HTMLCanvasElement {
+): WholeImageWarpPlan {
 	if (!isConvexQuad(quad)) {
 		throw new Error('Perspective quad must be convex');
 	}
@@ -309,48 +361,97 @@ export function warpPerspectiveWholeImage(
 		{ x: width, y: height },
 		{ x: 0, y: height },
 	];
-	const forward = homographyFromPoints(quad, rect);
-	if (!forward) {
+	const solved = homographyFromPoints(quad, rect);
+	if (!solved) {
 		throw new Error('Perspective quad is degenerate');
 	}
+	// Scale the matrix so the quad has positive weights (same mapping).
+	const forward = (projectiveWeight(solved, quad[0]) < 0
+		? solved.map(value => -value)
+		: solved) as Mat3;
+	const quadMinWeight = Math.min(...quad.map(point => projectiveWeight(forward, point)));
 
-	// Where do the source corners land? Output covers that bounding box.
-	const corners = [
-		{ x: 0, y: 0 },
-		{ x: source.width, y: 0 },
-		{ x: source.width, y: source.height },
-		{ x: 0, y: source.height },
-	].map(point => applyH(forward, point));
-	const minX = Math.min(...corners.map(point => point.x));
-	const minY = Math.min(...corners.map(point => point.y));
-	const maxX = Math.max(...corners.map(point => point.x));
-	const maxY = Math.max(...corners.map(point => point.y));
-	let boundW = maxX - minX;
-	let boundH = maxY - minY;
+	// The part of the source that maps to a finite, same-side region.
+	const visible = clipToWeight(
+		[
+			{ x: 0, y: 0 },
+			{ x: sourceWidth, y: 0 },
+			{ x: sourceWidth, y: sourceHeight },
+			{ x: 0, y: sourceHeight },
+		],
+		forward,
+		quadMinWeight * MIN_WEIGHT_FRACTION,
+	).map(point => applyH(forward, point));
+	if (visible.length < 3) {
+		throw new Error('Perspective quad is degenerate');
+	}
+	let minX = Math.min(...visible.map(point => point.x));
+	let minY = Math.min(...visible.map(point => point.y));
+	let maxX = Math.max(...visible.map(point => point.x));
+	let maxY = Math.max(...visible.map(point => point.y));
+
+	// Crop the box around the quad ([0, width] x [0, height]) when it
+	// grows too far beyond the source.
+	const limitW = Math.max(width, MAX_OUTPUT_AXIS_GROWTH * sourceWidth);
+	const limitH = Math.max(height, MAX_OUTPUT_AXIS_GROWTH * sourceHeight);
+	const cropAxis = (low: number, high: number, size: number, limit: number): [number, number] => {
+		if (high - low <= limit) {
+			return [low, high];
+		}
+		// Share the allowed slack on both sides of the quad, giving any
+		// unused share to the other side.
+		const slack = limit - size;
+		const before = Math.min(-low, Math.max(slack / 2, slack - (high - size)));
+		const after = Math.min(high - size, slack - before);
+		return [-before, size + after];
+	};
+	[minX, maxX] = cropAxis(minX, maxX, width, limitW);
+	[minY, maxY] = cropAxis(minY, maxY, height, limitH);
+	const maxArea = Math.max(width * height, MAX_OUTPUT_AREA_GROWTH * sourceWidth * sourceHeight);
+	if ((maxX - minX) * (maxY - minY) > maxArea) {
+		// Shrink the wider axis first, down to what the area allows.
+		if ((maxX - minX) / width >= (maxY - minY) / height) {
+			[minX, maxX] = cropAxis(minX, maxX, width, Math.max(width, maxArea / (maxY - minY)));
+		} else {
+			[minY, maxY] = cropAxis(minY, maxY, height, Math.max(height, maxArea / (maxX - minX)));
+		}
+	}
+
+	const boundW = maxX - minX;
+	const boundH = maxY - minY;
 	if (!(boundW > 0) || !(boundH > 0) || !isFinite(boundW) || !isFinite(boundH)) {
 		throw new Error('Perspective quad is degenerate');
 	}
 
-	// Translate the bounding box to the origin; shrink if it exceeds limits.
-	const shifted = mat3Multiply(mat3Translate(-minX, -minY), forward);
-	let scale = 1;
-	const longest = Math.max(boundW, boundH);
-	if (longest > MAX_OUTPUT_PX) {
-		scale = MAX_OUTPUT_PX / longest;
-	}
-	const combined = mat3Multiply(mat3Scale(scale, scale), shifted);
-	const inverse = mat3Invert(combined);
+	// Translate the box to the origin; shrink if it exceeds canvas limits.
+	const scale = Math.min(1, MAX_OUTPUT_PX / Math.max(boundW, boundH));
+	return {
+		width: Math.max(1, Math.round(boundW * scale)),
+		height: Math.max(1, Math.round(boundH * scale)),
+		forward: mat3Multiply(mat3Scale(scale, scale), mat3Multiply(mat3Translate(-minX, -minY), forward)),
+	};
+}
+
+/**
+ * Warps the whole source canvas by the homography that rectifies `quad`.
+ *
+ * The quad only defines the correction: pixels outside the quad are
+ * preserved (shifted/keystoned along with everything else), within the
+ * bounds set by `wholeImageWarpPlan`. The quad region itself keeps the
+ * resolution implied by `outputSizeFor`.
+ *
+ * @throws When the quad is not convex or degenerate.
+ */
+export function warpPerspectiveWholeImage(
+	source: HTMLCanvasElement,
+	quad: PerspectiveQuad,
+): HTMLCanvasElement {
+	const plan = wholeImageWarpPlan(source.width, source.height, quad);
+	const inverse = mat3Invert(plan.forward);
 	if (!inverse) {
 		throw new Error('Perspective quad is degenerate');
 	}
-	boundW *= scale;
-	boundH *= scale;
-	return renderWarped(
-		source,
-		inverse,
-		Math.max(1, Math.round(boundW)),
-		Math.max(1, Math.round(boundH)),
-	);
+	return renderWarped(source, inverse, plan.width, plan.height);
 }
 
 /**
@@ -393,6 +494,15 @@ function renderWarped(
 			const x1 = Math.min(outputWidth, x0 + cellW);
 			const y1 = Math.min(outputHeight, y0 + cellH);
 
+			// Cells that reach the horizon or beyond it map to source points
+			// behind the camera; drawing them would mirror the image back in.
+			if (projectiveWeight(inverse, { x: x0, y: y0 }) <= 0 ||
+				projectiveWeight(inverse, { x: x1, y: y0 }) <= 0 ||
+				projectiveWeight(inverse, { x: x0, y: y1 }) <= 0 ||
+				projectiveWeight(inverse, { x: x1, y: y1 }) <= 0) {
+				continue;
+			}
+
 			// Source positions of the cell's top-left, top-right and
 			// bottom-left corners (the fourth corner is the projective
 			// residual the affine approximation drops).
@@ -413,11 +523,23 @@ function renderWarped(
 				continue;
 			}
 
-			// Only the covered part of the source needs drawing.
-			const minX = Math.max(0, Math.floor(Math.min(s0.x, s1.x, s2.x)) - 2);
-			const minY = Math.max(0, Math.floor(Math.min(s0.y, s1.y, s2.y)) - 2);
-			const maxX = Math.min(source.width, Math.ceil(Math.max(s0.x, s1.x, s2.x)) + 2);
-			const maxY = Math.min(source.height, Math.ceil(Math.max(s0.y, s1.y, s2.y)) + 2);
+			// Only the covered part of the source needs drawing: the affine
+			// pre-image of the clip rect, a parallelogram. All four of its
+			// corners count, not just the three mapped ones.
+			const padU = CELL_OVERLAP_PX / (x1 - x0);
+			const padV = CELL_OVERLAP_PX / (y1 - y0);
+			const coverX: number[] = [];
+			const coverY: number[] = [];
+			for (const alongX of [-padU, 1 + padU]) {
+				for (const alongY of [-padV, 1 + padV]) {
+					coverX.push(s0.x + alongX * (s1.x - s0.x) + alongY * (s2.x - s0.x));
+					coverY.push(s0.y + alongX * (s1.y - s0.y) + alongY * (s2.y - s0.y));
+				}
+			}
+			const minX = Math.max(0, Math.floor(Math.min(...coverX)) - 2);
+			const minY = Math.max(0, Math.floor(Math.min(...coverY)) - 2);
+			const maxX = Math.min(source.width, Math.ceil(Math.max(...coverX)) + 2);
+			const maxY = Math.min(source.height, Math.ceil(Math.max(...coverY)) + 2);
 			if (maxX - minX <= 0 || maxY - minY <= 0) {
 				continue;
 			}

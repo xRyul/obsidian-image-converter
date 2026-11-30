@@ -1,9 +1,16 @@
-import { App, Component, Modal, Notice, TFile } from 'obsidian';
+import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
 import { transformCanvas } from './utils/canvasTransform';
 import {
+	Mat3,
 	PerspectiveQuad,
+	applyH,
 	homographyToCssMatrix3d,
 	isConvexQuad,
+	mat3Invert,
+	mat3Multiply,
+	mat3Rotate,
+	mat3Scale,
+	mat3Translate,
 	previewHomography,
 	quadArea,
 	warpPerspectiveWholeImage,
@@ -74,6 +81,7 @@ export class Crop extends Modal {
 	private perspectivePreviewButton: HTMLButtonElement | null = null;
 	private perspectivePreviewOn = false;
 	private imageBaked = false;
+	private perspectiveScope: Scope | null = null;
 
 	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode) {
 		super(app);
@@ -296,12 +304,9 @@ export class Crop extends Modal {
 
         // Early Escape key handler so reset works even before image load completes
         this.componentContainer.registerDomEvent(document, 'keydown', (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                if (this.perspectiveMode) {
-                    this.exitPerspectiveMode();
-                } else {
-                    this.resetSelection();
-                }
+            // In perspective mode Escape is taken by perspectiveScope.
+            if (e.key === 'Escape' && !this.perspectiveMode) {
+                this.resetSelection();
                 // keep modal open; prevent default close behavior
                 e.stopPropagation();
             }
@@ -313,7 +318,7 @@ export class Crop extends Modal {
             // Add button listeners
             this.componentContainer.registerDomEvent(saveButton, 'click', () => this.saveImage());
             this.componentContainer.registerDomEvent(cancelButton, 'click', () => this.close());
-            this.componentContainer.registerDomEvent(resetButton, 'click', () => this.resetSelection());
+            this.componentContainer.registerDomEvent(resetButton, 'click', () => this.resetAll());
         } catch (error) {
             new Notice('Error loading image for cropping');
             console.error('Crop modal error:', error);
@@ -879,11 +884,19 @@ export class Crop extends Modal {
         });
 		this.currentPanX = 0;
         this.currentPanY = 0;
-        if (this.imageBaked) {
-			this.restoreOriginalImage();
-		}
 		this.applyTransforms();
     }
+
+	/** The Reset button: clears the selection and undoes a baked warp. */
+	private resetAll() {
+		if (this.perspectiveMode) {
+			this.exitPerspectiveMode();
+		}
+		if (this.imageBaked) {
+			this.restoreOriginalImage();
+		}
+		this.resetSelection();
+	}
 
 	// --- Perspective correction ---
 
@@ -909,6 +922,15 @@ export class Crop extends Modal {
 		this.isDrawing = false;
 		this.isPanning = false;
 		this.selectionArea.addClass('is-hidden');
+		// Obsidian's modal scope closes the modal on Escape before any DOM
+		// listener runs, so take Escape on a scope of our own while placing
+		// corners.
+		this.perspectiveScope = new Scope(this.scope);
+		this.perspectiveScope.register([], 'Escape', () => {
+			this.exitPerspectiveMode();
+			return false;
+		});
+		this.app.keymap.pushScope(this.perspectiveScope);
 
 		const imgRect = this.imageRectInContainer();
 		const centerX = imgRect.left + imgRect.width / 2;
@@ -932,6 +954,10 @@ export class Crop extends Modal {
 		}
 		this.perspectiveMode = false;
 		this.draggingHandle = -1;
+		if (this.perspectiveScope) {
+			this.app.keymap.popScope(this.perspectiveScope);
+			this.perspectiveScope = null;
+		}
 		this.perspectiveButton?.removeClass('active');
 		this.perspectiveOverlay?.remove();
 		this.perspectiveOverlay = null;
@@ -1084,10 +1110,8 @@ export class Crop extends Modal {
 
 		try {
 			// Leave perspective mode first so the image shows its base
-			// transform again and the quad can be mapped through the real
-			// bounding box.
+			// transform again.
 			this.exitPerspectiveMode();
-			const imgRect = this.imageRectInContainer();
 
 			const originalCanvas = document.createElement('canvas');
 			const originalCtx = originalCanvas.getContext('2d');
@@ -1104,10 +1128,11 @@ export class Crop extends Modal {
 				flipY: this.isFlippedY,
 			});
 
-			const naturalQuad = quad.map(point => ({
-				x: ((point.x - imgRect.left) / imgRect.width) * rotatedCanvas.width,
-				y: ((point.y - imgRect.top) / imgRect.height) * rotatedCanvas.height,
-			})) as PerspectiveQuad;
+			const toCanvas = this.containerToTransformedCanvas(rotatedCanvas.width, rotatedCanvas.height);
+			if (!toCanvas) {
+				throw new Error('Image display transform is not invertible');
+			}
+			const naturalQuad = quad.map(point => applyH(toCanvas, point)) as PerspectiveQuad;
 
 			const warped = warpPerspectiveWholeImage(rotatedCanvas, naturalQuad);
 
@@ -1132,9 +1157,10 @@ export class Crop extends Modal {
 			this.isFlippedX = false;
 			this.isFlippedY = false;
 			this.zoom = 1;
-			this.currentPanX = 0;
-			this.currentPanY = 0;
 			this.syncImageControlValues();
+			// Hides a selection drawn before the warp (it no longer matches the
+			// image), clears the pan and re-applies the now-identity transform.
+			this.resetSelection();
 
 			this.adjustModalSize();
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
@@ -1144,6 +1170,41 @@ export class Crop extends Modal {
 			console.error('Perspective correction error:', error);
 			new Notice('Perspective correction failed');
 		}
+	}
+
+	/**
+	 * Maps crop-container coordinates to pixels of the rotated/flipped
+	 * canvas that `transformCanvas` produces, by inverting the image's CSS
+	 * transform (pan, zoom, rotation and flips about the element centre).
+	 * The bounding box of a rotated element cannot be used for this: at
+	 * angles other than multiples of 90° it is larger than the image.
+	 */
+	private containerToTransformedCanvas(canvasWidth: number, canvasHeight: number): Mat3 | null {
+		const img = this.originalImage;
+		const centre = { x: img.offsetWidth / 2, y: img.offsetHeight / 2 };
+		const rotateFlip = mat3Multiply(
+			mat3Rotate(this.currentRotation),
+			mat3Scale(this.isFlippedX ? -1 : 1, this.isFlippedY ? -1 : 1),
+		);
+		// Element-local pixels → container coordinates.
+		const display = mat3Multiply(
+			mat3Translate(img.offsetLeft + centre.x + this.currentPanX, img.offsetTop + centre.y + this.currentPanY),
+			mat3Multiply(
+				mat3Scale(this.zoom, this.zoom),
+				mat3Multiply(rotateFlip, mat3Translate(-centre.x, -centre.y)),
+			),
+		);
+		const fromContainer = mat3Invert(display);
+		if (!fromContainer) {
+			return null;
+		}
+		// Element-local pixels → natural pixels → transformed canvas.
+		const toNatural = mat3Scale(img.naturalWidth / img.offsetWidth, img.naturalHeight / img.offsetHeight);
+		const toCanvas = mat3Multiply(
+			mat3Translate(canvasWidth / 2, canvasHeight / 2),
+			mat3Multiply(rotateFlip, mat3Translate(-img.naturalWidth / 2, -img.naturalHeight / 2)),
+		);
+		return mat3Multiply(toCanvas, mat3Multiply(toNatural, fromContainer));
 	}
 
 	private restoreOriginalImage() {
@@ -1335,6 +1396,13 @@ export class Crop extends Modal {
 
 	// Add these cleanup methods
 	onClose() {
+		// Closing from perspective mode (the X button, a click outside)
+		// must not leave its Escape scope on the keymap stack.
+		if (this.perspectiveScope) {
+			this.app.keymap.popScope(this.perspectiveScope);
+			this.perspectiveScope = null;
+		}
+
 		// Clean up URLs
 		if (this.originalImage?.src) {
 			URL.revokeObjectURL(this.originalImage.src);
