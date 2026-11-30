@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/no-deprecated, prefer-destructuring */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Notice } from 'obsidian';
 import { Crop } from '../../../src/Crop';
+import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
 function setRect(el: Element, rect: Partial<DOMRect>) {
@@ -590,5 +592,220 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     const panXBefore = (crop as any).currentPanX;
     cropContainer.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: 300, bubbles: true }));
     expect((crop as any).currentPanX).toBe(panXBefore);
+  });
+});
+
+describe('Crop perspective correction', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  async function openPerspectiveReady() {
+    const { crop, app } = openCropWithImage();
+    crop.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const root = (crop as any).contentEl as HTMLElement;
+    const container = root.querySelector('.crop-container') as HTMLDivElement;
+    const originalImg = root.querySelector('.crop-original-image') as HTMLImageElement;
+
+    Object.defineProperty(originalImg, 'naturalWidth', { value: 600, configurable: true });
+    Object.defineProperty(originalImg, 'naturalHeight', { value: 400, configurable: true });
+    // happy-dom does no layout: give the image the box it would have.
+    Object.defineProperty(originalImg, 'offsetWidth', { value: 600, configurable: true });
+    Object.defineProperty(originalImg, 'offsetHeight', { value: 400, configurable: true });
+    setRect(container, { left: 0, top: 0, width: 600, height: 400 });
+    setRect(originalImg, { left: 0, top: 0, width: 600, height: 400 });
+
+    const button = root.querySelector('.perspective-container button') as HTMLButtonElement;
+    return { crop, app, root, container, originalImg, button };
+  }
+
+  function stubCanvas() {
+    const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
+    const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
+    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type?: string) {
+      const mime = typeof type === 'string' ? type : 'image/png';
+      cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: mime }));
+    };
+    (HTMLCanvasElement.prototype as any).getContext = function (_type: string) {
+      return {
+        drawImage: vi.fn(), translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(),
+        save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), rect: vi.fn(),
+        clip: vi.fn(), setTransform: vi.fn(), clearRect: vi.fn(),
+        imageSmoothingEnabled: false, imageSmoothingQuality: 'low',
+      } as any;
+    };
+    return () => {
+      (HTMLCanvasElement.prototype as any).toBlob = realToBlob;
+      (HTMLCanvasElement.prototype as any).getContext = realGetContext;
+    };
+  }
+
+  it('Perspective button enters mode: overlay, 4 handles and toolbar appear', async () => {
+    const { crop, root, button } = await openPerspectiveReady();
+
+    button.click();
+
+    expect((crop as any).perspectiveMode).toBe(true);
+    expect(root.querySelector('.perspective-overlay')).toBeTruthy();
+    expect(root.querySelectorAll('.perspective-handle')).toHaveLength(4);
+    expect(root.querySelector('.perspective-toolbar')).toBeTruthy();
+    expect(root.querySelector('polygon.perspective-quad')).toBeTruthy();
+
+    // Quad defaults to a centered rect spanning 20% of the image:
+    // center (300,200), half extents (60,40) → (240,160)-(360,240)
+    const quad = (crop as any).perspectiveQuad;
+    expect(quad[0].x).toBeCloseTo(240);
+    expect(quad[0].y).toBeCloseTo(160);
+    expect(quad[2].x).toBeCloseTo(360);
+    expect(quad[2].y).toBeCloseTo(240);
+
+    // The image itself stays unwarped while placing corners, so a
+    // placed handle stays on the pixel it was dropped on.
+    const img = root.querySelector('.crop-original-image') as HTMLImageElement;
+    expect(img.style.transform).not.toContain('matrix3d');
+    expect(root.querySelector('.perspective-preview-button')).toBeTruthy();
+  });
+
+  it('Preview toggle applies matrix3d to the image and restores it on toggle off', async () => {
+    const { crop, root, button } = await openPerspectiveReady();
+    button.click();
+
+    const img = root.querySelector('.crop-original-image') as HTMLImageElement;
+    const previewBtn = root.querySelector('.perspective-preview-button') as HTMLButtonElement;
+    expect(img.style.transform).not.toContain('matrix3d');
+
+    previewBtn.click();
+    expect(img.style.transform).toContain('matrix3d');
+    expect((crop as any).perspectivePreviewOn).toBe(true);
+
+    previewBtn.click();
+    expect(img.style.transform).not.toContain('matrix3d');
+    expect((crop as any).perspectivePreviewOn).toBe(false);
+  });
+
+  it('Dragging a handle updates the quad and the polygon', async () => {
+    const { crop, root, button } = await openPerspectiveReady();
+    button.click();
+
+    const handle = root.querySelectorAll('.perspective-handle')[0] as HTMLDivElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 24, clientY: 16, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40, clientY: 30, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+    const quad = (crop as any).perspectiveQuad;
+    expect(quad[0].x).toBeCloseTo(40);
+    expect(quad[0].y).toBeCloseTo(30);
+
+    const polygon = root.querySelector('polygon.perspective-quad') as SVGPolygonElement;
+    expect(polygon.getAttribute('points')).toContain('40,30');
+    expect(handle.style.left).toBe('40px');
+    expect(handle.style.top).toBe('30px');
+  });
+
+  it('Escape exits perspective mode, keeps the modal open and restores the base transform', async () => {
+    const { crop, app, root, button, originalImg } = await openPerspectiveReady();
+    button.click();
+    expect(root.querySelector('.perspective-overlay')).toBeTruthy();
+
+    // Obsidian routes keys to the active keymap scope before any DOM
+    // listener; the modal's own scope would close it on Escape.
+    const keymap = (app as any).keymap;
+    const closeSpy = vi.spyOn(crop, 'close');
+    (crop as any).scope.register([], 'Escape', () => crop.close());
+    keymap.activeScope.handle(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect((crop as any).perspectiveMode).toBe(false);
+    expect(keymap.stack).toHaveLength(0);
+    expect(root.querySelector('.perspective-overlay')).toBeNull();
+    expect(originalImg.style.transform).not.toContain('matrix3d');
+  });
+
+  it('Closing the modal from perspective mode removes its Escape scope', async () => {
+    const { crop, app, button } = await openPerspectiveReady();
+    button.click();
+    expect((app as any).keymap.stack).toHaveLength(1);
+
+    crop.onClose();
+
+    expect((app as any).keymap.stack).toHaveLength(0);
+  });
+
+  it('Reset after Apply restores the original image, Escape does not', async () => {
+    const { crop, button, originalImg } = await openPerspectiveReady();
+    const restore = stubCanvas();
+    try {
+      button.click();
+      const applyPromise = (crop as any).applyPerspective();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      originalImg.dispatchEvent(new Event('load'));
+      await applyPromise;
+      expect((crop as any).imageBaked).toBe(true);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect((crop as any).imageBaked).toBe(true);
+
+      // The Reset button's listener is attached once the image loads;
+      // call its handler directly.
+      (crop as any).resetAll();
+      expect((crop as any).imageBaked).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('Apply with a 15 degree rotation maps the quad through the real transform, not the bounding box', async () => {
+    const { crop, button } = await openPerspectiveReady();
+    (crop as any).currentRotation = 15;
+    (crop as any).applyTransforms();
+    button.click();
+    // Handles on the displayed (rotated) image corners of a centred box.
+    const toCanvas = (crop as any).containerToTransformedCanvas(600, 400);
+    const angle = 15 * Math.PI / 180;
+    const displayed = (x: number, y: number) => ({
+      x: 300 + (x - 300) * Math.cos(angle) - (y - 200) * Math.sin(angle),
+      y: 200 + (x - 300) * Math.sin(angle) + (y - 200) * Math.cos(angle),
+    });
+    // transformCanvas keeps the 600x400 size and rotates about the
+    // centre, so a displayed point lands on the same rotated pixel.
+    const mapped = applyHForTest(toCanvas, displayed(150, 100));
+    const expected = displayed(150, 100);
+    expect(mapped.x).toBeCloseTo(expected.x, 6);
+    expect(mapped.y).toBeCloseTo(expected.y, 6);
+  });
+
+  it('Save is blocked while in perspective mode', async () => {
+    const { crop, app, button } = await openPerspectiveReady();
+    button.click();
+
+    const noticesBefore = Notice.instances.length;
+    await (crop as any).saveImage();
+
+    expect((app.vault as any).modifyBinary).not.toHaveBeenCalled();
+    expect(Notice.instances.length).toBe(noticesBefore + 1);
+  });
+
+  it('Apply bakes the warped image, resets transforms and exits the mode', async () => {
+    const { crop, root, button, originalImg } = await openPerspectiveReady();
+    (crop as any).currentRotation = 90;
+    (crop as any).applyTransforms();
+
+    const restore = stubCanvas();
+    try {
+      button.click();
+      expect((crop as any).perspectiveMode).toBe(true);
+
+      const applyPromise = (crop as any).applyPerspective();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      originalImg.dispatchEvent(new Event('load'));
+      await applyPromise;
+
+      expect((crop as any).imageBaked).toBe(true);
+      expect((crop as any).perspectiveMode).toBe(false);
+      expect((crop as any).currentRotation).toBe(0);
+      expect(root.querySelector('.perspective-overlay')).toBeNull();
+    } finally {
+      restore();
+    }
   });
 });
