@@ -160,7 +160,7 @@ export class Crop extends Modal {
         });
 
         // Perspective quad handle dragging
-        this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => {
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
             if (!this.perspectiveMode || this.draggingHandle < 0 || !this.perspectiveQuad) {
                 return;
             }
@@ -173,7 +173,7 @@ export class Crop extends Modal {
             this.updatePerspectivePreview();
         });
 
-        this.componentContainer.registerDomEvent(document, 'mouseup', () => {
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => {
             this.draggingHandle = -1;
         });
     }
@@ -298,7 +298,7 @@ export class Crop extends Modal {
 		this.createImageControls(modalHeader);
 
         // Early Escape key handler so reset works even before image load completes
-        this.componentContainer.registerDomEvent(document, 'keydown', (e: KeyboardEvent) => {
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'keydown', (e: KeyboardEvent) => {
             // In perspective mode Escape is taken by perspectiveScope.
             if (e.key === 'Escape' && !this.perspectiveMode) {
                 this.resetSelection();
@@ -632,7 +632,7 @@ export class Crop extends Modal {
 			dragStartY = e.clientY;
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
 			if (!isDragging) return;
 	
 			// Calculate the distance moved from the start position
@@ -658,7 +658,7 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mouseup', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
 			isDragging = false;
 		});
 	}
@@ -770,7 +770,7 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
 			if (!isResizing) return;
 	
 			const deltaX = e.clientX - startX;
@@ -859,7 +859,7 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mouseup', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
 			isResizing = false;
 			currentHandle = null;
 		});
