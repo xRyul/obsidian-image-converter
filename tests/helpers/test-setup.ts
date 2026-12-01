@@ -245,6 +245,28 @@ beforeEach(() => {
     };
   }
 
+  // Obsidian's global DOM helpers: each returns a detached node, as in Obsidian
+  if (!(globalThis as any).createEl) {
+    (globalThis as any).createEl = (tag: string, opts?: any) => {
+      const el = (document.createDocumentFragment() as any).createEl(tag, opts);
+      el.remove();
+      return el;
+    };
+  }
+  if (!(globalThis as any).createDiv) {
+    (globalThis as any).createDiv = (opts?: any) => (globalThis as any).createEl('div', typeof opts === 'string' ? { cls: opts } : opts);
+  }
+  if (!(globalThis as any).createSpan) {
+    (globalThis as any).createSpan = (opts?: any) => (globalThis as any).createEl('span', opts);
+  }
+  if (!(globalThis as any).createFragment) {
+    (globalThis as any).createFragment = (callback?: (fragment: DocumentFragment) => void) => {
+      const fragment = document.createDocumentFragment();
+      callback?.(fragment);
+      return fragment;
+    };
+  }
+
   // Mock console methods to reduce noise in tests
   global.console = {
     ...console,

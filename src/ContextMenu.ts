@@ -849,150 +849,121 @@ export class ContextMenu extends Component {
 
 		menu.addItem((item) => {
 				const menuItem = item as MenuItemWithDom;
-				const ownerDocument = menuItem.dom?.ownerDocument ?? img.ownerDocument;
+				const menuItemEl = menuItem.dom;
+				if (!menuItemEl) {
+					// Minimal fallback for test environment without MenuItem DOM
+					menuItem.setTitle?.("Image tools");
+					return;
+				}
 
-				// Create main container
-				const inputContainer = ownerDocument.createElement("div");
-				inputContainer.className =
-					"image-converter-contextmenu-info-container";
+				// Build the panel inside the menu item, so every element is created in
+				// the menu's own window (popout windows included).
+				menuItemEl.empty();
+				const inputContainer = menuItemEl.createDiv({
+					cls: "image-converter-contextmenu-info-container",
+				});
 
 				// Create name input group
-				const nameGroup = ownerDocument.createElement("div");
-				nameGroup.className = "image-converter-contextmenu-input-group";
-
-				const nameIcon = ownerDocument.createElement("div");
-				nameIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(nameIcon, "file-text");
-				nameGroup.appendChild(nameIcon);
-
-				const nameLabel = ownerDocument.createElement("label");
-				nameLabel.textContent = "Name:";
-				nameLabel.setAttribute("for", "image-converter-name-input");
-				nameGroup.appendChild(nameLabel);
-
-				const nameInput = ownerDocument.createElement("input");
+				const nameGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					nameGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"file-text"
+				);
+				nameGroup.createEl("label", {
+					text: "Name:",
+					attr: { for: "image-converter-name-input" },
+				});
+				const nameInput = nameGroup.createEl("input", {
+					cls: "image-converter-contextmenu-name-input",
+					attr: { id: "image-converter-name-input" },
+				});
 				nameInput.type = "text";
 				nameInput.value = fileNameWithoutExt;
 				nameInput.placeholder = "Enter a new image name";
-				nameInput.className = "image-converter-contextmenu-name-input";
-				nameInput.id = "image-converter-name-input";
 				if (!isImageResolvable) {
-					nameInput.classList.add(
-						"image-converter-contextmenu-disabled"
-					);
+					nameInput.addClass("image-converter-contextmenu-disabled");
 				}
-				nameGroup.appendChild(nameInput);
 
 				// Create path input group
-				const pathGroup = ownerDocument.createElement("div");
-				pathGroup.className = "image-converter-contextmenu-input-group";
-
-				const pathIcon = ownerDocument.createElement("div");
-				pathIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(pathIcon, "folder");
-				pathGroup.appendChild(pathIcon);
-
-				const pathLabel = ownerDocument.createElement("label");
-				pathLabel.textContent = "Folder:";
-				pathLabel.setAttribute("for", "image-converter-path-input");
-				pathGroup.appendChild(pathLabel);
-
-				const pathInput = ownerDocument.createElement("input");
+				const pathGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					pathGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"folder"
+				);
+				pathGroup.createEl("label", {
+					text: "Folder:",
+					attr: { for: "image-converter-path-input" },
+				});
+				const pathInput = pathGroup.createEl("input", {
+					cls: "image-converter-contextmenu-path-input",
+					attr: { id: "image-converter-path-input" },
+				});
 				pathInput.type = "text";
 				pathInput.value = directoryPath;
 				pathInput.placeholder = "Enter a new path for the image";
-				pathInput.className = "image-converter-contextmenu-path-input";
-				pathInput.id = "image-converter-path-input";
 				if (!isImageResolvable) {
-					pathInput.classList.add(
-						"image-converter-contextmenu-disabled"
-					);
+					pathInput.addClass("image-converter-contextmenu-disabled");
 				}
-				pathGroup.appendChild(pathInput);
 
 				const shouldShowCaptionInput =
 					this.plugin.settings.enableImageCaptions === true;
-				let captionGroup: HTMLDivElement | null = null;
 				let captionInput: HTMLInputElement | null = null;
 
 				if (shouldShowCaptionInput) {
-					captionGroup = ownerDocument.createElement("div");
-					captionGroup.className =
-						"image-converter-contextmenu-input-group";
-
-					const captionIcon = ownerDocument.createElement("div");
-					captionIcon.className =
-						"image-converter-contextmenu-icon-container";
-					setIcon(captionIcon, "subtitles");
-					captionGroup.appendChild(captionIcon);
-
-					const captionLabel = ownerDocument.createElement("label");
-					captionLabel.textContent = "Caption:";
-					captionLabel.setAttribute(
-						"for",
-						"image-converter-caption-input"
+					const captionGroup = inputContainer.createDiv({
+						cls: "image-converter-contextmenu-input-group",
+					});
+					setIcon(
+						captionGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+						"subtitles"
 					);
-					captionGroup.appendChild(captionLabel);
-
-					captionInput = ownerDocument.createElement("input");
+					captionGroup.createEl("label", {
+						text: "Caption:",
+						attr: { for: "image-converter-caption-input" },
+					});
+					captionInput = captionGroup.createEl("input", {
+						cls: "image-converter-contextmenu-caption-input",
+						attr: { id: "image-converter-caption-input" },
+					});
 					captionInput.type = "text";
 					captionInput.placeholder = "Loading caption...";
-					captionInput.className =
-						"image-converter-contextmenu-caption-input";
-					captionInput.id = "image-converter-caption-input";
-					captionGroup.appendChild(captionInput);
 				}
 
 				// Create dimensions input group
-				const dimensionsGroup = ownerDocument.createElement("div");
-				dimensionsGroup.className =
-					"image-converter-contextmenu-input-group";
-
-				const dimensionsIcon = ownerDocument.createElement("div");
-				dimensionsIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(dimensionsIcon, "aspect-ratio");
-				dimensionsGroup.appendChild(dimensionsIcon);
-
-				const dimensionsLabel = ownerDocument.createElement("label");
-				dimensionsLabel.textContent = "Size:";
-				dimensionsLabel.setAttribute(
-					"for",
-					"image-converter-width-input"
+				const dimensionsGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					dimensionsGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"aspect-ratio"
 				);
-				dimensionsGroup.appendChild(dimensionsLabel);
+				dimensionsGroup.createEl("label", {
+					text: "Size:",
+					attr: { for: "image-converter-width-input" },
+				});
 
-				// Create width input
-				const widthInput = ownerDocument.createElement("input");
+				const dimensionInputsContainer = dimensionsGroup.createDiv({
+					cls: "image-converter-contextmenu-dimension-inputs",
+				});
+				const widthInput = dimensionInputsContainer.createEl("input", {
+					cls: "image-converter-contextmenu-dimension-input",
+					attr: { id: "image-converter-width-input" },
+				});
 				widthInput.type = "number";
 				widthInput.min = "1";
 				widthInput.placeholder = "W";
-				widthInput.className =
-					"image-converter-contextmenu-dimension-input";
-				widthInput.id = "image-converter-width-input";
-
-				// Create height input
-				const heightInput = ownerDocument.createElement("input");
+				dimensionInputsContainer.append("×"); // multiplication symbol
+				const heightInput = dimensionInputsContainer.createEl("input", {
+					cls: "image-converter-contextmenu-dimension-input",
+					attr: { id: "image-converter-height-input" },
+				});
 				heightInput.type = "number";
 				heightInput.min = "1";
 				heightInput.placeholder = "H";
-				heightInput.className =
-					"image-converter-contextmenu-dimension-input";
-				heightInput.id = "image-converter-height-input";
-
-				// Create dimension inputs container
-				const dimensionInputsContainer = ownerDocument.createElement("div");
-				dimensionInputsContainer.className =
-					"image-converter-contextmenu-dimension-inputs";
-				dimensionInputsContainer.appendChild(widthInput);
-				dimensionInputsContainer.appendChild(
-					ownerDocument.createTextNode("×")
-				); // multiplication symbol
-				dimensionInputsContainer.appendChild(heightInput);
-
-				dimensionsGroup.appendChild(dimensionInputsContainer);
 
 				// Load current dimensions
 				this.loadCurrentDimensions(img, activeFile)
@@ -1004,20 +975,11 @@ export class ContextMenu extends Component {
 						console.error("Failed to load dimensions:", error);
 					});
 
-				// Add all groups to container
-				inputContainer.appendChild(nameGroup);
-				inputContainer.appendChild(pathGroup);
-				if (captionGroup) {
-					inputContainer.appendChild(captionGroup);
-				}
-				inputContainer.appendChild(dimensionsGroup);
-
 				// Add single confirm button
-				const confirmButton = ownerDocument.createElement("div");
-				confirmButton.className =
-					"image-converter-contextmenu-button image-converter-contextmenu-confirm";
+				const confirmButton = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-button image-converter-contextmenu-confirm",
+				});
 				setIcon(confirmButton, "check");
-				inputContainer.appendChild(confirmButton);
 
 				// Register menu-local listeners on the transient Menu component, not on the long-lived ContextMenu.
 				const interactiveInputs = [
@@ -1078,24 +1040,6 @@ export class ContextMenu extends Component {
 						);
 					}
 				});
-
-				// Clear and set the menu item content (gracefully handle test mocks without a DOM property)
-				const maybeDom = menuItem.dom;
-				if (maybeDom && typeof maybeDom.appendChild === "function") {
-					// If Obsidian exposes a DOM element, populate it
-					if (typeof maybeDom.empty === "function") {
-						maybeDom.empty();
-					} else {
-						// Fallback: clear children
-						while (maybeDom.firstChild) {
-							maybeDom.removeChild(maybeDom.firstChild);
-						}
-					}
-					maybeDom.appendChild(inputContainer);
-				} else {
-					// Minimal fallback for test environment without MenuItem DOM
-					menuItem.setTitle?.("Image tools");
-				}
 			});
 		}
 	}
@@ -1853,7 +1797,7 @@ export class ContextMenu extends Component {
 
 		img.onload = async () => {
 			try {
-				const canvas = targetImg.ownerDocument.createElement("canvas");
+				const canvas = createEl("canvas");
 				canvas.width = img.naturalWidth;
 				canvas.height = img.naturalHeight;
 				const ctx = canvas.getContext("2d");
@@ -1918,7 +1862,7 @@ export class ContextMenu extends Component {
 
 		img.onload = async () => {
 			try {
-				const canvas = targetImg.ownerDocument.createElement("canvas");
+				const canvas = createEl("canvas");
 				canvas.width = img.naturalWidth;
 				canvas.height = img.naturalHeight;
 				const ctx = canvas.getContext("2d");
@@ -2437,27 +2381,20 @@ export class ContextMenu extends Component {
 
 			// Show info in confirmation MODAL if more than 1 UNIQUE image were found
 			if (uniqueMatches.length > 1) {
-				// Create a DocumentFragment for the details
-				const detailsFragment = activeDocument.createDocumentFragment();
+				// Build the details as a DocumentFragment
+				const detailsFragment = createFragment((fragment) => {
+					const messageContainer = fragment.createDiv();
+					messageContainer.createEl("p", {
+						text: `Found ${uniqueMatches.length} unique matching image links inside current note. Do you want to delete all of them?`,
+					});
 
-				// Create a container div for the message within the fragment
-				const messageContainer = activeDocument.createElement("div");
-				detailsFragment.appendChild(messageContainer);
-
-				// Add introductory text
-				const introText = activeDocument.createElement("p");
-				introText.textContent = `Found ${uniqueMatches.length} unique matching image links inside current note. Do you want to delete all of them?`; // Updated message
-				messageContainer.appendChild(introText);
-
-				// Add details to the message container
-				uniqueMatches.forEach((match, index) => {
-					// Iterate over uniqueMatches
-					const lineNumber = match.lineNumber + 1;
-					const lineContent = match.line.trim();
-					const detailDiv = activeDocument.createElement("div");
-					detailDiv.addClass("image-converter-confirm-detail");
-					detailDiv.createSpan({ text: `  ${index + 1}. Line ${lineNumber}: ${lineContent}` });
-					messageContainer.appendChild(detailDiv); // Append to messageContainer
+					uniqueMatches.forEach((match, index) => {
+						const lineNumber = match.lineNumber + 1;
+						const lineContent = match.line.trim();
+						messageContainer
+							.createDiv({ cls: "image-converter-confirm-detail" })
+							.createSpan({ text: `  ${index + 1}. Line ${lineNumber}: ${lineContent}` });
+					});
 				});
 
 				new ConfirmDialog(
