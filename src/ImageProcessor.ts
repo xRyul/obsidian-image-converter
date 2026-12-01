@@ -40,7 +40,6 @@ interface EncoderConfig {
     platformHint: 'software' | 'nvidia' | 'intel' | 'amd' | 'vaapi' | 'mediafoundation';
 }
 
-/* eslint-disable @typescript-eslint/naming-convention -- FFmpeg encoder names use underscores and hyphens */
 export const ENCODER_CONFIGS: Record<AvifEncoder, EncoderConfig> = {
     'libaom-av1': { 
         crfMin: 0, 
@@ -71,7 +70,6 @@ export const ENCODER_CONFIGS: Record<AvifEncoder, EncoderConfig> = {
     'av1_vaapi': { crfMin: 0, crfMax: 255, supportsPreset: false, platformHint: 'vaapi' },
     'av1_mf': { crfMin: 0, crfMax: 100, supportsPreset: false, platformHint: 'mediafoundation' }
 };
-/* eslint-enable @typescript-eslint/naming-convention -- End of FFmpeg encoder names */
 
 export class ImageProcessor {
 

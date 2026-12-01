@@ -461,7 +461,6 @@ export class ToolbarBuilder {
         const presetButtons = this.modalEl.querySelectorAll('.preset-button');
 
         // The swatch's colours go in CSS custom properties; styles.css applies them.
-        /* eslint-disable @typescript-eslint/naming-convention -- Keys are kebab-case CSS custom property names */
         presetButtons.forEach((button, index) => {
             const colorDiv = button.querySelector('.image-converter-annotation-tool-preset-color') as HTMLDivElement;
             if (colorDiv && presets[index]) {
@@ -483,6 +482,5 @@ export class ToolbarBuilder {
                 }
             }
         });
-        /* eslint-enable @typescript-eslint/naming-convention -- End of CSS custom property names */
     }
 }

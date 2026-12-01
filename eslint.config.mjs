@@ -197,17 +197,20 @@ export default defineConfig([
 					leadingUnderscore: "forbid",
 					trailingUnderscore: "forbid",
 				},
-				// camelCase for object properties
+				// camelCase for object properties; snake_case for external API names,
+				// such as the FFmpeg encoder av1_nvenc
 				{
 					selector: "objectLiteralProperty",
-					format: ["camelCase", "PascalCase"],
+					format: ["camelCase", "PascalCase", "snake_case"],
 					leadingUnderscore: "forbid",
 					trailingUnderscore: "forbid",
-					// Allow snake_case for external API properties
-					filter: {
-						regex: "^[a-z]+(_[a-z]+)+$",
-						match: false,
-					},
+				},
+				// Any name for keys that need quotes: CSS custom properties ('--x'),
+				// template placeholders ('{width}') and labels with spaces
+				{
+					selector: "objectLiteralProperty",
+					modifiers: ["requiresQuotes"],
+					format: null,
 				},
 				// camelCase for methods
 				{

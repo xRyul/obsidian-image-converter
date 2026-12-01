@@ -573,7 +573,6 @@ export class VariableProcessor {
     // Method to group variables by category (used by AvailableVariablesModal)
     private groupVariablesByCategory(variables: VariableInfo[]): Record<string, VariableInfo[]> {
 
-        /* eslint-disable @typescript-eslint/naming-convention -- Keys are category labels shown in the UI */
         const categorized: Record<string, VariableInfo[]> = {
             "Basic": [],
             "Date & Time": [],
@@ -582,7 +581,6 @@ export class VariableProcessor {
             "Calculated Image Properties": [],
             "Advanced": []
         };
-        /* eslint-enable @typescript-eslint/naming-convention -- End of category labels */
 
         for (const variable of variables) {
             if (variable.name.startsWith("{date") || ["{YYYY}", "{MM}", "{DD}", "{HH}", "{mm}", "{ss}", "{weekday}", "{month}", "{calendar}", "{today}", "{YYYY-MM-DD}", "{tomorrow}", "{yesterday}", "{startofweek}", "{endofweek}", "{startofmonth}", "{endofmonth}", "{nextweek}", "{lastweek}", "{nextmonth}", "{lastmonth}", "{daysinmonth}", "{weekofyear}", "{quarterofyear}", "{week}", "{w}", "{quarter}", "{Q}", "{dayofyear}", "{DDD}", "{monthname}", "{MMMM}", "{dayname}", "{dddd}", "{dateordinal}", "{Do}", "{relativetime}", "{currentdate}", "{yyyy}", "{time}", "{timestamp}"].includes(variable.name)) {
@@ -1046,7 +1044,6 @@ export class VariableProcessor {
                 }
 
                 // Add properties to metadata object
-                /* eslint-disable @typescript-eslint/naming-convention -- Keys are template placeholders such as {width} */
                 Object.assign(metadata, {
                     // Existing properties
                     '{ratio}': aspectRatio.toFixed(2),
@@ -1104,7 +1101,6 @@ export class VariableProcessor {
                         return 'above-4k';
                     })(),
                 });
-                /* eslint-enable @typescript-eslint/naming-convention -- End of template placeholders */
 
                 // Clean up the Blob URL
                 URL.revokeObjectURL(img.src);
@@ -1156,7 +1152,6 @@ export class VariableProcessor {
                 const fileSizeInBytes = file.size;
 
                 // Add properties to metadata object
-                /* eslint-disable @typescript-eslint/naming-convention -- Keys are template placeholders such as {width} */
                 Object.assign(metadata, {
                     // Existing properties
                     '{ratio}': aspectRatio.toFixed(2),
@@ -1214,7 +1209,6 @@ export class VariableProcessor {
                         return 'above-4k';
                     })(),
                 });
-                /* eslint-enable @typescript-eslint/naming-convention -- End of template placeholders */
 
                 // Clean up the Blob URL
                 URL.revokeObjectURL(img.src);
