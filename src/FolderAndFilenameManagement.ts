@@ -1,7 +1,7 @@
 // FolderAndFilenameManagement.ts
 import { TFile, TFolder, App, normalizePath, Notice, FileSystemAdapter, Platform } from "obsidian";
 // Required for path manipulation; Obsidian runs on Electron with Node.js support
-import * as path from 'path';
+import { joinVaultPath, vaultBasename, vaultDirname } from "./utils/vaultPath";
 import {
     ImageConverterSettings,
     FolderPreset,
@@ -826,7 +826,7 @@ export class FolderAndFilenameManagement {
             console.debug("activeFile:", activeFile)
             if (activeFile) {
                 const parentFolder = activeFile.parent?.path || '';
-                const resolvedPath = normalizePath(path.join(parentFolder, srcAttribute));
+                const resolvedPath = normalizePath(joinVaultPath(parentFolder, srcAttribute));
                 abstractFile = this.app.vault.getAbstractFileByPath(resolvedPath);
                 if (abstractFile instanceof TFile) {
                     return abstractFile.path;
@@ -835,7 +835,7 @@ export class FolderAndFilenameManagement {
 
             // 5. Consider paths relative to the vault root (less common but possible)
             const vaultRootPath = this.app.vault.getRoot().path;
-            const vaultRelativePath = normalizePath(path.join(vaultRootPath, srcAttribute));
+            const vaultRelativePath = normalizePath(joinVaultPath(vaultRootPath, srcAttribute));
             abstractFile = this.app.vault.getAbstractFileByPath(vaultRelativePath);
             if (abstractFile instanceof TFile) {
                 return abstractFile.path;
@@ -860,9 +860,9 @@ export class FolderAndFilenameManagement {
      * @returns A Promise that resolves to true if the rename was successful, false otherwise.
      */
     async safeRenameFile(file: TFile, newPath: string): Promise<boolean> {
-        const basePath = path.dirname(newPath);
-        const newName = path.basename(newPath);
-        const tempPath = normalizePath(path.join(basePath, `temp-${Date.now()}-${newName}`));
+        const basePath = vaultDirname(newPath);
+        const newName = vaultBasename(newPath);
+        const tempPath = normalizePath(joinVaultPath(basePath, `temp-${Date.now()}-${newName}`));
 
         try {
             await this.app.fileManager.renameFile(file, tempPath);

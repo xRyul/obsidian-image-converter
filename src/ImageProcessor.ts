@@ -1,20 +1,12 @@
 // ImageProcessor.ts
 import { Notice, Platform } from "obsidian";
 import { SupportedImageFormats } from "./SupportedImageFormats";
-// Required for spawning external processes (FFmpeg, pngquant); Obsidian runs on Electron with Node.js support
-import { ChildProcess, spawn } from 'child_process';
 import { ConversionPreset, ImageConverterSettings, DEFAULT_SETTINGS } from "./ImageConverterSettings";
 import { normalizeExecutablePath } from "./utils/ffmpegPath";
+import { type ChildProcess, importNodeModules, importSpawn, loadOsAndPath } from "./utils/nodeModules";
 import { transferMetadata } from "./metadata/transferMetadata";
 import { parseExifBlock, readOrientation } from "./metadata/ExifBlock";
 import { transformCanvas, transformForOrientation } from "./utils/canvasTransform";
-
-// Required for temporary file handling in FFmpeg processing; Obsidian runs on Electron with Node.js support
-import * as fs from 'fs/promises';
-// Required for temporary directory access; Obsidian runs on Electron with Node.js support
-import * as os from 'os';
-// Required for path manipulation; Obsidian runs on Electron with Node.js support
-import * as path from 'path';
 
 // Import types
 export type ResizeMode = 'None' | 'Fit' | 'Fill' | 'LongestEdge' | 'ShortestEdge' | 'Width' | 'Height';
@@ -94,6 +86,7 @@ export class ImageProcessor {
      * @returns Promise resolving to encoder name or null if none found
      */
     public async detectAvifEncoder(executablePath: string, cachedEncoder?: string): Promise<AvifEncoder | null> {
+        await loadOsAndPath();
         const normalizedPath = normalizeExecutablePath(executablePath);
 
         // Check if we have a cached encoder from settings (persistent across sessions)
@@ -110,6 +103,7 @@ export class ImageProcessor {
             return cachedResult;
         }
 
+        const spawn = await importSpawn();
         return new Promise((resolve) => {
             let ffmpeg: ChildProcess | null = null;
             
@@ -229,6 +223,8 @@ export class ImageProcessor {
      * @returns Promise resolving to true if encoder works, false otherwise
      */
     private async validateEncoder(executablePath: string, encoder: AvifEncoder): Promise<boolean> {
+        await loadOsAndPath();
+        const spawn = await importSpawn();
         return new Promise((resolve) => {
             let ffmpeg: ChildProcess | null = null;
             const normalizedPath = normalizeExecutablePath(executablePath);
@@ -319,6 +315,8 @@ export class ImageProcessor {
      * @returns Promise resolving to software encoder name or null if none found
      */
     private async detectSoftwareEncoder(executablePath: string): Promise<AvifEncoder | null> {
+        await loadOsAndPath();
+        const spawn = await importSpawn();
         return new Promise((resolve) => {
             let ffmpeg: ChildProcess | null = null;
             const normalizedPath = normalizeExecutablePath(executablePath);
@@ -863,6 +861,7 @@ if (format === 'ORIGINAL') {
                     return file.arrayBuffer();  // Return original
                 }
 
+                await loadOsAndPath();
                 const normalizedExecutablePath = normalizeExecutablePath(ffmpegExecutablePath);
 
                 return this.processWithFFmpeg(
@@ -906,6 +905,7 @@ if (format === 'ORIGINAL') {
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce
     ): Promise<ArrayBuffer> {
+        await loadOsAndPath();
         const normalizedExecutablePath = normalizeExecutablePath(executablePath);
 
         // Reset fallback flag at the start of each conversion
@@ -941,11 +941,12 @@ if (format === 'ORIGINAL') {
         const hasTransparency = await this.checkForTransparency(resizedBlob);
 
         // Create a temporary file path
+        const { fsPromises: fs, os, path } = await importNodeModules();
         const tempDir = os.tmpdir(); // Get the system's temporary directory
         const tempFileName = `obsidian_image_converter_${Date.now()}.avif`; // Unique filename
         const tempFilePath = path.join(tempDir, tempFileName);
 
-
+        const spawn = await importSpawn();
         return new Promise((resolve, reject) => {
             const scaleFilter = this.buildScaleFilter(resizeMode, dimensions, desiredWidth, desiredHeight, desiredLongestEdge);
 
@@ -1822,6 +1823,7 @@ image.onload = () => { try {
         // 2. Get image data as ArrayBuffer
         const imageData = await resizedBlob.arrayBuffer();
 
+        const spawn = await importSpawn();
         return new Promise((resolve, reject) => {
             // 3. Construct the command.  Crucially, we use `-` for both input
             //    and output to work with stdin and stdout.

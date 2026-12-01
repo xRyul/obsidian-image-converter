@@ -55,6 +55,10 @@ const buildConfig = {
 	// Target derived from tsconfig.json
 	target: tsTarget,
 
+	// Obsidian runs plugins in Electron's renderer, where a native import() cannot
+	// load Node's modules: import("os") fails there. Bundle each import() as require().
+	supported: { "dynamic-import": false },
+
 	logLevel: prod ? "error" : "info",
 	sourcemap: prod ? false : "inline",
 	treeShaking: true,

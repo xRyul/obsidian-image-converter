@@ -27,6 +27,7 @@ import { ProcessAllVaultModal } from "./ProcessAllVaultModal"
 import { ImageCaptionManager } from "./ImageCaptionManager"
 import { transferMetadata } from "./metadata/transferMetadata";
 import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { loadOsAndPath } from "./utils/nodeModules";
 
 // Settings tab and all DEFAULTS
 import {
@@ -139,6 +140,8 @@ export default class ImageConverterPlugin extends Plugin {
     }
 
     async onload() {
+        // FFmpeg path handling reads Node's os and path modules synchronously (desktop only)
+        await loadOsAndPath();
         await this.loadSettings();
         this.updateBodyStateClasses();
         this.addSettingTab(new ImageConverterSettingTab(this.app, this));

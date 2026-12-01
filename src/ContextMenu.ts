@@ -14,7 +14,7 @@ import {
 	FileSystemAdapter,
 } from "obsidian";
 // Required for path manipulation; Obsidian runs on Electron with Node.js support
-import * as path from "path";
+import { joinVaultPath, parseVaultPath, vaultDirname } from "./utils/vaultPath";
 import ImageConverterPlugin from "./main";
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
 import { ConfirmDialog } from "./ImageConverterSettings";
@@ -831,7 +831,7 @@ export class ContextMenu extends Component {
 			let file: TFile | File;
 
 			if (isImageResolvable) {
-				const parsedPath = path.parse(imagePath);
+				const parsedPath = parseVaultPath(imagePath);
 				fileNameWithoutExt = parsedPath.name;
 				directoryPath = parsedPath.dir;
 				fileExtension = parsedPath.ext;
@@ -1108,7 +1108,7 @@ export class ContextMenu extends Component {
 				// Handle Rename
 				if (newName && newName !== fileNameWithoutExt) {
 					const newPath = normalizePath(
-						path.join(
+						joinVaultPath(
 							newDirectoryPath,
 							`${newName}${fileExtension}`
 						)
@@ -1132,7 +1132,7 @@ export class ContextMenu extends Component {
 				const currentNameWithExtension = `${newName}${fileExtension}`;
 				const oldPath = obsidianVaultPathForRename;
 				const newPath = normalizePath(
-					path.join(newDirectoryPath, currentNameWithExtension)
+					joinVaultPath(newDirectoryPath, currentNameWithExtension)
 				);
 
 				if (newPath !== oldPath) {
@@ -1413,9 +1413,9 @@ export class ContextMenu extends Component {
 			linkPath: string,
 			activeFilePath: string
 		): string => {
-			const activeFileDir = path.dirname(activeFilePath);
+			const activeFileDir = vaultDirname(activeFilePath);
 			if (linkPath.startsWith("./") || linkPath.startsWith("../")) {
-				return normalizePath(path.join(activeFileDir, linkPath));
+				return normalizePath(joinVaultPath(activeFileDir, linkPath));
 			}
 			return normalizePath(linkPath);
 		};

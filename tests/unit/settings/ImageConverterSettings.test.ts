@@ -521,10 +521,13 @@ describe('Settings defaults, global preset application, and field constraints (1
 
     const button = refreshedSetting.querySelector('.image-converter-icon-button') as HTMLButtonElement;
     expect(button).toBeTruthy();
+    Notice.instances.length = 0;
     const clickPromise = button.dispatchEvent(new Event('click'));
     await Promise.resolve(clickPromise);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    await new Promise(resolve => setTimeout(resolve, 0));
+    // Auto-detect loads Node's modules with import() first, so wait for its notice
+    await vi.waitFor(() => {
+      expect(Notice.instances.some(notice => notice.message === 'FFmpeg path detected and saved.')).toBe(true);
+    });
 
     const activePreset = plugin.settings.conversionPresets.find(preset => preset.outputFormat === 'AVIF');
     if (!activePreset) {
@@ -598,10 +601,13 @@ describe('Settings defaults, global preset application, and field constraints (1
 
       const button = refreshedSetting.querySelector('.image-converter-icon-button') as HTMLButtonElement;
       expect(button).toBeTruthy();
+      Notice.instances.length = 0;
       const clickPromise = button.dispatchEvent(new Event('click'));
       await Promise.resolve(clickPromise);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      await new Promise(resolve => setTimeout(resolve, 0));
+      // Auto-detect loads Node's modules with import() first, so wait for its notice
+      await vi.waitFor(() => {
+        expect(Notice.instances.some(notice => notice.message === 'FFmpeg path detected and saved.')).toBe(true);
+      });
 
       const activePreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF env preset');
       if (!activePreset) {
