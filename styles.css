@@ -2222,6 +2222,20 @@ button.image-converter-encoder-detected:hover,
 	border: none;
 }
 
+/* Preset swatch colours, set from ToolbarBuilder.updatePresetButtons() */
+.image-converter-annotation-tool-image-annotation-modal
+	.preset-button
+	.image-converter-annotation-tool-preset-color {
+	background-color: var(--image-converter-preset-fill, transparent);
+	opacity: var(--image-converter-preset-opacity, 1);
+}
+
+.image-converter-annotation-tool-image-annotation-modal
+	.preset-button
+	.image-converter-annotation-tool-preset-color.has-text-border {
+	border: 2px solid var(--image-converter-preset-border-color);
+}
+
 .image-converter-annotation-tool-image-annotation-modal .text-bg-controls {
 	display: flex;
 	flex-direction: row;

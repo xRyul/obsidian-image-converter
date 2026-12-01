@@ -460,25 +460,29 @@ export class ToolbarBuilder {
     updatePresetButtons(presets: ToolPreset[], isTextMode: boolean): void {
         const presetButtons = this.modalEl.querySelectorAll('.preset-button');
 
-        /* eslint-disable @typescript-eslint/naming-convention -- Keys are kebab-case CSS property names */
+        // The swatch's colours go in CSS custom properties; styles.css applies them.
+        /* eslint-disable @typescript-eslint/naming-convention -- Keys are kebab-case CSS custom property names */
         presetButtons.forEach((button, index) => {
             const colorDiv = button.querySelector('.image-converter-annotation-tool-preset-color') as HTMLDivElement;
             if (colorDiv && presets[index]) {
                 if (isTextMode && presets[index].backgroundColor) {
                     colorDiv.setCssProps({
-                        'background-color': presets[index].backgroundColor ?? 'transparent',
-                        'opacity': (presets[index].backgroundOpacity ?? 1).toString(),
-                        'border': `2px solid ${presets[index].color}`
+                        '--image-converter-preset-fill': presets[index].backgroundColor ?? 'transparent',
+                        '--image-converter-preset-opacity': (presets[index].backgroundOpacity ?? 1).toString(),
+                        '--image-converter-preset-border-color': presets[index].color
                     });
+                    colorDiv.removeClass('no-border');
+                    colorDiv.addClass('has-text-border');
                 } else {
                     colorDiv.setCssProps({
-                        'background-color': presets[index].color,
-                        'opacity': presets[index].opacity.toString()
+                        '--image-converter-preset-fill': presets[index].color,
+                        '--image-converter-preset-opacity': presets[index].opacity.toString()
                     });
+                    colorDiv.removeClass('has-text-border');
                     colorDiv.addClass('no-border');
                 }
             }
         });
-        /* eslint-enable @typescript-eslint/naming-convention -- End of CSS property names */
+        /* eslint-enable @typescript-eslint/naming-convention -- End of CSS custom property names */
     }
 }
