@@ -49,16 +49,14 @@ export class ImageCaptionManager {
 
         // Filter mutations first
         const relevantMutations = mutations.filter(mutation => {
-            const target = mutation.target as Element;
-
             // For childList mutations, check if any added nodes are relevant
             if (mutation.type === 'childList') {
                 return Array.from(mutation.addedNodes).some(node =>
-                    this.isRelevantNode(node as Element));
+                    this.isRelevantNode(node));
             }
 
             if (mutation.type === 'attributes') {
-                return this.isRelevantNode(target);
+                return this.isRelevantNode(mutation.target);
             }
 
             return false;
@@ -87,8 +85,8 @@ export class ImageCaptionManager {
         }, 100);
     }
 
-    private isRelevantNode(node: Element): boolean {
-        if (!(node instanceof Element)) return false;
+    private isRelevantNode(node: Node): boolean {
+        if (!node.instanceOf(Element)) return false;
 
         const { className } = node;
 

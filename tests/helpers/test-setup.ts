@@ -197,6 +197,12 @@ beforeEach(() => {
     proto.setText = function (text: string) { this.textContent = String(text); return this; };
   }
 
+  // Obsidian puts instanceOf on Node, so text nodes have it too
+  const nodeProto = Node.prototype as any;
+  if (!nodeProto.instanceOf) {
+    nodeProto.instanceOf = function (ctor: any) { return this instanceof ctor; };
+  }
+
   // Also add minimal helpers on Element prototype if not present
   const elProto = Element.prototype as any;
   if (!elProto.findAll) {
