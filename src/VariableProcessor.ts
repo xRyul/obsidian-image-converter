@@ -1,5 +1,5 @@
 // VariableProcessor.ts
-import { App, FileSystemAdapter, TFile, moment as obsidianMomentModule } from "obsidian";
+import { App, FileSystemAdapter, Platform, TFile, moment as obsidianMomentModule } from "obsidian";
 import { ImageConverterSettings } from "./ImageConverterSettings";
 
 type MomentModule = typeof import('moment');
@@ -17,6 +17,17 @@ export interface VariableInfo {
     name: string;
     description: string;
     example: string;
+}
+
+/** The operating system Obsidian runs on, for the {platform} variable. */
+export function getPlatformName(): string {
+    // Check the mobile apps first: Platform.isMacOS is also true on iPhone and iPad.
+    if (Platform.isIosApp) return "iOS";
+    if (Platform.isAndroidApp) return "Android";
+    if (Platform.isMacOS) return "macOS";
+    if (Platform.isWin) return "Windows";
+    if (Platform.isLinux) return "Linux";
+    return "Unknown";
 }
 
 export class VariableProcessor {
@@ -674,11 +685,7 @@ export class VariableProcessor {
         variables["{timezone}"] = Intl.DateTimeFormat().resolvedOptions().timeZone;
         variables["{locale}"] = navigator.language;
 
-        // eslint-disable-next-line obsidianmd/platform -- Expose the raw platform string for templates; not used for runtime platform detection.
-        variables["{platform}"] = navigator.platform;
-
-        // eslint-disable-next-line obsidianmd/platform -- Expose user agent string for templates; not used for runtime platform detection.
-        variables["{useragent}"] = navigator.userAgent;
+        variables["{platform}"] = getPlatformName();
 
         // --- Date, Time, and Calendar Variables ---
         variables["{YYYY}"] = moment().format("YYYY");

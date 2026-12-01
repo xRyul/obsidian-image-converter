@@ -13,8 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'crypto';
 import moment from 'moment';
 import 'moment/locale/en-gb';
-import { FileSystemAdapter } from 'obsidian';
-import { VariableProcessor } from '../../../src/VariableProcessor';
+import { FileSystemAdapter, Platform } from 'obsidian';
+import { VariableProcessor, getPlatformName } from '../../../src/VariableProcessor';
 import { DEFAULT_SETTINGS } from '../../../src/ImageConverterSettings';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
@@ -106,6 +106,47 @@ describe('VariableProcessor core variables', () => {
     expect(strB).toBe('');
     const strC = await processor.processTemplate('{date:YYYY-MM', { file, activeFile: activeNote });
     expect(strC).toBe('{date:YYYY-MM');
+  });
+});
+
+// Suite: {platform} comes from Obsidian's Platform API, not navigator
+describe('VariableProcessor {platform}', () => {
+  const flags = ['isIosApp', 'isAndroidApp', 'isMacOS', 'isWin', 'isLinux'] as const;
+  let saved: Record<string, boolean>;
+
+  beforeEach(() => {
+    saved = Object.fromEntries(flags.map((flag) => [flag, (Platform as any)[flag]]));
+    flags.forEach((flag) => { (Platform as any)[flag] = false; });
+  });
+
+  afterEach(() => {
+    flags.forEach((flag) => { (Platform as any)[flag] = saved[flag]; });
+  });
+
+  it.each([
+    [['isWin'], 'Windows'],
+    [['isMacOS'], 'macOS'],
+    [['isLinux'], 'Linux'],
+    [['isIosApp', 'isMacOS'], 'iOS'],
+    [['isAndroidApp', 'isLinux'], 'Android'],
+    [[], 'Unknown'],
+  ])('Given Platform flags %j, Then {platform} is %s', async (on, expected) => {
+    on.forEach((flag) => { (Platform as any)[flag] = true; });
+    expect(getPlatformName()).toBe(expected);
+
+    const app = fakeApp({ vault: fakeVault({ attachmentFolderPath: 'attachments' }) }) as any;
+    const note = fakeTFile({ path: 'Notes/N.md', name: 'N.md', basename: 'N' });
+    const processor = new VariableProcessor(app, { ...DEFAULT_SETTINGS } as any);
+    const file = new File([new Uint8Array([1])], 'x.png', { type: 'image/png' });
+    expect(await processor.processTemplate('{platform}', { file, activeFile: note })).toBe(expected);
+  });
+
+  it('Given the removed {useragent} variable, Then it is left as literal text', async () => {
+    const app = fakeApp({ vault: fakeVault({ attachmentFolderPath: 'attachments' }) }) as any;
+    const note = fakeTFile({ path: 'Notes/N.md', name: 'N.md', basename: 'N' });
+    const processor = new VariableProcessor(app, { ...DEFAULT_SETTINGS } as any);
+    const file = new File([new Uint8Array([1])], 'x.png', { type: 'image/png' });
+    expect(await processor.processTemplate('a-{useragent}', { file, activeFile: note })).toBe('a-{useragent}');
   });
 });
 

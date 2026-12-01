@@ -192,8 +192,7 @@ SHA-256 supports the special `image` type (hashes the image file content). The t
 
 - `{timezone}` - System timezone e.g.: "America/New_York" or "Europe/London"
 - `{locale}` - System locale e.g.: "en-US"
-- `{platform}` - Operating system e.g.:: "Win32", "MacIntel"
-- `{useragent}` - Browser user agent string
+- `{platform}` - Operating system: "Windows", "macOS", "Linux", "iOS" or "Android"
 
 ## Examples and Use Cases
 
