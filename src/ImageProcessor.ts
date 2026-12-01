@@ -212,7 +212,7 @@ export class ImageProcessor {
             });
 
             // Timeout for encoder detection
-            setTimeout(() => {
+            window.setTimeout(() => {
                 if (ffmpeg && !ffmpeg.killed) {
                     try { ffmpeg.kill('SIGTERM'); } catch { /* ignore */ }
                     // Don't cache null - allow retry on next detection attempt
@@ -272,7 +272,7 @@ export class ImageProcessor {
             });
 
             let resolved = false;
-            const timeoutId = setTimeout(() => {
+            const timeoutId = window.setTimeout(() => {
                 if (!resolved && ffmpeg && !ffmpeg.killed) {
                     resolved = true;
                     try { ffmpeg.kill('SIGTERM'); } catch { /* ignore */ }
@@ -284,7 +284,7 @@ export class ImageProcessor {
             ffmpeg.on('close', (code: number) => {
                 if (resolved) return; // Already resolved by timeout
                 resolved = true;
-                clearTimeout(timeoutId);
+                window.clearTimeout(timeoutId);
                 
                 // Success if encoder completed without errors
                 const hasError = code !== 0 || 
@@ -306,7 +306,7 @@ export class ImageProcessor {
             ffmpeg.on('error', (err: Error) => {
                 if (resolved) return; // Already resolved
                 resolved = true;
-                clearTimeout(timeoutId);
+                window.clearTimeout(timeoutId);
                 console.error(`Error during encoder validation: ${err.message}`);
                 resolve(false);
             });
@@ -369,7 +369,7 @@ export class ImageProcessor {
                 resolve(null);
             });
 
-            setTimeout(() => {
+            window.setTimeout(() => {
                 if (ffmpeg && !ffmpeg.killed) {
                     try { ffmpeg.kill('SIGTERM'); } catch { /* ignore */ }
                     resolve(null);
@@ -1128,13 +1128,13 @@ ffmpeg.on('error', (err: Error) => {
             });
 
             // Safety timeout to avoid hanging tests in case mocks fail to emit expected events
-            const safetyTimeout = setTimeout(() => {
+            const safetyTimeout = window.setTimeout(() => {
                 try { ffmpeg?.kill?.('SIGKILL'); } catch { /* ignore kill errors */ }
                 reject(new Error('FFmpeg process timed out'));
             }, 5000);
 
-            ffmpeg.on('close', () => clearTimeout(safetyTimeout));
-            ffmpeg.on('exit', () => clearTimeout(safetyTimeout));
+            ffmpeg.on('close', () => window.clearTimeout(safetyTimeout));
+            ffmpeg.on('exit', () => window.clearTimeout(safetyTimeout));
 
             ffmpeg.stdin?.write(Buffer.from(imageData));
             ffmpeg.stdin?.end();

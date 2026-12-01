@@ -3,7 +3,7 @@ import ImageConverterPlugin from "./main";
 
 export class ImageCaptionManager {
     private observer: MutationObserver | null = null;
-    private observerTimeout: ReturnType<typeof setTimeout> | null = null;
+    private observerTimeout: number | null = null;
     private processing = false;
 
     constructor(private plugin: ImageConverterPlugin) {
@@ -44,7 +44,7 @@ export class ImageCaptionManager {
 
         // Clear existing timeout
         if (this.observerTimeout) {
-            clearTimeout(this.observerTimeout);
+            window.clearTimeout(this.observerTimeout);
         }
 
         // Filter mutations first
@@ -74,7 +74,7 @@ export class ImageCaptionManager {
         // }
 
         // Debounce the processing
-        this.observerTimeout = setTimeout(() => {
+        this.observerTimeout = window.setTimeout(() => {
             try {
                 if (relevantMutations.length > 0) {
                     this.processImageCaptions();
@@ -272,7 +272,7 @@ export class ImageCaptionManager {
         }
 
         if (this.observerTimeout) {
-            clearTimeout(this.observerTimeout);
+            window.clearTimeout(this.observerTimeout);
             this.observerTimeout = null;
         }
 

@@ -58,7 +58,7 @@ export class ViewportManager {
 
                 this.zoomToPoint(point, newZoom);
 
-                setTimeout(() => {
+                window.setTimeout(() => {
                     if (backgroundImage) {
                         backgroundImage.objectCaching = true;
                         canvas.requestRenderAll();
@@ -182,7 +182,7 @@ export class ViewportManager {
 
         canvas.requestRenderAll();
 
-        setTimeout(() => {
+        window.setTimeout(() => {
             canvas.requestRenderAll();
         }, 50);
     }

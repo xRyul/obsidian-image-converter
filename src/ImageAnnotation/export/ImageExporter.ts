@@ -107,7 +107,7 @@ export class ImageExporter {
             const backgroundImage = firstObject instanceof FabricImage ? firstObject : undefined;
 
             canvas.renderAll();
-            await new Promise(resolve => setTimeout(resolve, 50));
+            await new Promise(resolve => window.setTimeout(resolve, 50));
 
             const bounds = this.calculateBounds(canvas, backgroundImage);
             const { minX, minY, finalWidth, finalHeight, scaleToOriginal } = bounds;
@@ -129,7 +129,7 @@ export class ImageExporter {
             });
 
             canvas.renderAll();
-            await new Promise(resolve => setTimeout(resolve, 100));
+            await new Promise(resolve => window.setTimeout(resolve, 100));
 
             let arrayBuffer: ArrayBuffer | null = null;
 
