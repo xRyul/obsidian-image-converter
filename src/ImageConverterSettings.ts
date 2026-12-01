@@ -917,7 +917,6 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                 .addSlider(slider => slider
                     .setLimits(0, 120, 5) // Min: 0, Max: 120, Step: 5 (minutes)
                     .setValue(this.plugin.settings.imageAlignmentCacheCleanupInterval / (60 * 1000))
-                    .setDynamicTooltip()
                     .onChange(async (value) => {
                         const minutes = value;
                         this.plugin.settings.imageAlignmentCacheCleanupInterval = minutes * 60 * 1000;
@@ -1067,7 +1066,6 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                     .addSlider(slider => slider
                         .setLimits(0.01, 1, 0.01)
                         .setValue(this.plugin.settings.resizeSensitivity)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             this.plugin.settings.resizeSensitivity = value;
                             await this.plugin.saveSettings();
@@ -2235,7 +2233,6 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                     slider
                         .setLimits(0, 100, 1)
                         .setValue(preset.quality)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             preset.quality = value;
                         });
@@ -2255,7 +2252,6 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                     slider
                         .setLimits(0, 1, 0.1)
                         .setValue(preset.colorDepth)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             preset.colorDepth = value;
                         });

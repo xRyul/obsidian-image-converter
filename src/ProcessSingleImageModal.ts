@@ -157,7 +157,6 @@ export class ProcessSingleImageModal extends Modal {
                 .addSlider(slider => {
                     slider.setLimits(1, 100, 1)
                         .setValue(this.modalSettings.quality)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             this.modalSettings.quality = value;
                             await this.generatePreview(); // Regenerate preview (conditional)
@@ -171,7 +170,6 @@ export class ProcessSingleImageModal extends Modal {
                 .addSlider(slider => {
                     slider.setLimits(0, 1, 0.1)
                         .setValue(this.modalSettings.colorDepth)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             this.modalSettings.colorDepth = value;
                             await this.generatePreview(); // Regenerate preview (conditional)

@@ -449,7 +449,6 @@ export class PresetSelectionModal extends Modal {
                 slider
                     .setLimits(0, 100, 1)
                     .setValue(this.selectedConversionPreset.quality)
-                    .setDynamicTooltip()
                     .onChange((value) => {
                         this.selectedConversionPreset.quality = value;
                         // Update the quality header text
