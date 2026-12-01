@@ -534,6 +534,14 @@ export class PresetSelectionModal extends Modal {
                         this.close();
                     });
             });
+
+        // Tab from the (auto-focused) filename field selects the Apply button directly
+        this.modalEl.addEventListener("keydown", (evt: KeyboardEvent) => {
+            if (evt.key === "Tab" && !evt.shiftKey && document.activeElement === this.customFilenameText?.inputEl) {
+                evt.preventDefault();
+                (actionSection.querySelector("button.mod-cta") as HTMLElement | null)?.focus();
+            }
+        });
     }
 
     private createGlobalPresetDropdown(contentEl: HTMLElement): void {
