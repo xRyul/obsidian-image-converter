@@ -403,6 +403,24 @@ html[data-theme="dark"] {
 
 /* Obsidian 1.11+ sets padding-top/bottom: 0 on modal .setting-item elements.
  * Match exact DOM structure with child combinator for maximum specificity. */
+.modal-content.process-single-image-modal > .preview-image-container {
+	border: 1px solid #ccc;
+	padding: 10px;
+	margin: 1em 0;
+	text-align: center;
+	max-height: 400px;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+.modal-content.process-single-image-modal > .preview-image-container .preview-image {
+	max-width: 100%;
+	max-height: 350px;
+	height: auto;
+	display: block;
+	margin: 0 auto;
+}
+
 .modal-content.process-single-image-modal > .conversion-settings-container,
 .modal-content.process-single-image-modal > .resize-settings-container,
 .modal-content.process-single-image-modal
@@ -2273,6 +2291,10 @@ button.image-converter-encoder-detected:hover,
 /* CROP */
 .crop-tool-modal .modal {
 	position: fixed;
+	/* Centred; Crop.ts sets the width and height */
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
 	border-radius: var(--radius-m);
 	padding: 0;
 	overflow: hidden;

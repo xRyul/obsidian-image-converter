@@ -112,13 +112,8 @@ export class Crop extends Modal {
                     this.startX = e.clientX - rect.left;
                     this.startY = e.clientY - rect.top;
                     
-                    this.selectionArea.setCssStyles({
-                        display: 'block',
-                        left: `${this.startX}px`,
-                        top: `${this.startY}px`,
-                        width: '0',
-                        height: '0'
-                    });
+                    this.selectionArea.show();
+                    this.setSelectionBox({ left: this.startX, top: this.startY, width: 0, height: 0 });
                 }
             }
         });
@@ -200,7 +195,7 @@ export class Crop extends Modal {
 			
 		// Create selection area
 		this.selectionArea = this.cropContainer.createDiv('selection-area');
-		this.selectionArea.setCssStyles({ display: 'none' });
+		this.selectionArea.hide();
 	
 		// Register events early so drawing works even before image load completes
 		this.setupEventListeners();
@@ -403,12 +398,10 @@ export class Crop extends Modal {
 		modalHeight = Math.max(this.MIN_HEIGHT, modalHeight);
 	
 		// Apply styles
+		// Centring comes from styles.css (.crop-tool-modal .modal)
 		modalElement.setCssStyles({
 			width: `${modalWidth}px`,
-			height: `${modalHeight}px`,
-			top: '50%',
-			left: '50%',
-			transform: 'translate(-50%, -50%)'
+			height: `${modalHeight}px`
 		});
 	}
 
@@ -637,8 +630,6 @@ export class Crop extends Modal {
 			initialTop = parseInt(this.selectionArea.style.top) || 0;
 			dragStartX = e.clientX;
 			dragStartY = e.clientY;
-			
-			this.selectionArea.setCssStyles({ cursor: 'move' });
 		});
 	
 		this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => {
@@ -669,7 +660,6 @@ export class Crop extends Modal {
 	
 		this.componentContainer.registerDomEvent(document, 'mouseup', (e: MouseEvent) => {
 			isDragging = false;
-			this.selectionArea.setCssStyles({ cursor: 'move' });
 		});
 	}
 
@@ -876,12 +866,19 @@ export class Crop extends Modal {
 	}
 
 
+    /** Positions and sizes the crop selection, in pixels inside the crop container. */
+    private setSelectionBox(box: { left?: number; top?: number; width?: number; height?: number }) {
+        const styles: Partial<CSSStyleDeclaration> = {};
+        if (box.left !== undefined) styles.left = `${box.left}px`;
+        if (box.top !== undefined) styles.top = `${box.top}px`;
+        if (box.width !== undefined) styles.width = `${box.width}px`;
+        if (box.height !== undefined) styles.height = `${box.height}px`;
+        this.selectionArea.setCssStyles(styles);
+    }
+
     private resetSelection() {
-        this.selectionArea.setCssStyles({
-            display: 'none',
-            width: '0',
-            height: '0'
-        });
+        this.selectionArea.hide();
+        this.setSelectionBox({ width: 0, height: 0 });
 		this.currentPanX = 0;
         this.currentPanY = 0;
 		this.applyTransforms();

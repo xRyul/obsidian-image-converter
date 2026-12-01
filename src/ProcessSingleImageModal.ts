@@ -92,16 +92,8 @@ export class ProcessSingleImageModal extends Modal {
         this.contentEl.empty();
         this.contentEl.addClass("process-single-image-modal");
 
+        // Styled in styles.css (.process-single-image-modal > .preview-image-container)
         this.previewContainer = this.contentEl.createDiv("preview-image-container");
-        this.previewContainer.setCssStyles({
-            border: "1px solid #ccc",
-            padding: "10px",
-            margin: "1em 0",
-            textAlign: "center",
-            maxHeight: "400px",
-            overflowY: "auto",
-            overflowX: "hidden",
-        });
         this.conversionSettingsContainer = this.contentEl.createDiv("conversion-settings-container");
         this.resizeSettingsContainer = this.contentEl.createDiv("resize-settings-container");
         this.buttonContainer = this.contentEl.createDiv("process-single-image-modal-buttons");
@@ -646,18 +638,11 @@ export class ProcessSingleImageModal extends Modal {
             const blob = new Blob([processedImageBuffer], { type: `image/${this.modalSettings.outputFormat.toLowerCase()}` });
             this.previewImageUrl = URL.createObjectURL(blob);
 
-            const img = this.previewContainer.createEl("img", {
+            this.previewContainer.createEl("img", {
                 attr: {
                     src: this.previewImageUrl,
                 },
                 cls: "preview-image",
-            });
-            img.setCssStyles({
-                maxWidth: "100%",
-                maxHeight: "350px",
-                height: "auto",
-                display: "block",
-                margin: "0 auto",
             });
 
             loadingEl.remove();

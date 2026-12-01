@@ -24,6 +24,7 @@ import { Crop } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 
+import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
 interface ImageMatch {
 	lineNumber: number;
 	line: string;
@@ -443,7 +444,7 @@ export class ContextMenu extends Component {
 			// Check if this wikilink uses escaped delimiters (Obsidian may auto-escape in tables)
 			// If it contains \| but no unescaped |, parse with escaped delimiters
 			const hasEscapedPipes = inner.includes("\\|");
-			const hasUnescapedPipes = /(?<!\\)\|/.test(inner);
+			const hasUnescapedPipes = hasUnescapedPipe(inner);
 
 			let parts: string[];
 			if (hasEscapedPipes && !hasUnescapedPipes) {
@@ -452,7 +453,7 @@ export class ContextMenu extends Component {
 			} else {
 				// Standard format: ![[path|caption|dimensions]]
 				// Split on unescaped pipes, keeping escaped pipes intact
-				parts = inner.split(/(?<!\\)\|/);
+				parts = splitOnUnescapedPipes(inner);
 			}
 
 			if (parts.length >= 2) {
@@ -569,7 +570,7 @@ export class ContextMenu extends Component {
 					// Check if this wikilink uses escaped delimiters (Obsidian may auto-escape in tables)
 					// If it contains \| but no unescaped |, parse with escaped delimiters
 					const hasEscapedPipes = inner.includes("\\|");
-					const hasUnescapedPipes = /(?<!\\)\|/.test(inner);
+					const hasUnescapedPipes = hasUnescapedPipe(inner);
 
 					const isDimensions = (part: string) =>
 						/^\s*\d+(?:x\d+)?\s*$/.test(part);
@@ -581,7 +582,7 @@ export class ContextMenu extends Component {
 					} else {
 						// Standard format: ![[path|caption|dimensions]]
 						// Split on unescaped pipes, keeping escaped pipes intact
-						parts = inner.split(/(?<!\\)\|/);
+						parts = splitOnUnescapedPipes(inner);
 					}
 
 					if (parts.length >= 2) {
@@ -1300,8 +1301,8 @@ export class ContextMenu extends Component {
 	 * @returns The text with unescaped pipes escaped as `\|`.
 	 */
 	private escapePipesForTable(text: string): string {
-		// Use negative lookbehind to only escape pipes not already escaped
-		return text.replace(/(?<!\\)\|/g, "\\|");
+		// Only escape pipes that are not already escaped
+		return escapeUnescapedPipes(text);
 	}
 
 	/**

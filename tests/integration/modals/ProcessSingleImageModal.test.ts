@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// eslint-disable-next-line import/no-nodejs-modules -- this test reads the plugin stylesheet from disk.
+import { readFileSync } from 'node:fs';
+// eslint-disable-next-line import/no-nodejs-modules -- this test reads the plugin stylesheet from disk.
+import { resolve } from 'node:path';
 import { ProcessSingleImageModal } from '../../../src/ProcessSingleImageModal';
 import ImageConverterPlugin from '../../../src/main';
 import { App, Notice, TFile } from 'obsidian';
@@ -765,12 +769,25 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     expect(countNotAvail()).toBe(1);
   });
 
-  it('7.14 Responsive sizing: modal width and preview max height', async () => {
+  it('7.14 Responsive sizing: preview max height comes from styles.css', async () => {
     const plugin = await makePlugin(app);
     const modal = new ProcessSingleImageModal(app, plugin as any, img);
-    await modal.onOpen();
-    const preview = ((modal as any).contentEl as HTMLElement).querySelector('.preview-image-container') as HTMLElement;
-    expect(preview.style.maxHeight).toBe('400px');
+    const contentEl = (modal as any).contentEl as HTMLElement;
+    contentEl.classList.add('modal-content'); // Obsidian gives Modal.contentEl this class
+    document.body.appendChild(contentEl);
+    // eslint-disable-next-line obsidianmd/no-forbidden-elements -- the stylesheet must be applied to verify computed CSS.
+    const style = document.createElement('style');
+    style.textContent = readFileSync(resolve(process.cwd(), 'styles.css'), 'utf8');
+    document.head.appendChild(style);
+    try {
+      await modal.onOpen();
+      const preview = contentEl.querySelector('.preview-image-container') as HTMLElement;
+      expect(preview.style.maxHeight).toBe('');
+      expect(getComputedStyle(preview).maxHeight).toBe('400px');
+    } finally {
+      style.remove();
+      contentEl.remove();
+    }
   });
 
   it('7.15 Process action view refresh failure: given refreshActiveNote throws, then fallback Notice shown and processing completes', async () => {

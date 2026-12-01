@@ -58,7 +58,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     expect(cropContainer).toBeTruthy();
     expect(originalImg).toBeTruthy();
     expect(selection).toBeTruthy();
-    expect(selection.style.display).toBe('block');
+    expect(selection.style.display).not.toBe('none'); // shown (Crop checks display !== 'none')
     expect(parseInt(selection.style.left || '0', 10)).toBe(100);
     expect(parseInt(selection.style.top || '0', 10)).toBe(100);
     expect(parseInt(selection.style.width || '0', 10)).toBe(120);
@@ -459,7 +459,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     cropContainer.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
 
     const selection = root.querySelector('.selection-area') as HTMLDivElement;
-    expect(selection.style.display).toBe('block');
+    expect(selection.style.display).not.toBe('none'); // shown (Crop checks display !== 'none')
 
     // trigger reset via Escape key (matches onOpen handler)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -520,7 +520,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     cropContainer.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
 
     // Assert - selection drawn, no panning
-    expect(selection.style.display).toBe('block');
+    expect(selection.style.display).not.toBe('none'); // shown (Crop checks display !== 'none')
     expect(parseInt(selection.style.width || '0', 10)).toBe(100);
     expect(parseInt(selection.style.height || '0', 10)).toBe(50);
     expect((crop as any).currentPanX).toBe(0);

@@ -2,6 +2,9 @@ import { Editor, MarkdownView, EditorPosition, EditorChange, Debouncer, debounce
 import ImageConverterPlugin from "./main";
 import { ImagePositionData } from './ImageAlignmentManager';
 import { LinkFormatter } from './LinkFormatter';
+import { hasUnescapedPipe } from './utils/markdownPipes';
+
+type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
 export interface ResizeState {
     isResizing: boolean;
@@ -832,21 +835,22 @@ export class ImageResizer extends Component {
         const isNearRightEdge = x >= imageRect.width - this.EDGE_SIZE;
 
         // Update cursor style based on proximity to edges
-        if (isNearTopEdge || isNearBottomEdge || isNearLeftEdge || isNearRightEdge) {
-            if ((isNearTopEdge && isNearLeftEdge) || (isNearBottomEdge && isNearRightEdge)) {
-                imageTarget.setCssStyles({ cursor: 'nwse-resize' }); // Diagonal resize (top-left or bottom-right)
-            } else if ((isNearTopEdge && isNearRightEdge) || (isNearBottomEdge && isNearLeftEdge)) {
-                imageTarget.setCssStyles({ cursor: 'nesw-resize' }); // Diagonal resize (top-right or bottom-left)
-            } else if (isNearTopEdge || isNearBottomEdge) {
-                imageTarget.setCssStyles({ cursor: 'ns-resize' }); // Vertical resize
-            } else if (isNearLeftEdge || isNearRightEdge) {
-                imageTarget.setCssStyles({ cursor: 'ew-resize' }); // Horizontal resize
-            } else {
-                imageTarget.setCssStyles({ cursor: 'se-resize' }); // Default (bottom-right corner)
-            }
-        } else {
-            imageTarget.setCssStyles({ cursor: 'default' }); // Cursor outside the edge
+        let cursor: ResizeCursor = 'default'; // Cursor outside the edge
+        if ((isNearTopEdge && isNearLeftEdge) || (isNearBottomEdge && isNearRightEdge)) {
+            cursor = 'nwse-resize'; // Diagonal resize (top-left or bottom-right)
+        } else if ((isNearTopEdge && isNearRightEdge) || (isNearBottomEdge && isNearLeftEdge)) {
+            cursor = 'nesw-resize'; // Diagonal resize (top-right or bottom-left)
+        } else if (isNearTopEdge || isNearBottomEdge) {
+            cursor = 'ns-resize'; // Vertical resize
+        } else if (isNearLeftEdge || isNearRightEdge) {
+            cursor = 'ew-resize'; // Horizontal resize
         }
+        this.setResizeCursor(imageTarget, cursor);
+    }
+
+    /** The cursor follows the pointer's position over the image, so it is set inline. */
+    private setResizeCursor(imageTarget: HTMLElement, cursor: ResizeCursor) {
+        imageTarget.setCssStyles({ cursor });
     }
 
     private cleanupOrphanedResizeContainers() {
@@ -910,7 +914,7 @@ export class ImageResizer extends Component {
 
         if (this.activeImage.hasClass("image-resize-border")) {
             this.activeImage.removeClass("image-resize-border");
-            this.activeImage.setCssStyles({ cursor: 'default' });
+            this.setResizeCursor(this.activeImage, 'default');
         }
 
         const activeFile = this.plugin.app.workspace.getActiveFile();
@@ -1980,7 +1984,7 @@ export class ImageResizer extends Component {
     }
 
     private hasMarkdownTableRowSyntax(line: string): boolean {
-        return /(?<!\\)\|/.test(this.normalizeMarkdownTableLine(line));
+        return hasUnescapedPipe(this.normalizeMarkdownTableLine(line));
     }
 
     private isMarkdownTableRow(

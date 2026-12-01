@@ -1638,7 +1638,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                 .setTooltip("Edit")
                 .onClick(() => {
                     let correctActivePresetSetting = activePresetSetting;
-                    if (preset.hasOwnProperty('linkFormat')) { // Check if it's a Link Format preset
+                    if (Object.prototype.hasOwnProperty.call(preset, 'linkFormat')) { // Check if it's a Link Format preset
                         correctActivePresetSetting = "selectedLinkFormatPreset";
                     }
 
