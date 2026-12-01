@@ -306,7 +306,7 @@ export class ImageResizer extends Component {
     onunload() {
         // Clean up any active resize operation
         if (this.rafId) {
-            cancelAnimationFrame(this.rafId);
+            window.cancelAnimationFrame(this.rafId);
             this.rafId = null;
         }
 
@@ -1192,7 +1192,7 @@ export class ImageResizer extends Component {
 
         // Cancel any existing animation frame request to prevent conflicts
         if (this.rafId) {
-            cancelAnimationFrame(this.rafId);
+            window.cancelAnimationFrame(this.rafId);
         }
 
         // Request a new animation frame to handle the resize calculations and updates
