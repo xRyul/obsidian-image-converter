@@ -1447,6 +1447,16 @@ button.image-converter-encoder-detected:hover,
 	transition: background-color 0.15s ease;
 }
 
+.image-converter-image-details-form {
+	display: grid;
+	gap: var(--size-4-2);
+}
+
+.image-converter-image-details-apply {
+	justify-self: end;
+	margin-top: var(--size-4-2);
+}
+
 /* Update button style */
 .image-converter-contextmenu-button {
 	display: flex;

@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { fakeApp, fakeTFile, fakeVault, fakePluginManifest } from '../../factories/obsidian';
-import { FileSystemAdapter, Menu, Platform } from 'obsidian';
+import { FileSystemAdapter, MarkdownView, Menu, Modal, Platform } from 'obsidian';
 
 // Record Notice messages so tests can assert on user-facing feedback
 const noticeMessages = vi.hoisted(() => [] as string[]);
@@ -278,6 +278,192 @@ expect(modalSpy).toHaveBeenCalled();
     });
   });
 
+  describe('Native menus', () => {
+    it('appends once through the matching editor or rendered image menu', () => {
+      const { wrap, img } = setupLivePreviewImage();
+      wrap.classList.add('cm-content');
+      const source = document.createElement('div');
+      source.className = 'markdown-source-view';
+      wrap.classList.remove('markdown-source-view');
+      wrap.after(source);
+      source.appendChild(wrap);
+      const file = fakeTFile({ path: 'n1.md' });
+      const editor = {};
+      const view = Object.assign(Object.create(MarkdownView.prototype), {
+        file, editor, containerEl: source
+      });
+      app.workspace.getLeavesOfType = () => [{ view }];
+      const imageFile = fakeTFile({ path: 'imgs/pic.jpg' });
+      let onEditorMenu: ((menu: Menu, editor: unknown, view: unknown) => void) | undefined;
+      let onFileMenu: ((menu: Menu, file: unknown, source: string, leaf?: unknown) => void) | undefined;
+      app.workspace.on = (name: string, callback: any) => {
+        if (name === 'editor-menu') onEditorMenu = callback;
+        if (name === 'file-menu') onFileMenu = callback;
+        return {};
+      };
+      const ctx = new contextMenuCls(app, plugin, { getImagePath: () => imageFile.path }, {});
+      const append = vi.spyOn(ctx, 'appendImageActions').mockImplementation(() => {});
+      const menu = new Menu();
+
+      try {
+        const click = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        img.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(false);
+        onEditorMenu?.(menu, editor, view);
+        expect(append).toHaveBeenCalledExactlyOnceWith(menu, expect.objectContaining({ img, file, view }), "editor");
+        onEditorMenu?.(menu, editor, view);
+        expect(append).toHaveBeenCalledTimes(1);
+
+        img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        wrap.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        onEditorMenu?.(menu, editor, view);
+        expect(append).toHaveBeenCalledTimes(1);
+
+        img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        onEditorMenu?.(menu, {}, { file });
+        onFileMenu?.(menu, imageFile, 'file-explorer-context-menu');
+        onFileMenu?.(menu, imageFile, 'link-context-menu', { view: {} });
+        onFileMenu?.(menu, fakeTFile({ path: 'other.jpg' }), 'link-context-menu');
+        expect(append).toHaveBeenCalledTimes(1);
+        onFileMenu?.(menu, imageFile, 'link-context-menu');
+        expect(append).toHaveBeenLastCalledWith(menu, expect.objectContaining({ img, file, view }), "image-file");
+        onEditorMenu?.(menu, editor, view);
+        expect(append).toHaveBeenCalledTimes(2);
+      } finally {
+        ctx.onunload();
+      }
+    });
+
+    it('leaves the host menu alone when image menus are disabled', () => {
+      plugin.settings.enableContextMenu = false;
+      const img = setupImg();
+      const ctx = new contextMenuCls(app, plugin, {}, {});
+      try {
+        const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        img.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      } finally {
+        ctx.onunload();
+      }
+    });
+
+    it('adds common tools directly without repeating the host file actions', () => {
+      const img = setupImg();
+      const file = fakeTFile({ path: 'note.md' });
+      const ctx = new contextMenuCls(app, plugin, { getImagePath: () => 'pic.jpg' }, {});
+      const titles: string[] = [];
+      const item = {
+        setTitle: vi.fn((title: string) => { titles.push(title); return item; }),
+        setIcon: vi.fn().mockReturnThis(),
+        onClick: vi.fn().mockReturnThis(),
+      };
+      const hostMenu = { addItem: (callback: (item: unknown) => void) => callback(item) };
+
+      try {
+        ctx.appendImageActions(hostMenu, { img, file, view: { file } }, 'image-file');
+        expect(titles).toEqual(['Resize in note…', 'Crop/rotate/flip', 'Annotate image', 'Copy as Base64 encoded image']);
+      } finally {
+        ctx.onunload();
+      }
+    });
+
+    it('uses the existing case-only rename helper when saving image details', async () => {
+      const image = fakeTFile({ path: 'imgs/pic.jpg', name: 'pic.jpg', extension: 'jpg' });
+      const note = fakeTFile({ path: 'n1.md' });
+      app.vault = fakeVault({ files: [image, note] });
+      const img = setupImg();
+      const view = { file: note };
+      const safeRenameFile = vi.fn().mockResolvedValue(true);
+      const ctx = new contextMenuCls(app, plugin, {
+        ensureFolderExists: vi.fn().mockResolvedValue(undefined),
+        sanitizeFilename: (name: string) => name,
+        safeRenameFile,
+      }, { processTemplate: async (value: string) => value });
+      const nameInput = document.createElement('input');
+      nameInput.value = 'Pic';
+      const pathInput = document.createElement('input');
+      pathInput.value = 'imgs';
+
+      try {
+        expect(await ctx.handleRenameAndMove(nameInput, pathInput, img, image, note, view)).toBe(true);
+        expect(safeRenameFile).toHaveBeenCalledExactlyOnceWith(image, 'imgs/Pic.jpg');
+        expect(app.fileManager.renameFile).not.toHaveBeenCalled();
+      } finally {
+        ctx.onunload();
+      }
+    });
+
+    it('validates and captures dialog dimensions before changing the image', async () => {
+      const image = fakeTFile({ path: 'imgs/pic.jpg', name: 'pic.jpg', extension: 'jpg' });
+      const note = fakeTFile({ path: 'n1.md' });
+      app.vault = fakeVault({ files: [image, note] });
+      app.vault.getConfig = (key: string) => key === 'nativeMenus';
+      const img = setupImg();
+      const view = { file: note, editor: { getDoc: () => ({ lineCount: () => 0 }) } };
+      app.workspace.getActiveViewOfType = () => view;
+      const ctx = new contextMenuCls(app, plugin, { getImagePath: () => image.path }, {});
+      const save = vi.spyOn(ctx, 'handleRenameAndMove');
+      let modal: Modal | undefined;
+      const open = vi.spyOn(Modal.prototype, 'open').mockImplementation(function (this: Modal) {
+        modal = this;
+      });
+      const item = { setTitle: vi.fn().mockReturnThis(), setIcon: vi.fn().mockReturnThis(), onClick: vi.fn() };
+      const menu = { addItem: (callback: (item: unknown) => void) => callback(item) };
+
+      try {
+        ctx.addRenameAndMoveInputs(menu, img, note, view);
+        expect(item.setTitle).toHaveBeenCalledWith('Edit image details…');
+        item.onClick.mock.calls[0][0]();
+        expect(modal?.contentEl.querySelector('#image-converter-name-input')).not.toBeNull();
+        const width = modal?.contentEl.querySelector<HTMLInputElement>('#image-converter-width-input');
+        expect(width).toBeDefined();
+        const apply = modal!.contentEl.querySelector('button')!;
+        width!.value = '0';
+        apply.click();
+        expect(save).not.toHaveBeenCalled();
+        expect(noticeMessages).toContain('Dimensions must be positive whole numbers.');
+
+        let finishRename = () => {};
+        save.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+          finishRename = () => resolve(true);
+        }));
+        const update = vi.spyOn(ctx, 'handleDimensionsAndCaptionUpdate').mockResolvedValue(undefined);
+        width!.value = '200';
+        apply.click();
+        width!.value = '300';
+        finishRename();
+        await vi.waitFor(() => {
+          expect(update).toHaveBeenCalledExactlyOnceWith(null, '200', '', image.path, note, view);
+        });
+
+        ctx.addRenameAndMoveInputs(menu, img, note, view, 'layout');
+        expect(item.setTitle).toHaveBeenLastCalledWith('Resize in note…');
+        item.onClick.mock.calls[1][0]();
+        expect(modal?.contentEl.querySelector('#image-converter-name-input')).toBeNull();
+        expect(modal?.contentEl.querySelector('#image-converter-path-input')).toBeNull();
+        expect(modal?.contentEl.querySelector('#image-converter-width-input')).not.toBeNull();
+      } finally {
+        open.mockRestore();
+        ctx.onunload();
+      }
+    });
+  });
+
+  it('resizes only the selected image when several embeds share a line', () => {
+    const ctx = new contextMenuCls(app, plugin, {}, {});
+    const match = {
+      lineNumber: 0,
+      line: '![[one.png|120]] and ![[two.png|100]]',
+      fullMatch: '![[two.png|100]]',
+    };
+    try {
+      expect(ctx.updateImageLinkWithDimensions(match, null, '200', ''))
+        .toBe('![[one.png|120]] and ![[two.png|200]]');
+    } finally {
+      ctx.onunload();
+    }
+  });
+
   describe('Caption input gating', () => {
     it('removes the caption input from the image tools panel when captions are disabled', () => {
       plugin.settings.enableImageCaptions = false;
@@ -428,7 +614,7 @@ expect(modalSpy).toHaveBeenCalled();
       const active = fakeTFile({ path: 'notes/n.md' });
 
       // Act
-      (ctx as any).createContextMenuItems({ addSeparator: () => {}, addItem: () => {} } as any, img, active as any, new MouseEvent('contextmenu'));
+      (ctx as any).createContextMenuItems({ addSeparator: () => {}, addItem: () => {} } as any, img, active as any);
 
       // Assert
       expect(openInNewWindowSpy).not.toHaveBeenCalled();
@@ -491,20 +677,14 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
     it('escapes wiki-link delimiter pipes in tables because table parser runs before wikilink parser', async () => {
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
-      const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
-        // Input: table row with wikilink
-        getLine: (_n: number) => '| ![[image.webp|caption|100x100]] |',
-        setLine: vi.fn(),
-      };
       const match = {
         lineNumber: 0,
         line: '| ![[image.webp|caption|100x100]] |',
+        fullMatch: '![[image.webp|caption|100x100]]',
       };
 
       // Act
       const result = await (ctx as any).updateImageLinkWithDimensions(
-        mockEditor,
         match,
         'Hello',
         '282',
@@ -526,20 +706,14 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
     it('escapes markdown image delimiter pipe so the table does not gain extra columns', async () => {
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
-      const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
-        // already table-safe input form
-        getLine: (_n: number) => '| ![caption\\|100x100](image.webp) |',
-        setLine: vi.fn(),
-      };
       const match = {
         lineNumber: 0,
         line: '| ![caption\\|100x100](image.webp) |',
+        fullMatch: '![caption\\|100x100](image.webp)',
       };
 
       // Act
       const result = await (ctx as any).updateImageLinkWithDimensions(
-        mockEditor,
         match,
         'Hello',
         '300',
@@ -558,19 +732,14 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
     it('keeps standard (unescaped) delimiters outside tables', async () => {
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
-      const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
-        getLine: (_n: number) => '![[image.webp|caption|100x100]]',
-        setLine: vi.fn(),
-      };
       const match = {
         lineNumber: 0,
         line: '![[image.webp|caption|100x100]]',
+        fullMatch: '![[image.webp|caption|100x100]]',
       };
 
       // Act
       const result = await (ctx as any).updateImageLinkWithDimensions(
-        mockEditor,
         match,
         'Hello',
         '282',
@@ -750,19 +919,14 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
     it('given wiki-style link in table with caption containing pipe, when caption updated, then ALL pipes are escaped', async () => {
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
-      const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
-        getLine: (_n: number) => '| ![[image.webp]] |',
-        setLine: vi.fn(),
-      };
       const match = {
         lineNumber: 0,
         line: '| ![[image.webp]] |',
+        fullMatch: '![[image.webp]]',
       };
 
       // Act - update caption to "Hello|World" (caption contains a pipe)
       const result = await (ctx as any).updateImageLinkWithDimensions(
-        mockEditor,
         match,
         'Hello|World',
         '300',
@@ -786,20 +950,14 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       // Input:  | ![[path.webp]] | became | ![[path.webp | 450]] | (broken)
       // FIX: Escape the pipe to prevent table column split
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
-      const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
-        // Bare link in table - no caption, no dimensions
-        getLine: (_n: number) => '| ![[_attachments/Pasted image 20251004160543.webp]] |',
-        setLine: vi.fn(),
-      };
       const match = {
         lineNumber: 0,
         line: '| ![[_attachments/Pasted image 20251004160543.webp]] |',
+        fullMatch: '![[_attachments/Pasted image 20251004160543.webp]]',
       };
 
       // Act - add only dimensions (450), no caption
       const result = await (ctx as any).updateImageLinkWithDimensions(
-        mockEditor,
         match,
         '', // empty caption
         '450',

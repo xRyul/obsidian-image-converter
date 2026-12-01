@@ -1,5 +1,6 @@
 import {
 	Menu,
+	Modal,
 	View,
 	TFile,
 	Notice,
@@ -24,6 +25,13 @@ import { Crop } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 
+interface EditorImageClick {
+	img: HTMLImageElement;
+	view: MarkdownView;
+	file: TFile;
+	recordedAt: number;
+}
+
 interface ImageMatch {
 	lineNumber: number;
 	line: string;
@@ -41,6 +49,7 @@ type MenuItemWithDom = MenuItem & { dom?: HTMLElement };
 type FileExplorerView = { revealInFolder?: (file: TFile) => void };
 
 export class ContextMenu extends Component {
+	private pendingEditorImage: EditorImageClick | null = null;
 	private contextMenuRegistered = false;
 	private currentMenu: Menu | null = null;
 	private registeredContextMenuDocuments = new WeakSet<Document>();
@@ -190,6 +199,9 @@ export class ContextMenu extends Component {
 			"click",
 			this.documentClickHandler
 		);
+		this.registerDomEvent(ownerDocument, "keydown", () => {
+			this.pendingEditorImage = null;
+		}, true);
 		this.registeredContextMenuDocuments.add(ownerDocument);
 	}
 
@@ -219,6 +231,27 @@ export class ContextMenu extends Component {
 				this.registerContextMenuListenerForDocument(win.document);
 			})
 		);
+		// Both workspace events can expose a menu for the same click. Consume the
+		// recorded image after the first match so the actions are added only once.
+		this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, info) => {
+			const click = this.pendingEditorImage;
+			if (!click || click.view.editor !== editor || info.file !== click.file ||
+				click.view.file !== click.file || !click.img.isConnected ||
+				performance.now() - click.recordedAt > 1000) return;
+
+			this.pendingEditorImage = null;
+			this.appendImageActions(menu, click, "editor");
+		}));
+		this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source, leaf) => {
+			const click = this.pendingEditorImage;
+			if (source !== "link-context-menu" || !(file instanceof TFile) || !click ||
+				(leaf && leaf.view !== click.view) || this.getImagePathSafe(click.img) !== file.path ||
+				click.view.file !== click.file || !click.img.isConnected ||
+				performance.now() - click.recordedAt > 1000) return;
+
+			this.pendingEditorImage = null;
+			this.appendImageActions(menu, click, "image-file");
+		}));
 		this.contextMenuRegistered = true;
 	}
 
@@ -244,7 +277,7 @@ export class ContextMenu extends Component {
 	private getImageTargetForNativeFocusSuppression(
 		event: MouseEvent | PointerEvent
 	): HTMLImageElement | null {
-		if (!this.plugin.settings.disableObsidianImageSelectionOnClick) {
+		if (!this.plugin.settings.enableContextMenu || !this.plugin.settings.disableObsidianImageSelectionOnClick) {
 			return null;
 		}
 
@@ -270,6 +303,10 @@ export class ContextMenu extends Component {
 			return null;
 		}
 
+		if (!Platform.isMobile && target.closest(".cm-content")) {
+			return null;
+		}
+
 		return img;
 	}
 
@@ -288,6 +325,7 @@ export class ContextMenu extends Component {
 	}
 
 	handleContextMenuPointerDownCapture = (event: PointerEvent) => {
+		this.pendingEditorImage = null;
 		if (event.pointerType && event.pointerType !== "mouse") {
 			return;
 		}
@@ -300,7 +338,9 @@ export class ContextMenu extends Component {
 	};
 
 	handleContextMenuEvent = (event: MouseEvent) => {
-		const target = event.target as HTMLElement;
+		this.pendingEditorImage = null;
+		const { target } = event;
+		if (!this.plugin.settings.enableContextMenu || event.defaultPrevented || !(target instanceof HTMLElement)) return;
 		const activeView = this.app.workspace.getActiveViewOfType(View);
 		const isCanvasView = activeView?.getViewType() === "canvas";
 
@@ -328,6 +368,22 @@ export class ContextMenu extends Component {
 		if (!isImageInSupportedContainer) {
 			if (target.closest(".map-view-main")) {
 				return;
+			}
+			return;
+		}
+
+		const source = img.closest(".markdown-source-view");
+		const editorContent = target.closest(".cm-content");
+		if (!Platform.isMobile && source && editorContent && source.contains(editorContent)) {
+			const leaf = this.app.workspace.getLeavesOfType("markdown").find(({ view }) =>
+				view instanceof MarkdownView && view.containerEl.contains(target)
+			);
+			const view = leaf?.view;
+			if (view instanceof MarkdownView && view.file) {
+				// Obsidian's rendered attachment menu can emit file-menu without editor-menu.
+				// Let Obsidian open it so its actions and other plugins' actions remain available.
+				this.closeCurrentMenu();
+				this.pendingEditorImage = { img, view, file: view.file, recordedAt: performance.now() };
 			}
 			return;
 		}
@@ -369,17 +425,10 @@ export class ContextMenu extends Component {
 	 * @param menu - The Menu object to add items to.
 	 * @param img - The HTMLImageElement that was right-clicked.
 	 * @param activeFile - The currently active TFile.
-	 * @param event - The MouseEvent object.
+	 * @param event - The context-menu event for the standalone menu.
 	 * @returns True if the menu was created successfully.
 	 */
-	createContextMenuItems(
-		menu: Menu,
-		img: HTMLImageElement,
-		activeFile: TFile,
-		event: MouseEvent
-	) {
-		this.currentMenu = menu;
-
+	createContextMenuItems(menu: Menu, img: HTMLImageElement, activeFile: TFile, event?: MouseEvent) {
 		this.addRenameAndMoveInputs(menu, img, activeFile);
 
 		menu.addSeparator();
@@ -388,27 +437,17 @@ export class ContextMenu extends Component {
 			this.addOpenInNewWindowMenuItem(menu, img);
 			this.addOpenWithDefaultAppMenuItem(menu, img);
 			menu.addSeparator();
-			this.addCutImageMenuItem(menu, event);
+			if (event) this.addCutImageMenuItem(menu, event);
 		}
 
-		this.addCopyImageMenuItem(menu, event);
-		this.addCopyBase64ImageMenuItem(menu, event);
+		this.addCopyImageMenuItem(menu, img);
+		this.addCopyBase64ImageMenuItem(menu, img);
 
 		menu.addSeparator();
 
-		// Only add image alignment if enabled
-		if (
-			this.plugin.settings.isImageAlignmentEnabled &&
-			this.plugin.ImageAlignmentManager
-		) {
-			this.plugin.ImageAlignmentManager.addAlignmentOptionsToContextMenu(
-				menu,
-				img,
-				activeFile
-			);
-		}
+		this.addAlignmentMenuItems(menu, img, activeFile);
 
-		this.addProcessImageMenuItem(menu, img, event); // Pass the event here
+		this.addProcessImageMenuItem(menu, img, activeFile);
 
 		this.addCropRotateFlipMenuItem(menu, img);
 
@@ -422,9 +461,35 @@ export class ContextMenu extends Component {
 		}
 
 		menu.addSeparator();
-		this.addDeleteImageAndLinkMenuItem(menu, event);
+		if (event) this.addDeleteImageAndLinkMenuItem(menu, event);
 
 		return true;
+	}
+
+	/**
+	 * Adds image actions to the existing Obsidian menu for the clicked embed.
+	 * The attachment menu already includes file actions and the existing Process image entry.
+	 */
+	private appendImageActions(menu: Menu, { img, view, file }: EditorImageClick, source: "editor" | "image-file"): void {
+		this.addRenameAndMoveInputs(menu, img, file, view, source === "image-file" ? "layout" : "details");
+		if (source === "editor") this.addProcessImageMenuItem(menu, img, file);
+		this.addCropRotateFlipMenuItem(menu, img);
+		this.addAnnotateImageMenuItem(menu, img);
+		this.addAlignmentMenuItems(menu, img, file);
+		this.addCopyBase64ImageMenuItem(menu, img);
+	}
+
+	private addAlignmentMenuItems(menu: Menu, img: HTMLImageElement, file: TFile): void {
+		if (
+			this.plugin.settings.isImageAlignmentEnabled &&
+			this.plugin.ImageAlignmentManager
+		) {
+			this.plugin.ImageAlignmentManager.addAlignmentOptionsToContextMenu(
+				menu,
+				img,
+				file
+			);
+		}
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -507,22 +572,22 @@ export class ContextMenu extends Component {
 
 	private async loadCurrentCaption(
 		img: HTMLImageElement,
-		activeFile: TFile
+		activeFile: TFile,
+		view = this.app.workspace.getActiveViewOfType(MarkdownView)
 	): Promise<string> {
 		try {
 			const imagePath = this.getImagePathSafe(img);
 			if (!imagePath) return "";
 
-			const activeView =
-				this.app.workspace.getActiveViewOfType(MarkdownView);
-			if (!activeView) return "";
+			if (!view) return "";
 
-			const { editor } = activeView;
+			const { editor } = view;
 			const isExternal = !imagePath;
 			const matches = await this.findImageMatches(
 				editor,
 				imagePath,
-				isExternal
+				isExternal,
+				activeFile
 			);
 
 			if (matches && matches.length > 0) {
@@ -539,22 +604,22 @@ export class ContextMenu extends Component {
 
 	private async loadCurrentDimensions(
 		img: HTMLImageElement,
-		activeFile: TFile
+		activeFile: TFile,
+		view = this.app.workspace.getActiveViewOfType(MarkdownView)
 	): Promise<{ width: string; height: string }> {
 		try {
 			const imagePath = this.getImagePathSafe(img);
 			if (!imagePath) return { width: "", height: "" };
 
-			const activeView =
-				this.app.workspace.getActiveViewOfType(MarkdownView);
-			if (!activeView) return { width: "", height: "" };
+			if (!view) return { width: "", height: "" };
 
-			const { editor } = activeView;
+			const { editor } = view;
 			const isExternal = !imagePath;
 			const matches = await this.findImageMatches(
 				editor,
 				imagePath,
-				isExternal
+				isExternal,
+				activeFile
 			);
 
 			if (matches && matches.length > 0) {
@@ -644,13 +709,12 @@ export class ContextMenu extends Component {
 		}
 	}
 
-	private async updateImageLinkWithDimensions(
-		editor: Editor,
-		match: { lineNumber: number; line: string },
+	private updateImageLinkWithDimensions(
+		match: ImageMatch,
 		newCaption: string | null,
 		width: string,
 		height: string
-	): Promise<string> {
+	): string {
 		// Format dimensions based on what's provided
 		const dimensionsPart = width
 			? height
@@ -667,10 +731,11 @@ export class ContextMenu extends Component {
 		const wikiPipe = inTable ? "\\|" : "|";
 
 		// Handle Wiki-style links
-		if (line.includes("![[")) {
+		if (match.fullMatch.startsWith("![[")) {
 			return line.replace(
 				/!\[\[([^\]]+?)(?:\\?\|([^|\]]+?))?\s*(?:\\?\|([^|\]]+?))?\]\]/g,
 				(fullMatch, path) => {
+					if (fullMatch !== match.fullMatch) return fullMatch;
 					const effectiveCaption = newCaption === null
 						? this.getCaptionFromFullMatch(fullMatch, inTable)
 						: newCaption;
@@ -698,6 +763,7 @@ export class ContextMenu extends Component {
 		return line.replace(
 			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/g,
 			(fullMatch, caption, dimensions, path) => {
+				if (fullMatch !== match.fullMatch) return fullMatch;
 				const effectiveCaption = newCaption === null
 					? this.getCaptionFromFullMatch(fullMatch, inTable)
 					: newCaption;
@@ -720,56 +786,38 @@ export class ContextMenu extends Component {
 	}
 
 	private async handleDimensionsAndCaptionUpdate(
-		menu: Menu,
-		captionInput: HTMLInputElement | null,
-		widthInput: HTMLInputElement,
-		heightInput: HTMLInputElement,
-		img: HTMLImageElement,
+		newCaption: string | null,
+		width: string,
+		height: string,
+		imagePath: string,
 		activeFile: TFile,
-		isImageResolvable: boolean
+		view: MarkdownView
 	) {
-		if (!isImageResolvable) return;
+		if (view.file !== activeFile) return;
 
-		const newCaption = captionInput ? captionInput.value.trim() : null;
-		const width = widthInput.value.trim();
-		const height = heightInput.value.trim();
-
-		// Validate dimensions
-		if (
-			(width && !/^\d+$/.test(width)) ||
-			(height && !/^\d+$/.test(height))
-		) {
-			new Notice("Dimensions must be positive numbers");
-			return;
-		}
-
-		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!activeView) return;
-
-		const { editor } = activeView;
-		const imagePath = this.getImagePathSafe(img);
-		const isExternal = !imagePath;
-		const matches = await this.findImageMatches(
-			editor,
-			imagePath,
-			isExternal
-		);
+		const { editor } = view;
+		const matches = await this.findImageMatches(editor, imagePath, false, activeFile);
 
 		if (matches.length === 0) {
 			new Notice("Failed to find image link in the current note.");
 			return;
 		}
 
-		const handleConfirmation = async () => {
+		const handleConfirmation = () => {
+			if (view.file !== activeFile || matches.some((match) => editor.getLine(match.lineNumber) !== match.line)) {
+				new Notice("The note changed. Reopen image details and try again.");
+				return;
+			}
+			// Apply all matches on a line together so updating one embed cannot undo another.
+			const updatedLines = new Map<number, string>();
 			for (const match of matches) {
-				const updatedLine = await this.updateImageLinkWithDimensions(
-					editor,
-					match,
-					newCaption,
-					width,
-					height
-				);
-				editor.setLine(match.lineNumber, updatedLine);
+				const line = updatedLines.get(match.lineNumber) ?? match.line;
+				updatedLines.set(match.lineNumber, this.updateImageLinkWithDimensions(
+					{ ...match, line }, newCaption, width, height
+				));
+			}
+			for (const [lineNumber, line] of updatedLines) {
+				editor.setLine(lineNumber, line);
 			}
 			new Notice(
 				newCaption === null
@@ -785,18 +833,12 @@ export class ContextMenu extends Component {
 				"Confirm Updates",
 				`Found ${matches.length} matching image links. Update all?`,
 				"Update",
-				() => {
-					handleConfirmation().catch((error: unknown) => {
-						console.error("Failed to update image caption and dimensions:", error);
-						new Notice("Failed to update. See console for details.");
-					});
-				}
+				handleConfirmation
 			).open();
 		} else {
-			await handleConfirmation();
+			handleConfirmation();
 		}
 
-		this.hideMenu(menu);
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -815,319 +857,328 @@ export class ContextMenu extends Component {
 	addRenameAndMoveInputs(
 		menu: Menu,
 		img: HTMLImageElement,
-		activeFile: TFile
+		activeFile: TFile,
+		view = this.app.workspace.getActiveViewOfType(MarkdownView),
+		dialog?: "details" | "layout"
 	) {
-		const isNativeMenus = this.isNativeMenusEnabled();
+		if (Platform.isMobile) return;
 
-		if (!isNativeMenus && !Platform.isMobile) {
-			const imagePath = this.getImagePathSafe(img);
-			const isImageResolvable = imagePath !== null;
-
-			let fileNameWithoutExt = "";
-			let directoryPath = "";
-			let fileExtension = "";
-			let obsidianVaultPathForRename: string | undefined;
-			let file: TFile | File;
-
-			if (isImageResolvable) {
-				const parsedPath = path.parse(imagePath);
-				fileNameWithoutExt = parsedPath.name;
-				directoryPath = parsedPath.dir;
-				fileExtension = parsedPath.ext;
-				obsidianVaultPathForRename = imagePath;
-				if (!directoryPath) {
-					directoryPath = "/";
-				}
-
-				const abstractFile =
-					this.app.vault.getAbstractFileByPath(imagePath);
-				file =
-					abstractFile instanceof TFile
-						? abstractFile
-						: new File([""], imagePath);
-			}
+		if (dialog || this.isNativeMenusEnabled()) {
+			if (!view || !this.getImagePathSafe(img)) return;
+			const layoutOnly = dialog === "layout";
+			const title = layoutOnly
+				? this.plugin.settings.enableImageCaptions ? "Resize and caption…" : "Resize in note…"
+				: "Edit image details…";
+			menu.addItem((item) => {
+				item.setTitle(title).setIcon("aspect-ratio").onClick(() => {
+					const modal = new Modal(this.app);
+					modal.titleEl.setText(title.slice(0, -1));
+					modal.contentEl.appendChild(this.createImageDetailsForm(
+						modal.contentEl.ownerDocument, img, activeFile, view, () => modal.close(), layoutOnly ? "layout" : "details"
+					));
+					modal.open();
+				});
+			});
+			return;
+		}
 
 		menu.addItem((item) => {
-				const menuItem = item as MenuItemWithDom;
-				const ownerDocument = menuItem.dom?.ownerDocument ?? img.ownerDocument;
+			const { dom } = item as MenuItemWithDom;
+			if (!dom) return;
 
-				// Create main container
-				const inputContainer = ownerDocument.createElement("div");
-				inputContainer.className =
-					"image-converter-contextmenu-info-container";
+			dom.replaceChildren(this.createImageDetailsForm(
+				dom.ownerDocument, img, activeFile, view, () => this.hideMenu(menu), "inline", menu
+			));
+		});
+	}
 
-				// Create name input group
-				const nameGroup = ownerDocument.createElement("div");
-				nameGroup.className = "image-converter-contextmenu-input-group";
+	private createImageDetailsForm(
+		ownerDocument: Document,
+		img: HTMLImageElement,
+		activeFile: TFile,
+		view: MarkdownView | null,
+		close: () => void,
+		mode: "inline" | "details" | "layout",
+		menu?: Menu
+	): HTMLElement {
+		const inline = mode === "inline";
+		const imagePath = this.getImagePathSafe(img);
+		const isImageResolvable = imagePath !== null;
+		const parsedPath = imagePath ? path.parse(imagePath) : null;
+		const fileNameWithoutExt = parsedPath?.name ?? "";
+		const directoryPath = parsedPath ? parsedPath.dir || "/" : "";
+		const file = imagePath ? this.app.vault.getAbstractFileByPath(imagePath) : null;
+		const imageFile = file instanceof TFile ? file : null;
 
-				const nameIcon = ownerDocument.createElement("div");
-				nameIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(nameIcon, "file-text");
-				nameGroup.appendChild(nameIcon);
+		// Create main container
+		const inputContainer = ownerDocument.createElement("div");
+		inputContainer.className = inline
+			? "image-converter-contextmenu-info-container"
+			: "image-converter-image-details-form";
 
-				const nameLabel = ownerDocument.createElement("label");
-				nameLabel.textContent = "Name:";
-				nameLabel.setAttribute("for", "image-converter-name-input");
-				nameGroup.appendChild(nameLabel);
+		// Create name input group
+		const nameGroup = ownerDocument.createElement("div");
+		nameGroup.className = "image-converter-contextmenu-input-group";
 
-				const nameInput = ownerDocument.createElement("input");
-				nameInput.type = "text";
-				nameInput.value = fileNameWithoutExt;
-				nameInput.placeholder = "Enter a new image name";
-				nameInput.className = "image-converter-contextmenu-name-input";
-				nameInput.id = "image-converter-name-input";
-				if (!isImageResolvable) {
-					nameInput.classList.add(
-						"image-converter-contextmenu-disabled"
-					);
-				}
-				nameGroup.appendChild(nameInput);
+		const nameIcon = ownerDocument.createElement("div");
+		nameIcon.className =
+			"image-converter-contextmenu-icon-container";
+		setIcon(nameIcon, "file-text");
+		nameGroup.appendChild(nameIcon);
 
-				// Create path input group
-				const pathGroup = ownerDocument.createElement("div");
-				pathGroup.className = "image-converter-contextmenu-input-group";
+		const nameLabel = ownerDocument.createElement("label");
+		nameLabel.textContent = "Name:";
+		nameLabel.setAttribute("for", "image-converter-name-input");
+		nameGroup.appendChild(nameLabel);
 
-				const pathIcon = ownerDocument.createElement("div");
-				pathIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(pathIcon, "folder");
-				pathGroup.appendChild(pathIcon);
-
-				const pathLabel = ownerDocument.createElement("label");
-				pathLabel.textContent = "Folder:";
-				pathLabel.setAttribute("for", "image-converter-path-input");
-				pathGroup.appendChild(pathLabel);
-
-				const pathInput = ownerDocument.createElement("input");
-				pathInput.type = "text";
-				pathInput.value = directoryPath;
-				pathInput.placeholder = "Enter a new path for the image";
-				pathInput.className = "image-converter-contextmenu-path-input";
-				pathInput.id = "image-converter-path-input";
-				if (!isImageResolvable) {
-					pathInput.classList.add(
-						"image-converter-contextmenu-disabled"
-					);
-				}
-				pathGroup.appendChild(pathInput);
-
-				const shouldShowCaptionInput =
-					this.plugin.settings.enableImageCaptions === true;
-				let captionGroup: HTMLDivElement | null = null;
-				let captionInput: HTMLInputElement | null = null;
-
-				if (shouldShowCaptionInput) {
-					captionGroup = ownerDocument.createElement("div");
-					captionGroup.className =
-						"image-converter-contextmenu-input-group";
-
-					const captionIcon = ownerDocument.createElement("div");
-					captionIcon.className =
-						"image-converter-contextmenu-icon-container";
-					setIcon(captionIcon, "subtitles");
-					captionGroup.appendChild(captionIcon);
-
-					const captionLabel = ownerDocument.createElement("label");
-					captionLabel.textContent = "Caption:";
-					captionLabel.setAttribute(
-						"for",
-						"image-converter-caption-input"
-					);
-					captionGroup.appendChild(captionLabel);
-
-					captionInput = ownerDocument.createElement("input");
-					captionInput.type = "text";
-					captionInput.placeholder = "Loading caption...";
-					captionInput.className =
-						"image-converter-contextmenu-caption-input";
-					captionInput.id = "image-converter-caption-input";
-					captionGroup.appendChild(captionInput);
-				}
-
-				// Create dimensions input group
-				const dimensionsGroup = ownerDocument.createElement("div");
-				dimensionsGroup.className =
-					"image-converter-contextmenu-input-group";
-
-				const dimensionsIcon = ownerDocument.createElement("div");
-				dimensionsIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(dimensionsIcon, "aspect-ratio");
-				dimensionsGroup.appendChild(dimensionsIcon);
-
-				const dimensionsLabel = ownerDocument.createElement("label");
-				dimensionsLabel.textContent = "Size:";
-				dimensionsLabel.setAttribute(
-					"for",
-					"image-converter-width-input"
-				);
-				dimensionsGroup.appendChild(dimensionsLabel);
-
-				// Create width input
-				const widthInput = ownerDocument.createElement("input");
-				widthInput.type = "number";
-				widthInput.min = "1";
-				widthInput.placeholder = "W";
-				widthInput.className =
-					"image-converter-contextmenu-dimension-input";
-				widthInput.id = "image-converter-width-input";
-
-				// Create height input
-				const heightInput = ownerDocument.createElement("input");
-				heightInput.type = "number";
-				heightInput.min = "1";
-				heightInput.placeholder = "H";
-				heightInput.className =
-					"image-converter-contextmenu-dimension-input";
-				heightInput.id = "image-converter-height-input";
-
-				// Create dimension inputs container
-				const dimensionInputsContainer = ownerDocument.createElement("div");
-				dimensionInputsContainer.className =
-					"image-converter-contextmenu-dimension-inputs";
-				dimensionInputsContainer.appendChild(widthInput);
-				dimensionInputsContainer.appendChild(
-					ownerDocument.createTextNode("×")
-				); // multiplication symbol
-				dimensionInputsContainer.appendChild(heightInput);
-
-				dimensionsGroup.appendChild(dimensionInputsContainer);
-
-				// Load current dimensions
-				this.loadCurrentDimensions(img, activeFile)
-					.then(({ width, height }) => {
-						widthInput.value = width;
-						heightInput.value = height;
-					})
-					.catch((error: unknown) => {
-						console.error("Failed to load dimensions:", error);
-					});
-
-				// Add all groups to container
-				inputContainer.appendChild(nameGroup);
-				inputContainer.appendChild(pathGroup);
-				if (captionGroup) {
-					inputContainer.appendChild(captionGroup);
-				}
-				inputContainer.appendChild(dimensionsGroup);
-
-				// Add single confirm button
-				const confirmButton = ownerDocument.createElement("div");
-				confirmButton.className =
-					"image-converter-contextmenu-button image-converter-contextmenu-confirm";
-				setIcon(confirmButton, "check");
-				inputContainer.appendChild(confirmButton);
-
-				// Register menu-local listeners on the transient Menu component, not on the long-lived ContextMenu.
-				const interactiveInputs = [
-					nameInput,
-					pathInput,
-					widthInput,
-					heightInput,
-				];
-				if (captionInput) {
-					interactiveInputs.splice(2, 0, captionInput);
-				}
-
-				interactiveInputs.forEach((input) => {
-					menu.registerDomEvent(input, "mousedown", this.stopPropagationHandler);
-					menu.registerDomEvent(input, "click", this.stopPropagationHandler);
-					menu.registerDomEvent(input, "keydown", this.stopPropagationHandler);
-				});
-
-				if (captionInput) {
-					// Load the current caption asynchronously
-					this.loadCurrentCaption(img, activeFile)
-						.then((currentCaption) => {
-							captionInput.value = currentCaption;
-							captionInput.placeholder = "Enter a custom caption";
-						})
-						.catch((error: unknown) => {
-							console.error("Failed to load caption:", error);
-							captionInput.placeholder = "Enter a custom caption";
-						});
-				}
-
-				// Register the confirm handler on the transient Menu component so it is disposed when the menu hides.
-				menu.registerDomEvent(confirmButton, "click", async () => {
-					if (isImageResolvable) {
-						// First handle rename and move
-						await this.handleRenameAndMove(
-							menu,
-							nameInput,
-							pathInput,
-							img,
-							isImageResolvable,
-							fileNameWithoutExt,
-							fileExtension,
-							obsidianVaultPathForRename,
-							file,
-							activeFile
-						);
-
-						// Then handle caption and dimensions update together
-						await this.handleDimensionsAndCaptionUpdate(
-							menu,
-							captionInput,
-							widthInput,
-							heightInput,
-							img,
-							activeFile,
-							isImageResolvable
-						);
-					}
-				});
-
-				// Clear and set the menu item content (gracefully handle test mocks without a DOM property)
-				const maybeDom = menuItem.dom;
-				if (maybeDom && typeof maybeDom.appendChild === "function") {
-					// If Obsidian exposes a DOM element, populate it
-					if (typeof maybeDom.empty === "function") {
-						maybeDom.empty();
-					} else {
-						// Fallback: clear children
-						while (maybeDom.firstChild) {
-							maybeDom.removeChild(maybeDom.firstChild);
-						}
-					}
-					maybeDom.appendChild(inputContainer);
-				} else {
-					// Minimal fallback for test environment without MenuItem DOM
-					menuItem.setTitle?.("Image tools");
-				}
-			});
+		const nameInput = ownerDocument.createElement("input");
+		nameInput.type = "text";
+		nameInput.value = fileNameWithoutExt;
+		nameInput.placeholder = "Enter a new image name";
+		nameInput.className = "image-converter-contextmenu-name-input";
+		nameInput.id = "image-converter-name-input";
+		if (!isImageResolvable) {
+			nameInput.classList.add(
+				"image-converter-contextmenu-disabled"
+			);
 		}
+		nameGroup.appendChild(nameInput);
+
+		// Create path input group
+		const pathGroup = ownerDocument.createElement("div");
+		pathGroup.className = "image-converter-contextmenu-input-group";
+
+		const pathIcon = ownerDocument.createElement("div");
+		pathIcon.className =
+			"image-converter-contextmenu-icon-container";
+		setIcon(pathIcon, "folder");
+		pathGroup.appendChild(pathIcon);
+
+		const pathLabel = ownerDocument.createElement("label");
+		pathLabel.textContent = "Folder:";
+		pathLabel.setAttribute("for", "image-converter-path-input");
+		pathGroup.appendChild(pathLabel);
+
+		const pathInput = ownerDocument.createElement("input");
+		pathInput.type = "text";
+		pathInput.value = directoryPath;
+		pathInput.placeholder = "Enter a new path for the image";
+		pathInput.className = "image-converter-contextmenu-path-input";
+		pathInput.id = "image-converter-path-input";
+		if (!isImageResolvable) {
+			pathInput.classList.add(
+				"image-converter-contextmenu-disabled"
+			);
+		}
+		pathGroup.appendChild(pathInput);
+
+		const shouldShowCaptionInput =
+			this.plugin.settings.enableImageCaptions === true;
+		let captionGroup: HTMLDivElement | null = null;
+		let captionInput: HTMLInputElement | null = null;
+
+		if (shouldShowCaptionInput) {
+			captionGroup = ownerDocument.createElement("div");
+			captionGroup.className =
+				"image-converter-contextmenu-input-group";
+
+			const captionIcon = ownerDocument.createElement("div");
+			captionIcon.className =
+				"image-converter-contextmenu-icon-container";
+			setIcon(captionIcon, "subtitles");
+			captionGroup.appendChild(captionIcon);
+
+			const captionLabel = ownerDocument.createElement("label");
+			captionLabel.textContent = "Caption:";
+			captionLabel.setAttribute(
+				"for",
+				"image-converter-caption-input"
+			);
+			captionGroup.appendChild(captionLabel);
+
+			captionInput = ownerDocument.createElement("input");
+			captionInput.type = "text";
+			captionInput.placeholder = "Loading caption...";
+			captionInput.className =
+				"image-converter-contextmenu-caption-input";
+			captionInput.id = "image-converter-caption-input";
+			captionGroup.appendChild(captionInput);
+		}
+
+		// Create dimensions input group
+		const dimensionsGroup = ownerDocument.createElement("div");
+		dimensionsGroup.className =
+			"image-converter-contextmenu-input-group";
+
+		const dimensionsIcon = ownerDocument.createElement("div");
+		dimensionsIcon.className =
+			"image-converter-contextmenu-icon-container";
+		setIcon(dimensionsIcon, "aspect-ratio");
+		dimensionsGroup.appendChild(dimensionsIcon);
+
+		const dimensionsLabel = ownerDocument.createElement("label");
+		dimensionsLabel.textContent = "Size:";
+		dimensionsLabel.setAttribute(
+			"for",
+			"image-converter-width-input"
+		);
+		dimensionsGroup.appendChild(dimensionsLabel);
+
+		// Create width input
+		const widthInput = ownerDocument.createElement("input");
+		widthInput.type = "number";
+		widthInput.min = "1";
+		widthInput.placeholder = "W";
+		widthInput.className =
+			"image-converter-contextmenu-dimension-input";
+		widthInput.id = "image-converter-width-input";
+
+		// Create height input
+		const heightInput = ownerDocument.createElement("input");
+		heightInput.type = "number";
+		heightInput.min = "1";
+		heightInput.placeholder = "H";
+		heightInput.className =
+			"image-converter-contextmenu-dimension-input";
+		heightInput.id = "image-converter-height-input";
+
+		// Create dimension inputs container
+		const dimensionInputsContainer = ownerDocument.createElement("div");
+		dimensionInputsContainer.className =
+			"image-converter-contextmenu-dimension-inputs";
+		dimensionInputsContainer.appendChild(widthInput);
+		dimensionInputsContainer.appendChild(
+			ownerDocument.createTextNode("×")
+		); // multiplication symbol
+		dimensionInputsContainer.appendChild(heightInput);
+
+		dimensionsGroup.appendChild(dimensionInputsContainer);
+
+		// Load current dimensions
+		this.loadCurrentDimensions(img, activeFile, view)
+			.then(({ width, height }) => {
+				if (!widthInput.value) widthInput.value = width;
+				if (!heightInput.value) heightInput.value = height;
+			})
+			.catch((error: unknown) => {
+				console.error("Failed to load dimensions:", error);
+			});
+
+		// Add all groups to container
+		if (mode !== "layout") {
+			inputContainer.appendChild(nameGroup);
+			inputContainer.appendChild(pathGroup);
+		}
+		if (captionGroup) {
+			inputContainer.appendChild(captionGroup);
+		}
+		inputContainer.appendChild(dimensionsGroup);
+
+		// Add single confirm button
+		const confirmButton = ownerDocument.createElement("button");
+		confirmButton.type = "button";
+		confirmButton.setAttribute("aria-label", "Apply image details");
+		if (inline) {
+			confirmButton.className = "image-converter-contextmenu-button image-converter-contextmenu-confirm";
+			setIcon(confirmButton, "check");
+		} else {
+			confirmButton.className = "mod-cta image-converter-image-details-apply";
+			confirmButton.textContent = "Apply";
+		}
+		inputContainer.appendChild(confirmButton);
+
+		// Register menu-local listeners on the transient Menu component, not on the long-lived ContextMenu.
+		if (menu) {
+			for (const control of [nameInput, pathInput, captionInput, widthInput, heightInput, confirmButton]) {
+				if (!control) continue;
+				menu.registerDomEvent(control, "mousedown", this.stopPropagationHandler);
+				menu.registerDomEvent(control, "click", this.stopPropagationHandler);
+				menu.registerDomEvent(control, "keydown", this.stopPropagationHandler);
+			}
+		}
+
+		if (captionInput) {
+			// Load the current caption asynchronously
+			this.loadCurrentCaption(img, activeFile, view)
+				.then((currentCaption) => {
+					if (!captionInput.value) captionInput.value = currentCaption;
+					captionInput.placeholder = "Enter a custom caption";
+				})
+				.catch((error: unknown) => {
+					console.error("Failed to load caption:", error);
+					captionInput.placeholder = "Enter a custom caption";
+				});
+		}
+
+		confirmButton.disabled = !imageFile || !view;
+		const applyDetails = () => {
+			if (!imageFile || !view || confirmButton.disabled) return;
+
+			// Validate dimensions before renaming or moving anything in the vault.
+			const width = widthInput.value.trim();
+			const height = heightInput.value.trim();
+			const validDimension = (value: string) => !value || /^\d+$/.test(value) && Number(value) > 0;
+			if (widthInput.validity.badInput || heightInput.validity.badInput ||
+				!validDimension(width) || !validDimension(height)) {
+				new Notice("Dimensions must be positive whole numbers.");
+				return;
+			}
+
+			// Capture the submitted values before the asynchronous file operation.
+			const caption = captionInput ? captionInput.value.trim() : null;
+			confirmButton.disabled = true;
+			void (async () => {
+				try {
+					if (mode !== "layout") {
+						// Update the file path first so caption and size edits find the renamed link.
+						const saved = await this.handleRenameAndMove(
+							nameInput, pathInput, img, imageFile, activeFile, view
+						);
+						if (!saved) return;
+					}
+
+					await this.handleDimensionsAndCaptionUpdate(
+						caption, width, height, imageFile.path, activeFile, view
+					);
+					close();
+				} catch (error) {
+					console.error("Failed to update image details:", error);
+					new Notice("Failed to update image details.");
+				} finally {
+					confirmButton.disabled = false;
+				}
+			})();
+		};
+
+		if (menu) {
+			menu.registerDomEvent(confirmButton, "click", applyDetails);
+		} else {
+			confirmButton.addEventListener("click", applyDetails);
+		}
+		return inputContainer;
 	}
 
 	/**
-	 * Handles the renaming and moving of the image.
-	 * @param menu - The Menu object.
-	 * @param nameInput - The HTMLInputElement for the new name.
-	 * @param pathInput - The HTMLInputElement for the new path.
-	 * @param img - The HTMLImageElement to rename/move.
-	 * @param isImageResolvable - Boolean indicating if the image path can be resolved.
-	 * @param fileNameWithoutExt - The current file name without extension.
-	 * @param fileExtension - The file extension.
-	 * @param obsidianVaultPathForRename - The original path of the image in the Obsidian vault.
+	 * Renames or moves the image using the note's filename and folder variables.
+	 * @param nameInput - The input containing the new image name, without its extension.
+	 * @param pathInput - The input containing the destination folder in the vault.
+	 * @param img - The rendered image to refresh after the file moves.
+	 * @param file - The image file selected when the form opened.
+	 * @param activeFile - The note containing the selected image.
+	 * @param view - The view used to verify that the same note is still open.
+	 * @returns Whether the requested file update completed.
+	 * @see FolderAndFilenameManagement.sanitizeFilename for invalid characters and edge whitespace and dots.
 	 */
-	// - `\ / : * ? " < > | [ ] ( )` - INVALID characters
-	// Leading and trailing dots (`.`) are removed.
-	// Leading and trailing spaces are removed.
-	// For more examples check sanitizeFilename inside FolderAndFilenameManagement.ts
 	private readonly handleRenameAndMove = async (
-		menu: Menu,
 		nameInput: HTMLInputElement,
 		pathInput: HTMLInputElement,
 		img: HTMLImageElement,
-		isImageResolvable: boolean,
-		fileNameWithoutExt: string,
-		fileExtension: string,
-		obsidianVaultPathForRename: string | undefined,
-		file: TFile | File,
-		activeFile: TFile
-	) => {
-		if (!isImageResolvable) return;
+		file: TFile,
+		activeFile: TFile,
+		view: MarkdownView
+	): Promise<boolean> => {
+		const { path: obsidianVaultPathForRename, basename: fileNameWithoutExt, extension } = file;
+		const fileExtension = extension ? `.${extension}` : "";
 		let newName = nameInput.value;
 		let newDirectoryPath = pathInput.value;
 
@@ -1144,100 +1195,51 @@ export class ContextMenu extends Component {
 
 		if (!newName.trim()) {
 			new Notice("Please enter a new file name.");
-			return;
+			return false;
 		}
 
 		newName = this.folderAndFilenameManagement.sanitizeFilename(newName);
 
-		if (/^[.]+$/.test(newName.trim())) {
+		if (!newName.trim() || /^[.]+$/.test(newName.trim())) {
 			new Notice("Please enter a valid file name");
-			return;
+			return false;
 		}
 		if (!newDirectoryPath.trim()) {
 			new Notice("Please enter a new path.");
-			return;
+			return false;
 		}
 
-		if (obsidianVaultPathForRename) {
-			try {
-				// Handle Rename
-				if (newName && newName !== fileNameWithoutExt) {
-					const newPath = normalizePath(
-						path.join(
-							newDirectoryPath,
-							`${newName}${fileExtension}`
-						)
-					);
-					const abstractFile = this.app.vault.getAbstractFileByPath(
-						obsidianVaultPathForRename
-					);
-					if (abstractFile instanceof TFile) {
-						await this.folderAndFilenameManagement.ensureFolderExists(
-							newDirectoryPath
-						);
-						await this.app.fileManager.renameFile(
-							abstractFile,
-							newPath
-						);
-						img.src = this.app.vault.getResourcePath(abstractFile);
-						new Notice("Image name updated successfully");
-					}
-				}
-				// Handle Movea
-				const currentNameWithExtension = `${newName}${fileExtension}`;
-				const oldPath = obsidianVaultPathForRename;
-				const newPath = normalizePath(
-					path.join(newDirectoryPath, currentNameWithExtension)
-				);
+		// Template expansion is asynchronous. Check that the dialog still refers to
+		// the same note and attachment before modifying the vault.
+		if (view.file !== activeFile || file.path !== obsidianVaultPathForRename ||
+			this.app.vault.getAbstractFileByPath(obsidianVaultPathForRename) !== file) {
+			new Notice("The note or image changed. Reopen image details and try again.");
+			return false;
+		}
 
-				if (newPath !== oldPath) {
-					const abstractFile =
-						this.app.vault.getAbstractFileByPath(oldPath);
-					if (abstractFile instanceof TFile) {
-						await this.folderAndFilenameManagement.ensureFolderExists(
-							newDirectoryPath
-						);
+		const destination = normalizePath(path.join(newDirectoryPath, `${newName}${fileExtension}`));
+		if (destination === obsidianVaultPathForRename) return true;
 
-						if (oldPath.toLowerCase() === newPath.toLowerCase()) {
-							const safeRenameSuccessful =
-								await this.folderAndFilenameManagement.safeRenameFile(
-									abstractFile,
-									newPath
-								);
-							if (safeRenameSuccessful) {
-								new Notice(
-									"Image path updated (case-sensitive change)."
-								);
-							} else {
-								new Notice(
-									"Image path update failed (case-sensitive change)."
-								);
-							}
-						} else {
-							await this.app.fileManager.renameFile(
-								abstractFile,
-								newPath
-							);
-							new Notice("Image path updated successfully");
-						}
-						img.src = this.app.vault.getResourcePath(abstractFile);
-						const leaf = this.app.workspace.getMostRecentLeaf();
-						if (leaf) {
-							const currentState = leaf.getViewState();
-							await leaf.setViewState({
-								type: "empty",
-								state: {},
-							});
-							await leaf.setViewState(currentState);
-						}
-					}
+		try {
+			await this.folderAndFilenameManagement.ensureFolderExists(newDirectoryPath);
+			// Case-only changes need the existing safe rename path for case-insensitive filesystems.
+			if (obsidianVaultPathForRename.toLowerCase() === destination.toLowerCase()) {
+				const renamed = await this.folderAndFilenameManagement.safeRenameFile(file, destination);
+				if (!renamed) {
+					new Notice("Image path update failed (case-sensitive change).");
+					return false;
 				}
-			} catch (error) {
-				console.error("Failed to update image path:", error);
-				new Notice("Failed to update image path");
+			} else {
+				await this.app.fileManager.renameFile(file, destination);
 			}
+			img.src = this.app.vault.getResourcePath(file);
+			new Notice(newName === fileNameWithoutExt ? "Image path updated successfully" : "Image name updated successfully");
+			return true;
+		} catch (error) {
+			console.error("Failed to update image path:", error);
+			new Notice("Failed to update image path");
+			return false;
 		}
-		this.hideMenu(menu);
 	};
 
 	/*-----------------------------------------------------------------*/
@@ -1461,7 +1463,8 @@ export class ContextMenu extends Component {
 	private async findImageMatches(
 		editor: Editor,
 		imagePath: string | null,
-		isExternal: boolean
+		isExternal: boolean,
+		activeFile = this.app.workspace.getActiveFile()
 	): Promise<{ lineNumber: number; line: string; fullMatch: string }[]> {
 		// Helper function to resolve relative paths
 		const resolveRelativePath = (
@@ -1482,7 +1485,6 @@ export class ContextMenu extends Component {
 			line: string;
 			fullMatch: string;
 		}[] = [];
-		const activeFile = this.app.workspace.getActiveFile();
 
 		if (!activeFile) return matches;
 
@@ -1826,25 +1828,24 @@ export class ContextMenu extends Component {
 	 * @param menu - The Menu object to add the item to.
 	 * @param event - The MouseEvent object.
 	 */
-	addCopyImageMenuItem(menu: Menu, event: MouseEvent) {
+	addCopyImageMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item: MenuItem) =>
 			item
 				.setTitle("Copy image")
 				.setIcon("copy")
 				.onClick(async () => {
-					await this.copyImageToClipboard(event);
+					await this.copyImageToClipboard(img);
 				})
 		);
 	}
 
 	/**
 	 * Copies the image to the clipboard.
-	 * @param event - The MouseEvent object.
+	 * @param img - The image from the context menu.
 	 */
-	async copyImageToClipboard(event: MouseEvent) {
+	async copyImageToClipboard(targetImg: HTMLImageElement) {
 		const img = new Image();
 		img.crossOrigin = "anonymous";
-		const targetImg = event.target as HTMLImageElement;
 
 		const clearImageHandlers = () => {
 			img.onload = null;
@@ -1891,23 +1892,22 @@ export class ContextMenu extends Component {
 	 * @param menu - The Menu object to add the item to.
 	 * @param event - The MouseEvent object.
 	 */
-	addCopyBase64ImageMenuItem(menu: Menu, event: MouseEvent) {
+	addCopyBase64ImageMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item: MenuItem) =>
 			item
 				.setTitle("Copy as Base64 encoded image")
 				.setIcon("copy")
 				.onClick(() => {
-					void this.copyImageAsBase64(event);
+					void this.copyImageAsBase64(img);
 				})
 		);
 	}
 
 	/**
 	 * Copies the image as a Base64 encoded string to the clipboard.
-	 * @param event - The MouseEvent object.
+	 * @param img - The image from the context menu.
 	 */
-	async copyImageAsBase64(event: MouseEvent) {
-		const targetImg = event.target as HTMLImageElement;
+	async copyImageAsBase64(targetImg: HTMLImageElement) {
 		const img = new Image();
 		img.crossOrigin = "anonymous";
 
@@ -1955,35 +1955,18 @@ export class ContextMenu extends Component {
 	 *
 	 * @param menu - The Menu object to add the item to.
 	 * @param img - The HTMLImageElement representing the image.
-	 * @param event - The MouseEvent representing the context menu event.
+	 * @param currentFile - The note containing the image.
 	 */
 	addProcessImageMenuItem(
 		menu: Menu,
 		img: HTMLImageElement,
-		event: MouseEvent
+		currentFile: TFile
 	) {
 		menu.addItem((item) => {
 			item.setTitle("Convert/compress...")
 				.setIcon("cog")
 				.onClick(async () => {
 					try {
-						// Ensure there is an active markdown view
-						const activeView =
-							this.app.workspace.getActiveViewOfType(
-								MarkdownView
-							);
-					if (!activeView) {
-						new Notice("No active Markdown view");
-						return;
-					}
-
-					// Get the current note being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
-							return;
-						}
-
 						// Extract the filename from the img's src attribute
 						const srcAttribute = img.getAttribute("src");
 						if (!srcAttribute) {
@@ -2488,6 +2471,7 @@ export class ContextMenu extends Component {
 	onunload() {
 		super.onunload(); // Important! Calls Component's cleanup
 		this.closeCurrentMenu();
+		this.pendingEditorImage = null;
 		this.contextMenuRegistered = false;
 	}
 }
