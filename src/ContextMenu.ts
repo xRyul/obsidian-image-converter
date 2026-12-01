@@ -95,12 +95,12 @@ export class ContextMenu extends Component {
 		}
 
 		const { activeElement } = img.ownerDocument;
-		if (activeElement instanceof HTMLElement && activeElement.closest(".image-embed")) {
+		if (activeElement?.instanceOf(HTMLElement) && activeElement.closest(".image-embed")) {
 			activeElement.blur();
 		}
 
 		const imageEmbed = img.closest(".image-embed");
-		if (imageEmbed instanceof HTMLElement) {
+		if (imageEmbed?.instanceOf(HTMLElement)) {
 			imageEmbed.blur();
 		}
 	}
@@ -253,13 +253,13 @@ export class ContextMenu extends Component {
 			return null;
 		}
 
-		const { target } = event;
-		if (!(target instanceof HTMLElement)) {
+		const target = event.target as Node | null;
+		if (!target?.instanceOf(HTMLElement)) {
 			return null;
 		}
 
 		const img = this.resolveImageFromTarget(target);
-		if (!(img instanceof HTMLImageElement)) {
+		if (!img) {
 			return null;
 		}
 
@@ -1358,7 +1358,7 @@ export class ContextMenu extends Component {
 	 */
 	private findFrontmatterEnd(editor: Editor): number {
 		let inFrontmatter = false;
-		const lineCount = editor.getDoc().lineCount();
+		const lineCount = editor.lineCount();
 
 		for (let i = 0; i < lineCount; i++) {
 			const line = editor.getLine(i).trim();
@@ -1420,7 +1420,7 @@ export class ContextMenu extends Component {
 			return normalizePath(linkPath);
 		};
 
-		const lineCount = editor.getDoc().lineCount();
+		const lineCount = editor.lineCount();
 		const frontmatterEnd = this.findFrontmatterEnd(editor);
 		const matches: {
 			lineNumber: number;
@@ -1577,7 +1577,7 @@ export class ContextMenu extends Component {
 			fullMatch: string
 		) => Promise<void>
 	): Promise<boolean> {
-		const lineCount = editor.getDoc().lineCount();
+		const lineCount = editor.lineCount();
 		for (let i = 0; i < lineCount; i++) {
 			const line = editor.getLine(i);
 			const base64Matches = [

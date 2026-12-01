@@ -492,7 +492,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Input: table row with wikilink
         getLine: (_n: number) => '| ![[image.webp|caption|100x100]] |',
         setLine: vi.fn(),
@@ -527,7 +527,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // already table-safe input form
         getLine: (_n: number) => '| ![caption\\|100x100](image.webp) |',
         setLine: vi.fn(),
@@ -559,7 +559,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         getLine: (_n: number) => '![[image.webp|caption|100x100]]',
         setLine: vi.fn(),
       };
@@ -592,7 +592,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       (app.workspace.getActiveFile as any) = vi.fn(() => note);
 
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Wikilink in table: delimiter pipes are NOT escaped (wikilinks are self-contained)
         // Only the pipe INSIDE the caption "Hello|World" is escaped as \|
         getLine: (_n: number) => '| ![[image.webp|Hello\\|World|282x212]] |',
@@ -624,7 +624,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       (app.workspace.getActiveFile as any) = vi.fn(() => note);
 
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Width-only dimension: ![[path|450]] (no caption, no height)
         getLine: (_n: number) => '![[_attachments/Pasted image 20251004160543.webp|450]]',
       };
@@ -656,7 +656,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       (app.workspace.getActiveFile as any) = vi.fn(() => note);
 
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Numeric caption with dimension: ![[path|100|450]] where 100 is caption, 450 is width
         getLine: (_n: number) => '![[_attachments/Pasted image 20251004160543.webp|100|450]]',
       };
@@ -688,7 +688,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       (app.workspace.getActiveFile as any) = vi.fn(() => note);
 
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Table row with wiki-style link and width-only dimension (delimiter NOT escaped for wikilinks)
         getLine: (_n: number) => '| ![[_attachments/Pasted image 20251002174642.webp|450]] |',
       };
@@ -722,7 +722,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       (app.workspace.getActiveFile as any) = vi.fn(() => note);
 
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Obsidian-escaped format in table (all delimiters escaped)
         getLine: (_n: number) => '| ![[image.webp\\|sample\\|450]] |',
       };
@@ -751,7 +751,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       // Arrange
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         getLine: (_n: number) => '| ![[image.webp]] |',
         setLine: vi.fn(),
       };
@@ -787,7 +787,7 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
       // FIX: Escape the pipe to prevent table column split
       const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
       const mockEditor = {
-        getDoc: () => ({ lineCount: () => 1 }),
+        lineCount: () => 1,
         // Bare link in table - no caption, no dimensions
         getLine: (_n: number) => '| ![[_attachments/Pasted image 20251004160543.webp]] |',
         setLine: vi.fn(),
