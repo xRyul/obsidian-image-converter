@@ -3932,13 +3932,7 @@ button.image-converter-encoder-detected:hover,
 	padding-top: 0;
 	padding-bottom: 0;
 	overflow: hidden;
-	/* Remove hidden controls from tab order; delay so the collapse animation stays visible */
 	visibility: hidden;
-	transition:
-		max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-		opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-		padding 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-		visibility 0s 0.3s;
 }
 
 .image-converter-processing-card-content.image-converter-expanded {
