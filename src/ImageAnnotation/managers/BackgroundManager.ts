@@ -123,7 +123,7 @@ export class BackgroundManager {
 
     createBackgroundPattern(type: BackgroundType): string | Pattern {
         if (type === 'grid' || type === 'dots') {
-            const patternCanvas = document.createElement('canvas');
+            const patternCanvas = createEl('canvas');
             const ctx = patternCanvas.getContext('2d');
             if (!ctx) return 'transparent';
 

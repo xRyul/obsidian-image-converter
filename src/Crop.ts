@@ -216,7 +216,7 @@ export class Crop extends Modal {
 		
 		// Add transform controls
 		this.createTransformControls(aspectRatioContainer);
-		aspectRatioContainer.createEl('span', { text: ' ' });
+		aspectRatioContainer.createSpan({ text: ' ' });
 		
 		// Create ratio buttons container
 		const ratioButtonsContainer = aspectRatioContainer.createDiv('ratio-buttons-container');
@@ -270,7 +270,7 @@ export class Crop extends Modal {
 			cls: 'custom-ratio-input'
 		});
 		
-		customRatioContainer.createEl('span', { text: ':' });
+		customRatioContainer.createSpan({ text: ':' });
 		
 		const heightInput = customRatioContainer.createEl('input', {
 			type: 'number',
@@ -332,7 +332,7 @@ export class Crop extends Modal {
         const imageUrl = URL.createObjectURL(blob);
 
         // Create and load the original image
-        this.originalImage = document.createElement('img');
+        this.originalImage = createEl('img');
         this.originalImage.className = 'crop-original-image';
 
         // Append the image element immediately so tests (and UI) can reference it before load
@@ -498,9 +498,9 @@ export class Crop extends Modal {
 
 		// Rotation controls
 		const rotationContainer = controlsContainer.createDiv({ cls: 'control-group rotation-controls' });
-		rotationContainer.createEl('span', { text: 'Rotation: ', cls: 'control-label' });
+		rotationContainer.createSpan({ text: 'Rotation: ', cls: 'control-label' });
 
-		const rotationValue = rotationContainer.createEl('span', {
+		const rotationValue = rotationContainer.createSpan({
 			text: '0°',
 			cls: 'rotation-value'
 		});
@@ -518,9 +518,9 @@ export class Crop extends Modal {
 
 		// Zoom controls
 		const zoomContainer = controlsContainer.createDiv({ cls: 'control-group zoom-controls' });
-		zoomContainer.createEl('span', { text: 'Zoom: ', cls: 'control-label' });
+		zoomContainer.createSpan({ text: 'Zoom: ', cls: 'control-label' });
 
-		const zoomValue = zoomContainer.createEl('span', {
+		const zoomValue = zoomContainer.createSpan({
 			text: '100%',
 			cls: 'zoom-value'
 		});
@@ -746,7 +746,7 @@ export class Crop extends Modal {
 		];
 	
 		handles.forEach(position => {
-			const handle = document.createElement('div');
+			const handle = createDiv();
 			handle.className = `resize-handle ${position}-resize`;
 			this.selectionArea.appendChild(handle);
 		});
@@ -977,17 +977,17 @@ export class Crop extends Modal {
 
 	private buildPerspectiveOverlay() {
 		this.perspectiveOverlay = this.cropContainer.createDiv('perspective-overlay');
-		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		const svg = createSvg('svg');
 		svg.setAttribute('class', 'perspective-svg');
 		this.perspectiveSvg = svg;
 		this.perspectiveOverlay.appendChild(svg);
 
-		this.perspectiveDimPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		this.perspectiveDimPath = createSvg('path');
 		this.perspectiveDimPath.setAttribute('class', 'perspective-dim');
 		this.perspectiveDimPath.setAttribute('fill-rule', 'evenodd');
 		svg.appendChild(this.perspectiveDimPath);
 
-		this.perspectiveQuadPolygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+		this.perspectiveQuadPolygon = createSvg('polygon');
 		this.perspectiveQuadPolygon.setAttribute('class', 'perspective-quad');
 		svg.appendChild(this.perspectiveQuadPolygon);
 
@@ -1113,7 +1113,7 @@ export class Crop extends Modal {
 			// transform again.
 			this.exitPerspectiveMode();
 
-			const originalCanvas = document.createElement('canvas');
+			const originalCanvas = createEl('canvas');
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
 				throw new Error('Could not get canvas context');
@@ -1248,7 +1248,7 @@ export class Crop extends Modal {
 			return;
 		}
 		try {
-			const originalCanvas = document.createElement('canvas');
+			const originalCanvas = createEl('canvas');
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
 				throw new Error('Could not get canvas context');
@@ -1265,7 +1265,7 @@ export class Crop extends Modal {
 			});
 
 			// Step 2: Apply Cropping to the Rotated Image
-			const finalCanvas = document.createElement('canvas');
+			const finalCanvas = createEl('canvas');
 			const finalCtx = finalCanvas.getContext('2d');
 			if (!finalCtx) {
 				throw new Error('Could not get canvas context for cropping');

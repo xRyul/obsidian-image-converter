@@ -940,7 +940,7 @@ export class ImageResizer extends Component {
 
         const parent = image.parentElement;
         if (!parent) return;
-        const container = parent.createEl("div", { cls: "image-resize-container" });
+        const container = parent.createDiv({ cls: "image-resize-container" });
 
         // Check for and apply existing alignment classes
         const alignmentClasses = [
@@ -962,7 +962,7 @@ export class ImageResizer extends Component {
 
         const handleTypes = ["nw", "ne", "sw", "se", "n", "s", "e", "w"];
         this.handles = handleTypes.map((type) => {
-            const el = container.createEl("div", {
+            const el = container.createDiv({
                 cls: `image-resize-handle image-resize-handle-${type}`,
             });
             el.setAttr("data-handle-type", type);

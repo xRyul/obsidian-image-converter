@@ -697,7 +697,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         chevronIcon.addClass("image-converter-chevron-icon");
 
         // Add a label that changes based on visibility
-        const toggleLabel = toggleVisibilityEl.createEl("span", { text: "Drop/paste presets", cls: "settings-section-title" });
+        const toggleLabel = toggleVisibilityEl.createSpan({ text: "Drop/paste presets", cls: "settings-section-title" });
 
         // Add click handler to toggle visibility specifically to the toggle element
         toggleVisibilityEl.onClickEvent((event: MouseEvent) => {
@@ -822,7 +822,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         alignmentChevronIcon.addClass("settings-section-chevron-icon");
 
         // Section Title
-        toggleAlignmentVisibilityEl.createEl("span", { text: "Image alignment", cls: "settings-section-title" });
+        toggleAlignmentVisibilityEl.createSpan({ text: "Image alignment", cls: "settings-section-title" });
         // // Clarification Text
         // toggleAlignmentVisibilityEl.createEl("span", {
         //     text: "For changes to take effect, please reload the app",
@@ -949,7 +949,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         dragResizeChevronIcon.addClass("settings-section-chevron-icon");
 
         // Section Title
-        toggleDragResizeVisibilityEl.createEl("span", { text: "Drag & scroll resize", cls: "settings-section-title" });
+        toggleDragResizeVisibilityEl.createSpan({ text: "Drag & scroll resize", cls: "settings-section-title" });
         // // Clarification Text
         // toggleDragResizeVisibilityEl.createEl("span", {
         //     text: "For changes to take effect, please reload the app",
@@ -1146,7 +1146,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         captionChevronIcon.addClass("settings-section-chevron-icon");
 
         // Section Title
-        toggleCaptionVisibilityEl.createEl("span", { text: "Captions", cls: "settings-section-title" });
+        toggleCaptionVisibilityEl.createSpan({ text: "Captions", cls: "settings-section-title" });
         // // Clarification Text
         // toggleCaptionVisibilityEl.createEl("span", {
         //     text: "For changes to take effect, please reload the app",
@@ -1622,7 +1622,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
 
         // Preset Name and Summary
         const cardHeader = card.createDiv("image-converter-preset-card-header");
-        cardHeader.createEl("span", {
+        cardHeader.createSpan({
             text: preset.name,
             cls: "image-converter-preset-card-title",
             title: preset.name, // Add the full name as a tooltip
@@ -1894,7 +1894,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
 
         // Add preview area
         const previewContainer = settingWrapper.createDiv("image-converter-preview-container");
-        previewContainer.createEl('div', { text: 'Preview:', cls: 'image-converter-preview-label' }); // Use previewLabel here
+        previewContainer.createDiv({ text: 'Preview:', cls: 'image-converter-preview-label' }); // Use previewLabel here
         const previewEl = previewContainer.createDiv('image-converter-preview-path');
 
         const updatePreview = async () => {
@@ -2039,7 +2039,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                 .onClick(showVariablesCallback);
 
             const previewContainer = wrapper.createDiv("image-converter-preview-container");
-            previewContainer.createEl('div', { text: 'Preview:', cls: 'image-converter-preview-label' });
+            previewContainer.createDiv({ text: 'Preview:', cls: 'image-converter-preview-label' });
             const previewEl = previewContainer.createDiv('image-converter-preview-path');
 
             const updatePreview = async () => {
@@ -2098,7 +2098,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                 .onClick(showVariablesCallback);
 
             const previewContainer = wrapper.createDiv("image-converter-preview-container");
-            previewContainer.createEl('div', { text: 'Preview:', cls: 'image-converter-preview-label' });
+            previewContainer.createDiv({ text: 'Preview:', cls: 'image-converter-preview-label' });
             const previewEl = previewContainer.createDiv('image-converter-preview-path');
 
             const updatePreview = async () => {
@@ -2317,20 +2317,13 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         // Insert AVIF settings after Output Format
         if (preset.outputFormat === "AVIF") {
             let textComponent: TextComponent | undefined;
-            const settingsDocument = containerEl.ownerDocument;
 
-            const buildEncoderDesc = (prefix: string, encoderLabel: string, suffix: string): DocumentFragment => {
-                const fragment = settingsDocument.createDocumentFragment();
-                const prefixSpan = settingsDocument.createElement("span");
-                prefixSpan.textContent = prefix;
-                const encoderSpan = settingsDocument.createElement("span");
-                encoderSpan.textContent = encoderLabel;
-                encoderSpan.className = "image-converter-encoder-highlight";
-                const suffixSpan = settingsDocument.createElement("span");
-                suffixSpan.textContent = suffix;
-                fragment.append(prefixSpan, encoderSpan, suffixSpan);
-                return fragment;
-            };
+            const buildEncoderDesc = (prefix: string, encoderLabel: string, suffix: string): DocumentFragment =>
+                createFragment((fragment) => {
+                    fragment.createSpan({ text: prefix });
+                    fragment.createSpan({ text: encoderLabel, cls: "image-converter-encoder-highlight" });
+                    fragment.createSpan({ text: suffix });
+                });
 
             let encoderDetectionButton: ButtonComponent | undefined;
 
@@ -2353,10 +2346,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                     dropdown.innerHTML = '';
                     const defaultPresets = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo'];
                     defaultPresets.forEach(presetName => {
-                        const option = dropdown.ownerDocument.createElement('option');
-                        option.value = presetName;
-                        option.text = presetName;
-                        dropdown.appendChild(option);
+                        dropdown.createEl('option', { value: presetName, text: presetName });
                     });
                     dropdown.value = preset.ffmpegPreset || 'medium';
                 }
@@ -2494,10 +2484,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                                             
                                             // Add encoder-specific presets
                                             encoderInfo.presetNames.forEach(presetName => {
-                                                const option = dropdown.ownerDocument.createElement('option');
-                                                option.value = presetName;
-                                                option.text = presetName;
-                                                dropdown.appendChild(option);
+                                                dropdown.createEl('option', { value: presetName, text: presetName });
                                             });
                                             
                                             // Set current value or default to middle option
@@ -2532,10 +2519,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                                             if (dropdown) {
                                                 dropdown.innerHTML = '';
                                                 cachedInfo.presetNames.forEach(presetName => {
-                                                    const option = dropdown.ownerDocument.createElement('option');
-                                                    option.value = presetName;
-                                                    option.text = presetName;
-                                                    dropdown.appendChild(option);
+                                                    dropdown.createEl('option', { value: presetName, text: presetName });
                                                 });
 
                                                 const currentPreset = preset.ffmpegPreset || cachedInfo.presetNames[Math.floor(cachedInfo.presetNames.length / 2)];
@@ -2656,10 +2640,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                         if (dropdown) {
                             dropdown.innerHTML = '';
                             encoderInfo.presetNames.forEach(presetName => {
-                                const option = dropdown.ownerDocument.createElement('option');
-                                option.value = presetName;
-                                option.text = presetName;
-                                dropdown.appendChild(option);
+                                dropdown.createEl('option', { value: presetName, text: presetName });
                             });
 
                             const currentPreset = preset.ffmpegPreset || encoderInfo.presetNames[Math.floor(encoderInfo.presetNames.length / 2)];
@@ -2918,7 +2899,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         });
         examplesSection.createEl("summary", { text: "Examples" }); // Use summary for details
 
-        examplesSection.createEl("div", {
+        examplesSection.createDiv({
             cls: "image-converter-format-examples-content"
         });
 
@@ -3012,16 +2993,16 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         });
 
         // Practical example
-        const scenario = content.createEl("div", { cls: "image-converter-format-scenario" });
-        const paths = scenario.createEl("div", { cls: "image-converter-format-paths" });
-        paths.createEl("div", { cls: "image-converter-path-label" }).setText("📄 Note location:");
-        paths.createEl("div", { cls: "image-converter-path-value" }).setText("/Folder/Subfolder1/note.md");
-        paths.createEl("div", { cls: "image-converter-path-label" }).setText("🖼️ Image location:");
-        paths.createEl("div", { cls: "image-converter-path-value" }).setText("/Folder/Subfolder2/image.jpg");
+        const scenario = content.createDiv({ cls: "image-converter-format-scenario" });
+        const paths = scenario.createDiv({ cls: "image-converter-format-paths" });
+        paths.createDiv({ cls: "image-converter-path-label" }).setText("📄 Note location:");
+        paths.createDiv({ cls: "image-converter-path-value" }).setText("/Folder/Subfolder1/note.md");
+        paths.createDiv({ cls: "image-converter-path-label" }).setText("🖼️ Image location:");
+        paths.createDiv({ cls: "image-converter-path-value" }).setText("/Folder/Subfolder2/image.jpg");
 
-        const result = scenario.createEl("div", { cls: "image-converter-format-result" });
-        result.createEl("div", { cls: "image-converter-result-label" }).setText("→ Path becomes:");
-        const resultValue = result.createEl("div", { cls: "image-converter-result-value" });
+        const result = scenario.createDiv({ cls: "image-converter-format-result" });
+        result.createDiv({ cls: "image-converter-result-label" }).setText("→ Path becomes:");
+        const resultValue = result.createDiv({ cls: "image-converter-result-value" });
 
         const updateResult = () => {
             const { linkFormat } = preset;
@@ -3087,7 +3068,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         const card = containerEl.createDiv({
             cls: "image-converter-preset-card image-converter-add-new-preset",
         });
-        card.createEl("div", {
+        card.createDiv({
             text: "+ Add new",
             cls: "image-converter-add-new-preset-text",
         });
@@ -3153,7 +3134,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         containerEl.empty(); // Clear existing content
         this.cachedFirstMarkdownFile = undefined;
 
-        const fragment = containerEl.ownerDocument.createDocumentFragment();
+        const fragment = createFragment();
 
         const addLine = (text: string) => {
             fragment.createEl("p", { text });
@@ -3206,7 +3187,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         containerEl.empty(); // Clear existing content
         this.cachedFirstMarkdownFile = undefined;
 
-        const fragment = containerEl.ownerDocument.createDocumentFragment();
+        const fragment = createFragment();
 
         const addLine = (text: string) => {
             fragment.createEl("p", { text });
@@ -3246,7 +3227,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
     }
 
     getConversionPresetSummary(preset: ConversionPreset): DocumentFragment {
-        const fragment = this.containerEl.ownerDocument.createDocumentFragment();
+        const fragment = createFragment();
 
         const addLine = (text: string) => {
             fragment.createEl("p", { text });
@@ -3356,13 +3337,10 @@ export class ImageConverterSettingTab extends PluginSettingTab {
     }
 
     getResizePresetSummary(preset: NonDestructiveResizePreset): DocumentFragment {
-        const summaryDocument = this.containerEl.ownerDocument;
-        const fragment = summaryDocument.createDocumentFragment();
+        const fragment = createFragment();
 
         const addLine = (text: string) => {
-            const paragraphEl = summaryDocument.createElement("p");
-            paragraphEl.textContent = text;
-            fragment.appendChild(paragraphEl);
+            fragment.createEl("p", { text });
         };
 
         // Store values in variables before the switch statement
@@ -4033,7 +4011,7 @@ export class SaveGlobalPresetModal extends Modal {
             });
 
         // Preset Summary
-        const summaryEl = contentEl.createEl("div", { cls: "image-converter-preset-summary" });
+        const summaryEl = contentEl.createDiv({ cls: "image-converter-preset-summary" });
         this.updateSummary(summaryEl);
 
         // --- Buttons ---
@@ -4081,24 +4059,17 @@ export class SaveGlobalPresetModal extends Modal {
             (presetItem) => presetItem.name === this.plugin.settings.nonDestructiveResizeSettings.selectedResizePreset
         );
 
-        const summaryDocument = summaryEl.ownerDocument;
         // Use DocumentFragment for efficient DOM updates
-        const fragment = summaryDocument.createDocumentFragment();
+        const fragment = createFragment();
 
         // Helper function to create a section title
-        const createSectionTitle = (title: string) => {
-            const titleEl = summaryDocument.createElement("div");
-            titleEl.classList.add("summary-section-title");
-            titleEl.textContent = title;
-            return titleEl;
-        };
+        const createSectionTitle = (title: string) => createDiv({ cls: "summary-section-title", text: title });
 
         // Helper function to create a summary item
         const createSummaryItem = (label: string, value: string | undefined | number | boolean, boldValue = false) => {
-            const itemEl = summaryDocument.createElement("div");
-            itemEl.classList.add("summary-item");
-            itemEl.createEl("span", { text: `${label}: `, cls: "summary-label" });
-            itemEl.createEl("span", {
+            const itemEl = createDiv({ cls: "summary-item" });
+            itemEl.createSpan({ text: `${label}: `, cls: "summary-label" });
+            itemEl.createSpan({
                 text: value !== undefined && value !== null ? value.toString() : "None",
                 cls: boldValue ? "summary-value-bold" : "summary-value",
             });
@@ -4108,8 +4079,7 @@ export class SaveGlobalPresetModal extends Modal {
         // Function to add a preset summary section
         const addPresetSummary = (presetType: string, preset: FolderPreset | FilenamePreset | ConversionPreset | LinkFormatPreset | NonDestructiveResizePreset | undefined) => {
             if (preset) {
-                const sectionEl = summaryDocument.createElement("div");
-                sectionEl.classList.add("summary-section");
+                const sectionEl = createDiv({ cls: "summary-section" });
                 sectionEl.appendChild(createSectionTitle(`${presetType} Preset: ${preset.name}`));
 
                 switch (presetType) {
@@ -4284,7 +4254,7 @@ export class AvailableVariablesModal extends Modal {
         contentEl.createEl("h2", { text: "Available variables" });
 
         // Create search container
-        const searchContainer = contentEl.createEl("div", { cls: "variable-search-container" });
+        const searchContainer = contentEl.createDiv({ cls: "variable-search-container" });
         
         // Create search input
         this.searchInput = searchContainer.createEl("input", {
@@ -4294,13 +4264,13 @@ export class AvailableVariablesModal extends Modal {
         });
 
         // Add search icon (optional visual enhancement)
-        searchContainer.createEl("span", { 
+        searchContainer.createSpan({ 
             text: "🔍", 
             cls: "variable-search-icon" 
         });
 
         // Create content container for the variables
-        this.contentContainer = contentEl.createEl("div", { cls: "variable-content-container" });
+        this.contentContainer = contentEl.createDiv({ cls: "variable-content-container" });
 
         // Get categorized variables once
         this.categorizedVariables = this.variableProcessor.getCategorizedVariables();
@@ -4336,7 +4306,7 @@ export class AvailableVariablesModal extends Modal {
 
             // Only show category if it has matching variables
             if (filteredVariables.length > 0) {
-                const categoryEl = this.contentContainer.createEl("div", { cls: "variable-category" });
+                const categoryEl = this.contentContainer.createDiv({ cls: "variable-category" });
                 categoryEl.createEl("h4", { text: category, cls: "variable-category-title" });
                 
                 const table = categoryEl.createEl("table", { cls: "variable-table" });
@@ -4395,7 +4365,7 @@ export class AvailableVariablesModal extends Modal {
 
         // Show "no results" message if no variables match
         if (searchTerm && this.contentContainer.children.length === 0) {
-            this.contentContainer.createEl("div", { 
+            this.contentContainer.createDiv({ 
                 cls: "variable-no-results",
                 text: `No variables found matching "${searchTerm}"`
             });

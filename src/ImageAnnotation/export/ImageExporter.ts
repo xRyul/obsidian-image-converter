@@ -320,7 +320,7 @@ export class ImageExporter {
         try {
             const canvasElement = canvas.toCanvasElement(scaleToOriginal);
 
-            const tempCanvas = document.createElement('canvas');
+            const tempCanvas = createEl('canvas');
             tempCanvas.width = finalWidth * scaleToOriginal;
             tempCanvas.height = finalHeight * scaleToOriginal;
             const tempCtx = tempCanvas.getContext('2d');
@@ -388,7 +388,7 @@ export class ImageExporter {
     ): Promise<ArrayBuffer | null> {
         try {
             const nativeCanvas = canvas.getElement();
-            const tempCanvas = document.createElement('canvas');
+            const tempCanvas = createEl('canvas');
             tempCanvas.width = finalWidth * scaleToOriginal;
             tempCanvas.height = finalHeight * scaleToOriginal;
             const tempCtx = tempCanvas.getContext('2d');

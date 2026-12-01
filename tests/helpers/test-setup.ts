@@ -246,10 +246,17 @@ beforeEach(() => {
   }
 
   // Obsidian's global DOM helpers: each returns a detached node, as in Obsidian
+  // createEl goes straight through document.createElement, so tests that spy on it
+  // (e.g. to return a fake canvas) still intercept it.
   if (!(globalThis as any).createEl) {
-    (globalThis as any).createEl = (tag: string, opts?: any) => {
-      const el = (document.createDocumentFragment() as any).createEl(tag, opts);
-      el.remove();
+    (globalThis as any).createEl = (tag: string, opts?: string | { cls?: string; text?: string; attr?: Record<string, string> }) => {
+      const el = document.createElement(tag);
+      const info = typeof opts === 'string' ? { cls: opts } : opts;
+      if (info?.cls) el.className = info.cls;
+      if (info?.text) el.textContent = info.text;
+      if (info?.attr) {
+        Object.entries(info.attr).forEach(([key, value]) => el.setAttribute(key, String(value)));
+      }
       return el;
     };
   }
@@ -258,6 +265,16 @@ beforeEach(() => {
   }
   if (!(globalThis as any).createSpan) {
     (globalThis as any).createSpan = (opts?: any) => (globalThis as any).createEl('span', opts);
+  }
+  if (!(globalThis as any).createSvg) {
+    (globalThis as any).createSvg = (tag: string, opts?: { cls?: string; attr?: Record<string, string> }) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      if (opts?.cls) el.setAttribute('class', opts.cls);
+      if (opts?.attr) {
+        Object.entries(opts.attr).forEach(([key, value]) => el.setAttribute(key, String(value)));
+      }
+      return el;
+    };
   }
   if (!(globalThis as any).createFragment) {
     (globalThis as any).createFragment = (callback?: (fragment: DocumentFragment) => void) => {

@@ -141,7 +141,7 @@ export function getComplementaryColors(hex: string): string[] {
 }
 
 export async function analyzeImageColors(img: HTMLImageElement): Promise<{ dominantColors: string[]; complementaryColors: string[][] }> {
-    const tempCanvas = document.createElement('canvas');
+    const tempCanvas = createEl('canvas');
     const ctx = tempCanvas.getContext('2d');
     if (!ctx) return { dominantColors: [], complementaryColors: [] };
 

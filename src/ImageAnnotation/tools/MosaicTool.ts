@@ -308,8 +308,7 @@ export class MosaicTool {
         const columns = Math.max(1, Math.round(region.width / blockSize));
         const rows = Math.max(1, Math.round(region.height / blockSize));
 
-        const doc = source.ownerDocument ?? activeDocument;
-        const blocks = doc.createElement('canvas');
+        const blocks = createEl('canvas');
         blocks.width = columns;
         blocks.height = rows;
 

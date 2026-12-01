@@ -271,7 +271,7 @@ export class PresetSelectionModal extends Modal {
         const labelRow = group.createDiv("image-converter-label-dropdown-row");
         
         // Label on the left
-        labelRow.createEl("div", {
+        labelRow.createDiv({
             text: label,
             cls: "image-converter-group-label"
         });
@@ -356,7 +356,7 @@ export class PresetSelectionModal extends Modal {
         this.processingCardPreview = headerContent.createDiv("image-converter-processing-preview-text");
         
         // Chevron icon (moved to the right)
-        this.processingCardChevron = headerContent.createEl("span", {
+        this.processingCardChevron = headerContent.createSpan({
             text: "▶",
             cls: "image-converter-processing-card-chevron"
         });
@@ -370,8 +370,8 @@ export class PresetSelectionModal extends Modal {
         
         // Column Header Row 1: Format and Link
         const headerRow1 = this.processingCardContent.createDiv("image-converter-grid-header-row");
-        headerRow1.createEl("div", { text: "Format", cls: "image-converter-grid-header" });
-        headerRow1.createEl("div", { text: "Link", cls: "image-converter-grid-header" });
+        headerRow1.createDiv({ text: "Format", cls: "image-converter-grid-header" });
+        headerRow1.createDiv({ text: "Link", cls: "image-converter-grid-header" });
         
         // Component Row 1: Format dropdown and Link dropdown
         const componentRow1 = this.processingCardContent.createDiv("image-converter-grid-component-row");
@@ -415,8 +415,8 @@ export class PresetSelectionModal extends Modal {
 
         // Column Header Row 2: Resize and Quality
         const headerRow2 = this.processingCardContent.createDiv("image-converter-grid-header-row");
-        headerRow2.createEl("div", { text: "Resize", cls: "image-converter-grid-header" });
-        const qualityHeader = headerRow2.createEl("div", { 
+        headerRow2.createDiv({ text: "Resize", cls: "image-converter-grid-header" });
+        const qualityHeader = headerRow2.createDiv({ 
             text: `Quality ${this.selectedConversionPreset.quality}%`, 
             cls: "image-converter-grid-header image-converter-quality-header" 
         });
@@ -471,7 +471,7 @@ export class PresetSelectionModal extends Modal {
         const previewSection = container.createDiv("image-converter-compact-preview");
         
         const previewHeader = previewSection.createDiv("image-converter-preview-header-compact");
-        previewHeader.createEl("span", { text: "Preview", cls: "image-converter-preview-title-compact" });
+        previewHeader.createSpan({ text: "Preview", cls: "image-converter-preview-title-compact" });
         
         this.previewContainer = previewSection.createDiv("image-converter-preview-content-compact");
     }
@@ -655,7 +655,7 @@ export class PresetSelectionModal extends Modal {
                 const folderTemplate = this.temporaryCustomFolderOverride || "";
                 const filenameTemplate = this.temporaryCustomFilenameOverride || "";
 
-                const newContent = document.createElement("div");
+                const newContent = createDiv();
 
                 if (folderTemplate || filenameTemplate) {
                     const folderPath = folderTemplate
@@ -674,12 +674,12 @@ export class PresetSelectionModal extends Modal {
 
                     const fullPath = [folderPath, filename].filter(Boolean).join("/");
 
-                    newContent.createEl("div", {
+                    newContent.createDiv({
                         text: fullPath || "No path specified",
                         cls: "image-converter-preview-path-compact"
                     });
                 } else {
-                    newContent.createEl("div", {
+                    newContent.createDiv({
                         text: "Enter templates to see preview",
                         cls: "image-converter-preview-empty-compact"
                     });
@@ -694,7 +694,7 @@ export class PresetSelectionModal extends Modal {
                 console.error("Preview generation error:", error);
                 if (this.previewContainer) {
                     this.previewContainer.empty();
-                    this.previewContainer.createEl("div", {
+                    this.previewContainer.createDiv({
                         text: "Error generating preview",
                         cls: "image-converter-preview-error-compact"
                     });

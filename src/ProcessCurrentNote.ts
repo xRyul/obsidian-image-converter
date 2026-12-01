@@ -77,18 +77,18 @@ export class ProcessCurrentNote extends Modal {
 			cls: "image-counts-display",
 		});
 
-		countsDisplay.createEl("span", { text: "Total images found: " });
-		this.imageCountDisplay = countsDisplay.createEl("span");
+		countsDisplay.createSpan({ text: "Total images found: " });
+		this.imageCountDisplay = countsDisplay.createSpan();
 
 		countsDisplay.createEl("br");
 
-		countsDisplay.createEl("span", { text: "To be processed: " });
-		this.processedCountDisplay = countsDisplay.createEl("span");
+		countsDisplay.createSpan({ text: "To be processed: " });
+		this.processedCountDisplay = countsDisplay.createSpan();
 
 		countsDisplay.createEl("br");
 
-		countsDisplay.createEl("span", { text: "Skipped: " });
-		this.skippedCountDisplay = countsDisplay.createEl("span");
+		countsDisplay.createSpan({ text: "Skipped: " });
+		this.skippedCountDisplay = countsDisplay.createSpan();
 
 		// Warning message
 		headerContainer.createEl("p", {

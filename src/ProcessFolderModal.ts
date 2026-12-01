@@ -189,22 +189,22 @@ export class ProcessFolderModal extends Modal {
         // Set initial description
         updateDescription(this.selectedImageSource);
         // Image Counts
-        countsDisplay.createEl("span", { text: "Total images found: " });
-        this.imageCountDisplay = countsDisplay.createEl("span", {
+        countsDisplay.createSpan({ text: "Total images found: " });
+        this.imageCountDisplay = countsDisplay.createSpan({
             text: this.imageCount.toString(),
         });
 
         countsDisplay.createEl("br");
 
-        countsDisplay.createEl("span", { text: "To be skipped: " });
-        this.skippedCountDisplay = countsDisplay.createEl("span", {
+        countsDisplay.createSpan({ text: "To be skipped: " });
+        this.skippedCountDisplay = countsDisplay.createSpan({
             text: this.skippedCount.toString(),
         });
 
         countsDisplay.createEl("br");
 
-        countsDisplay.createEl("span", { text: "To be processed: " });
-        this.processedCountDisplay = countsDisplay.createEl("span", {
+        countsDisplay.createSpan({ text: "To be processed: " });
+        this.processedCountDisplay = countsDisplay.createSpan({
             text: this.processedCount.toString(),
         });
 

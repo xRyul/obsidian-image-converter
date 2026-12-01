@@ -707,7 +707,7 @@ if (format === 'ORIGINAL') {
             const rgba = UTIF.toRGBA8(ifds[0]);
 
             // Create canvas and draw image
-            const canvas = document.createElement('canvas');
+            const canvas = createEl('canvas');
             canvas.width = ifds[0].width;
             canvas.height = ifds[0].height;
             const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
@@ -1146,7 +1146,7 @@ ffmpeg.on('error', (err: Error) => {
         return new Promise((resolve) => {
             const img = new Image();
             img.onload = () => {
-                const canvas = document.createElement('canvas');
+                const canvas = createEl('canvas');
                 canvas.width = img.width;
                 canvas.height = img.height;
                 const ctx = canvas.getContext('2d');
@@ -1331,7 +1331,7 @@ image.onload = () => { try {
                         outHeight = image.naturalHeight;
                     }
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     const context = canvas.getContext('2d', {
                         willReadFrequently: false
                     });
@@ -1498,7 +1498,7 @@ image.onload = () => { try {
                         outHeight = image.naturalHeight;
                     }
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     // For JPG, we definitely want to disable alpha
                     const context = canvas.getContext('2d', {
                         willReadFrequently: false,
@@ -1667,7 +1667,7 @@ image.onload = () => { try {
                         outHeight = image.naturalHeight;
                     }
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     // For PNG, we want to keep alpha channel
                     const context = canvas.getContext('2d', {
                         willReadFrequently: colorDepth < 1, // Only if we need color reduction
@@ -1937,7 +1937,7 @@ image.onload = () => { try {
                         enlargeOrReduce
                     );
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     canvas.width = imageWidth;
                     canvas.height = imageHeight;
 
@@ -2028,7 +2028,7 @@ async resizeImage(
                         enlargeOrReduce
                     );
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     canvas.width = imageWidth;
                     canvas.height = imageHeight;
 
@@ -2184,7 +2184,7 @@ canvas.toBlob(
      * @returns The image data with reduced color depth.
      */
     private reduceColorDepth(imageData: ImageData, colorDepth: number): ImageData {
-        const canvas = document.createElement('canvas');
+        const canvas = createEl('canvas');
         const ctx = canvas.getContext('2d');
         if (!ctx) {
             throw new Error('Failed to get canvas context');

@@ -238,13 +238,13 @@ export class ProcessSingleImageModal extends Modal {
             ];
 
             const buildEncoderDesc = (prefix: string, encoderLabel: string, suffix: string): DocumentFragment => {
-                const fragment = document.createDocumentFragment();
-                const prefixSpan = document.createElement("span");
+                const fragment = createFragment();
+                const prefixSpan = createSpan();
                 prefixSpan.textContent = prefix;
-                const encoderSpan = document.createElement("span");
+                const encoderSpan = createSpan();
                 encoderSpan.textContent = encoderLabel;
                 encoderSpan.className = "image-converter-encoder-highlight";
-                const suffixSpan = document.createElement("span");
+                const suffixSpan = createSpan();
                 suffixSpan.textContent = suffix;
                 fragment.append(prefixSpan, encoderSpan, suffixSpan);
                 return fragment;
@@ -285,7 +285,7 @@ export class ProcessSingleImageModal extends Modal {
                     presetSetting.setDesc(`Encoding preset for ${encoder} (speed vs. compression).`);
                     presetSelectEl.innerHTML = "";
                     encoderInfo.presetNames.forEach(presetName => {
-                        const option = document.createElement("option");
+                        const option = createEl("option");
                         option.value = presetName;
                         option.text = presetName;
                         presetSelectEl?.appendChild(option);
@@ -318,7 +318,7 @@ export class ProcessSingleImageModal extends Modal {
                     presetSetting.setDesc("Encoding preset (speed vs. compression).");
                     presetSelectEl.innerHTML = "";
                     defaultPresetNames.forEach(presetName => {
-                        const option = document.createElement("option");
+                        const option = createEl("option");
                         option.value = presetName;
                         option.text = presetName;
                         presetSelectEl?.appendChild(option);
