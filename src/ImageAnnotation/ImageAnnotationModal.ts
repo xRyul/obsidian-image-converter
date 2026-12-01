@@ -90,7 +90,7 @@ export class ImageAnnotationModal extends Modal {
 
     private setupCloseButton(): void {
         const closeButton = this.modalEl.querySelector('.modal-close-button');
-        if (closeButton instanceof HTMLElement) {
+        if (closeButton?.instanceOf(HTMLElement)) {
             this.componentContainer.registerDomEvent(closeButton, 'click', (e: MouseEvent) => {
                 e.stopPropagation();
                 this.close();
@@ -327,7 +327,7 @@ export class ImageAnnotationModal extends Modal {
 
         // Show/hide preset buttons
         const presetContainer = this.modalEl.querySelector('.image-converter-annotation-tool-preset-buttons');
-        if (presetContainer instanceof HTMLElement) {
+        if (presetContainer?.instanceOf(HTMLElement)) {
             presetContainer.toggleClass('is-hidden', tool === ToolMode.NONE || tool === ToolMode.MOSAIC);
             this.updatePresetButtons();
         }
