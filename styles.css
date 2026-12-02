@@ -3439,16 +3439,6 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Legacy styles - keeping for backward compatibility */
-.image-converter-compact-input-row {
-	display: flex;
-	align-items: stretch;
-	gap: 16px;
-	padding: 16px;
-	background: var(--background-secondary);
-	border-radius: 8px;
-	border: 1px solid var(--background-modifier-border);
-}
-
 .image-converter-compact-label {
 	min-width: 80px;
 	font-weight: 500;
@@ -3519,16 +3509,6 @@ button.image-converter-encoder-detected:hover,
 	background: var(--background-primary);
 }
 
-.image-converter-preset-mini-setting {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-}
-
-.image-converter-preset-mini-setting .setting-item-control {
-	margin-left: 0 !important;
-}
-
 /* Additional styling for the new text and preset setting items */
 .image-converter-text-setting-item {
 	padding: 0 !important;
@@ -3539,27 +3519,6 @@ button.image-converter-encoder-detected:hover,
 
 .image-converter-text-setting-item .setting-item-control {
 	margin-left: 0 !important;
-}
-
-.image-converter-preset-setting-item {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
-}
-
-.image-converter-preset-setting-item .setting-item-control {
-	margin-left: 0 !important;
-}
-
-.image-converter-text-input {
-	width: 100% !important;
-	height: 32px !important;
-	padding: 4px 8px !important;
-	border-radius: 4px !important;
-	border: 1px solid var(--background-modifier-border) !important;
-	background: var(--background-primary) !important;
-	font-size: var(--font-ui-small) !important;
 }
 
 .image-converter-preset-dropdown {
@@ -3639,14 +3598,6 @@ button.image-converter-encoder-detected:hover,
 /* Hide setting item borders in compact layout */
 .image-converter-compact-container .setting-item {
 	border-top: none !important;
-}
-
-/* Ensure consistent heights for all interactive elements */
-.image-converter-compact-input-row input,
-.image-converter-compact-input-row select,
-.image-converter-compact-input-row .dropdown {
-	height: 32px !important;
-	box-sizing: border-box !important;
 }
 
 /* Processing Card Layout */
@@ -3892,11 +3843,6 @@ button.image-converter-encoder-detected:hover,
 
 .image-converter-help-compact {
 	margin-top: 16px;
-}
-
-.image-converter-help-compact-btn {
-	font-size: 0.85em !important;
-	padding: 4px 8px !important;
 }
 
 /* Ensure dropdowns and inputs have proper sizing - made thinner for compact design */
