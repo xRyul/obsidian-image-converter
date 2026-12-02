@@ -1194,9 +1194,10 @@ button.image-converter-encoder-detected:hover,
 /* ----------------------------------------------------------------------- */
 
 /* --------------- IMAGE CAPTION STYLING ------------------------------ */
-/* Container styling for captioned images */
-.image-captions-enabled .internal-embed.image-embed[alt] {
-	display: flex !important;
+/* Container styling for captioned images. Specific enough (0,7,0) to win over a theme's
+   display: block on image embeds (0,5,1), and over the alignment rules (0,6,0) */
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt] {
+	display: flex;
 	flex-direction: column;
 	align-items: var(--image-converter-caption-align-items);
 	justify-content: center;
@@ -2949,11 +2950,18 @@ button.image-converter-encoder-detected:hover,
 
 /* ---------------------- IMAGE ALIGNMENT --------------------------- */
 /* ------------------------------------------------------------------ */
-/* We could add a border or other visual indicator here?? For now it is just
-    generally class to keep for identification purposes.*/
-/*.image-converter-aligned {
-    border: 1px solid red; 
-} */
+/* The alignment classes go on the image, on its embed (.image-embed), and on the resize
+   container that wraps the image while it is hovered.
+   - The embed is laid out: floated for wrapping, otherwise placed left, centred or right.
+     An external image in Reading view has no embed, so it is laid out itself.
+   - Inside the embed, the image (and the resize container) gets no margin, so hovering
+     never moves it. A left or right aligned image floats to that side, which a theme's
+     auto margins on images (Blue Topaz, Shimmering Focus) cannot change: auto margins on
+     a float are 0. A centred one keeps auto margins.
+   - The embed's margins are the sum of what the embed and the image each had before, so
+     the gaps around an image are unchanged.
+   No !important: these rules are specific enough to win over themes that style image
+   embeds, such as a full-width embed (0,5,1) or centred images (0,6,2). */
 
 /* General styles for image positioning (using flexbox) - apply to containers */
 .image-position-left {
@@ -2993,114 +3001,160 @@ button.image-converter-encoder-detected:hover,
 	text-align: right;
 }
 
-/* ===== Live Preview Specific Styles ===== */
-.markdown-source-view.mod-cm6 {
-	/* Left alignment WITH wrapping */
-	.image-wrap.image-position-left .image-wrap.image-position-left {
-		float: left !important; /* !important to override Obsidian */
-		margin: 0 1em 0.5em 0 !important;
-		clear: left !important;
-		/* position: relative !important;  to allow right-click and allow it to be above any other content
-        z-index: 10 !important */
-	}
+/* ===== Inside an aligned embed: the image and, while hovered, the resize container ===== */
 
-	/* Right alignment WITH wrapping */
-	.image-wrap.image-position-right {
-		float: right !important;
-		margin: 0em 0 0.5em 1em !important;
-		clear: right !important;
-		/* position: relative; THIS WORKS BUT BREAKS HANDLES to allow right-click and allow it to be above any other content */
-		/* z-index: 10; */
-	}
-
-	/* Left alignment WITHOUT wrapping */
-	.image-no-wrap.image-position-left {
-		display: block !important;
-		margin: auto !important;
-		margin-left: 0 !important;
-		clear: both !important;
-		float: none !important;
-	}
-
-	/* Right alignment WITHOUT wrapping */
-	.image-no-wrap.image-position-right {
-		display: block !important;
-		margin: auto !important;
-		margin-right: 0 !important;
-		clear: both !important;
-		float: none !important;
-	}
-
-	/* Center alignment (always no wrap) */
-	.image-position-center {
-		display: block !important;
-		margin: auto !important;
-		clear: both !important;
-		float: none !important;
-		text-align: center !important;
-		/* For the image itself */
-	}
-
-	.image-captions-figure {
-		margin: 0;
-		padding: 2px;
-		display: inline-table;
-		border-radius: 2px;
-	}
-
-	/* Center alignment for internal embeds */
-	.internal-embed.image-embed.image-position-center {
-		text-align: center !important;
-	}
+.image-embed:is(.image-wrap, .image-no-wrap) :is(img, .image-resize-container) {
+	display: block;
+	float: none;
+	clear: none;
+	margin: 0;
 }
 
-/* ------------------------ Reading Mode Styles --------------------------------------*/
-.markdown-reading-view {
-	/* Left alignment WITH wrapping */
-	.image-wrap.image-position-left {
-		float: left !important;
-		margin: 0 1em 0.5em 0 !important;
-		clear: left !important;
-	}
+.image-embed.image-position-left:is(.image-wrap, .image-no-wrap) :is(img, .image-resize-container) {
+	float: left;
+}
 
-	/* Right alignment WITH wrapping */
-	.image-wrap.image-position-right {
-		float: right !important;
-		margin: 0em 0 0.5em 1em !important;
-		clear: right !important;
-	}
+.image-embed.image-position-right:is(.image-wrap, .image-no-wrap) :is(img, .image-resize-container) {
+	float: right;
+}
 
-	/* Left alignment WITHOUT wrapping */
-	.image-no-wrap.image-position-left {
-		display: block !important;
-		margin: auto !important;
-		margin-left: 0 !important;
-		clear: both !important;
-		float: none !important;
-	}
+.image-embed.image-position-center:is(.image-wrap, .image-no-wrap) :is(img, .image-resize-container) {
+	margin: 0 auto;
+}
 
-	/* Right alignment WITHOUT wrapping */
-	.image-no-wrap.image-position-right {
-		display: block !important;
-		margin: auto !important;
-		margin-right: 0 !important;
-		clear: both !important;
-		float: none !important;
-	}
+/* Obsidian 1.13+ wraps the image in .image-wrapper, an inline flex box. An inline block
+   instead holds the floated image, and sits on the line the same way */
+.image-embed:is(.image-wrap, .image-no-wrap):is(.image-position-left, .image-position-center, .image-position-right) > .image-wrapper {
+	display: inline-block;
+}
 
-	/* Center alignment (always no wrap) */
-	.image-position-center {
-		display: block !important;
-		margin: auto !important;
-		clear: both !important;
-		float: none !important;
-		text-align: center !important;
-	}
+/* ===== Live Preview: the embed is as wide as its image, and holds the floated image ===== */
 
-	/* Center alignment for internal embeds */
-	.internal-embed.image-embed.image-position-center {
-		text-align: center !important;
-	}
+/* Left alignment WITH wrapping */
+.markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-left {
+	width: fit-content;
+	float: left;
+	margin: 0 calc(1em + 10px) 0.5em 0;
+	clear: left;
+}
+
+/* Right alignment WITH wrapping */
+.markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-right {
+	width: fit-content;
+	float: right;
+	margin: 0 0 1em 2em;
+	clear: right;
+}
+
+/* Left alignment WITHOUT wrapping */
+.markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-left {
+	display: flow-root;
+	width: fit-content;
+	margin: 0 auto 0 0;
+	clear: both;
+	float: none;
+}
+
+/* Right alignment WITHOUT wrapping */
+.markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-right {
+	display: flow-root;
+	width: fit-content;
+	margin: 0 0 0 auto;
+	clear: both;
+	float: none;
+}
+
+/* Center alignment (always no wrap) */
+.markdown-source-view.mod-cm6 .cm-content .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
+	display: flow-root;
+	width: fit-content;
+	margin: 0 auto;
+	clear: both;
+	float: none;
+	text-align: center;
+}
+
+/* ===== Reading view ===== */
+
+/* Left alignment WITH wrapping */
+.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-wrap.image-position-left {
+	width: fit-content;
+	float: left;
+	margin: 0 2em 1em 0;
+	clear: left;
+}
+
+/* Right alignment WITH wrapping */
+.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-wrap.image-position-right {
+	width: fit-content;
+	float: right;
+	margin: 0 0 1em 2em;
+	clear: right;
+}
+
+/* Without wrapping, the embed spans the line and holds the floated image. The margins
+   place a captioned embed, which is only as wide as its image */
+.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-no-wrap.image-position-left {
+	display: flow-root;
+	margin: 0 auto 0 0;
+	clear: both;
+	float: none;
+}
+
+.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-no-wrap.image-position-right {
+	display: flow-root;
+	margin: 0 0 0 auto;
+	clear: both;
+	float: none;
+}
+
+/* Center alignment (always no wrap) */
+.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
+	display: flow-root;
+	margin: 0 auto;
+	clear: both;
+	float: none;
+	text-align: center;
+}
+
+/* ===== An image without an embed (an external image in Reading view) ===== */
+/* :not(.image-embed img) leaves out images inside an embed, which the embed lays out */
+
+/* Left alignment WITH wrapping */
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-left:not(.image-embed img) {
+	float: left;
+	margin: 0 1em 0.5em 0;
+	clear: left;
+}
+
+/* Right alignment WITH wrapping */
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-right:not(.image-embed img) {
+	float: right;
+	margin: 0 0 0.5em 1em;
+	clear: right;
+}
+
+/* Left and right alignment WITHOUT wrapping */
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-left:not(.image-embed img) {
+	display: block;
+	margin: 0 auto 0 0;
+	clear: both;
+	float: none;
+}
+
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-right:not(.image-embed img) {
+	display: block;
+	margin: 0 0 0 auto;
+	clear: both;
+	float: none;
+}
+
+/* Center alignment (always no wrap) */
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-position-center:not(.image-embed img) {
+	display: block;
+	margin: 0 auto;
+	clear: both;
+	float: none;
 }
 
 /* --- List Handle Position --- */

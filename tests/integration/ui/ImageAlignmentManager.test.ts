@@ -239,6 +239,34 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     expect((img as any).style.height).toBe('77px');
   });
 
+  // ========== 12.6.a External images ==========
+  it('12.6.a External image: classes go on its embed too, which Live Preview renders without internal-embed', async () => {
+    const notePath = 'Notes/n1.md';
+    const src = 'https://example.com/pic.png';
+    document.body.innerHTML = '';
+    const container = document.createElement('div');
+    container.className = 'markdown-source-view mod-cm6';
+    const embed = container.createDiv({ cls: 'image-embed' });
+    const img = embed.createDiv({ cls: 'image-wrapper' }).createEl('img');
+    img.setAttribute('src', src);
+    document.body.appendChild(container);
+
+    // Applied from the cache, as when the note opens
+    await manager.saveImageAlignmentToCache(notePath, src, 'center', '', '', false);
+    await manager.applyAlignmentsToNote(notePath);
+    expect(embed.classList.contains('image-position-center')).toBe(true);
+    expect(embed.classList.contains('image-no-wrap')).toBe(true);
+
+    // Applied from the context menu
+    (app.workspace.getActiveFile as any) = vi.fn(() => fakeTFile({ path: notePath }));
+    plugin.ImageAlignmentManager = manager;
+    const alignment = new ImageAlignment(app as any, plugin, manager);
+    await alignment.updateImageAlignment(img, { align: 'right', wrap: true });
+    expect(embed.classList.contains('image-position-right')).toBe(true);
+    expect(embed.classList.contains('image-wrap')).toBe(true);
+    expect(embed.classList.contains('image-position-center')).toBe(false);
+  });
+
   // ========== 12.7 Multiple images ==========
   it('12.7 Multiple images: distinct cache entries applied per image', async () => {
     const notePath = 'Notes/n1.md';

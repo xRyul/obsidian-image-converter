@@ -158,8 +158,9 @@ export class ImageAlignment extends Component {
         }
 
         // Always apply alignment, do not skip based on current alignment
-        // Parent embed handling
-        const parentEmbed = img.matchParent('.internal-embed.image-embed'); // Use matchParent
+        // Parent embed handling. Live Preview wraps an external image in an .image-embed
+        // without .internal-embed, and the CSS lays out the embed, so match any image embed
+        const parentEmbed = img.matchParent('.image-embed');
         if (parentEmbed) {
             // Remove each class token individually to match DOMTokenList semantics
             parentEmbed.removeClass('image-position-left');
@@ -231,8 +232,8 @@ export class ImageAlignment extends Component {
             img.addClass(options.wrap ? 'image-wrap' : 'image-no-wrap');
         }
 
-        // --- Apply Visual Changes to PARENT SPAN ---
-        const parentEmbed = img.matchParent('.internal-embed.image-embed');
+        // --- Apply Visual Changes to PARENT EMBED (internal, or an external image's in Live Preview) ---
+        const parentEmbed = img.matchParent('.image-embed');
         if (parentEmbed) {
             parentEmbed.removeClass('image-position-left');
             parentEmbed.removeClass('image-position-center');
