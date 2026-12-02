@@ -3074,6 +3074,43 @@ button.image-converter-encoder-detected:hover,
 	text-align: center;
 }
 
+/* ===== Live Preview: lists and quotes beside an image aligned left with wrapping ===== */
+/* Obsidian gives a list or quote line a hanging indent (padding-inline-start and a negative
+   text-indent), measured from where its "- " or "> " ends. A left float pushed that marker
+   right, so the bullet sat in the gap, and once Obsidian measured the line again (on typing
+   in it, or hovering the image) its bullet and text were drawn over the image.
+   - A list or quote line is laid out as its own block (flow-root), which sits next to the
+     float instead of flowing under it, so its marker starts after the image and the measured
+     indent stays right. Its width is auto, so it narrows beside the image: a theme that sets
+     a width on lines (Minimal, 0,6,1) would push it below instead. A line that holds a wrapped
+     image is left out: as its own block, it would keep the image to itself and stop the lines
+     below from wrapping.
+   - An image in a list or quote line starts one line down, and shape-outside leaves that
+     first line free, so the line's own marker stays where it is. The line's height is taken
+     on the line, as a registered <length>, because some themes give image embeds
+     line-height: 0 (Cupertino), where the embed's own 1lh would be 0.
+   The fallback before 1lh is for an Obsidian older than Chromium 109 */
+@property --image-converter-line-height {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 0px;
+}
+
+.markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote):not(:has(> .image-embed.image-wrap)) {
+	display: flow-root;
+	width: auto;
+}
+
+.markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote):has(> .image-embed.image-wrap.image-position-left) {
+	--image-converter-line-height: calc(var(--line-height-normal) * 1em);
+	--image-converter-line-height: 1lh;
+}
+
+.markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote) > .image-embed.image-wrap.image-position-left {
+	margin-top: var(--image-converter-line-height);
+	shape-outside: inset(var(--image-converter-line-height) 0 0 0);
+}
+
 /* ===== Reading view ===== */
 
 /* Left alignment WITH wrapping */
