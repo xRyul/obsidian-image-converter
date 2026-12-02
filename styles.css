@@ -2817,10 +2817,6 @@ button.image-converter-encoder-detected:hover,
 	cursor: default;
 }
 
-.image-resize-border:hover:has(.resizing) {
-	cursor: grabbing !important;
-}
-
 /* Style for external images when resizing is active */
 .image-resize-border.resizing {
 	cursor: grabbing !important;
