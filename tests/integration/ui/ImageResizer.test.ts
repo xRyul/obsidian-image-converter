@@ -1298,6 +1298,29 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     expect(heightPx).toBeGreaterThan(0);
   });
 
+  it('13.12a External image edge-resize: the cursor shows grabbing while resizing, then follows the pointer again', () => {
+    const { resizer } = makeResizer();
+    const { container } = setupView();
+    const img = addExternalImage(container);
+    img.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100, x: 0, y: 0, toJSON: () => ({}) });
+
+    // Pointer at the left edge
+    (resizer as any).handleImageHover({ target: img, clientX: 1, clientY: 50 } as any);
+    expect(img.style.cursor).toBe('ew-resize');
+
+    img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 1, clientY: 50 }));
+    expect(img.classList.contains('resizing')).toBe(true);
+    expect(img.style.cursor).toBe('grabbing');
+
+    // Edge detection keeps running during the resize: pointer now at the top edge
+    (resizer as any).handleEdgeDetection({ target: img, clientX: 100, clientY: 1 } as any, img);
+    expect(img.style.cursor).toBe('grabbing');
+
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(img.classList.contains('resizing')).toBe(false);
+    expect(img.style.cursor).toBe('ns-resize');
+  });
+
   it('13.13 Alignment cache update on drag-resize when enabled', async () => {
     const getImageAlignment = vi.fn(() => ({ position: 'left', width: '', height: '', wrap: true }));
     const saveImageAlignmentToCache = vi.fn(async () => {});

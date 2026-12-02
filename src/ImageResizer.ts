@@ -153,6 +153,8 @@ export class ImageResizer extends Component {
     resizeSensitivity: number;
     scrollwheelModifier: "None" | "Shift" | "Control" | "Alt" | "Meta";
     private lastMouseEvent: MouseEvent | null = null;
+    // The external image's cursor for the pointer's place over it, kept during a resize to come back afterwards
+    private edgeCursor: ResizeCursor = 'default';
 
     EDGE_SIZE = 30; // Increased constant for edge detection threshold
 
@@ -848,9 +850,13 @@ export class ImageResizer extends Component {
         this.setResizeCursor(imageTarget, cursor);
     }
 
-    /** The cursor follows the pointer's position over the image, so it is set inline. */
+    /**
+     * The cursor follows the pointer's position over the image, so it is set inline.
+     * While a resize runs it shows "grabbing", and the edge cursor comes back when the resize ends.
+     */
     private setResizeCursor(imageTarget: HTMLElement, cursor: ResizeCursor) {
-        imageTarget.setCssStyles({ cursor });
+        this.edgeCursor = cursor;
+        imageTarget.setCssStyles({ cursor: this.resizeState.isResizing ? 'grabbing' : cursor });
     }
 
     private cleanupOrphanedResizeContainers() {
@@ -1027,6 +1033,7 @@ export class ImageResizer extends Component {
             if (this.activeImage.hasClass("image-resize-border")) {
                 // External image: add 'resizing' to the image itself
                 this.activeImage.addClass("resizing");
+                this.setResizeCursor(this.activeImage, this.edgeCursor);
             } else {
                 // Internal image: add 'resizing' to the handle container
                 const container = this.activeImage.matchParent(".image-resize-container");
@@ -1260,6 +1267,11 @@ export class ImageResizer extends Component {
         // Mark flags
         this.resizeState.isDragging = false;
         this.resizeState.isResizing = false;
+
+        // The resize is over: the external image's cursor follows the pointer again
+        if (this.activeImage.hasClass("image-resize-border")) {
+            this.setResizeCursor(this.activeImage, this.edgeCursor);
+        }
 
         // In reading mode, remove handles; in edit mode, keep handles for subsequent drags
         const state = this.markdownView?.getState?.();

@@ -605,8 +605,8 @@ html[data-theme="dark"] {
 .image-converter-settings-tab .image-alignment-settings-section .setting-item {
 	padding-left: 1.5em;
 	border-top: none;
-	margin-top: 0 !important;
-	margin-bottom: 0 !important;
+	margin-top: 0;
+	margin-bottom: 0;
 }
 
 /* --- Hide Settings when Section is Collapsed --- */
@@ -683,8 +683,8 @@ html[data-theme="dark"] {
 	.setting-item {
 	padding-left: 1.5em;
 	border-top: none;
-	margin-top: 0 !important;
-	margin-bottom: 0 !important;
+	margin-top: 0;
+	margin-bottom: 0;
 }
 
 /* --- Hide Settings when Section is Collapsed --- */
@@ -854,16 +854,17 @@ html[data-theme="dark"] {
 	color: var(--text-muted);
 }
 
-/* Variable copy feedback animations */
-.variable-name-copied {
-	background-color: var(--interactive-accent) !important;
-	color: var(--text-on-accent) !important;
-	transform: scale(1.05) !important;
+/* Variable copy feedback. These match the same cells as the hover rule above, with
+   the same specificity, and come after it, so they win over it */
+.image-converter-available-variables-modal td:first-child.variable-name-copied {
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+	transform: scale(1.05);
 }
 
-.variable-name-copy-error {
-	background-color: var(--background-modifier-error) !important;
-	color: var(--text-error) !important;
+.image-converter-available-variables-modal td:first-child.variable-name-copy-error {
+	background-color: var(--background-modifier-error);
+	color: var(--text-error);
 }
 
 /* --- Encoder detection success styling --- */
@@ -1170,8 +1171,8 @@ button.image-converter-encoder-detected:hover,
 .image-converter-settings-tab .image-caption-settings-section .setting-item {
 	padding-left: 1.5em;
 	border-top: none;
-	margin-top: 0 !important;
-	margin-bottom: 0 !important;
+	margin-top: 0;
+	margin-bottom: 0;
 }
 
 /* --- Hide Settings when Section is Collapsed --- */
@@ -2428,7 +2429,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 .crop-tool-modal .selection-area.is-hidden {
-	display: none !important;
+	display: none;
 }
 
 .crop-tool-modal .perspective-preview {
@@ -2816,15 +2817,16 @@ button.image-converter-encoder-detected:hover,
 	cursor: default;
 }
 
-/* Style for external images when resizing is active */
+/* Style for external images when resizing is active. ImageResizer also sets
+   the cursor inline, as it does for the edge cursors, which an inline style beats */
 .image-resize-border.resizing {
-	cursor: grabbing !important;
+	cursor: grabbing;
 	user-select: none; /* Prevent accidental text selection */
 }
 
 /* Style for internal image container when resizing is active */
 .image-resize-container.resizing {
-	cursor: grabbing !important;
+	cursor: grabbing;
 	user-select: none;
 }
 
@@ -2832,8 +2834,8 @@ button.image-converter-encoder-detected:hover,
 
 .image-resize-handle {
 	position: absolute;
-	width: 8px !important;
-	height: 8px !important;
+	width: 8px;
+	height: 8px;
 	/* padding: 1px;    Create larger invisible hit area */
 	background-color: var(--background-secondary);
 	border: 1px solid var(--interactive-accent);
@@ -2925,14 +2927,9 @@ button.image-converter-encoder-detected:hover,
 	/* Subtle scale increase on hover */
 }
 
-/* Active resize state */
-.resizing {
-	cursor: grabbing !important;
-	user-select: none;
-}
-
-.resizing .image-resize-handle {
-	opacity: 1 !important;
+/* Active resize state: handles stay visible when the pointer leaves the image */
+.image-resize-container.resizing .image-resize-handle {
+	opacity: 1;
 }
 
 /* ------------------------------------------------------------------- */
@@ -2940,11 +2937,11 @@ button.image-converter-encoder-detected:hover,
 
 /* --- Map View Compatibility --- */
 .map-view-main .image-resize-container {
-	display: none !important;
+	display: none;
 }
 
 .map-view-main .image-resize-border {
-	outline: none !important;
+	outline: none;
 }
 
 /* ------------------------------------------------------------------- */
@@ -3880,7 +3877,7 @@ button.image-converter-encoder-detected:hover,
 .image-converter-preset-selection-modal
 	.image-converter-hide-name-desc
 	.setting-item-description {
-	display: none !important;
+	display: none;
 }
 
 /* Alternative approach using specific classes for different setting types */
@@ -3892,12 +3889,7 @@ button.image-converter-encoder-detected:hover,
 .image-converter-grid-dropdown-setting .setting-item-description,
 .image-converter-grid-slider-setting .setting-item-name,
 .image-converter-grid-slider-setting .setting-item-description {
-	display: none !important;
-}
-
-/* Processing card header cursor pointer */
-.image-converter-processing-card-header-clickable {
-	cursor: pointer !important;
+	display: none;
 }
 
 /* Processing card content visibility states */
