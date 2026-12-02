@@ -221,8 +221,8 @@ export class ViewportManager {
 
         // Arrow functions preserve type inference for registerDomEvent's expected callback signature
         this.componentContainer.registerDomEvent(this.resizeHandle, 'mousedown', (e: MouseEvent) => { this.startResize(e); });
-        this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => { this.resize(e); });
-        this.componentContainer.registerDomEvent(document, 'mouseup', () => { this.stopResize(); });
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => { this.resize(e); });
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => { this.stopResize(); });
 
         this.modalEl.addClass('resizable-modal');
     }
