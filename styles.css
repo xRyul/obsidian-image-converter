@@ -3444,30 +3444,21 @@ button.image-converter-encoder-detected:hover,
 
 .modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .setting-item-control {
 	margin-left: 0;
-	max-width: 120px;
-	overflow: visible;
 }
 
+/* The dropdown is as wide as its preset name, from 120px to 250px, and its setting grows
+   with it, so it never covers the {Variables} button. No position here: Obsidian 1.15+
+   keeps a hidden copy of each dropdown (.is-measuring) that must stay out of the layout */
 .modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown {
-	max-width: 120px;
-	width: 120px;
-	box-sizing: border-box;
-	position: relative;
-	z-index: 1000;
-
-	/* When closed, truncate text with ellipsis */
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	overflow: hidden;
-}
-
-/* When dropdown is opened, the dropdown list should expand */
-.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown[size]:not([size="1"]),
-.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown:not([size]) {
 	width: auto;
 	min-width: 120px;
 	max-width: 250px;
-	z-index: 1001;
+	box-sizing: border-box;
+
+	/* Truncate a longer name with an ellipsis */
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow: hidden;
 }
 
 /* Style the dropdown options to handle long text better */
@@ -3476,16 +3467,6 @@ button.image-converter-encoder-detected:hover,
 	padding: 4px 8px;
 	min-width: 120px;
 	width: auto;
-}
-
-/* For browsers that support it, expand the dropdown list container */
-.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting select:focus,
-.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting select:active {
-	width: auto;
-	min-width: 120px;
-	max-width: 250px;
-	position: relative;
-	z-index: 1001;
 }
 
 .modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .setting-item-name {
@@ -3636,16 +3617,11 @@ button.image-converter-encoder-detected:hover,
 	color: var(--text-faint);
 }
 
-/* Make quality slider appear slightly lower for better visual alignment. Obsidian clears
-   padding-top on a modal's first .setting-item with a five-class selector, so this one
-   names the slider's place in the card to outrank it */
-.modal-content.image-converter-preset-selection-modal .image-converter-processing-card-content .image-converter-grid-component .image-converter-grid-slider-setting.setting-item {
-	padding-top: 6px;
-}
-
-/* Ensure the slider container has consistent spacing */
+/* The slider and its value line up with the Resize dropdown beside them:
+   the same 24px height, centred */
 .modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .setting-item-control {
-	padding-top: 8px;
+	min-height: 24px;
+	align-items: center;
 }
 
 /* Legacy styles - keeping for backward compatibility */
