@@ -437,6 +437,36 @@ describe('ImageAnnotation — 16.2–16.11 Behaviors (integration-lite)', () => 
     expect(plugin.settings.annotationPresets.drawing[0]).toBeTruthy();
   });
 
+  // The modal stops clicks outside its own controls. Obsidian closes the modal from its own
+  // click handler on the X, so a click on the X must get through.
+  describe('Close button', () => {
+    it.each(['modal-close-button', 'modal-header-button'])('Given the X is a .%s, When it is clicked, Then the click reaches it', async (closeClass) => {
+      const modal = new ImageAnnotationModal(app, plugin, imageFile);
+      await modal.onOpen();
+      const modalEl = (modal as any).modalEl as HTMLElement;
+      const closeButton = modalEl.createDiv({ cls: closeClass });
+      const icon = closeButton.createSpan();
+      const obsidianCloseHandler = vi.fn();
+      closeButton.addEventListener('click', obsidianCloseHandler);
+
+      icon.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(obsidianCloseHandler).toHaveBeenCalledTimes(1);
+    });
+
+    it('Given another part of the modal frame, When it is clicked, Then the click is stopped', async () => {
+      const modal = new ImageAnnotationModal(app, plugin, imageFile);
+      await modal.onOpen();
+      const title = ((modal as any).modalEl as HTMLElement).createDiv({ cls: 'modal-title' });
+      const handler = vi.fn();
+      title.addEventListener('click', handler);
+
+      title.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(handler).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Mosaic tool', () => {
     const openModal = async () => {
       const modal = new ImageAnnotationModal(app, plugin, imageFile);

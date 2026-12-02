@@ -24,6 +24,9 @@ import { ToolbarBuilder, ToolbarCallbacks } from './ui';
 import { ImageExporter } from './export/ImageExporter';
 import { MosaicImage, MosaicTool, isMosaicImage } from './tools/MosaicTool';
 
+// The modal's X: .modal-close-button in older Obsidian, .modal-header-button in newer ones (1.15)
+const MODAL_CLOSE_BUTTON = '.modal-close-button, .modal-header-button';
+
 type FabricObjectWithHistoryFlag = FabricObject & {
     excludeFromHistory?: boolean;
 };
@@ -89,7 +92,7 @@ export class ImageAnnotationModal extends Modal {
     }
 
     private setupCloseButton(): void {
-        const closeButton = this.modalEl.querySelector('.modal-close-button');
+        const closeButton = this.modalEl.querySelector(MODAL_CLOSE_BUTTON);
         if (closeButton?.instanceOf(HTMLElement)) {
             this.componentContainer.registerDomEvent(closeButton, 'click', (e: MouseEvent) => {
                 e.stopPropagation();
@@ -732,8 +735,7 @@ export class ImageAnnotationModal extends Modal {
                 target.tagName.toLowerCase() === 'canvas' ||
                 target.closest('.image-converter-annotation-tool-annotation-toolbar') !== null ||
                 target.closest('.image-converter-annotation-tool-color-picker-wrapper') !== null ||
-                target.closest('.modal-close-button') !== null ||
-                target.hasClass('modal-close-button')
+                target.closest(MODAL_CLOSE_BUTTON) !== null
             );
         };
 
