@@ -3161,10 +3161,11 @@ button.image-converter-encoder-detected:hover,
 /* Obsidian gives list lines (Live Preview) and list items (Reading view) position: relative,
    and a positioned box is painted, and takes clicks, above a float. So in a list, the lines
    after a wrapped image covered it, and clicks and right-clicks there went to the text.
-   position: relative without offsets moves nothing, and z-index: 1 lifts the image above them */
-.markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap:is(.image-position-left, .image-position-right),
-.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-wrap:is(.image-position-left, .image-position-right),
-:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
+   position: relative without offsets moves nothing, and z-index: 1 lifts the image above them.
+   :where() keeps this rule weak (0,3,0 and 0,3,2), so a theme's press-to-zoom, which makes the
+   embed or image position: fixed while it is :active (Lorens 0,5,1, Blue Topaz 0,4,2), wins */
+:where(.markdown-source-view.mod-cm6 .cm-content, .markdown-reading-view .markdown-preview-view.markdown-rendered) .image-embed.image-wrap:is(.image-position-left, .image-position-right),
+:where(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
 	position: relative;
 	z-index: 1;
 }
