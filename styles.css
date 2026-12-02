@@ -3034,7 +3034,7 @@ button.image-converter-encoder-detected:hover,
 .markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-left {
 	width: fit-content;
 	float: left;
-	margin: 0 calc(1em + 10px) 0.5em 0;
+	margin: 0 2em 1em 0;
 	clear: left;
 }
 
@@ -3123,14 +3123,14 @@ button.image-converter-encoder-detected:hover,
 /* Left alignment WITH wrapping */
 :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-left:not(.image-embed img) {
 	float: left;
-	margin: 0 1em 0.5em 0;
+	margin: 0 2em 1em 0;
 	clear: left;
 }
 
 /* Right alignment WITH wrapping */
 :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-right:not(.image-embed img) {
 	float: right;
-	margin: 0 0 0.5em 1em;
+	margin: 0 0 1em 2em;
 	clear: right;
 }
 
@@ -3155,6 +3155,17 @@ button.image-converter-encoder-detected:hover,
 	margin: 0 auto;
 	clear: both;
 	float: none;
+}
+
+/* ===== An aligned image without a width shows at its own size ===== */
+/* Some themes stretch images without a width across the line: Baseline always (0,6,2),
+   Minimal with its full-width media option (0,6,1). Left, centre and right then all looked
+   the same. An aligned image keeps its own size, up to the line's width. A width from the
+   link (the width attribute) or from resizing (an inline style) still applies, and so does
+   a theme's press-to-zoom, which styles the image while it or its embed is :active */
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) .image-embed:is(.image-wrap, .image-no-wrap):not(:active) img.image-converter-aligned:not([width]),
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned:not([width]):not(:active):not(.image-embed img) {
+	width: auto;
 }
 
 /* ===== A wrapped image takes clicks over its whole area ===== */
