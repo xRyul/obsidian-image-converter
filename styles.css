@@ -3422,77 +3422,6 @@ button.image-converter-encoder-detected:hover,
 	box-sizing: border-box;
 }
 
-/* Legacy styles - keeping for backward compatibility */
-.image-converter-compact-label {
-	min-width: 80px;
-	font-weight: 500;
-	color: var(--text-normal);
-	flex-shrink: 0;
-	display: flex;
-	align-items: center;
-}
-
-.image-converter-compact-input-container {
-	display: flex;
-	gap: 8px;
-	flex: 1;
-	align-items: stretch;
-}
-
-.image-converter-text-container {
-	flex: 1;
-	display: flex;
-	align-items: stretch;
-}
-
-.image-converter-text-container .setting-item {
-	padding: 0;
-	border: none;
-	margin: 0;
-	flex: 1;
-}
-
-.image-converter-text-container .setting-item-control {
-	flex: 1;
-}
-
-.image-converter-text-container input[type="text"] {
-	width: 100%;
-	height: 32px;
-	padding: 4px 8px;
-	border-radius: 4px;
-	border: 1px solid var(--background-modifier-border);
-	background: var(--background-primary);
-}
-
-.image-converter-preset-mini {
-	flex: 0 0 120px;
-	min-width: 120px;
-	display: flex;
-	align-items: stretch;
-}
-
-.image-converter-preset-mini .setting-item {
-	padding: 0;
-	border: none;
-	margin: 0;
-	flex: 1;
-}
-
-.image-converter-preset-mini .setting-item-control {
-	flex: 1;
-}
-
-.image-converter-preset-mini select,
-.image-converter-preset-mini .dropdown {
-	width: 100%;
-	height: 32px;
-	padding: 4px 8px;
-	border-radius: 4px;
-	border: 1px solid var(--background-modifier-border);
-	background: var(--background-primary);
-}
-
 /* Additional styling for the new text and preset setting items */
 .modal-content.image-converter-preset-selection-modal .image-converter-text-setting-item {
 	padding: 0;
@@ -3565,14 +3494,6 @@ button.image-converter-encoder-detected:hover,
 	min-width: 30px;
 }
 
-/* Quality grid styling */
-.image-converter-quality-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 16px;
-	margin-top: 16px;
-}
-
 /* Hide setting item borders in compact layout */
 .modal-content.image-converter-preset-selection-modal .image-converter-compact-container .setting-item {
 	border-top: none;
@@ -3620,13 +3541,6 @@ button.image-converter-encoder-detected:hover,
 	flex-shrink: 0;
 }
 
-.image-converter-processing-card-title {
-	margin: 0;
-	font-size: 1.1em;
-	font-weight: 600;
-	color: var(--text-normal);
-}
-
 .image-converter-processing-card-content {
 	padding: 10px;
 	overflow: hidden;
@@ -3636,19 +3550,6 @@ button.image-converter-encoder-detected:hover,
 		padding 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 	max-height: 500px; /* Large enough to accommodate content */
 	opacity: 1;
-}
-
-.image-converter-processing-card-preview {
-	padding: 12px 20px;
-	background: var(--background-primary);
-	border-bottom: 1px solid var(--background-modifier-border);
-	display: block;
-}
-
-.image-converter-processing-card-preview-content {
-	display: flex;
-	align-items: center;
-	gap: 8px;
 }
 
 .image-converter-processing-preview-text {
@@ -3755,27 +3656,6 @@ button.image-converter-encoder-detected:hover,
 	border: 1px solid var(--background-modifier-border);
 }
 
-.image-converter-compact-section-title {
-	margin: 0 0 16px 0;
-	font-size: 1.1em;
-	font-weight: 600;
-	color: var(--text-normal);
-}
-
-.image-converter-processing-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 16px;
-	margin-bottom: 20px;
-}
-
-.image-converter-grid-item .setting-item {
-	background: var(--background-primary);
-	border-radius: 6px;
-	padding: 12px;
-	border: 1px solid var(--background-modifier-border);
-}
-
 .image-converter-compact-preview {
 	/* border-radius: 8px;
     padding: 20px; */
@@ -3809,10 +3689,6 @@ button.image-converter-encoder-detected:hover,
 	gap: 12px;
 	padding-top: 20px;
 	/* border-top: 1px solid var(--background-modifier-border); */
-}
-
-.image-converter-help-compact {
-	margin-top: 16px;
 }
 
 /* Ensure dropdowns and inputs have proper sizing - made thinner for compact design */
