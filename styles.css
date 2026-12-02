@@ -1068,7 +1068,6 @@ button.image-converter-encoder-detected:hover,
 	font-size: smaller;
 	color: #666;
 	/* Lighter gray */
-	margin-bottom: 0px;
 	margin-right: 5px;
 	margin-bottom: 5px;
 	/* display: none; */
@@ -3850,8 +3849,6 @@ button.image-converter-encoder-detected:hover,
 }
 
 .image-converter-grid-item .setting-item {
-	padding: 0;
-	border: none;
 	background: var(--background-primary);
 	border-radius: 6px;
 	padding: 12px;
