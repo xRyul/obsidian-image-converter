@@ -3,7 +3,6 @@ import { Component } from 'obsidian';
 import { BackgroundType, BACKGROUND_OPTIONS } from '../types';
 
 const HIDDEN_CLASS = 'background-dropdown-hidden';
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const SVG_VIEWBOX = '0 0 100 100';
 const SVG_SIZE = '20';
 
@@ -62,13 +61,14 @@ export class BackgroundManager {
             }
         });
 
-        this.componentContainer.registerDomEvent(document, 'click', () => {
+        // A click anywhere in the modal's window closes the dropdown
+        this.componentContainer.registerDomEvent(container.ownerDocument, 'click', () => {
             this.hideBackgroundDropdown();
         });
     }
 
-    private createSvgElement(): SVGSVGElement {
-        const svg = document.createElementNS(SVG_NS, 'svg');
+    private createSvgElement(container: HTMLElement): SVGSVGElement {
+        const svg = container.createSvg('svg');
         svg.setAttribute('viewBox', SVG_VIEWBOX);
         svg.setAttribute('width', SVG_SIZE);
         svg.setAttribute('height', SVG_SIZE);
@@ -76,49 +76,39 @@ export class BackgroundManager {
     }
 
     private createTransparentIcon(container: HTMLElement): void {
-        const svg = this.createSvgElement();
+        const svg = this.createSvgElement(container);
 
-        const rect1 = document.createElementNS(SVG_NS, 'rect');
+        const rect1 = svg.createSvg('rect');
         rect1.setAttribute('x', '0');
         rect1.setAttribute('y', '0');
         rect1.setAttribute('width', '50');
         rect1.setAttribute('height', '50');
         rect1.setAttribute('fill', '#ccc');
-        svg.appendChild(rect1);
 
-        const rect2 = document.createElementNS(SVG_NS, 'rect');
+        const rect2 = svg.createSvg('rect');
         rect2.setAttribute('x', '50');
         rect2.setAttribute('y', '50');
         rect2.setAttribute('width', '50');
         rect2.setAttribute('height', '50');
         rect2.setAttribute('fill', '#ccc');
-        svg.appendChild(rect2);
-
-        container.appendChild(svg);
     }
 
     private createGridIcon(container: HTMLElement): void {
-        const svg = this.createSvgElement();
+        const svg = this.createSvgElement(container);
 
-        const path = document.createElementNS(SVG_NS, 'path');
+        const path = svg.createSvg('path');
         path.setAttribute('d', 'M0 0 L100 0 M0 50 L100 50 M50 0 L50 100');
         path.setAttribute('stroke', '#000');
         path.setAttribute('stroke-width', '10');
-        svg.appendChild(path);
-
-        container.appendChild(svg);
     }
 
     private createDotsIcon(container: HTMLElement): void {
-        const svg = this.createSvgElement();
+        const svg = this.createSvgElement(container);
 
-        const circle = document.createElementNS(SVG_NS, 'circle');
+        const circle = svg.createSvg('circle');
         circle.setAttribute('cx', '50');
         circle.setAttribute('cy', '50');
         circle.setAttribute('r', '10');
-        svg.appendChild(circle);
-
-        container.appendChild(svg);
     }
 
     createBackgroundPattern(type: BackgroundType): string | Pattern {

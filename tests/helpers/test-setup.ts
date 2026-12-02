@@ -214,6 +214,14 @@ beforeEach(() => {
   if (!elProto.instanceOf) {
     elProto.instanceOf = function (ctor: any) { return this instanceof ctor; };
   }
+  if (!elProto.createSvg) {
+    // Obsidian's el.createSvg(): creates an SVG element and appends it
+    elProto.createSvg = function (tag: string, opts?: { cls?: string; attr?: Record<string, string> }) {
+      const el = (globalThis as any).createSvg(tag, opts);
+      this.appendChild(el);
+      return el;
+    };
+  }
 
   // Polyfills for DocumentFragment (used in settings summaries)
   const dfProto = DocumentFragment.prototype as any;
