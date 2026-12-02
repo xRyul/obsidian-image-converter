@@ -3197,6 +3197,10 @@ button.image-converter-encoder-detected:hover,
 /* COMPACT SINGLE-COLUMN LAYOUT STYLES */
 /* ============================================ */
 
+/* Rules that must win over Obsidian's own setting, button and dropdown styles
+   are scoped to the modal's content element,
+   .modal-content.image-converter-preset-selection-modal, for specificity */
+
 /* Main compact container */
 .image-converter-compact-container {
 	max-width: -webkit-fill-available;
@@ -3236,19 +3240,19 @@ button.image-converter-encoder-detected:hover,
 	order: 2;
 }
 
-.image-converter-variables-header .setting-item {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-variables-header .setting-item {
+	padding: 0;
+	border: none;
+	margin: 0;
+	min-height: auto;
 }
 
-.image-converter-variables-header-btn {
-	font-size: 0.85em !important;
-	padding: 4px 10px !important;
-	height: auto !important;
-	min-height: 26px !important;
-	white-space: nowrap !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-variables-header-btn {
+	font-size: 0.85em;
+	padding: 4px 10px;
+	height: auto;
+	min-height: 26px;
+	white-space: nowrap;
 }
 
 /* Global preset dropdown in header */
@@ -3307,10 +3311,10 @@ button.image-converter-encoder-detected:hover,
 	overflow: hidden;
 }
 
-.image-converter-preset-dropdown-setting {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-preset-dropdown-setting {
+	padding: 0;
+	border: none;
+	margin: 0;
 }
 
 .image-converter-preset-dropdown-setting .setting-item {
@@ -3320,86 +3324,68 @@ button.image-converter-encoder-detected:hover,
 	min-height: auto;
 }
 
-.image-converter-preset-dropdown-setting .setting-item-control {
-	margin-left: 0 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-preset-dropdown-setting .setting-item-control {
+	margin-left: 0;
 }
 
-.image-converter-preset-dropdown-setting-item {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
-}
-
-/* Style the dropdown - let Obsidian handle the native appearance and arrows */
-.image-converter-preset-dropdown {
-	width: 100% !important;
-	height: 16px !important;
-	font-size: var(--font-ui-smaller) !important;
-	min-width: 0 !important;
-	box-sizing: border-box !important;
-}
-
-/* Add preset type indicators to dropdown */
-.image-converter-preset-dropdown[data-preset-type="folder"]::before {
-	content: "Folder-presets ";
-}
-
-.image-converter-preset-dropdown[data-preset-type="filename"]::before {
-	content: "Filename-presets ";
+.modal-content.image-converter-preset-selection-modal .image-converter-preset-dropdown-setting-item {
+	padding: 0;
+	border: none;
+	margin: 0;
+	min-height: auto;
 }
 
 /* Compact dropdown styling for folder and filename dropdowns */
-.image-converter-compact-dropdown {
-	height: 24px !important;
-	font-size: 12px !important;
-	padding: 2px 8px !important;
-	border-radius: var(--radius-s) !important;
-	border: 1px solid var(--background-modifier-border) !important;
-	background-color: var(--background-secondary) !important;
-	color: var(--text-normal) !important;
-	min-width: 120px !important;
-	max-width: 160px !important;
-	box-sizing: border-box !important;
-	line-height: 1.2 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-compact-dropdown {
+	height: 24px;
+	font-size: 12px;
+	padding: 2px 8px;
+	border-radius: var(--radius-s);
+	border: 1px solid var(--background-modifier-border);
+	background-color: var(--background-secondary);
+	color: var(--text-normal);
+	min-width: 120px;
+	max-width: 160px;
+	box-sizing: border-box;
+	line-height: 1.2;
 	/* Remove the native dropdown arrow completely */
-	appearance: none !important;
-	-webkit-appearance: none !important;
-	-moz-appearance: none !important;
+	appearance: none;
+	-webkit-appearance: none;
+	-moz-appearance: none;
 	/* Add custom arrow that adapts to theme */
-	background-image: var(--icon-dropdown) !important;
-	background-repeat: no-repeat !important;
-	background-position: right 6px center !important;
-	background-size: 12px !important;
-	padding-right: 24px !important; /* Make room for our custom arrow */
+	background-image: var(--icon-dropdown);
+	background-repeat: no-repeat;
+	background-position: right 6px center;
+	background-size: 12px;
+	padding-right: 24px; /* Make room for our custom arrow */
 }
 
 /* Fallback for custom arrow if Obsidian doesn't provide the icon variable */
-.image-converter-compact-dropdown:not([style*="--icon-dropdown"]) {
-	background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6,9 12,15 18,9'%3e%3c/polyline%3e%3c/svg%3e") !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-compact-dropdown:not([style*="--icon-dropdown"]) {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6,9 12,15 18,9'%3e%3c/polyline%3e%3c/svg%3e");
 }
 
 /* Light theme specific arrow */
-.theme-light .image-converter-compact-dropdown {
-	background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23666666' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6,9 12,15 18,9'%3e%3c/polyline%3e%3c/svg%3e") !important;
+.theme-light .modal-content.image-converter-preset-selection-modal .image-converter-compact-dropdown {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23666666' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6,9 12,15 18,9'%3e%3c/polyline%3e%3c/svg%3e");
 }
 
 /* Dark theme specific arrow */
-.theme-dark .image-converter-compact-dropdown {
-	background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aaaaaa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6,9 12,15 18,9'%3e%3c/polyline%3e%3c/svg%3e") !important;
+.theme-dark .modal-content.image-converter-preset-selection-modal .image-converter-compact-dropdown {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aaaaaa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6,9 12,15 18,9'%3e%3c/polyline%3e%3c/svg%3e");
 }
 
 /* Hover state for compact dropdown */
-.image-converter-compact-dropdown:hover {
-	background-color: var(--background-modifier-hover) !important;
-	border-color: var(--interactive-accent) !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-compact-dropdown:hover {
+	background-color: var(--background-modifier-hover);
+	border-color: var(--interactive-accent);
 }
 
 /* Focus state for compact dropdown */
-.image-converter-compact-dropdown:focus {
-	border-color: var(--interactive-accent) !important;
-	box-shadow: 0 0 0 2px var(--interactive-accent-alpha) !important;
-	outline: none !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-compact-dropdown:focus {
+	border-color: var(--interactive-accent);
+	box-shadow: 0 0 0 2px var(--interactive-accent-alpha);
+	outline: none;
 }
 
 /* Row 2: Full-width input field */
@@ -3414,25 +3400,26 @@ button.image-converter-encoder-detected:hover,
 	width: 100%;
 }
 
-.image-converter-input-row .setting-item-control {
-	margin-left: 0 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-input-row .setting-item-control {
+	margin-left: 0;
 	width: 100%;
 }
 
 /* Override default Obsidian setting-item spacing */
-.image-converter-input-row .setting-item > *:first-child {
-	margin-inline-end: 0 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-input-row .setting-item > *:first-child {
+	margin-inline-end: 0;
 }
 
-.image-converter-full-width-input {
-	width: 100% !important;
-	height: 32px !important;
-	padding: 6px 12px !important;
-	border-radius: 4px !important;
-	border: 1px solid var(--background-modifier-border) !important;
-	background: var(--background-primary) !important;
-	font-size: var(--font-ui-small) !important;
-	box-sizing: border-box !important;
+/* Through its setting, so the border outranks the modal's input:hover and :focus rules below */
+.modal-content.image-converter-preset-selection-modal .image-converter-text-setting-item .image-converter-full-width-input {
+	width: 100%;
+	height: 32px;
+	padding: 6px 12px;
+	border-radius: 4px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	font-size: var(--font-ui-small);
+	box-sizing: border-box;
 }
 
 /* Legacy styles - keeping for backward compatibility */
@@ -3507,81 +3494,75 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Additional styling for the new text and preset setting items */
-.image-converter-text-setting-item {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-text-setting-item {
+	padding: 0;
+	border: none;
+	margin: 0;
+	min-height: auto;
 }
 
-.image-converter-text-setting-item .setting-item-control {
-	margin-left: 0 !important;
-}
-
-.image-converter-preset-dropdown {
-	width: 100% !important;
-	height: 28px !important;
-	font-size: var(--font-ui-small) !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-text-setting-item .setting-item-control {
+	margin-left: 0;
 }
 
 /* Fix global preset mini styling */
-.image-converter-global-mini-setting {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting {
+	padding: 0;
+	border: none;
+	margin: 0;
+	min-height: auto;
 }
 
-.image-converter-global-mini-setting .setting-item-control {
-	margin-left: 0 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .setting-item-control {
+	margin-left: 0;
 	max-width: 120px;
 	overflow: visible;
 }
 
-.image-converter-global-mini-setting .dropdown {
-	max-width: 120px !important;
-	width: 120px !important;
-	box-sizing: border-box !important;
-	position: relative !important;
-	z-index: 1000 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown {
+	max-width: 120px;
+	width: 120px;
+	box-sizing: border-box;
+	position: relative;
+	z-index: 1000;
 
 	/* When closed, truncate text with ellipsis */
-	text-overflow: ellipsis !important;
-	white-space: nowrap !important;
-	overflow: hidden !important;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow: hidden;
 }
 
 /* When dropdown is opened, the dropdown list should expand */
-.image-converter-global-mini-setting .dropdown[size]:not([size="1"]),
-.image-converter-global-mini-setting .dropdown:not([size]) {
-	width: auto !important;
-	min-width: 120px !important;
-	max-width: 250px !important;
-	z-index: 1001 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown[size]:not([size="1"]),
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown:not([size]) {
+	width: auto;
+	min-width: 120px;
+	max-width: 250px;
+	z-index: 1001;
 }
 
 /* Style the dropdown options to handle long text better */
-.image-converter-global-mini-setting .dropdown option {
-	white-space: nowrap !important;
-	padding: 4px 8px !important;
-	min-width: 120px !important;
-	width: auto !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .dropdown option {
+	white-space: nowrap;
+	padding: 4px 8px;
+	min-width: 120px;
+	width: auto;
 }
 
 /* For browsers that support it, expand the dropdown list container */
-.image-converter-global-mini-setting select:focus,
-.image-converter-global-mini-setting select:active {
-	width: auto !important;
-	min-width: 120px !important;
-	max-width: 250px !important;
-	position: relative !important;
-	z-index: 1001 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting select:focus,
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting select:active {
+	width: auto;
+	min-width: 120px;
+	max-width: 250px;
+	position: relative;
+	z-index: 1001;
 }
 
-.image-converter-global-mini-setting .setting-item-name {
-	font-size: 1.1em !important;
-	font-weight: 600 !important;
-	min-width: 30px !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-global-mini-setting .setting-item-name {
+	font-size: 1.1em;
+	font-weight: 600;
+	min-width: 30px;
 }
 
 /* Quality grid styling */
@@ -3593,8 +3574,8 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Hide setting item borders in compact layout */
-.image-converter-compact-container .setting-item {
-	border-top: none !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-compact-container .setting-item {
+	border-top: none;
 }
 
 /* Processing Card Layout */
@@ -3708,53 +3689,43 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Dropdown and slider styling for grid components - ensure proper alignment */
-.image-converter-grid-dropdown-setting,
-.image-converter-grid-slider-setting {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting,
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting {
+	padding: 0;
+	border: none;
+	margin: 0;
+	min-height: auto;
 }
 
-.image-converter-grid-dropdown-setting .setting-item,
-.image-converter-grid-slider-setting .setting-item {
-	padding: 0 !important;
-	border: none !important;
-	margin: 0 !important;
-	min-height: auto !important;
-	display: flex !important;
-	align-items: stretch !important;
-}
-
-.image-converter-grid-dropdown-setting .setting-item-control,
-.image-converter-grid-slider-setting .setting-item-control {
-	margin-left: 0 !important;
-	margin-right: 0 !important;
-	width: 100% !important;
-	flex: 1 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting .setting-item-control,
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .setting-item-control {
+	margin-left: 0;
+	margin-right: 0;
+	width: 100%;
+	flex: 1;
 }
 
 /* Ensure the dropdown and slider fill their containers and align properly */
-.image-converter-grid-dropdown-setting .dropdown,
-.image-converter-grid-slider-setting .slider {
-	width: 100% !important;
-	margin: 0 !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting .dropdown,
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .slider {
+	width: 100%;
+	margin: 0;
 }
 
 /* Remove any default setting item spacing that could cause misalignment */
-.image-converter-grid-dropdown-setting .setting-item-info,
-.image-converter-grid-slider-setting .setting-item-info {
-	display: none !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting .setting-item-info,
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .setting-item-info {
+	display: none;
 }
 
-.image-converter-grid-dropdown-setting .setting-item-name,
-.image-converter-grid-slider-setting .setting-item-name {
-	display: none !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting .setting-item-name,
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .setting-item-name {
+	display: none;
 }
 
-.image-converter-grid-dropdown-setting .setting-item-description,
-.image-converter-grid-slider-setting .setting-item-description {
-	display: none !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting .setting-item-description,
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .setting-item-description {
+	display: none;
 }
 
 /* Quality header that shows percentage */
@@ -3764,14 +3735,16 @@ button.image-converter-encoder-detected:hover,
 	color: var(--text-faint);
 }
 
-/* Make quality slider appear slightly lower for better visual alignment */
-.image-converter-grid-slider-setting {
-	padding-top: 6px !important;
+/* Make quality slider appear slightly lower for better visual alignment. Obsidian clears
+   padding-top on a modal's first .setting-item with a five-class selector, so this one
+   names the slider's place in the card to outrank it */
+.modal-content.image-converter-preset-selection-modal .image-converter-processing-card-content .image-converter-grid-component .image-converter-grid-slider-setting.setting-item {
+	padding-top: 6px;
 }
 
 /* Ensure the slider container has consistent spacing */
-.image-converter-grid-slider-setting .setting-item-control {
-	padding-top: 8px !important;
+.modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting .setting-item-control {
+	padding-top: 8px;
 }
 
 /* Legacy styles - keeping for backward compatibility */
