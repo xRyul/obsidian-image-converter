@@ -3157,6 +3157,18 @@ button.image-converter-encoder-detected:hover,
 	float: none;
 }
 
+/* ===== A wrapped image takes clicks over its whole area ===== */
+/* Obsidian gives list lines (Live Preview) and list items (Reading view) position: relative,
+   and a positioned box is painted, and takes clicks, above a float. So in a list, the lines
+   after a wrapped image covered it, and clicks and right-clicks there went to the text.
+   position: relative without offsets moves nothing, and z-index: 1 lifts the image above them */
+.markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap:is(.image-position-left, .image-position-right),
+.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-wrap:is(.image-position-left, .image-position-right),
+:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
+	position: relative;
+	z-index: 1;
+}
+
 /* --- List Handle Position --- */
 /* Reset line-height - probably not needed anymore */
 /* .cm-line .image-resize-container li {
