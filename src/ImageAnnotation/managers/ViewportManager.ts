@@ -221,8 +221,10 @@ export class ViewportManager {
 
         // Arrow functions preserve type inference for registerDomEvent's expected callback signature
         this.componentContainer.registerDomEvent(this.resizeHandle, 'mousedown', (e: MouseEvent) => { this.startResize(e); });
-        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => { this.resize(e); });
-        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => { this.stopResize(); });
+        // Capture phase: the modal stops mouse events over its own content, and a resize
+        // must still follow the mouse there, such as when the modal is made smaller
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => { this.resize(e); }, { capture: true });
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => { this.stopResize(); }, { capture: true });
 
         this.modalEl.addClass('resizable-modal');
     }

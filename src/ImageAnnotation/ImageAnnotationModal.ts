@@ -735,7 +735,8 @@ export class ImageAnnotationModal extends Modal {
                 target.tagName.toLowerCase() === 'canvas' ||
                 target.closest('.image-converter-annotation-tool-annotation-toolbar') !== null ||
                 target.closest('.image-converter-annotation-tool-color-picker-wrapper') !== null ||
-                target.closest(MODAL_CLOSE_BUTTON) !== null
+                target.closest(MODAL_CLOSE_BUTTON) !== null ||
+                target.closest('.modal-resize-handle') !== null
             );
         };
 

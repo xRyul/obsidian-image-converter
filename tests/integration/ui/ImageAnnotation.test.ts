@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-function-type, @typescript-eslint/await-thenable */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi, onTestFinished } from 'vitest';
 
 // Helper to wait for async canvas initialization (Image.onload fires via queueMicrotask)
 const waitForCanvas = (): Promise<void> => new Promise(resolve => { setTimeout(resolve, 0); });
@@ -464,6 +464,36 @@ describe('ImageAnnotation — 16.2–16.11 Behaviors (integration-lite)', () => 
       title.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
       expect(handler).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Resize handle', () => {
+    it('Given the resize handle, When it is dragged over the modal content and released there, Then the modal resizes and the resize ends', async () => {
+      const modal = new ImageAnnotationModal(app, plugin, imageFile);
+      await modal.onOpen();
+      await waitForCanvas();
+      const modalEl = (modal as any).modalEl as HTMLElement;
+      const content = (modal as any).contentEl as HTMLElement;
+      const handle = modalEl.querySelector('.modal-resize-handle') as HTMLElement;
+      // As in Obsidian: the content sits inside the modal, and the modal is in the document
+      modalEl.appendChild(content);
+      document.body.appendChild(modalEl);
+      onTestFinished(() => modalEl.remove());
+
+      handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 900, clientY: 700, bubbles: true, cancelable: true }));
+      expect(modalEl.classList.contains('is-resizing')).toBe(true);
+
+      // Making the modal smaller: the mouse is over the modal's own content
+      content.dispatchEvent(new MouseEvent('mousemove', { clientX: 600, clientY: 450, bubbles: true }));
+      expect(modalEl.style.width).toBe('600px');
+      expect(modalEl.style.height).toBe('450px');
+
+      content.dispatchEvent(new MouseEvent('mouseup', { clientX: 600, clientY: 450, bubbles: true }));
+      expect(modalEl.classList.contains('is-resizing')).toBe(false);
+
+      // Released: moving the mouse no longer resizes
+      content.dispatchEvent(new MouseEvent('mousemove', { clientX: 800, clientY: 650, bubbles: true }));
+      expect(modalEl.style.width).toBe('600px');
     });
   });
 
