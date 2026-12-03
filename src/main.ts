@@ -18,6 +18,7 @@ import { NonDestructiveResizePreset } from "./NonDestructiveResizeSettings";
 import { ContextMenu } from "./ContextMenu";
 // import { ImageAlignment } from './ImageAlignment';
 import { ImageAlignmentManager } from './ImageAlignmentManager';
+import { indentedLines } from './ImageAlignmentIndentedLines';
 import { ImageResizer } from "./ImageResizer";
 import { BatchImageProcessor } from "./BatchImageProcessor";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
@@ -164,6 +165,8 @@ export default class ImageConverterPlugin extends Plugin {
                 this.supportedImageFormats,
             );
             await this.ImageAlignmentManager.initialize();
+            // Marks lines that start with tabs or spaces, which the alignment CSS lays out like list lines
+            this.registerEditorExtension(indentedLines);
 
             // This helps when opening into note with alignments set and fires less often than e.g. active-leaf-change
             this.registerEvent(

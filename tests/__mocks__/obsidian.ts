@@ -56,6 +56,7 @@ export class Plugin {
     this.disposables.push(() => (el as any).removeEventListener?.(event, callback, useCapture as any));
   }
   registerInterval(_interval: number, _callback: () => void): number { return 0; }
+  registerEditorExtension(_extension: unknown) {}
   loadData(): Promise<any> { return Promise.resolve({}); }
   saveData(_data: any): Promise<void> { return Promise.resolve(); }
 }

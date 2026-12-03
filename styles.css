@@ -3093,41 +3093,75 @@ button.image-converter-encoder-detected:hover,
 	text-align: center;
 }
 
-/* ===== Live Preview: lists and quotes beside an image aligned left with wrapping ===== */
-/* Obsidian gives a list or quote line a hanging indent (padding-inline-start and a negative
-   text-indent), measured from where its "- " or "> " ends. A left float pushed that marker
-   right, so the bullet sat in the gap, and once Obsidian measured the line again (on typing
-   in it, or hovering the image) its bullet and text were drawn over the image.
-   - A list or quote line is laid out as its own block (flow-root), which sits next to the
-     float instead of flowing under it, so its marker starts after the image and the measured
-     indent stays right. Its width is auto, so it narrows beside the image: a theme that sets
-     a width on lines (Minimal, 0,6,1) would push it below instead. A line that holds a wrapped
-     image is left out: as its own block, it would keep the image to itself and stop the lines
-     below from wrapping.
-   - An image in a list or quote line starts one line down, and shape-outside leaves that
-     first line free, so the line's own marker stays where it is. The line's height is taken
+/* ===== Live Preview: lists, quotes and indented lines beside an image aligned left with wrapping ===== */
+/* Obsidian gives a list or quote line, and a line that starts with a tab or spaces, a hanging
+   indent (padding-inline-start and a negative text-indent). It measures it with the line's
+   indent cleared, as where its "- ", "> " or leading tab ends. A left float pushed that point
+   right:
+   - Bullets and quote marks sat in the gap beside the image, and once Obsidian measured the
+     line again (on typing in it, or hovering the image) its bullet and text were drawn over
+     the image.
+   - An image in an indented line, such as a line under a list item indented like its text,
+     was measured into its own line's indent. The line, and the image with it, moved right by
+     the image's width, and the list items beside it were squeezed into what was left, a
+     letter or two wide.
+   The plugin marks an indented line with .image-converter-indented-line (see
+   ImageAlignmentIndentedLines.ts): Obsidian gives it no class, and the indentation guides that
+   mark its tabs can be turned off. Code block lines are left out, because Obsidian gives them no
+   hanging indent.
+   - A list, quote or indented line is laid out as its own block (flow-root), which sits next
+     to the float instead of flowing under it, so its marker starts after the image and the
+     measured indent stays right. Its width is auto, so it narrows beside the image: a theme
+     that sets a width on lines (Minimal, 0,6,1) would push it below instead. A line that holds
+     a wrapped image is left out: as its own block, it would keep the image to itself and stop
+     the lines below from wrapping. It is its own block only while Obsidian measures it, which
+     Obsidian does with the line's padding-inline-start cleared, so an image wrapped on the
+     left in a line above it is not measured into its indent. Measured that way, the indent
+     pulled the line's first text back over the image.
+   - Such a line must never be moved down as a whole, which a block does when it does not fit
+     beside a float: CodeMirror places lines by their heights, so it would not know about the
+     space above the line, and clicks on the line and every line after it would land on other
+     lines. So a wrapped image in a list, quote or indented line is placed below any wrapped
+     image still beside it (clear: both), instead of beside it with a narrow gap between them
+     that the list lines below would not fit in. A line is still moved down when the room left
+     beside wrapped images is narrower than its indent: beside an image wrapped on the left
+     that takes nearly the whole line, or between two that sit side by side outside a list.
+     Such images leave no room for text anyway.
+   - An image in such a line starts one line down, and shape-outside leaves that first line
+     free, so the line's own marker and indent stay where they are. The line's height is taken
      on the line, as a registered <length>, because some themes give image embeds
      line-height: 0 (Cupertino), where the embed's own 1lh would be 0.
-   The fallback before 1lh is for an Obsidian older than Chromium 109 */
+   The note tab's [data-type="markdown"] makes the image rules (0,10,0), so their margin-top and
+   clear win over the wrapped embed's own (0,8,0). The fallback before 1lh is for an Obsidian older
+   than Chromium 109 */
 @property --image-converter-line-height {
 	syntax: "<length>";
 	inherits: true;
 	initial-value: 0px;
 }
 
-.markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote):not(:has(> .image-embed.image-wrap)) {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):not(:has(> .image-embed.image-wrap)) {
 	display: flow-root;
 	width: auto;
 }
 
-.markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote):has(> .image-embed.image-wrap.image-position-left) {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap):not([style*="padding-inline-start"]) {
+	display: flow-root;
+	width: auto;
+}
+
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap.image-position-left) {
 	--image-converter-line-height: calc(var(--line-height-normal) * 1em);
 	--image-converter-line-height: 1lh;
 }
 
-.markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote) > .image-embed.image-wrap.image-position-left {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .image-embed.image-wrap.image-position-left {
 	margin-top: var(--image-converter-line-height);
 	shape-outside: inset(var(--image-converter-line-height) 0 0 0);
+}
+
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .image-embed.image-wrap:is(.image-position-left, .image-position-right) {
+	clear: both;
 }
 
 /* ===== Reading view ===== */
@@ -3173,6 +3207,13 @@ button.image-converter-encoder-detected:hover,
 	text-align: center;
 }
 
+/* A wrapped image in a list item or quote is placed below any wrapped image still beside it, as
+   in Live Preview, instead of beside it with a narrow gap between them that the list's text is
+   squeezed into. (0,6,1), over the wrapped embed's own clear (0,6,0) */
+.markdown-reading-view .markdown-preview-view.markdown-rendered :is(li, blockquote) .image-embed.image-wrap:is(.image-position-left, .image-position-right) {
+	clear: both;
+}
+
 /* ===== An image without an embed (an external image in Reading view) ===== */
 /* :not(.image-embed img) leaves out images inside an embed, which the embed lays out.
    The tab's [data-type="markdown"] makes these rules (0,9,2) and (0,8,2): themes center bare images
@@ -3214,6 +3255,12 @@ button.image-converter-encoder-detected:hover,
 	margin: 0 auto;
 	clear: both;
 	float: none;
+}
+
+/* In a list item or quote, below any wrapped image still beside it, as an embed is. (0,9,3), over
+   the rules above (0,9,2) */
+.workspace-leaf-content[data-type="markdown"] .markdown-reading-view .markdown-preview-view.markdown-rendered :is(li, blockquote) img.image-converter-aligned.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
+	clear: both;
 }
 
 /* ===== An aligned image without a width shows at its own size ===== */
