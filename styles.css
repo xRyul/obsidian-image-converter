@@ -3155,31 +3155,34 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* ===== An image without an embed (an external image in Reading view) ===== */
-/* :not(.image-embed img) leaves out images inside an embed, which the embed lays out */
+/* :not(.image-embed img) leaves out images inside an embed, which the embed lays out.
+   The tab's [data-type="markdown"] makes these rules (0,9,2) and (0,8,2): themes center bare images
+   with selectors as strong as (0,7,2) (Blue Topaz: margin-left and margin-right auto), which made a
+   right-aligned image centred and left a wrapped one without its gap */
 
 /* Left alignment WITH wrapping */
-:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-left:not(.image-embed img) {
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-left:not(.image-embed img) {
 	float: left;
 	margin: 0 2em 1em 0;
 	clear: left;
 }
 
 /* Right alignment WITH wrapping */
-:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-right:not(.image-embed img) {
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-right:not(.image-embed img) {
 	float: right;
 	margin: 0 0 1em 2em;
 	clear: right;
 }
 
 /* Left and right alignment WITHOUT wrapping */
-:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-left:not(.image-embed img) {
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-left:not(.image-embed img) {
 	display: block;
 	margin: 0 auto 0 0;
 	clear: both;
 	float: none;
 }
 
-:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-right:not(.image-embed img) {
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-right:not(.image-embed img) {
 	display: block;
 	margin: 0 0 0 auto;
 	clear: both;
@@ -3187,7 +3190,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Center alignment (always no wrap) */
-:is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-position-center:not(.image-embed img) {
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-position-center:not(.image-embed img) {
 	display: block;
 	margin: 0 auto;
 	clear: both;
