@@ -17,7 +17,9 @@
 	const IMG = `${DIR}/img`;
 	const NOTE = `${DIR}/Alignment cases.md`;
 	const H = (window.__icAlignE2E = window.__icAlignE2E || {});
-	if (H.status && H.status.startsWith("running")) return "already running";
+	// A run in progress keeps its own closure: loading this file again must not replace it
+	const running = () => Boolean(H.status && H.status.startsWith("running"));
+	if (running()) return "already running";
 
 	const electron = require("electron");
 	const { remote } = electron;
@@ -876,8 +878,11 @@
 	const P_IMAGES = [
 		{ key: "pt", label: "top image", align: "right", wrap: true },
 		{ key: "pm", label: "middle image", align: "center", wrap: false },
+		{ key: "pw", label: "web image", align: "right", wrap: false, web: true },
 		{ key: "pb", label: "bottom image", align: "left", wrap: true },
 	];
+	// The src the plugin keys an image by: its resource path, or a web image's URL
+	const pSrc = (p) => (p.web ? `http://127.0.0.1:${port}/${p.key}.png` : srcOfPath(`${IMG}/${p.key}.png`));
 	const filler = (n, tag) => Array.from({ length: n }, (_, i) => `${tag} paragraph ${i + 1}. ${LOREM}`).join("\n\n");
 	const alignState = (img) => {
 		if (!img) return "not drawn";
@@ -899,7 +904,12 @@
 		await setTheme("");
 		await ensureFolder(DIR);
 		await ensureFolder(IMG);
-		for (const [i, p] of P_IMAGES.entries()) await writeBinary(`${IMG}/${p.key}.png`, await drawPng(600, 450, p.key, 30 + i * 90));
+		await startWebServer();
+		for (const [i, p] of P_IMAGES.entries()) {
+			const data = await drawPng(600, 450, p.key, 30 + i * 90);
+			if (p.web) webImages[p.key] = data;
+			else await writeBinary(`${IMG}/${p.key}.png`, data);
+		}
 		for (const path of [P_NOTE, `${DIR}/Long note renamed.md`, `${DIR}/moved/Long note renamed.md`]) {
 			mgr().removeNoteFromCache(path);
 			await deleteIfExists(path);
@@ -916,7 +926,13 @@
 			"",
 			"Text after the middle image.",
 			"",
-			filler(90, "Lower"),
+			filler(45, "Lower"),
+			"",
+			`![|200](http://127.0.0.1:${port}/pw.png)`,
+			"",
+			"Text after the web image.",
+			"",
+			filler(45, "Further"),
 			"",
 			`![[${IMG}/pb.png|200]]`,
 			LOREM,
@@ -995,7 +1011,7 @@
 		setStatus("persistence · cache cleanup");
 		await mgr().cleanCache();
 		for (const p of P_IMAGES) {
-			const saved = mgr().getImageAlignment(P_NOTE, srcOfPath(`${IMG}/${p.key}.png`));
+			const saved = mgr().getImageAlignment(P_NOTE, pSrc(p));
 			rec({ suite: "persistence", case: "cache cleanup keeps alignments" }, p.label, saved?.position === p.align, saved ? saved.position : "deleted", p.align);
 		}
 
@@ -1019,7 +1035,7 @@
 			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(P_NOTE), renamedPath);
 			await sleep(1200);
 			for (const p of P_IMAGES) {
-				const saved = mgr().getImageAlignment(renamedPath, srcOfPath(`${IMG}/${p.key}.png`));
+				const saved = mgr().getImageAlignment(renamedPath, pSrc(p));
 				rec({ suite: "persistence", case: "rename the note (#254): saved alignment" }, p.label, saved?.position === p.align, saved ? saved.position : "gone", p.align);
 			}
 			await openFresh(renamedPath, "lp");
@@ -1032,7 +1048,7 @@
 			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(renamedPath), movedPath);
 			await sleep(1200);
 			for (const p of P_IMAGES) {
-				const saved = mgr().getImageAlignment(movedPath, srcOfPath(`${IMG}/${p.key}.png`));
+				const saved = mgr().getImageAlignment(movedPath, pSrc(p));
 				rec({ suite: "persistence", case: "move the note to another folder (#254)" }, p.label, saved?.position === p.align, saved ? saved.position : "gone", p.align);
 			}
 			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(movedPath), P_NOTE);
@@ -1093,11 +1109,15 @@
 		await mgr().saveCache();
 	}
 
-	// Time spent inside the alignment code, synchronous part only: the part that blocks drawing
+	// Time spent inside the alignment code, synchronous part only: the part that blocks drawing.
+	// The total counts outermost calls only, so a call inside another is not counted twice; the
+	// per-method figures include the calls they make.
 	function profileAlignment() {
 		const totals = {};
 		const restore = [];
-		for (const target of [mgr(), aligner()]) {
+		let depth = 0;
+		let outermost = 0;
+		for (const target of [mgr(), aligner(), mgr()?.alignmentObserver]) {
 			if (!target) continue;
 			// prototype methods only: own function fields such as debouncers carry extra properties
 			for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(target))) {
@@ -1106,10 +1126,14 @@
 				if (typeof fn !== "function") continue;
 				target[name] = function (...args) {
 					const t0 = performance.now();
+					depth++;
 					try {
 						return fn.apply(this, args);
 					} finally {
-						totals[name] = (totals[name] || 0) + performance.now() - t0;
+						depth--;
+						const spent = performance.now() - t0;
+						totals[name] = (totals[name] || 0) + spent;
+						if (depth === 0) outermost += spent;
 					}
 				};
 				restore.push(() => {
@@ -1120,7 +1144,7 @@
 		return {
 			stop() {
 				restore.forEach((r) => r());
-				return totals;
+				return { totals, outermost };
 			},
 		};
 	}
@@ -1204,8 +1228,8 @@
 		} finally {
 			observer.disconnect();
 			if (prof) {
-				const totals = prof.stop();
-				result.alignmentCodeMs = R1(Object.values(totals).reduce((a, b) => a + b, 0));
+				const { totals, outermost } = prof.stop();
+				result.alignmentCodeMs = R1(outermost);
 				result.alignmentCodeTop = Object.entries(totals)
 					.sort((a, b) => b[1] - a[1])
 					.slice(0, 4)
@@ -1328,11 +1352,19 @@
 		}
 	}
 
+	// Two runs at once would share one report, tab and web server. H.start may come from an older
+	// copy of this file, loaded by a run still in progress: that copy checks this flag too
 	H.start = (opts) => {
+		if (running() || H.busy) return `busy: another run is in progress (${H.status})`;
+		H.busy = true;
 		H.status = "running starting";
-		run(opts).catch((error) => {
-			H.status = `error ${error?.message || error}`;
-		});
+		run(opts)
+			.catch((error) => {
+				H.status = `error ${error?.message || error}`;
+			})
+			.finally(() => {
+				H.busy = false;
+			});
 		return "started";
 	};
 	return "loaded";

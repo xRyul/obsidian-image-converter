@@ -37,6 +37,7 @@ const KNOWN = [
 	},
 	{ issue: "#254", reason: "Renaming or moving a note deletes its saved alignments", match: /^persistence · (\w+ · )?(rename the note|move the note)/ },
 	{ issue: "#325", reason: "A link with a #subpath loses its alignment when the note's saved alignments are checked", match: /^persistence · \w+ · link with a #subpath \(#325\): after/ },
+	{ issue: "cleanup", reason: "The hourly cache cleanup deletes the alignment of every web image", match: /^persistence · cache cleanup keeps alignments · web image$/ },
 	{ issue: "#283", reason: "With captions on, two images on one line stack", match: /^captions · [^·]+ · \w+ · r2 · side by side$/ },
 	{
 		issue: "theme",
@@ -425,6 +426,9 @@ async function main() {
 
 	console.log(`Running ${suites.join(", ")} in "${vault.name}" with ${themes.length} theme${themes.length === 1 ? "" : "s"}. Keep the Obsidian window open.`);
 	const started = await evalIn(vault.name, `await 0; eval(await app.vault.adapter.read('${DIR}/harness.js')); return window.__icAlignE2E.start(JSON.parse(await app.vault.adapter.read('${DIR}/options.json')))`);
+	if (/^"?busy/.test(started.trim())) {
+		throw new Error(`Another alignment run is still going in "${vault.name}" (${started.trim().replace(/^"|"$/g, "")}). Wait for it to finish, or reload that window (Ctrl+R) to stop it, then run this again.`);
+	}
 	if (started.trim() !== "started") throw new Error(`The harness did not start: ${started}`);
 
 	const deadline = Date.now() + args.timeoutMin * 60_000;
