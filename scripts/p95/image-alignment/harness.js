@@ -80,6 +80,22 @@
 		{ key: "b1", ctx: "afterList", link: "wiki", align: "left", wrap: true, width: 200, text: "b1: ", what: "list beside, left, wrap" },
 		{ key: "b2", ctx: "afterList", link: "wiki", align: "right", wrap: true, width: 200, text: "b2: ", what: "list beside, right, wrap" },
 		{ key: "q1", ctx: "quote", link: "wiki", align: "left", wrap: true, width: 200, text: "q1: ", what: "quote beside, left, wrap" },
+		// A line under a list item, indented like its text. Obsidian measures its indent too, and a left float in it used to be measured into it
+		{ key: "i1", ctx: "indented", link: "wiki", align: "left", wrap: true, width: 200, text: "i1c: ", what: "in an indented line, left, wrap" },
+		{ key: "i2", ctx: "indented", link: "web", align: "left", wrap: true, width: 200, text: "i2c: ", what: "web image in an indented line, left, wrap" },
+		{ key: "i3", ctx: "indented", link: "wiki", align: "right", wrap: true, width: 200, text: "i3c: ", what: "in an indented line, right, wrap" },
+		// retype: the line to type in, when it is not the line the text starts on
+		{ key: "i4", ctx: "afterIndented", link: "wiki", align: "left", wrap: true, width: 200, text: "i4a: ", retype: "i4b: ", what: "indented line beside, left, wrap" },
+		// A right image in a list item, and a left web image in the line under it: the left one goes below the right one,
+		// instead of leaving a narrow gap between them for the list items. The list items sit beside the right one
+		{ key: "g1", ctx: "gap", group: "g", link: "wiki", align: "right", wrap: true, width: 180, text: "g2c: ", what: "list item above, right, wrap" },
+		{ key: "g2", ctx: "gap", group: "g", link: "web", align: "left", wrap: true, width: 360, text: null, what: "web image in the indented line below, left, wrap" },
+		// A tall, narrow image wrapped on the left in a list item runs beside the line under it, which holds an image
+		// wrapped on the right. Obsidian measured that line's indent around the left image, and its text went under it
+		// textIn: in Reading view the line under a list item is part of the item's paragraph, so its text is checked in Live Preview only
+		// hoverFirst: hovering that image changes its line, so Obsidian measures the line again, now beside this image
+		{ key: "h1", ctx: "beside", group: "h", link: "wiki", align: "left", wrap: true, width: 60, text: "h2b: ", textIn: "lp", hoverFirst: "h2", what: "tall list item image, left, wrap" },
+		{ key: "h2", ctx: "beside", group: "h", link: "wiki", align: "right", wrap: true, width: 230, text: null, what: "in the indented line beside it, right, wrap" },
 		{ key: "c1", ctx: "callout", link: "wiki", align: "right", wrap: true, width: 200, text: "c1: ", what: "in a callout, right, wrap" },
 		{ key: "c2", ctx: "callout", link: "wiki", align: "center", wrap: false, width: 200, text: "c2: ", what: "in a callout, centre" },
 		{ key: "c3", ctx: "callout", link: "wiki", align: "left", wrap: true, width: 200, text: "c3: ", what: "in a callout, left, wrap" },
@@ -94,10 +110,11 @@
 		{ key: "r1", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r1", what: "two on one line, first" },
 		{ key: "r2", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r2", what: "two on one line, second" },
 	];
-	const NATURAL = { n: [360, 240] };
-	const naturalSize = (key) => NATURAL[key[0]] || [600, 450];
+	// natural sizes, by case or by the case's letter
+	const NATURAL = { n: [360, 240], h1: [120, 600] };
+	const naturalSize = (key) => NATURAL[key] || NATURAL[key[0]] || [600, 450];
 	const MOUSE_CASES = ["u1", "w1", "w2", "l1", "c1", "t1", "e1"];
-	const RETYPE_CASES = ["l1", "l2", "b1", "b2", "q1"];
+	const RETYPE_CASES = ["l1", "l2", "b1", "b2", "q1", "i1", "i2", "i4", "g1", "h1"];
 
 	let REPORT = null;
 	// whether a theme shows two images on one line side by side without captions, per theme and view
@@ -226,6 +243,17 @@
 			else if (c.ctx === "listItem") out.push(`- ${c.key}a: a list item with an image ${caseLink(c)}`, `- ${c.text}${LOREM}`, "- another item");
 			else if (c.ctx === "afterList") out.push(caseLink(c), `- ${c.text}${LOREM}`, "- a second item", "\t- a nested item with some more words in it");
 			else if (c.ctx === "quote") out.push(caseLink(c), `> ${c.text}${LOREM}`);
+			else if (c.ctx === "indented") out.push(`- ${c.key}a: a list item`, `\t${c.key}b: under it ${caseLink(c)}`, `\t- ${c.text}${LOREM}`, "\t- a second nested item");
+			else if (c.ctx === "afterIndented") out.push(caseLink(c), `- ${c.text}a list item`, `\t${c.retype}${LOREM}`, "\t- a nested item");
+			else if (c.ctx === "gap") {
+				const [above, below] = group;
+				// the paragraph after the list runs past the images, so they do not reach into the next case
+				out.push(`- ${above.key}a: a list item ${caseLink(above)}`, `\t${below.key}b: under it ${caseLink(below)}`, `\t- ${above.text}sdfsdfsdf`, "\t- sdfsdfsdf", "\t\t- sdfsdf", "", LOREM, "", LOREM);
+			}
+			else if (c.ctx === "beside") {
+				const [left, right] = group;
+				out.push(`- ${left.key}a: a list item ${caseLink(left)}`, `\t${left.text}under it ${caseLink(right)}`, "\t- sdfsdfsdf", "\t- sdfsdfsdf", "\t\t- sdfsdf", "", LOREM, "", LOREM);
+			}
 			else if (c.ctx === "callout") out.push(`> [!note] Callout ${c.key}`, `> ${caseLink(c)}`, `> ${c.text}${LOREM}`);
 			else if (c.ctx === "table") {
 				out.push("| Image | Text |", "| --- | --- |");
@@ -439,6 +467,26 @@
 		}
 		return out;
 	}
+	// Words drawn on more than one line. Live Preview breaks a word anywhere (overflow-wrap: anywhere) when a line
+	// has less room than the word, so text squeezed into a narrow gap beside an image shows a few letters per line
+	function brokenWords(els) {
+		const out = [];
+		const range = document.createRange();
+		for (const el of els) {
+			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+				if (node.parentElement?.closest(EXCLUDE)) continue;
+				for (const word of node.textContent.matchAll(/\S+/g)) {
+					range.setStart(node, word.index);
+					range.setEnd(node, word.index + word[0].length);
+					const rects = [...range.getClientRects()].filter((rc) => rc.width > 0);
+					const tops = rects.map((rc) => rc.top);
+					if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > 3) out.push(`${word[0]} (drawn as ${rects.map((rc) => `${R1(rc.width)}px at y ${Math.round(rc.top)}`).join(", ")})`);
+				}
+			}
+		}
+		return out;
+	}
 	// The outermost floated box between the image and its line or block: the box text flows around
 	function floatBox(img) {
 		let found = null;
@@ -503,14 +551,32 @@
 			// below the caption when there is one: the caption sits between the image and the gap
 			const bottom = Math.max(r.bottom, m.captionBottom ?? 0);
 			m.belowEm = R2((fr.bottom + parseFloat(cs.marginBottom) - bottom) / fs);
-			if (tEl) {
-				const left = c.align === "right" ? edgeL + 1 : r.left + 1;
-				const right = c.align === "right" ? r.right - 1 : edgeR - 1;
-				const over = textBlock(mode, tEl)
-					.flatMap((el) => textRects(el))
-					.filter((t) => t.right > left && t.left < right && t.bottom > r.top + 2 && t.top < r.bottom - 2);
-				m.overText = over.length;
-			}
+			// the image and the gap on its text side
+			const left = c.align === "right" ? edgeL + 1 : r.left + 1;
+			const right = c.align === "right" ? r.right - 1 : edgeR - 1;
+			const overImage = (rects) => rects.filter((t) => t.right > left && t.left < right && t.bottom > r.top + 2 && t.top < r.bottom - 2).length;
+			if (tEl) m.overText = overImage(textBlock(mode, tEl).flatMap((el) => textRects(el)));
+			// The image's own line, or its paragraph or list item. In a list item, or a line under one, it holds text too
+			const own = (mode === "lp" && img.closest(".cm-line")) || img.closest("p, li");
+			const ownRects = own ? textRects(own) : [];
+			if (ownRects.length) m.ownOver = overImage(ownRects);
+		}
+		if (tEl) m.broken = brokenWords(textBlock(mode, tEl));
+		// Obsidian's hanging indent for the image's line. It is measured with the line's indent cleared, so an image
+		// that pushes the line's text right is measured into it, and the line, and the image, move right by its width
+		const line = mode === "lp" ? img.closest(".cm-line") : null;
+		const indent = line ? parseFloat(getComputedStyle(line).paddingInlineStart) : 0;
+		if (indent > 0) m.indentPx = R1(indent);
+		// CodeMirror places lines by their heights. A line moved down as a whole, as a block that does not fit beside a
+		// float is, leaves a gap above it that the editor does not know about, so clicks on it, and on every line after
+		// it, land on other lines. Obsidian moves headings below a left float (clear: left) in the same way, so only the
+		// lines around the image are checked
+		if (mode === "lp") {
+			const lines = new Set([line, ...(tEl ? textBlock(mode, tEl) : [])].map((el) => el?.closest(".cm-line")).filter(Boolean));
+			m.gapsAbove = [...lines]
+				.filter((el) => el.previousElementSibling?.matches(".cm-line"))
+				.map((el) => R1(el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom))
+				.filter((gap) => Math.abs(gap) > 1);
 		}
 		const owner = img.closest(".image-embed") || img;
 		let hits = 0;
@@ -532,21 +598,34 @@
 		await frames(2);
 		const img2 = findImg(mode, c.key);
 		const after = { img: img2.getBoundingClientRect(), lines: lineRects(textEl(mode, c.text)) };
-		let moved = Math.max(Math.abs(after.img.left - before.img.left), Math.abs(after.img.top - before.img.top), Math.abs(after.img.width - before.img.width));
+		// the largest move, and what made it
+		let moved = 0;
+		let what = "";
+		const note = (d, label) => {
+			if (Math.abs(d) > moved) {
+				moved = Math.abs(d);
+				what = label;
+			}
+		};
+		note(after.img.left - before.img.left, "image left");
+		note(after.img.top - before.img.top, "image top");
+		note(after.img.width - before.img.width, "image width");
 		const n = Math.min(before.lines.length, after.lines.length);
 		for (let i = 0; i < n; i++) {
-			moved = Math.max(moved, Math.abs(after.lines[i].l - before.lines[i].l), Math.abs(after.lines[i].r - before.lines[i].r), Math.abs(after.lines[i].t - before.lines[i].t));
+			note(after.lines[i].l - before.lines[i].l, `text line ${i + 1} start`);
+			note(after.lines[i].r - before.lines[i].r, `text line ${i + 1} end`);
+			note(after.lines[i].t - before.lines[i].t, `text line ${i + 1} top`);
 		}
-		if (before.lines.length !== after.lines.length) moved = Math.max(moved, 999);
+		if (before.lines.length !== after.lines.length) note(999, `${before.lines.length} text lines became ${after.lines.length}`);
 		(tEl || root(mode)).dispatchEvent(new MouseEvent("mouseover", { bubbles: true, view: window }));
 		await frames(2);
-		return R1(moved);
+		return { moved: R1(moved), what };
 	}
 
 	async function retypeNextTo(c) {
 		const ed = leaf.view.editor;
 		const lines = ed.getValue().split("\n");
-		const line = lines.findIndex((l) => normaliseText(l).startsWith(c.text));
+		const line = lines.findIndex((l) => normaliseText(l).startsWith(c.retype || c.text));
 		if (line < 0) return false;
 		const end = ed.getLine(line).length;
 		ed.replaceRange("x", { line, ch: end });
@@ -569,7 +648,8 @@
 				await setTheme(theme);
 				for (const mode of ["lp", "reading"]) {
 					await openFresh(NOTE, mode);
-					for (const c of CASES) {
+					for (const caseInAnyMode of CASES) {
+						const c = caseInAnyMode.textIn && caseInAnyMode.textIn !== mode ? { ...caseInAnyMode, text: null } : caseInAnyMode;
 						const ctx = { suite, theme: themeLabel(theme), mode, case: c.key, what: c.what };
 						setStatus(`${suite} · ${ctx.theme} · ${mode} · ${c.key}`);
 						try {
@@ -581,6 +661,14 @@
 							// Layout checks apply alignment first; the persistence suite checks that it gets applied by itself.
 							await mgr().applyAlignmentsToNote(NOTE);
 							await frames(2);
+							const other = mode === "lp" && c.hoverFirst ? findImg(mode, c.hoverFirst) : null;
+							if (other) {
+								const or = other.getBoundingClientRect();
+								other.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: or.left + or.width / 2, clientY: or.top + or.height / 2, view: window }));
+								await frames(2);
+								root(mode).dispatchEvent(new MouseEvent("mouseover", { bubbles: true, view: window }));
+								await frames(2);
+							}
 							img = findImg(mode, c.key);
 							const m = measure(mode, c, img);
 							if (c.align !== "none") {
@@ -594,7 +682,9 @@
 								if (!m.textFound) rec(ctx, "text found", false, "missing", c.text);
 								else rec(ctx, "text wraps", m.wrapped === c.wrap, m.wrapped ? "beside" : "below", c.wrap ? "beside" : "below");
 								if (m.overText !== undefined) rec(ctx, "text clear of image and gap", m.overText === 0, m.overText ? `${m.overText} text boxes over it` : "clear", "clear");
+								if (c.wrap && m.broken) rec(ctx, "words kept whole", m.broken.length === 0, m.broken.length ? `${m.broken.length} broken, such as ${m.broken[0]}` : "none", "none");
 							}
+							if (c.wrap) recOwnLine(ctx, m, "");
 							if (c.wrap && m.gapEm !== undefined) {
 								rec(ctx, "gap beside", Math.abs(m.gapEm - 2) <= 0.3, `${m.gapEm}em`, "2em");
 								rec(ctx, "gap below", Math.abs(m.belowEm - 1) <= 0.3, `${m.belowEm}em`, "1em");
@@ -629,8 +719,8 @@
 								}
 							}
 							if (!captions && mode === "lp" && (c.wrap || c.key === "u1") && c.text) {
-								const moved = await syntheticHover(mode, c);
-								rec(ctx, "hover keeps layout", moved <= 1.5, `${moved}px`, "0px");
+								const { moved, what } = await syntheticHover(mode, c);
+								rec(ctx, "hover keeps layout", moved <= 1.5, moved ? `${moved}px (${what})` : "0px", "0px");
 							}
 							if (!captions && mode === "lp" && RETYPE_CASES.includes(c.key)) {
 								if (await retypeNextTo(c)) {
@@ -644,6 +734,7 @@
 									await frames(2);
 									const again = measure(mode, c, findImg(mode, c.key));
 									rec(ctx, "text clear of image after typing", (again.overText || 0) === 0, again.overText ? `${again.overText} text boxes over it` : "clear", "clear");
+									if (c.wrap) recOwnLine(ctx, again, " after typing");
 								}
 							}
 						} catch (error) {
@@ -658,6 +749,13 @@
 		}
 	}
 	const rect = (el) => el.getBoundingClientRect();
+
+	// The text on the image's own line, Obsidian's indent for that line, and whether a line around it was moved down
+	function recOwnLine(ctx, m, when) {
+		if (m.ownOver !== undefined) rec(ctx, `own line clear of image${when}`, m.ownOver === 0, m.ownOver ? `${m.ownOver} text boxes over it` : "clear", "clear");
+		if (m.indentPx !== undefined) rec(ctx, `line indent leaves the image out${when}`, m.indentPx < m.imgW, `${m.indentPx}px`, `< ${m.imgW}px`);
+		if (m.gapsAbove) rec(ctx, `no line around it moved down${when}`, m.gapsAbove.length === 0, m.gapsAbove.length ? `gaps of ${m.gapsAbove.join(", ")}px` : "none", "none");
+	}
 
 	// ---------- suite: real mouse input
 

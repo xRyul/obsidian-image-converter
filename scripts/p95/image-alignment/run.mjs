@@ -35,6 +35,16 @@ const KNOWN = [
 		reason: "Shimmering Focus shows images at half the width the link asks for, so sizes, gaps and some positions differ",
 		match: /^(layout|captions|mouse) · Shimmering Focus · \w+ · \w+ · (width|gap beside|gap below|position|caption centred under image|resize handles reachable)$/,
 	},
+	{
+		issue: "theme",
+		reason: "Shimmering Focus shows images at half their height too, so the right image ends while a list line is still beside it and the left image below has started: that line gets only the gap between them",
+		match: /^(layout|captions) · Shimmering Focus · lp · g1 · words kept whole$/,
+	},
+	{
+		issue: "theme",
+		reason: "ITS Theme, in some runs (it depends on the theme before it, so a run where it passes does not mean it is fixed): Obsidian first measures a list line's indent narrower than ITS Theme's bullet (14px for 19px), and measures it again when the image is hovered, so the line and its image move. It did so before the indented-line fix too",
+		match: /^layout · ITS Theme · lp · l1 · hover keeps layout$/,
+	},
 ];
 
 function parseArgs(argv) {
