@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/naming-convention, prefer-destructuring, obsidianmd/hardcoded-config-path */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ImageAlignmentManager } from '../../../src/ImageAlignmentManager';
 import { ImageAlignment } from '../../../src/ImageAlignment';
@@ -1317,5 +1317,73 @@ describe('ImageAlignmentManager — Windows vault keys', () => {
     expect(manager.cache[notePath]).toEqual({
       [manager.getImageHash(notePath, 'images/b.png')]: { position: 'right', wrap: true },
     });
+  });
+});
+
+describe('ImageAlignmentManager — web images in cleanup', () => {
+  const imgA = 'images/a.png';
+  const imgB = 'images/sub/b.png';
+  const web = 'https://example.com/pic.png';
+  let app: any;
+  let manager: ImageAlignmentManager;
+  let note: any;
+  let contents: Map<string, string>;
+  let renameHandler: (file: any, oldPath: string) => Promise<void>;
+
+  beforeEach(async () => {
+    note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
+    contents = new Map([['Notes/n1.md', `![[${imgA}|200]]\n![](${web})\n![[b.png|100]]\n`]]);
+    const vault: any = fakeVault({ files: [note, fakeTFile({ path: imgA }), fakeTFile({ path: imgB })] });
+    vault.cachedRead = vi.fn(async (file: any) => contents.get(file.path) ?? '');
+    app = fakeApp({ vault });
+    // Obsidian resolves a link from the note: here by file name or full path
+    app.metadataCache.getFirstLinkpathDest = vi.fn((linkpath: string) =>
+      vault.getFiles().find((file: any) => file.path === linkpath || file.name === linkpath) ?? null
+    );
+    const plugin: any = new ImageConverterPlugin(app as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
+    plugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
+    plugin.settings = {
+      isImageAlignmentEnabled: true,
+      imageAlignmentDefaultAlignment: 'none',
+      imageAlignmentCacheLocation: 'plugin',
+      imageAlignmentCacheCleanupInterval: 0,
+    } as any;
+    manager = new ImageAlignmentManager(app as any, plugin, new SupportedImageFormats(app as any));
+    await manager.initialize();
+    renameHandler = app.vault.on.mock.calls.find((callArgs: any[]) => callArgs[0] === 'rename')[1];
+    await manager.saveImageAlignmentToCache('Notes/n1.md', imgA, 'right', '', '', true);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', web, 'center', '', '', false);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', imgB, 'left', '', '', true);
+  });
+
+  afterEach(() => manager.onunload());
+
+  const positions = (notePath: string) => [imgA, web, imgB].map((src) => manager.getImageAlignment(notePath, src)?.position ?? 'gone');
+
+  it('keeps the alignment of a web image the note links to through cleanup', async () => {
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/unlinked.png', 'left', '', '', false);
+
+    await manager.cleanCache();
+
+    expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+    expect(manager.getImageAlignment('Notes/n1.md', 'https://example.com/unlinked.png')).toBeNull();
+  });
+
+  it('keeps an alignment saved while cleanup reads the notes', async () => {
+    let release!: () => void;
+    app.vault.cachedRead = vi.fn(() => new Promise<string>((resolve) => {
+      release = () => resolve(contents.get('Notes/n1.md')!);
+    }));
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/gone.png', 'left', '', '', false);
+
+    const cleaning = manager.cleanCache();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/new.png', 'right', '', '', false);
+    release();
+    await cleaning;
+
+    expect(manager.getImageAlignment('Notes/n1.md', 'https://example.com/new.png')?.position).toBe('right');
+    expect(manager.getImageAlignment('Notes/n1.md', 'https://example.com/gone.png')).toBeNull();
+    expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
   });
 });

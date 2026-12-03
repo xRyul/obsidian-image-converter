@@ -27,6 +27,23 @@ export interface ImageAlignmentCache {
 	};
 }
 
+/** A note's saved alignments matched to image paths. See matchSavedAlignments */
+type AlignmentMatcher = {
+	fromNote: string;
+	toNote: string;
+	/** Saved keys no image has matched yet */
+	unmatched: Set<string>;
+	/** Saved key to the key under toNote */
+	moves: Map<string, string>;
+	legacyMoves: Map<string, string>;
+	match: (keyPath: string, checkLegacy: boolean) => void;
+};
+
+type VaultImages = { files: TFile[]; paths: Set<string> };
+
+// Web images are keyed by their URL, as getRelativePath() returns it
+const isWebUrl = (src: string) => src.startsWith("http://") || src.startsWith("https://");
+
 type MarkdownViewLike = {
 	file?: TFile | null;
 	containerEl?: HTMLElement;
@@ -492,7 +509,7 @@ export class ImageAlignmentManager {
 		// console.log("Original image SRC:", imageSrc);
 
 		// If it's an online URL, return as-is
-		if (imageSrc.startsWith("http://") || imageSrc.startsWith("https://")) {
+		if (isWebUrl(imageSrc)) {
 			// console.log("Online image found returing original SRC", imageSrc);
 			return imageSrc;
 		}
@@ -660,67 +677,127 @@ export class ImageAlignmentManager {
 		return null;
 	}
 
+	/**
+	 * Matches a note's saved alignments to image paths, and works out each matched entry's key
+	 * for a note path: the same note when cleaning up, the new path when a note is renamed or
+	 * moved. A key is the hash of note path + ":" + key path. The key path is an image's vault
+	 * path, cut at the first "?" as getRelativePath() does, or a web image's URL. Older Windows
+	 * builds saved keys for "/" + vault path; those entries move to the current key.
+	 */
+	private matchSavedAlignments(fromNote: string, toNote: string): AlignmentMatcher {
+		const unmatched = new Set(Object.keys(this.cache[fromNote] ?? {}));
+		const moves = new Map<string, string>();
+		const legacyMoves = new Map<string, string>();
+		const match = (keyPath: string, checkLegacy: boolean) => {
+			const key = murmurHash3128(`${fromNote}:${keyPath}`, 0);
+			const target = fromNote === toNote ? key : murmurHash3128(`${toNote}:${keyPath}`, 0);
+			if (unmatched.delete(key)) moves.set(key, target);
+			if (!checkLegacy) return;
+
+			const legacyKey = murmurHash3128(`${fromNote}:/${keyPath}`, 0);
+			if (unmatched.delete(legacyKey)) legacyMoves.set(legacyKey, target);
+		};
+		return { fromNote, toNote, unmatched, moves, legacyMoves, match };
+	}
+
+	/**
+	 * Moves the matched entries to their keys, changing the cache in place, so an alignment saved
+	 * while note texts were read is kept. An entry already at the target key is kept: it is the
+	 * current key, or was saved meanwhile. With dropUnmatched, the entries that matched no image
+	 * are deleted, and a renamed note's old path goes.
+	 */
+	private applyMatches(matcher: AlignmentMatcher, dropUnmatched: boolean) {
+		const { fromNote, toNote } = matcher;
+		const from = this.cache[fromNote];
+		if (!from) return;
+		const to = (this.cache[toNote] ??= {});
+		for (const [key, target] of [...matcher.moves, ...matcher.legacyMoves]) {
+			const data = from[key];
+			if (data === undefined || (from === to && key === target)) continue;
+			to[target] ??= data;
+			delete from[key];
+		}
+		if (dropUnmatched) {
+			matcher.unmatched.forEach((key) => delete from[key]);
+			if (from !== to) delete this.cache[fromNote];
+		}
+		for (const notePath of [fromNote, toNote]) {
+			const entries = this.cache[notePath];
+			if (entries && Object.keys(entries).length === 0) delete this.cache[notePath];
+		}
+	}
+
+	/**
+	 * Matches a note's saved alignments to the images in the vault: first the images the note
+	 * links to, which usually match every entry, then every image. getImageHash() is bypassed
+	 * deliberately: its getRelativePath() call scans all vault files every time.
+	 */
+	private matchVaultImages(matcher: AlignmentMatcher, linkedPaths: string[] | null, images: VaultImages) {
+		const keyPath = (path: string) => path.split("?")[0];
+		for (const linkedPath of linkedPaths ?? []) {
+			if (matcher.unmatched.size === 0) return;
+			if (images.paths.has(linkedPath)) matcher.match(keyPath(linkedPath), true);
+		}
+		// Older Windows keys are only tried for linked images, so this scan hashes each image
+		// once. If the note's links are not indexed yet, try them here as well
+		for (const file of images.files) {
+			if (matcher.unmatched.size === 0) return;
+			matcher.match(keyPath(file.path), !linkedPaths);
+		}
+	}
+
+	/** Matches a note's saved alignments to the web images its text links to */
+	private async matchWebImages(matcher: AlignmentMatcher, note: TFile) {
+		if (matcher.unmatched.size === 0) return;
+		let content: string;
+		try {
+			content = await this.app.vault.cachedRead(note);
+		} catch {
+			return;
+		}
+		for (const link of this.extractImageLinks(content)) {
+			if (matcher.unmatched.size === 0) return;
+			if (isWebUrl(link)) matcher.match(link, false);
+		}
+	}
+
+	private listVaultImages(): VaultImages {
+		// Listed and filtered once, instead of re-scanning the whole vault for every saved key
+		// (which made cleanup O(entries x files) and blocked the main thread in large vaults)
+		const files = this.app.vault.getFiles().filter((file) =>
+			this.supportedImageFormats.isSupported(undefined, file.name)
+		);
+		return { files, paths: new Set(files.map((file) => file.path)) };
+	}
+
+	private linkedPaths(...notePaths: string[]): string[] | null {
+		const { resolvedLinks } = this.app.metadataCache;
+		for (const notePath of notePaths) {
+			const linked = resolvedLinks?.[notePath];
+			if (linked) return Object.keys(linked);
+		}
+		return null;
+	}
+
 	public async cleanCache() {
 		await this.lock.acquire("cacheCleanup", async () => {
 			const cleanupStart = Date.now();
-			const newCache: ImageAlignmentCache = {};
+			const images = this.listVaultImages();
 
-			// List and filter vault files once, instead of re-scanning the whole
-			// vault for every cached hash (which made cleanup O(entries x files)
-			// and blocked the main thread for seconds in large vaults).
-			const imageFiles = this.app.vault.getFiles().filter(file =>
-				this.supportedImageFormats.isSupported(undefined, file.name)
-			);
-			const imagePaths = new Set(imageFiles.map(file => file.path));
-			const { resolvedLinks } = this.app.metadataCache;
-
-			for (const notePath in this.cache) {
-				// Check if note still exists
+			for (const notePath of Object.keys(this.cache)) {
 				const noteFile = this.app.vault.getAbstractFileByPath(notePath);
-				if (!noteFile) continue;
-
-				// An entry is kept when some existing image hashes to it in this
-				// note's context. getImageHash() is bypassed deliberately: its
-				// getRelativePath() call scans all vault files every time. For a
-				// vault file's own path it only cuts the path at the first "?",
-				// so do the same here to get the same key.
-				// Older Windows builds saved keys for "/" + path. Those entries are
-				// moved to the current key instead of being dropped.
-				const entries = this.cache[notePath];
-				const unmatched = new Set(Object.keys(entries));
-				const kept: ImageAlignmentCache[string] = {};
-				const match = (imagePath: string, checkLegacy: boolean) => {
-					const [keyPath] = imagePath.split("?");
-					const key = murmurHash3128(`${notePath}:${keyPath}`, 0);
-					if (unmatched.delete(key)) kept[key] = entries[key];
-					if (!checkLegacy) return;
-
-					const legacyKey = murmurHash3128(`${notePath}:/${keyPath}`, 0);
-					if (unmatched.delete(legacyKey)) kept[key] ??= entries[legacyKey];
-				};
-
-				// Try the images the note links to first. They usually match every
-				// entry, so the scan of all vault images below can stop at once.
-				const linkedPaths = resolvedLinks[notePath];
-				for (const linkedPath of Object.keys(linkedPaths ?? {})) {
-					if (unmatched.size === 0) break;
-					if (imagePaths.has(linkedPath)) match(linkedPath, true);
+				if (!noteFile) {
+					delete this.cache[notePath];
+					continue;
 				}
-				// Older Windows keys are only tried for linked images, so this scan
-				// hashes each image once. If the note's links are not indexed yet,
-				// try them here as well so those entries are not dropped.
-				for (const file of imageFiles) {
-					if (unmatched.size === 0) break;
-					match(file.path, !linkedPaths);
-				}
-
-				// Keep only entries whose image still exists
-				if (Object.keys(kept).length > 0) {
-					newCache[notePath] = kept;
-				}
+				// An entry is kept when an existing image, or a web image the note links to,
+				// hashes to it in this note's context
+				const matcher = this.matchSavedAlignments(notePath, notePath);
+				this.matchVaultImages(matcher, this.linkedPaths(notePath), images);
+				if (noteFile instanceof TFile) await this.matchWebImages(matcher, noteFile);
+				this.applyMatches(matcher, true);
 			}
 
-			this.cache = newCache;
 			await this.saveCache();
 			console.debug(`Cache cleanup time: ${Date.now() - cleanupStart}ms`);
 			console.debug("Cache cleaned:", this.cache);

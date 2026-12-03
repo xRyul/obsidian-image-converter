@@ -32,7 +32,6 @@ const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "perf"];
 const KNOWN = [
 	{ issue: "#254", reason: "Renaming or moving a note deletes its saved alignments", match: /^persistence · (\w+ · )?(rename the note|move the note)/ },
 	{ issue: "#325", reason: "A link with a #subpath loses its alignment when the note's saved alignments are checked", match: /^persistence · \w+ · link with a #subpath \(#325\): after/ },
-	{ issue: "cleanup", reason: "The hourly cache cleanup deletes the alignment of every web image", match: /^persistence · cache cleanup keeps alignments · web image$/ },
 	{ issue: "#283", reason: "With captions on, two images on one line stack", match: /^captions · [^·]+ · \w+ · r2 · side by side$/ },
 	{
 		issue: "theme",
