@@ -3,8 +3,6 @@ import ImageConverterPlugin from "./main";
 
 export class ImageCaptionManager {
     private observer: MutationObserver | null = null;
-    private observerTimeout: number | null = null;
-    private processing = false;
 
     constructor(private plugin: ImageConverterPlugin) {
         this.initializeObserver();
@@ -25,11 +23,13 @@ export class ImageCaptionManager {
     private startObserving() {
         if (!this.observer) return;
 
+        // Not class: Obsidian adds is-loaded with the image, which is a childList change, and class
+        // changes come with every cursor move in the editor and every alignment change
         const config = {
             childList: true,
             subtree: true,
             attributes: true,
-            attributeFilter: ['alt', 'src', 'class']
+            attributeFilter: ['alt', 'src']
         };
 
         const activeView = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
@@ -38,67 +38,40 @@ export class ImageCaptionManager {
         this.observer.observe(activeView.contentEl, config);
     }
 
+    /**
+     * Processes each image embed as Obsidian draws it or changes its alt or src. Obsidian draws a
+     * note lazily, section by section in Reading view and line by line in Live Preview, and an
+     * embed's alt is its file path until it is processed, which the caption showed meanwhile.
+     * - Embeds of any element count: Reading view draws them as spans, Live Preview as divs.
+     * - The embeds a batch touches are processed in the observer's callback, which runs before the
+     *   browser paints, and no batch is dropped.
+     */
     private handleMutations(mutations: MutationRecord[]) {
-        if (this.processing) return;
-        this.processing = true;
-
-        // Clear existing timeout
-        if (this.observerTimeout) {
-            window.clearTimeout(this.observerTimeout);
+        const embeds = new Set<HTMLElement>();
+        const collect = (node: Node) => {
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            const element = node as HTMLElement;
+            const own = element.closest<HTMLElement>('.image-embed');
+            if (own) embeds.add(own);
+            element.querySelectorAll<HTMLElement>('.image-embed').forEach((embed) => embeds.add(embed));
+        };
+        for (const mutation of mutations) {
+            if (mutation.type === 'childList') mutation.addedNodes.forEach(collect);
+            else collect(mutation.target);
         }
+        if (embeds.size === 0) return;
 
-        // Filter mutations first
-        const relevantMutations = mutations.filter(mutation => {
-            // For childList mutations, check if any added nodes are relevant
-            if (mutation.type === 'childList') {
-                return Array.from(mutation.addedNodes).some(node =>
-                    this.isRelevantNode(node));
-            }
-
-            if (mutation.type === 'attributes') {
-                return this.isRelevantNode(mutation.target);
-            }
-
-            return false;
-        });
-
-        // Only log relevant mutations
-        // if (relevantMutations.length > 0) {
-        //     console.log("Relevant Mutations:", relevantMutations.map(m => ({
-        //         type: m.type,
-        //         target: (m.target as Element).className,
-        //         attributeName: m.attributeName
-        //     })));
-        // }
-
-        // Debounce the processing
-        this.observerTimeout = window.setTimeout(() => {
-            try {
-                if (relevantMutations.length > 0) {
-                    this.processImageCaptions();
-                }
-            } catch (error) {
-                console.error('Error processing mutations:', error);
-            } finally {
-                this.processing = false;
-            }
-        }, 100);
-    }
-
-    private isRelevantNode(node: Node): boolean {
-        if (!node.instanceOf(Element)) return false;
-
-        const { className } = node;
-
-        // Handle case where className might be undefined or not a string
-        if (typeof className !== 'string') return false;
-
-        // Ignore CodeMirror and resize-related elements
-        if (className.includes('cm-') || className.includes('image-resize') || className.includes("cm-content cm-lineWrapping")) return false;
-
-        // Only match exactly what we need
-        return node.matches('div.image-embed, div.callout') ||
-            !!node.querySelector('div.image-embed, div.callout');
+        // The changes made here must not wake the observer again
+        this.observer?.disconnect();
+        try {
+            embeds.forEach((embed) => {
+                if (embed.isConnected) this.processImageEmbed(embed, embed.closest('.callout') !== null);
+            });
+        } catch (error) {
+            console.error('Error processing image captions:', error);
+        } finally {
+            this.startObserving();
+        }
     }
 
     private processImageCaptions() {
@@ -267,11 +240,6 @@ export class ImageCaptionManager {
         if (this.observer) {
             this.observer.disconnect();
             this.observer = null;
-        }
-
-        if (this.observerTimeout) {
-            window.clearTimeout(this.observerTimeout);
-            this.observerTimeout = null;
         }
 
         // Remove CSS custom properties

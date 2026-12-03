@@ -296,4 +296,94 @@ describe('ImageCaptionManager (integration)', () => {
     // Assert: not in table, so backslash preserved
     expect(img.getAttribute('alt')).toBe('caption\\');
   });
+
+  describe('15.13 Embeds drawn after the note opened, without a refresh', () => {
+    // MutationObserver callbacks run as microtasks
+    const mutationsDelivered = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    /** An embed as Obsidian draws it: its alt is the link's display text, or the file path without one */
+    function drawEmbed(tag: 'span' | 'div', src: string, alt: string, withImage = true) {
+      const embed = document.createElement(tag);
+      embed.className = 'internal-embed media-embed image-embed';
+      embed.setAttribute('src', src);
+      embed.setAttribute('alt', alt);
+      const img = document.createElement('img');
+      img.setAttribute('alt', alt);
+      if (withImage) embed.appendChild(img);
+      return { embed, img };
+    }
+
+    let view: HTMLElement;
+    let manager: ImageCaptionManager;
+    beforeEach(() => {
+      document.body.innerHTML = '';
+      view = document.createElement('div');
+      view.className = 'markdown-preview-view';
+      document.body.appendChild(view);
+      manager = new ImageCaptionManager(plugin);
+    });
+
+    it('drops the file path from a Reading view embed (a span), so it shows no caption', async () => {
+      const section = document.createElement('div');
+      const paragraph = section.appendChild(document.createElement('p'));
+      const { embed, img } = drawEmbed('span', 'imgs/pic.png', 'imgs/pic.png');
+      paragraph.appendChild(embed);
+      view.appendChild(section);
+      await mutationsDelivered();
+
+      expect(embed.hasAttribute('alt')).toBe(false);
+      expect(img.hasAttribute('alt')).toBe(false);
+      manager.cleanup();
+    });
+
+    it('keeps a caption the link gives', async () => {
+      const { embed } = drawEmbed('span', 'imgs/pic.png', 'A caption');
+      view.appendChild(embed);
+      await mutationsDelivered();
+
+      expect(embed.getAttribute('alt')).toBe('A caption');
+      expect(embed.style.getPropertyValue('--img-width')).not.toBe(undefined);
+      manager.cleanup();
+    });
+
+    it('processes a Live Preview embed when its image loads into it', async () => {
+      const { embed, img } = drawEmbed('div', 'imgs/pic.png', 'imgs/pic.png', false);
+      view.appendChild(embed);
+      await mutationsDelivered();
+      embed.setAttribute('alt', 'imgs/pic.png');
+      embed.appendChild(img);
+      await mutationsDelivered();
+
+      expect(embed.hasAttribute('alt')).toBe(false);
+      manager.cleanup();
+    });
+
+    it('processes every embed of batches that arrive in quick succession', async () => {
+      const first = drawEmbed('span', 'imgs/a.png', 'imgs/a.png');
+      view.appendChild(first.embed);
+      await Promise.resolve();
+      const second = drawEmbed('span', 'imgs/b.png', 'imgs/b.png');
+      view.appendChild(second.embed);
+      await mutationsDelivered();
+
+      expect(first.embed.hasAttribute('alt')).toBe(false);
+      expect(second.embed.hasAttribute('alt')).toBe(false);
+      manager.cleanup();
+    });
+
+    it('settles when processing sets the alt itself, as for an image in a callout', async () => {
+      const callout = view.appendChild(document.createElement('div'));
+      callout.className = 'callout';
+      const { embed } = drawEmbed('div', 'imgs/pic.png', 'Callout caption');
+      const process = vi.spyOn(manager as any, 'processImageEmbed');
+      callout.appendChild(embed);
+      await mutationsDelivered();
+      await mutationsDelivered();
+
+      expect(embed.getAttribute('alt')).toBe('Callout caption');
+      expect(embed.getAttribute('data-in-callout')).toBe('true');
+      expect(process).toHaveBeenCalledTimes(1);
+      manager.cleanup();
+    });
+  });
 });

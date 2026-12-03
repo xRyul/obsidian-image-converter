@@ -464,6 +464,11 @@
 		m.wantW = c.width ?? Math.min(naturalSize(c.key)[0], m.colW);
 		const embed = img.closest(".image-embed");
 		m.cls = [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => ALIGN_CLASSES.includes(x)).sort().join(" ");
+		if (embed && document.body.classList.contains("image-captions-enabled")) {
+			// the caption shown under the image, if any
+			const shown = getComputedStyle(embed, "::after").content;
+			m.captionText = shown && shown !== "none" && shown !== "normal" ? shown : null;
+		}
 		if (embed && document.body.classList.contains("image-captions-enabled") && embed.getAttribute("alt")) {
 			const after = getComputedStyle(embed, "::after");
 			if (after.content && after.content !== "none") {
@@ -611,6 +616,10 @@
 								} else if (c.key === "r2" && sideBySide.get(themeKey) === false) {
 									rec(ctx, "side by side", null, got, "the theme stacks them even without captions");
 								} else rec(ctx, "side by side", same, got, "same row");
+							}
+							if (captions && !c.caption && m.captionText !== undefined) {
+								// the link gives no caption: the file name or path must not show as one
+								rec(ctx, "no caption shown", m.captionText === null, m.captionText || "none", "none");
 							}
 							if (captions && c.caption) {
 								if (m.captionDx === undefined) rec(ctx, "caption shown", false, "no caption", "caption");
