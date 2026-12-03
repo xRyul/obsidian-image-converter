@@ -1320,7 +1320,7 @@ describe('ImageAlignmentManager — Windows vault keys', () => {
   });
 });
 
-describe('ImageAlignmentManager — web images in cleanup', () => {
+describe('ImageAlignmentManager — web images in cleanup, notes renamed or moved', () => {
   const imgA = 'images/a.png';
   const imgB = 'images/sub/b.png';
   const web = 'https://example.com/pic.png';
@@ -1359,6 +1359,52 @@ describe('ImageAlignmentManager — web images in cleanup', () => {
   afterEach(() => manager.onunload());
 
   const positions = (notePath: string) => [imgA, web, imgB].map((src) => manager.getImageAlignment(notePath, src)?.position ?? 'gone');
+
+  it('keeps the alignments of a renamed note (#254)', async () => {
+    note.path = 'Notes/renamed.md';
+    contents.set('Notes/renamed.md', contents.get('Notes/n1.md')!);
+
+    await renameHandler(note, 'Notes/n1.md');
+
+    expect(positions('Notes/renamed.md')).toEqual(['right', 'center', 'left']);
+    expect(manager.cache['Notes/n1.md']).toBeUndefined();
+  });
+
+  it('keeps the alignments of a note moved to another folder, after the saved alignments are checked (#254)', async () => {
+    note.path = 'Archive/2024/n1.md';
+    contents.set('Archive/2024/n1.md', contents.get('Notes/n1.md')!);
+    (app.workspace.getActiveFile as any) = vi.fn(() => note);
+
+    await renameHandler(note, 'Notes/n1.md');
+    await manager.validateNoteCache(note.path, contents.get(note.path)!);
+
+    expect(positions('Archive/2024/n1.md')).toEqual(['right', 'center', 'left']);
+  });
+
+  it('finds a vault image\'s alignment under the new path before the note text is read', async () => {
+    note.path = 'Notes/renamed.md';
+    let release!: () => void;
+    app.vault.cachedRead = vi.fn(() => new Promise<string>((resolve) => {
+      release = () => resolve(contents.get('Notes/n1.md')!);
+    }));
+
+    const renaming = renameHandler(note, 'Notes/n1.md');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(manager.getImageAlignment('Notes/renamed.md', imgA)?.position).toBe('right');
+    release();
+    await renaming;
+    expect(positions('Notes/renamed.md')).toEqual(['right', 'center', 'left']);
+  });
+
+  it('drops alignments of images the renamed note no longer has, as cleanup would', async () => {
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/removed.png', 'left', '', '', false);
+    note.path = 'Notes/renamed.md';
+    contents.set('Notes/renamed.md', contents.get('Notes/n1.md')!);
+
+    await renameHandler(note, 'Notes/n1.md');
+
+    expect(Object.keys(manager.cache['Notes/renamed.md'])).toHaveLength(3);
+  });
 
   it('keeps the alignment of a web image the note links to through cleanup', async () => {
     await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/unlinked.png', 'left', '', '', false);

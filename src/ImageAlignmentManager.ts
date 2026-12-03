@@ -272,12 +272,10 @@ export class ImageAlignmentManager {
 			this.app.vault.on("rename", async (file, oldPath) => {
 				if (file instanceof TFile) {
 					if (file.extension === "md") {
-						// Renaming a note (this part is fine)
-						if (this.cache[oldPath]) {
-							this.cache[file.path] = this.cache[oldPath];
-							delete this.cache[oldPath];
-							await this.saveCache();
-						}
+						// Renaming or moving a note: its saved alignments move to keys for its new path
+						await this.lock.acquire("cacheCleanup", () =>
+							this.moveNoteAlignments(file, oldPath)
+						);
 					} else if (
 						this.supportedImageFormats.isSupported(
 							undefined,
@@ -802,6 +800,23 @@ export class ImageAlignmentManager {
 			console.debug(`Cache cleanup time: ${Date.now() - cleanupStart}ms`);
 			console.debug("Cache cleaned:", this.cache);
 		});
+	}
+
+	/**
+	 * Moves a renamed or moved note's saved alignments to its new path. Each key includes the
+	 * note's path, so each entry gets a new key, from the path of the image it matches. Entries
+	 * that match no image are dropped, as cleanup would.
+	 */
+	private async moveNoteAlignments(note: TFile, oldPath: string) {
+		if (!this.cache[oldPath] || oldPath === note.path) return;
+		const matcher = this.matchSavedAlignments(oldPath, note.path);
+		this.matchVaultImages(matcher, this.linkedPaths(note.path, oldPath), this.listVaultImages());
+		// Before anything is awaited, so the note's images find their alignment under the new path
+		this.applyMatches(matcher, false);
+		// Web images: their URLs are only in the note's text
+		await this.matchWebImages(matcher, note);
+		this.applyMatches(matcher, true);
+		await this.saveCache();
 	}
 
 	public async validateNoteCache(notePath: string, noteContent: string) {
