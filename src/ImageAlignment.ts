@@ -78,7 +78,8 @@ export class ImageAlignment extends Component {
      * Schedule re-application of alignments to handle stale DOM references.
      * 
      * Why this approach vs alternatives:
-     * - MutationObserver: Was previously used but disabled due to performance overhead
+     * - ImageAlignmentObserver: aligns an image when it is drawn, not when its saved alignment
+     *   changes, so it does not reach images already drawn
      * - View-mode-change events: Don't capture all DOM recreation scenarios
      * - Fresh DOM refs in context menu: Not possible as menu captures ref at creation time
      * 
