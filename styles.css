@@ -1195,8 +1195,10 @@ button.image-converter-encoder-detected:hover,
 
 /* --------------- IMAGE CAPTION STYLING ------------------------------ */
 /* Container styling for captioned images. Specific enough (0,7,0) to win over a theme's
-   display: block on image embeds (0,5,1), and over the alignment rules (0,6,0) */
-.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt] {
+   display: block on image embeds (0,5,1), and in a note tab (0,9,0) over the alignment rules
+   (0,8,0 in Live Preview, 0,6,0 in Reading view) */
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt],
+.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt] {
 	display: flex;
 	flex-direction: column;
 	align-items: var(--image-converter-caption-align-items);
@@ -3023,15 +3025,24 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Obsidian 1.13+ wraps the image in .image-wrapper, an inline flex box. An inline block
-   instead holds the floated image, and sits on the line the same way */
-.image-embed:is(.image-wrap, .image-no-wrap):is(.image-position-left, .image-position-center, .image-position-right) > .image-wrapper {
+   instead holds the floated image, and sits on the line the same way.
+   - Its width is the image's: Baseline and Cupertino give the wrapper of an embed without a
+     width attribute width: 100% (0,7,1), which made a floated embed as wide as the line.
+   - vertical-align: top leaves no room for descenders under it, which themes that make the
+     embed a block (Baseline, Cupertino) showed as about 7px more below a wrapped image.
+   The note tab's [data-type="markdown"] makes this (0,9,0) */
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-source-view.mod-cm6 .cm-content, .markdown-reading-view .markdown-preview-view) .image-embed:is(.image-wrap, .image-no-wrap):is(.image-position-left, .image-position-center, .image-position-right) > .image-wrapper {
 	display: inline-block;
+	width: auto;
+	vertical-align: top;
 }
 
 /* ===== Live Preview: the embed is as wide as its image, and holds the floated image ===== */
+/* The note tab's [data-type="markdown"] makes these (0,8,0): Baseline and Cupertino give an embed
+   without a width attribute width: 100% (0,6,1) */
 
 /* Left alignment WITH wrapping */
-.markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-left {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-left {
 	width: fit-content;
 	float: left;
 	margin: 0 2em 1em 0;
@@ -3039,7 +3050,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Right alignment WITH wrapping */
-.markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-right {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-right {
 	width: fit-content;
 	float: right;
 	margin: 0 0 1em 2em;
@@ -3047,7 +3058,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Left alignment WITHOUT wrapping */
-.markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-left {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-left {
 	display: flow-root;
 	width: fit-content;
 	margin: 0 auto 0 0;
@@ -3056,7 +3067,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Right alignment WITHOUT wrapping */
-.markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-right {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-right {
 	display: flow-root;
 	width: fit-content;
 	margin: 0 0 0 auto;
@@ -3065,7 +3076,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Center alignment (always no wrap) */
-.markdown-source-view.mod-cm6 .cm-content .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
+.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
 	display: flow-root;
 	width: fit-content;
 	margin: 0 auto;
