@@ -30,11 +30,6 @@ const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "perf"];
 // Failures we know about. They are listed apart and do not fail the run. Once none of the checks an
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [
-	{
-		issue: "#333, #235, #295",
-		reason: "Alignment is applied only to the images on screen when a note opens or the view changes; images drawn later show unaligned",
-		match: /^(persistence · \w+ · (reopen the note|switch to another note|open the note in Reading view|switch from|after restarting)|perf · \w+ · \d+ images · aligned after scrolling$)/,
-	},
 	{ issue: "#254", reason: "Renaming or moving a note deletes its saved alignments", match: /^persistence · (\w+ · )?(rename the note|move the note)/ },
 	{ issue: "#325", reason: "A link with a #subpath loses its alignment when the note's saved alignments are checked", match: /^persistence · \w+ · link with a #subpath \(#325\): after/ },
 	{ issue: "cleanup", reason: "The hourly cache cleanup deletes the alignment of every web image", match: /^persistence · cache cleanup keeps alignments · web image$/ },

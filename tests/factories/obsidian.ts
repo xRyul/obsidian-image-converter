@@ -341,6 +341,7 @@ export function fakeVault(options: {
     
     // Events (simplified)
     on: vi.fn(),
+    offref: vi.fn(),
     off: vi.fn(),
     trigger: vi.fn(),
     tryTrigger: vi.fn()
@@ -448,6 +449,7 @@ export function fakeWorkspace(options: {
     
     on: vi.fn(),
     off: vi.fn(),
+    offref: vi.fn(),
     trigger: vi.fn(),
     tryTrigger: vi.fn()
   } as Partial<Workspace>;

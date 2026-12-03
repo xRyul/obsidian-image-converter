@@ -38,6 +38,39 @@ function setupDomWithImages(srcs: string[]) {
   document.body.appendChild(container);
 }
 
+/**
+ * A workspace with one leaf per note, each drawing its note's images in Live Preview's .cm-content.
+ * Returns the workspace root and leaves shaped as iterateAllLeaves passes them.
+ */
+function setupWorkspaceDom(notes: { notePath: string; srcs: string[] }[]) {
+  document.body.innerHTML = '';
+  const root = document.createElement('div');
+  root.className = 'workspace';
+  const leaves = notes.map(({ notePath, srcs }) => {
+    const viewEl = document.createElement('div');
+    viewEl.className = 'workspace-leaf-content';
+    viewEl.setAttribute('data-type', 'markdown');
+    const content = document.createElement('div');
+    content.className = 'cm-content';
+    for (const src of srcs) content.appendChild(makeEmbed(src).embed);
+    viewEl.appendChild(content);
+    root.appendChild(viewEl);
+    return { view: { containerEl: viewEl, file: fakeTFile({ path: notePath }) }, content };
+  });
+  document.body.appendChild(root);
+  return { root, leaves };
+}
+
+function makeEmbed(src: string) {
+  const embed = document.createElement('div');
+  embed.className = 'internal-embed image-embed';
+  embed.setAttribute('src', src);
+  const img = document.createElement('img');
+  img.setAttribute('src', src);
+  embed.appendChild(img);
+  return { embed, img };
+}
+
 describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
   let app: any;
   let plugin: any;
@@ -573,16 +606,12 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
 
   // ========== 12.22 initialize error handling ==========
   describe('12.22 initialize error handling', () => {
-    it('12.22 when applyAlignmentsToNote throws, error is caught and logged, initialization completes', async () => {
+    it('12.22 when aligning a drawn image throws, the error is logged and initialization completes', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      
       const note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
-      const vault = fakeVault({ files: [note] });
-      const testApp = fakeApp({ vault });
-      
-      // Mock getActiveFile to return a file so applyAlignmentsToNote will be called
-      (testApp.workspace!.getActiveFile as any) = vi.fn(() => note);
-      
+      const testApp = fakeApp({ vault: fakeVault({ files: [note] }) });
+      const { root, leaves } = setupWorkspaceDom([{ notePath: 'Notes/n1.md', srcs: ['imgs/a.png', 'imgs/b.png'] }]);
+      Object.assign(testApp.workspace as any, { containerEl: root, iterateAllLeaves: (cb: any) => leaves.forEach(cb) });
       const testPlugin = new ImageConverterPlugin(testApp as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
       testPlugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
       testPlugin.settings = {
@@ -591,23 +620,18 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
         imageAlignmentCacheLocation: 'plugin',
         imageAlignmentCacheCleanupInterval: 0,
       } as any;
-      
-      const testSupported = new SupportedImageFormats(testApp as any);
-      const testManager = new ImageAlignmentManager(testApp as any, testPlugin, testSupported);
-      
-      // Mock applyAlignmentsToNote to throw an error
+      const testManager = new ImageAlignmentManager(testApp as any, testPlugin, new SupportedImageFormats(testApp as any));
       const testError = new Error('Test alignment error');
-      vi.spyOn(testManager, 'applyAlignmentsToNote').mockRejectedValue(testError);
-      
-      // initialize() should complete without throwing due to .catch() pattern
+      const align = vi.spyOn(testManager, 'alignImage').mockImplementationOnce(() => {
+        throw testError;
+      });
+
       await expect(testManager.initialize()).resolves.toBeUndefined();
-      
-      // Give the promise a chance to settle and log
-      await new Promise(resolve => setTimeout(resolve, 10));
-      
-      // Verify the error was logged
-      expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to apply alignments:', testError);
-      
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to align image:', testError);
+      // the second image is still aligned
+      expect(align).toHaveBeenCalledTimes(2);
+      testManager.onunload();
       consoleErrorSpy.mockRestore();
     });
   });
@@ -814,6 +838,12 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       vault.offref = vi.fn();
 
       const testApp = fakeApp({ vault });
+      const workspaceEventRefs: any[] = [];
+      (testApp.workspace as any).on = vi.fn((eventName: string, callback: (...args: any[]) => void) => {
+        const eventRef = { eventName, callback };
+        workspaceEventRefs.push(eventRef);
+        return eventRef;
+      });
       (testApp.workspace as any).offref = vi.fn();
 
       const testPlugin = new ImageConverterPlugin(testApp as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
@@ -836,7 +866,9 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       expect(vault.offref).toHaveBeenCalledTimes(2);
       expect(vault.offref).toHaveBeenNthCalledWith(1, vaultEventRefs[0]);
       expect(vault.offref).toHaveBeenNthCalledWith(2, vaultEventRefs[1]);
-      expect((testApp.workspace as any).offref).not.toHaveBeenCalled();
+      // The pop-out window events are the workspace's, and go back to it
+      expect(workspaceEventRefs.map((eventRef) => eventRef.eventName)).toEqual(['window-open', 'window-close']);
+      expect((testApp.workspace as any).offref.mock.calls).toEqual(workspaceEventRefs.map((eventRef) => [eventRef]));
       expect((testManager as any).eventRefs).toEqual([]);
     });
   });

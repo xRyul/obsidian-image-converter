@@ -8,6 +8,7 @@ import {
 	Debouncer,
 } from "obsidian";
 import { ImageAlignment, ImageAlignmentOptions } from "./ImageAlignment";
+import { ImageAlignmentObserver } from "./ImageAlignmentObserver";
 import { AsyncLock } from "./AsyncLock";
 import ImageConverterPlugin from "./main";
 import { SupportedImageFormats } from "./SupportedImageFormats";
@@ -46,10 +47,14 @@ export class ImageAlignmentManager {
 	private cacheFilePath = "";
 
 	cache: ImageAlignmentCache = {};
-	private imageObserver: MutationObserver | null = null;
+	// Aligns images as Obsidian draws them. Public so performance checks can time it
+	alignmentObserver: ImageAlignmentObserver | null = null;
 	public lock = new AsyncLock();
 	private imageStates: Map<string, ImageAlignmentOptions> = new Map();
 	private eventRefs: EventRef[] = [];
+	private workspaceEventRefs: EventRef[] = [];
+	// app:// and file:// srcs to the paths getRelativePath() resolved them to
+	private relativePaths = new Map<string, string>();
 	private cleanupIntervalId: number | null = null;
 	debouncedValidateNoteCache: Debouncer<
 		[notePath: string, noteContent: string],
@@ -76,15 +81,35 @@ export class ImageAlignmentManager {
 	public async initialize() {
 		await this.loadCache();
 		this.registerEvents();
-		// this.setupIsmageObserver(); // STILL needed for managing images inside callouts etc
 		this.scheduleCacheCleanup();
+		// Aligns the images already drawn, in every open note, and each image drawn from now on
+		this.observeImages();
+	}
 
-		// Apply alignments immediately
-		const currentFile = this.app.workspace.getActiveFile();
-		if (currentFile) {
-			this.applyAlignmentsToNote(currentFile.path).catch((error) => {
-				console.error("Failed to apply alignments:", error);
-			});
+	/**
+	 * Watches every window's workspace, so each image is aligned when Obsidian draws it: on
+	 * opening a note, scrolling, and switching notes or views. See ImageAlignmentObserver.
+	 */
+	private observeImages() {
+		const observer = new ImageAlignmentObserver(this.app, (img, notePath) => {
+			void this.alignImage(img, notePath);
+		});
+		this.alignmentObserver = observer;
+
+		const { workspace } = this.app;
+		const mainRoot = workspace.containerEl;
+		if (mainRoot) observer.observe(mainRoot);
+		// Pop-out windows open now, and those opened later
+		const mainDocument = mainRoot?.ownerDocument;
+		workspace.iterateAllLeaves?.((leaf) => {
+			const doc = leaf.view?.containerEl?.ownerDocument;
+			if (doc?.body && doc !== mainDocument) observer.observe(doc.body);
+		});
+		if (typeof workspace.on === "function") {
+			this.workspaceEventRefs.push(
+				workspace.on("window-open", (win) => observer.observe(win.doc.body)),
+				workspace.on("window-close", (win) => observer.unobserve(win.doc.body))
+			);
 		}
 	}
 
@@ -288,83 +313,6 @@ export class ImageAlignmentManager {
 		// );
 	}
 
-	// setupImageObserver() {
-	//     if (this.imageObserver) {
-	//         this.imageObserver.disconnect();
-	//     }
-
-	//     const processImage = (img: HTMLImageElement) => {
-	//         // Skip if not in editor
-	//         if (!this.isImageInEditor(img)) return;
-
-	//         // Skip if resizing is in progress using imageResizer's resizeState
-	//         if (this.imageResizer.resizeState.isResizing ||
-	//             this.imageResizer.resizeState.isDragging ||
-	//             this.imageResizer.resizeState.isScrolling ||
-	//             img.hasAttribute('data-resize-edge') ||
-	//             img.hasAttribute('data-resize-active') ||
-	//             img.hasClass('image-converter-aligned')) {
-	//             return;
-	//         }
-
-	//         const src = img.getAttr('src');
-	//         if (!src) return;
-
-	//         const relativeSrc = this.getRelativePath(src); // Normalize the src
-
-	//         const currentFile = this.app.workspace.getActiveFile();
-	//         if (!currentFile) return;
-
-	//         // Use getImageHash function which includes the note path
-	//         const imageHash = this.getImageHash(currentFile.path, relativeSrc);
-	//         // console.log("Image hash inside observer:", imageHash)
-	//         const alignments = this.cache[currentFile.path];
-	//         if (!alignments) return;
-
-	//         const positionData = alignments[imageHash];
-	//         if (positionData) {
-	//             this.imageAlignment.applyAlignmentToImage(img, positionData);
-	//         }
-	//     };
-
-	//     this.imageObserver = new MutationObserver((mutations) => {
-	//         mutations.forEach((mutation) => {
-	//             if (mutation.type === 'childList') {
-	//                 mutation.addedNodes.forEach((node) => {
-	//                     if (node instanceof HTMLImageElement) {
-	//                         processImage(node);
-	//                     } else if (node instanceof Element) { // If the added node is not an HTMLImageElement but is an instance of Element e.g. inside DIV of a callout etc
-	//                         node.findAll('img').forEach((img) =>
-	//                             processImage(img as HTMLImageElement)
-	//                         );
-	//                     }
-	//                 });
-	//             }
-	//         });
-	//     });
-
-	//     // Get the current active markdown view
-	//     const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-	//     if (!markdownView) return;
-
-	//     // Observe only the editor content element
-	//     this.imageObserver.observe(markdownView.contentEl, {
-	//         childList: true,
-	//         subtree: true,
-	//         attributes: true,
-	//         attributeFilter: ['src', 'class']
-	//     });
-	// }
-
-	// // Helper method to check if image is in editor
-	// private isImageInEditor(img: HTMLImageElement): boolean {
-	//     const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-	//     if (!markdownView) return false;
-
-	//     const editorElement = markdownView.contentEl;
-	//     return editorElement.contains(img);
-	// }
-
 	/**
 	 * Internal helper to mutate cache synchronously.
 	 * Used by public methods which handle disk persistence via lock.
@@ -480,6 +428,7 @@ export class ImageAlignmentManager {
 		notePath: string,
 		imageSrc: string
 	): ImagePositionData | null {
+		if (!this.cache[notePath]) return null;
 		const relativePath = this.getRelativePath(imageSrc);
 		const storedHash = this.findStoredImageHash(notePath, relativePath);
 		return storedHash ? this.cache[notePath][storedHash] : null;
@@ -523,7 +472,23 @@ export class ImageAlignmentManager {
 		});
 	}
 
+	/**
+	 * The path an image's alignment is saved under: its vault path, or a web image's URL.
+	 * An app:// or file:// src always gives the same path, so it is worked out once: this runs
+	 * each time an image is drawn.
+	 */
 	public getRelativePath(imageSrc: string): string {
+		const cached = this.relativePaths.get(imageSrc);
+		if (cached !== undefined) return cached;
+		const relativePath = this.resolveRelativePath(imageSrc);
+		if (imageSrc.startsWith("app://") || imageSrc.startsWith("file:///")) {
+			if (this.relativePaths.size >= 2000) this.relativePaths.clear();
+			this.relativePaths.set(imageSrc, relativePath);
+		}
+		return relativePath;
+	}
+
+	private resolveRelativePath(imageSrc: string): string {
 		// console.log("Original image SRC:", imageSrc);
 
 		// If it's an online URL, return as-is
@@ -644,65 +609,55 @@ export class ImageAlignmentManager {
 		return images;
 	}
 
+	/**
+	 * Aligns the images of a note that are drawn now. Images drawn later are aligned as they are
+	 * drawn, by the observer; this catches up after a saved alignment changes.
+	 */
 	public async applyAlignmentsToNote(notePath: string) {
 		try {
-			// console.log("applyAlignmentsToNote")
 			await this.lock.acquire("applyAlignments", async () => {
-				const defaultAlignment =
-					this.plugin.settings.imageAlignmentDefaultAlignment;
-				const allowDefault =
-					this.plugin.settings.isImageAlignmentEnabled &&
-					defaultAlignment !== "none";
-
-				const images = this.getImagesForNote(notePath);
-				// console.log(`Found ${images.length} content images`);
-
-				for (const img of images) {
-					await this.applyAlignmentToSingleImage(
-						img,
-						notePath,
-						allowDefault,
-						defaultAlignment
-					);
+				const defaultsSaved: Promise<unknown>[] = [];
+				for (const img of this.getImagesForNote(notePath)) {
+					const saving = this.alignImage(img, notePath);
+					if (saving) defaultsSaved.push(saving);
 				}
+				await Promise.all(defaultsSaved);
 			});
 		} catch (error) {
 			console.error("Error in applyAlignmentsToNote:", error);
 		}
 	}
 
-	private async applyAlignmentToSingleImage(
-		img: HTMLImageElement,
-		notePath: string,
-		allowDefault: boolean,
-		defaultAlign: "left" | "center" | "right" | "none"
-	) {
-		const src = img.getAttr("src");
-		if (!src) return;
+	/**
+	 * Gives an image its saved alignment, synchronously, so an image Obsidian has just drawn is
+	 * aligned before the browser paints it. An image with no saved alignment gets the default
+	 * alignment, if there is one, which is then saved; the returned promise settles when it is.
+	 * Otherwise any alignment classes left on a reused element are removed.
+	 */
+	public alignImage(img: HTMLImageElement, notePath: string): Promise<boolean> | null {
+		const src = img.getAttribute("src");
+		if (!src) return null;
 
-		const positionData = this.getImageAlignment(notePath, src);
-
-		if (positionData) {
-			// Cache entry exists - apply it (including position='none' which removes CSS classes)
-			// Note: position='none' is explicitly saved when user toggles off alignment,
-			// so we apply it to ensure CSS classes are removed. This also blocks the
-			// else-if branch below from applying defaults.
-			this.imageAlignment.applyAlignmentToImage(img, positionData);
-		} else if (allowDefault && defaultAlign !== "none") {
-			// No cache entry exists - apply default alignment if enabled
-			const created = await this.ensureDefaultAlignment(
-				notePath,
-				src,
-				defaultAlign,
-				false
-			);
-			if (created) {
-				this.imageAlignment.applyAlignmentToImage(img, {
-					position: defaultAlign,
-					wrap: false,
-				});
-			}
+		const saved = this.cache[notePath] ? this.getImageAlignment(notePath, src) : null;
+		if (saved) {
+			// position 'none' is saved when alignment is turned off, and removes the classes
+			this.imageAlignment.applyAlignmentToImage(img, saved);
+			return null;
 		}
+
+		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
+		if (isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none") {
+			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap: false });
+			return this.ensureDefaultAlignment(notePath, src, defaultAlign, false).catch((error) => {
+				console.error("Failed to save the default alignment:", error);
+				return false;
+			});
+		}
+
+		if (ImageAlignment.hasAlignmentClasses(img)) {
+			this.imageAlignment.applyAlignmentToImage(img, { position: "none", wrap: false });
+		}
+		return null;
 	}
 
 	public async cleanCache() {
@@ -914,14 +869,16 @@ export class ImageAlignmentManager {
 	}
 
 	public cleanupObserver() {
-		if (this.imageObserver) {
-			this.imageObserver.disconnect();
-			this.imageObserver = null;
-		}
+		this.alignmentObserver?.disconnect();
+		this.alignmentObserver = null;
+		this.workspaceEventRefs.forEach((eventRef) => {
+			this.app.workspace.offref(eventRef);
+		});
+		this.workspaceEventRefs = [];
 	}
 
 	onunload() {
-		// Disconnect the MutationObserver
+		// Stop aligning images as they are drawn
 		this.cleanupObserver();
 
 		// Unregister all events from the emitter they were registered on.
@@ -943,7 +900,6 @@ export class ImageAlignmentManager {
 		}
 
 		// Clear other references
-		this.imageObserver = null;
 		this.cache = {};
 		this.imageStates.clear();
 		this.debouncedValidateNoteCache?.cancel(); // Cancel any pending debounced operation

@@ -27,6 +27,14 @@ export class ImageAlignment extends Component {
         super();
     }
 
+    /** Whether an image or its embed has any of the alignment classes */
+    static hasAlignmentClasses(img: HTMLImageElement): boolean {
+        const embed = img.closest('.image-embed');
+        return ImageAlignment.appliedAlignmentClasses.some((className) =>
+            img.classList.contains(className) || (embed?.classList.contains(className) ?? false)
+        );
+    }
+
     private getAlignmentCleanupDocuments(): Document[] {
         const documents = new Set<Document>();
         const addDocument = (doc: Document | null | undefined) => {
@@ -157,51 +165,37 @@ export class ImageAlignment extends Component {
             return;
         }
 
-        // Always apply alignment, do not skip based on current alignment
-        // Parent embed handling. Live Preview wraps an external image in an .image-embed
-        // without .internal-embed, and the CSS lays out the embed, so match any image embed
+        // The classes go on the image and on its embed. Live Preview wraps an external image in an
+        // .image-embed without .internal-embed, and the CSS lays out the embed, so match any image embed.
+        // Only the classes that differ change: this runs each time an image is drawn, and an unchanged
+        // class attribute costs no style recalculation and wakes no observer
+        const wanted = positionData.position === 'none'
+            ? []
+            : ['image-converter-aligned', `image-position-${positionData.position}`, positionData.wrap ? 'image-wrap' : 'image-no-wrap'];
         const parentEmbed = img.matchParent('.image-embed');
         if (parentEmbed) {
-            // Remove each class token individually to match DOMTokenList semantics
-            parentEmbed.removeClass('image-position-left');
-            parentEmbed.removeClass('image-position-center');
-            parentEmbed.removeClass('image-position-right');
-            parentEmbed.removeClass('image-wrap');
-            parentEmbed.removeClass('image-no-wrap');
-            parentEmbed.removeClass('image-converter-aligned');
-
-            if (positionData.position !== 'none') {
-                parentEmbed.addClass(`image-position-${positionData.position}`);
-                parentEmbed.addClass('image-converter-aligned');
-                parentEmbed.addClass(positionData.wrap ? 'image-wrap' : 'image-no-wrap');
-            }
+            ImageAlignment.setAlignmentClasses(parentEmbed, wanted);
         }
+        ImageAlignment.setAlignmentClasses(img, wanted);
 
-        // Remove existing alignment classes first
-        img.removeClass('image-position-left');
-        img.removeClass('image-position-center');
-        img.removeClass('image-position-right');
-        img.removeClass('image-wrap');
-        img.removeClass('image-no-wrap');
-        img.removeClass('image-converter-aligned');
-
-        // Re-apply alignment unconditionally
         if (positionData.position !== 'none') {
-            img.addClass('image-converter-aligned');
-            img.addClass(`image-position-${positionData.position}`);
-            img.addClass(positionData.wrap ? 'image-wrap' : 'image-no-wrap');
-
             // Ensure width is applied
-            if (positionData.width) {
+            if (positionData.width && img.style.width !== positionData.width) {
                 img.setCssStyles({ width: positionData.width });
             }
-            if (positionData.height) {
+            if (positionData.height && img.style.height !== positionData.height) {
                 img.setCssStyles({ height: positionData.height });
             }
-
-            // console.log("Alignment applied. New classes:", img.className);
         }
+    }
 
+    private static setAlignmentClasses(element: Element, wanted: string[]): void {
+        for (const className of ImageAlignment.appliedAlignmentClasses) {
+            const want = wanted.includes(className);
+            if (element.classList.contains(className) !== want) {
+                element.classList.toggle(className, want);
+            }
+        }
     }
 
     /**
