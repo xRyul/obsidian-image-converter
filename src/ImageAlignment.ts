@@ -177,16 +177,9 @@ export class ImageAlignment extends Component {
             ImageAlignment.setAlignmentClasses(parentEmbed, wanted);
         }
         ImageAlignment.setAlignmentClasses(img, wanted);
-
-        if (positionData.position !== 'none') {
-            // Ensure width is applied
-            if (positionData.width && img.style.width !== positionData.width) {
-                img.setCssStyles({ width: positionData.width });
-            }
-            if (positionData.height && img.style.height !== positionData.height) {
-                img.setCssStyles({ height: positionData.height });
-            }
-        }
+        // The size saved with the alignment is not applied: the link holds the image's size. The
+        // resizer writes the same size to the link, so the saved one differed only once the link
+        // changed, by hand or with Obsidian's own resize handle, and then it overrode the link
     }
 
     private static setAlignmentClasses(element: Element, wanted: string[]): void {

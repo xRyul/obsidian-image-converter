@@ -232,7 +232,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
   });
 
   // ========== 12.5 Apply on note open/layout ==========
-  it('12.5 applyAlignmentsToNote: applies classes and size to both image and parent embed', async () => {
+  it('12.5 applyAlignmentsToNote: applies classes to both image and parent embed, and leaves the size to the link', async () => {
     const note = 'Notes/n1.md';
     const src = 'imgs/pic.png';
     await manager.saveImageAlignmentToCache(note, src, 'center', '200px', '100px', false);
@@ -245,8 +245,9 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     expect(img.classList.contains('image-converter-aligned')).toBe(true);
     expect(img.classList.contains('image-position-center')).toBe(true);
     expect(img.classList.contains('image-no-wrap')).toBe(true);
-    expect((img as any).style.width).toBe('200px');
-    expect((img as any).style.height).toBe('100px');
+    // a size saved with the alignment differs from the link's only when it is stale
+    expect((img as any).style.width).toBe('');
+    expect((img as any).style.height).toBe('');
 
     expect(embed.classList.contains('image-position-center')).toBe(true);
     expect(embed.classList.contains('image-no-wrap')).toBe(true);
@@ -268,8 +269,8 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     expect(embed.classList.contains('image-position-right')).toBe(true);
     expect(img.classList.contains('image-wrap')).toBe(true);
     expect(embed.classList.contains('image-wrap')).toBe(true);
-    expect((img as any).style.width).toBe('111px');
-    expect((img as any).style.height).toBe('77px');
+    expect((img as any).style.width).toBe('');
+    expect((img as any).style.height).toBe('');
   });
 
   // ========== 12.6.a External images ==========
@@ -313,9 +314,9 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
 
     const [imgA, imgB] = Array.from(document.querySelectorAll('img')) as HTMLImageElement[];
     expect(imgA.classList.contains('image-position-left')).toBe(true);
-    expect((imgA as any).style.width).toBe('50px');
+    expect((imgA as any).style.width).toBe('');
     expect(imgB.classList.contains('image-position-center')).toBe(true);
-    expect((imgB as any).style.width).toBe('60px');
+    expect((imgB as any).style.width).toBe('');
   });
 
   // ========== 12.8 Rename/delete consistency ==========
@@ -532,7 +533,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       expect(img.classList.contains('image-position-left')).toBe(true);
       expect(img.classList.contains('image-position-center')).toBe(false);
       expect(img.classList.contains('image-wrap')).toBe(true);
-      expect((img as any).style.width).toBe('100px');
+      expect((img as any).style.width).toBe('');
     });
 
     it('12.18 applies different alignments to multiple images: cached and default', async () => {
@@ -553,7 +554,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       const [imgCached, imgNew] = Array.from(document.querySelectorAll('img')) as HTMLImageElement[];
 
       expect(imgCached.classList.contains('image-position-left')).toBe(true);
-      expect((imgCached as any).style.width).toBe('80px');
+      expect((imgCached as any).style.width).toBe('');
 
       expect(imgNew.classList.contains('image-position-right')).toBe(true);
       const hashNew = manager.getImageHash(notePath, srcNew);
