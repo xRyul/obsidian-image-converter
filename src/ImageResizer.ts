@@ -155,6 +155,8 @@ export class ImageResizer extends Component {
     private lastMouseEvent: MouseEvent | null = null;
     // The external image's cursor for the pointer's place over it, kept during a resize to come back afterwards
     private edgeCursor: ResizeCursor = 'default';
+    // The image's inline size before a drag started, put back when the drag changes nothing
+    private inlineSizeBeforeResize: { width: string; height: string } | null = null;
 
     EDGE_SIZE = 30; // Increased constant for edge detection threshold
 
@@ -827,6 +829,11 @@ export class ImageResizer extends Component {
             return;
         }
 
+        this.setResizeCursor(imageTarget, this.getEdgeCursor(event, imageTarget));
+    }
+
+    /** The resize cursor for the pointer's place over an external image: 'default' away from its edges */
+    private getEdgeCursor(event: MouseEvent, imageTarget: HTMLElement): ResizeCursor {
         const imageRect = imageTarget.getBoundingClientRect();
         const x = event.clientX - imageRect.left;
         const y = event.clientY - imageRect.top;
@@ -836,18 +843,15 @@ export class ImageResizer extends Component {
         const isNearLeftEdge = x <= this.EDGE_SIZE;
         const isNearRightEdge = x >= imageRect.width - this.EDGE_SIZE;
 
-        // Update cursor style based on proximity to edges
-        let cursor: ResizeCursor = 'default'; // Cursor outside the edge
         if ((isNearTopEdge && isNearLeftEdge) || (isNearBottomEdge && isNearRightEdge)) {
-            cursor = 'nwse-resize'; // Diagonal resize (top-left or bottom-right)
-        } else if ((isNearTopEdge && isNearRightEdge) || (isNearBottomEdge && isNearLeftEdge)) {
-            cursor = 'nesw-resize'; // Diagonal resize (top-right or bottom-left)
-        } else if (isNearTopEdge || isNearBottomEdge) {
-            cursor = 'ns-resize'; // Vertical resize
-        } else if (isNearLeftEdge || isNearRightEdge) {
-            cursor = 'ew-resize'; // Horizontal resize
+            return 'nwse-resize'; // Diagonal resize (top-left or bottom-right)
         }
-        this.setResizeCursor(imageTarget, cursor);
+        if ((isNearTopEdge && isNearRightEdge) || (isNearBottomEdge && isNearLeftEdge)) {
+            return 'nesw-resize'; // Diagonal resize (top-right or bottom-left)
+        }
+        if (isNearTopEdge || isNearBottomEdge) return 'ns-resize'; // Vertical resize
+        if (isNearLeftEdge || isNearRightEdge) return 'ew-resize'; // Horizontal resize
+        return 'default';
     }
 
     /**
@@ -990,6 +994,8 @@ export class ImageResizer extends Component {
     private handleMouseDown = (event: MouseEvent) => {
         // Check if drag resizing is permitted
         if (!this.isResizingPermitted('drag')) return;
+        // Only the main button resizes. A right-click is for the context menu
+        if (event.button !== 0) return;
 
         const target = event.target as HTMLElement;
 
@@ -1002,10 +1008,12 @@ export class ImageResizer extends Component {
             return;
         }
 
-        // Handle near-edge click for resize initiation (external images)
+        // Handle near-edge click for resize initiation (external images). A press anywhere else on the
+        // image is left to Obsidian. It used to start a resize too, and releasing it rewrote the link
         if (
             target.instanceOf(HTMLImageElement) &&
-            target.hasClass("image-resize-border")
+            target.hasClass("image-resize-border") &&
+            this.getEdgeCursor(event, target) !== 'default'
         ) {
             event.preventDefault();
             event.stopPropagation();
@@ -1063,6 +1071,7 @@ export class ImageResizer extends Component {
 
             // Ensure inline styles are initialized to pixel values so subsequent updates are visible
             if (this.activeImage) {
+                this.inlineSizeBeforeResize = { width: this.activeImage.style.width, height: this.activeImage.style.height };
                 this.activeImage.style.width = `${Math.round(this.initialWidth)}px`;
                 this.activeImage.style.height = `${Math.round(this.initialHeight)}px`;
             }
@@ -1256,7 +1265,20 @@ export class ImageResizer extends Component {
             this.initialHeight
         );
 
-        if (!resolvedDimensions.isValid) {
+        // startResize() sets the inline size to the size measured when the drag started
+        const unchanged = widthStyle > 0 && widthStyle === Math.round(this.initialWidth)
+            && heightStyle > 0 && heightStyle === Math.round(this.initialHeight);
+        const sizeBefore = this.inlineSizeBeforeResize;
+        this.inlineSizeBeforeResize = null;
+        if (unchanged) {
+            // A press that resized nothing, such as a click on a handle or an edge: the link stays as it
+            // is, and so does the image's inline size. Rewriting the link edited the note, and the editor
+            // scrolled to its cursor, which is often at the top of the note
+            if (sizeBefore) {
+                this.activeImage.style.width = sizeBefore.width;
+                this.activeImage.style.height = sizeBefore.height;
+            }
+        } else if (!resolvedDimensions.isValid) {
             this.queueRetryDimensionUpdate(notePath, previousHandle, "resize completion");
         } else {
             // Update the markdown link with the final dimensions

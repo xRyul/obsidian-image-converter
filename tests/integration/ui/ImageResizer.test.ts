@@ -1278,8 +1278,12 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     expect(container.querySelector('.image-resize-handle-se')).toBeTruthy();
   });
 
-  it('13.12 External image edge-resize: cursor changes near edges and uniform scaling on drag; markdown updated only if external link present (N/A in preview)', () => {
+  it('13.12 External image edge-resize: cursor changes near edges and uniform scaling on drag; markdown updated only if external link present (N/A in preview)', async () => {
     const { resizer } = makeResizer();
+    // A drag applies its moves only with an editor, up to the editor's width
+    (resizer as any).editor = { getValue: () => '', getCursor: () => ({ line: 0, ch: 0 }), getLine: () => '', lastLine: () => 0, transaction: vi.fn(), setCursor: vi.fn() };
+    vi.spyOn(resizer as any, 'getCachedEditorMaxWidth').mockReturnValue(800);
+    vi.spyOn(resizer as any, 'updateMarkdownLink').mockResolvedValue(undefined);
     const { container } = setupView();
     const img = addExternalImage(container);
 
@@ -1290,12 +1294,71 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     img.classList.add('image-resize-border');
     // Mousedown should target the image (which has image-resize-border), not the document
     img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 30, clientY: 30, bubbles: true }));
+    // A real move targets the element under the pointer, and bubbles to the document
+    img.dispatchEvent(new MouseEvent('mousemove', { clientX: 30, clientY: 30, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     const widthPx = parseInt(img.style.width || '0', 10);
     const heightPx = parseInt(img.style.height || '0', 10);
+    // Dragging the top-left corner 30px inwards scales the 200x100 image down, keeping its shape
     expect(widthPx).toBeGreaterThan(0);
-    expect(heightPx).toBeGreaterThan(0);
+    expect(widthPx).not.toBe(200);
+    expect(heightPx).toBe(Math.round(widthPx / 2));
+  });
+
+  describe('13.12b A press that is not a resize is left to Obsidian (clicking a web image scrolled the note to the top)', () => {
+    function hoveredExternalImage() {
+      const made = makeResizer();
+      const { container } = setupView();
+      const img = addExternalImage(container);
+      (made.resizer as any).handleImageHover({ target: img, clientX: 100, clientY: 50 } as any);
+      expect(img.classList.contains('image-resize-border')).toBe(true);
+      return { ...made, img };
+    }
+
+    it('a left press in the middle of a web image starts no resize and is not prevented', () => {
+      const { resizer, img } = hoveredExternalImage();
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 100, clientY: 50 });
+
+      img.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+
+    it('a right press on a web image edge starts no resize and is not prevented', () => {
+      const { resizer, img } = hoveredExternalImage();
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, clientX: 2, clientY: 2 });
+
+      img.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+
+    it('a right press on a resize handle starts no resize', () => {
+      const { resizer } = makeResizer();
+      const { img } = setupViewWithImage();
+      (resizer as any).handleImageHover({ target: img } as any);
+      const handle = (img as any).matchParent('.image-resize-container').querySelector('.image-resize-handle-se') as HTMLElement;
+
+      handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 }));
+
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+
+    it('a left press on a web image edge that moves nothing leaves the link and the inline size alone', () => {
+      const { resizer, img } = hoveredExternalImage();
+      const updateSpy = vi.spyOn(resizer as any, 'updateMarkdownLink').mockResolvedValue(undefined);
+      img.style.width = '';
+
+      img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 2, clientY: 50 }));
+      expect((resizer as any).resizeState.isResizing).toBe(true);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(img.style.width).toBe('');
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
   });
 
   it('13.12a External image edge-resize: the cursor shows grabbing while resizing, then follows the pointer again', () => {
