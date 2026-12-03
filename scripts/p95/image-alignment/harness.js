@@ -1,0 +1,1339 @@
+// Image alignment end-to-end harness. It runs inside Obsidian, through `obsidian eval`.
+//
+// scripts/p95/image-alignment/run.mjs copies this file into the vault, starts it with
+// window.__icAlignE2E.start(options) and reads the report it writes to _pi/alignment/report.json.
+// It is plain JavaScript because Obsidian evaluates it as it is.
+//
+// Suites:
+//   layout       where each aligned image sits, whether text wraps, gaps, size, clicks, hover
+//   captions     the same with captions on, plus where captions sit
+//   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
+//   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
+//                restarting the plugin, renaming and moving notes and images
+//   perf         time to open and scroll a long note with many images, plugin on and off
+(() => {
+	const ID = "image-converter";
+	const DIR = "_pi/alignment";
+	const IMG = `${DIR}/img`;
+	const NOTE = `${DIR}/Alignment cases.md`;
+	const H = (window.__icAlignE2E = window.__icAlignE2E || {});
+	if (H.status && H.status.startsWith("running")) return "already running";
+
+	const electron = require("electron");
+	const { remote } = electron;
+	const wc = remote.getCurrentWebContents();
+
+	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const frames = (count = 2) =>
+		new Promise((resolve) => {
+			const step = (left) => (left ? requestAnimationFrame(() => step(left - 1)) : resolve());
+			step(count);
+		});
+	const waitFor = async (fn, timeout = 3000, every = 50) => {
+		const start = performance.now();
+		while (performance.now() - start < timeout) {
+			const value = fn();
+			if (value) return value;
+			await sleep(every);
+		}
+		return fn();
+	};
+	const R1 = (n) => Math.round(n * 10) / 10;
+	const R2 = (n) => Math.round(n * 100) / 100;
+	const plugin = () => app.plugins.plugins[ID];
+	const mgr = () => plugin()?.ImageAlignmentManager;
+	const aligner = () => mgr()?.imageAlignment;
+	const themeLabel = (theme) => theme || "Default";
+
+	const ALIGN_CLASSES = ["image-position-left", "image-position-center", "image-position-right", "image-wrap", "image-no-wrap", "image-converter-aligned"];
+	const LOREM =
+		"Text that should sit beside the image when it wraps, and below it when it does not. " +
+		"It runs long enough to fill several lines next to an image two hundred pixels wide, so the " +
+		"checks can see where every line starts and ends, how far the text keeps from the image, " +
+		"and whether any of it ends up drawn over the picture instead of next to it.";
+
+	// One entry per image. Every image has its own file, because the plugin saves alignment per note and image.
+	// text: the start of the text that belongs next to the image. width: the width in the link (null: none).
+	const CASES = [
+		{ key: "u1", ctx: "para", link: "wiki", align: "none", wrap: false, width: 200, text: "u1: ", what: "not aligned" },
+		{ key: "w1", ctx: "para", link: "wiki", align: "left", wrap: true, width: 200, text: "w1: ", what: "left, wrap" },
+		{ key: "w2", ctx: "para", link: "wiki", align: "right", wrap: true, width: 200, text: "w2: ", what: "right, wrap" },
+		{ key: "w3", ctx: "para", link: "wiki", align: "left", wrap: false, width: 200, text: "w3: ", what: "left" },
+		{ key: "w4", ctx: "para", link: "wiki", align: "center", wrap: false, width: 200, text: "w4: ", what: "centre" },
+		{ key: "w5", ctx: "para", link: "wiki", align: "right", wrap: false, width: 200, text: "w5: ", what: "right" },
+		{ key: "n1", ctx: "para", link: "wiki", align: "left", wrap: true, width: null, text: "n1: ", what: "left, wrap, no width" },
+		{ key: "n2", ctx: "para", link: "wiki", align: "right", wrap: true, width: null, text: "n2: ", what: "right, wrap, no width" },
+		{ key: "n3", ctx: "para", link: "wiki", align: "left", wrap: false, width: null, text: "n3: ", what: "left, no width" },
+		{ key: "n4", ctx: "para", link: "wiki", align: "center", wrap: false, width: null, text: "n4: ", what: "centre, no width" },
+		{ key: "n5", ctx: "para", link: "wiki", align: "right", wrap: false, width: null, text: "n5: ", what: "right, no width" },
+		{ key: "m1", ctx: "para", link: "md", align: "left", wrap: true, width: 200, text: "m1: ", what: "markdown link, left, wrap" },
+		{ key: "m2", ctx: "para", link: "md", align: "center", wrap: false, width: 200, text: "m2: ", what: "markdown link, centre" },
+		{ key: "m3", ctx: "para", link: "md", align: "right", wrap: true, width: 200, text: "m3: ", what: "markdown link, right, wrap" },
+		{ key: "e1", ctx: "para", link: "web", align: "left", wrap: true, width: 200, text: "e1: ", what: "web image, left, wrap" },
+		{ key: "e2", ctx: "para", link: "web", align: "right", wrap: true, width: 200, text: "e2: ", what: "web image, right, wrap" },
+		{ key: "e3", ctx: "para", link: "web", align: "center", wrap: false, width: 200, text: "e3: ", what: "web image, centre" },
+		{ key: "e4", ctx: "para", link: "web", align: "right", wrap: false, width: 200, text: "e4: ", what: "web image, right" },
+		{ key: "l1", ctx: "listItem", link: "wiki", align: "left", wrap: true, width: 200, text: "l1c: ", what: "in a list item, left, wrap" },
+		{ key: "l2", ctx: "listItem", link: "wiki", align: "right", wrap: true, width: 200, text: "l2c: ", what: "in a list item, right, wrap" },
+		{ key: "b1", ctx: "afterList", link: "wiki", align: "left", wrap: true, width: 200, text: "b1: ", what: "list beside, left, wrap" },
+		{ key: "b2", ctx: "afterList", link: "wiki", align: "right", wrap: true, width: 200, text: "b2: ", what: "list beside, right, wrap" },
+		{ key: "q1", ctx: "quote", link: "wiki", align: "left", wrap: true, width: 200, text: "q1: ", what: "quote beside, left, wrap" },
+		{ key: "c1", ctx: "callout", link: "wiki", align: "right", wrap: true, width: 200, text: "c1: ", what: "in a callout, right, wrap" },
+		{ key: "c2", ctx: "callout", link: "wiki", align: "center", wrap: false, width: 200, text: "c2: ", what: "in a callout, centre" },
+		{ key: "c3", ctx: "callout", link: "wiki", align: "left", wrap: true, width: 200, text: "c3: ", what: "in a callout, left, wrap" },
+		{ key: "t1", ctx: "table", group: "t", link: "wiki", align: "center", wrap: false, width: 100, text: null, what: "in a table, centre" },
+		{ key: "t2", ctx: "table", group: "t", link: "wiki", align: "right", wrap: false, width: 100, text: null, what: "in a table, right" },
+		{ key: "s1", ctx: "stack", group: "s", link: "wiki", align: "left", wrap: true, width: 150, text: "s2: ", what: "two stacked, first" },
+		{ key: "s2", ctx: "stack", group: "s", link: "wiki", align: "left", wrap: true, width: 150, text: "s2: ", what: "two stacked, second" },
+		{ key: "p1", ctx: "pair", group: "p", link: "wiki", align: "left", wrap: true, width: 150, text: "p2: ", what: "pair on one line, left" },
+		{ key: "p2", ctx: "pair", group: "p", link: "wiki", align: "right", wrap: true, width: 150, text: "p2: ", what: "pair on one line, right" },
+		{ key: "k1", ctx: "para", link: "wiki", align: "left", wrap: true, width: 200, text: "k1: ", caption: "Caption k1", what: "captioned, left, wrap" },
+		{ key: "k2", ctx: "para", link: "wiki", align: "center", wrap: false, width: 200, text: "k2: ", caption: "Caption k2", what: "captioned, centre" },
+		{ key: "r1", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r1", what: "two on one line, first" },
+		{ key: "r2", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r2", what: "two on one line, second" },
+	];
+	const NATURAL = { n: [360, 240] };
+	const naturalSize = (key) => NATURAL[key[0]] || [600, 450];
+	const MOUSE_CASES = ["u1", "w1", "w2", "l1", "c1", "t1", "e1"];
+	const RETYPE_CASES = ["l1", "l2", "b1", "b2", "q1"];
+
+	let REPORT = null;
+	// whether a theme shows two images on one line side by side without captions, per theme and view
+	const sideBySide = new Map();
+	let OPTS = {};
+	let leaf = null;
+	// A tab that stays open for the whole run, so closing the test tab never leaves Obsidian without a tab group
+	let baseLeaf = null;
+	let port = 0;
+	let server = null;
+	const webImages = {};
+
+	function rec(ctx, check, ok, got, want, extra) {
+		REPORT.checks.push({
+			suite: ctx.suite,
+			theme: ctx.theme ?? null,
+			mode: ctx.mode ?? null,
+			case: ctx.case ?? null,
+			what: ctx.what ?? null,
+			check,
+			ok: ok === null ? null : Boolean(ok),
+			got: got === undefined ? null : got,
+			want: want === undefined ? null : want,
+			...(extra || {}),
+		});
+	}
+	const setStatus = (text) => {
+		H.status = `running ${text}`;
+	};
+
+	// ---------- fixtures
+
+	async function drawPng(width, height, label, hue) {
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const g = canvas.getContext("2d");
+		g.fillStyle = `hsl(${hue}, 55%, 52%)`;
+		g.fillRect(0, 0, width, height);
+		g.strokeStyle = "rgba(255, 255, 255, 0.3)";
+		g.lineWidth = Math.max(4, width / 50);
+		for (let x = -height; x < width; x += width / 5) {
+			g.beginPath();
+			g.moveTo(x, 0);
+			g.lineTo(x + height, height);
+			g.stroke();
+		}
+		g.strokeStyle = "#1b1b1b";
+		g.lineWidth = 6;
+		g.strokeRect(3, 3, width - 6, height - 6);
+		g.fillStyle = "#fff";
+		g.font = `bold ${Math.round(Math.min(width, height) / 3.2)}px sans-serif`;
+		g.textAlign = "center";
+		g.textBaseline = "middle";
+		g.fillText(label, width / 2, height / 2);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		return blob.arrayBuffer();
+	}
+
+	async function ensureFolder(path) {
+		if (!app.vault.getAbstractFileByPath(path)) await app.vault.createFolder(path).catch(() => {});
+	}
+	async function writeText(path, text) {
+		const file = app.vault.getAbstractFileByPath(path);
+		if (file) await app.vault.modify(file, text);
+		else await app.vault.create(path, text);
+		return app.vault.getAbstractFileByPath(path);
+	}
+	async function writeBinary(path, data) {
+		const file = app.vault.getAbstractFileByPath(path);
+		if (file) await app.vault.modifyBinary(file, data);
+		else await app.vault.createBinary(path, data);
+		return app.vault.getAbstractFileByPath(path);
+	}
+	async function deleteIfExists(path) {
+		const file = app.vault.getAbstractFileByPath(path);
+		if (file) await app.vault.delete(file, true);
+	}
+
+	async function startWebServer() {
+		if (server) return;
+		const http = require("http");
+		server = http.createServer((req, res) => {
+			const match = /^\/(\w+)\.png/.exec(req.url || "");
+			const data = match && webImages[match[1]];
+			if (!data) {
+				res.writeHead(404);
+				res.end();
+				return;
+			}
+			res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+			res.end(Buffer.from(data));
+		});
+		await new Promise((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", resolve);
+		});
+		port = server.address().port;
+	}
+
+	function caseLink(c, { inTable = false } = {}) {
+		const sep = inTable ? "\\|" : "|";
+		const size = c.width ? `${sep}${c.width}` : "";
+		const alt = c.caption ? `${sep}${c.caption}` : "";
+		if (c.link === "wiki") return `![[${IMG}/${c.key}.png${alt}${size}]]`;
+		const mdAlt = `${c.caption || ""}${c.width ? `|${c.width}` : ""}`;
+		if (c.link === "md") return `![${mdAlt}](img/${c.key}.png)`;
+		return `![${mdAlt}](http://127.0.0.1:${port}/${c.key}.png)`;
+	}
+
+	function casesNote() {
+		const out = [
+			"# Image alignment cases",
+			"",
+			"Generated by scripts/p95/image-alignment. Each image has its own file, because the plugin saves alignment per note and image.",
+			"",
+		];
+		const done = new Set();
+		for (const c of CASES) {
+			if (done.has(c.key)) continue;
+			const group = c.group ? CASES.filter((g) => g.group === c.group) : [c];
+			group.forEach((g) => done.add(g.key));
+			// the heading must not start with a case's text, or it is taken for the text next to the image
+			out.push(`## Case ${c.group ? group.map((g) => g.key).join(" and ") : c.key}, ${c.group ? group.map((g) => g.what).join(" / ") : c.what}`, "");
+			if (c.ctx === "para") out.push(caseLink(c), `${c.text}${LOREM}`);
+			else if (c.ctx === "listItem") out.push(`- ${c.key}a: a list item with an image ${caseLink(c)}`, `- ${c.text}${LOREM}`, "- another item");
+			else if (c.ctx === "afterList") out.push(caseLink(c), `- ${c.text}${LOREM}`, "- a second item", "\t- a nested item with some more words in it");
+			else if (c.ctx === "quote") out.push(caseLink(c), `> ${c.text}${LOREM}`);
+			else if (c.ctx === "callout") out.push(`> [!note] Callout ${c.key}`, `> ${caseLink(c)}`, `> ${c.text}${LOREM}`);
+			else if (c.ctx === "table") {
+				out.push("| Image | Text |", "| --- | --- |");
+				for (const g of group) out.push(`| ${caseLink(g, { inTable: true })} | ${g.key}: a table cell |`);
+			} else if (c.ctx === "stack") out.push(...group.map((g) => caseLink(g)), `${c.text}${LOREM}`);
+			else if (c.ctx === "pair") out.push(group.map((g) => caseLink(g)).join(" "), `${c.text}${LOREM}`);
+			else if (c.ctx === "row") out.push(group.map((g) => caseLink(g)).join(" "), "", "Text after the two images.");
+			out.push("");
+		}
+		out.push("End of the cases.", "");
+		return out.join("\n");
+	}
+
+	async function writeCaseFixtures() {
+		await ensureFolder(DIR);
+		await ensureFolder(IMG);
+		await startWebServer();
+		let hue = 0;
+		for (const c of CASES) {
+			const [w, h] = naturalSize(c.key);
+			const data = await drawPng(w, h, c.key, (hue += 37) % 360);
+			if (c.link === "web") webImages[c.key] = data;
+			else await writeBinary(`${IMG}/${c.key}.png`, data);
+		}
+		mgr().removeNoteFromCache(NOTE);
+		await writeText(NOTE, casesNote());
+		await sleep(600);
+		for (const c of CASES) {
+			if (c.align === "none") continue;
+			await mgr().saveImageAlignmentToCache(NOTE, srcOf(c.key), c.align, "", "", c.wrap);
+		}
+	}
+
+	function srcOf(key) {
+		const c = CASES.find((x) => x.key === key);
+		if (c && c.link === "web") return `http://127.0.0.1:${port}/${key}.png`;
+		return app.vault.getResourcePath(app.vault.getAbstractFileByPath(`${IMG}/${key}.png`));
+	}
+
+	// ---------- views
+
+	async function ensureBaseLeaf() {
+		if (baseLeaf && baseLeaf.parent) return;
+		await ensureFolder(DIR);
+		const start = await writeText(`${DIR}/Start.md`, "The image alignment checks open their notes in the tab next to this one.\n");
+		baseLeaf = app.workspace.getLeaf(false);
+		await baseLeaf.openFile(start);
+	}
+	function closeTestLeaf() {
+		if (leaf) leaf.detach();
+		leaf = null;
+	}
+	async function newTestLeaf() {
+		await ensureBaseLeaf();
+		closeTestLeaf();
+		app.workspace.setActiveLeaf(baseLeaf, { focus: false });
+		await frames(1);
+		leaf = app.workspace.getLeaf("tab");
+		return leaf;
+	}
+	async function openFresh(path, mode) {
+		await newTestLeaf();
+		await leaf.setViewState({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(leaf, { focus: true });
+		await waitFor(() => root(mode), 3000);
+		await sleep(700);
+		await frames(2);
+	}
+	async function switchMode(mode) {
+		const state = leaf.getViewState();
+		state.state.mode = mode === "reading" ? "preview" : "source";
+		state.state.source = false;
+		await leaf.setViewState(state);
+		await sleep(700);
+		await frames(2);
+	}
+	const root = (mode) => leaf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-reading-view" : ".markdown-source-view");
+	const keyRe = (key) => new RegExp(`/${key}\\.png(\\?|$)`);
+	const findImg = (mode, key) => {
+		const r = root(mode);
+		if (!r) return null;
+		const re = keyRe(key);
+		return [...r.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
+	};
+	const noteLines = async (path) => (await app.vault.adapter.read(path)).split("\n");
+	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`));
+	async function scrollToLine(mode, line) {
+		const view = leaf.view;
+		if (mode === "reading") view.previewMode.applyScroll(Math.max(0, line - 1));
+		else {
+			const last = view.editor.lineCount() - 1;
+			const target = Math.max(0, Math.min(line, last));
+			view.editor.scrollIntoView({ from: { line: target, ch: 0 }, to: { line: Math.min(target + 2, last), ch: 0 } }, true);
+		}
+	}
+	async function imageLoaded(img) {
+		if (img.complete && img.naturalWidth) return;
+		await new Promise((resolve) => {
+			img.addEventListener("load", resolve, { once: true });
+			img.addEventListener("error", resolve, { once: true });
+			setTimeout(resolve, 4000);
+		});
+	}
+	// Bring an image into the middle of the view. CodeMirror sometimes drops an image while it
+	// re-measures after a big jump, so try again from a little higher up.
+	async function bringIntoView(path, mode, key) {
+		const lines = await noteLines(path);
+		const line = lineOfImage(lines, key);
+		for (let attempt = 0; attempt < 4; attempt++) {
+			await scrollToLine(mode, line - (attempt % 2 ? 4 : 0));
+			await sleep(200 + attempt * 300);
+			await frames(2);
+			const img = findImg(mode, key);
+			if (!img) continue;
+			img.scrollIntoView({ block: "center" });
+			await frames(2);
+			await sleep(150);
+			const again = findImg(mode, key);
+			if (again) {
+				await imageLoaded(again);
+				await frames(1);
+				return findImg(mode, key);
+			}
+		}
+		return null;
+	}
+
+	async function setTheme(theme) {
+		if (app.customCss.theme === theme) return;
+		app.customCss.setTheme(theme);
+		await waitFor(() => app.customCss.theme === theme, 3000);
+		await sleep(1200);
+		await frames(2);
+	}
+	async function reloadPlugin() {
+		await app.plugins.disablePlugin(ID);
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => mgr(), 8000);
+		await sleep(1200);
+	}
+	async function setCaptions(on) {
+		if (Boolean(plugin().settings.enableImageCaptions) === on) return;
+		plugin().settings.enableImageCaptions = on;
+		await plugin().saveSettings();
+		await reloadPlugin();
+	}
+
+	// ---------- measuring
+
+	const contentBox = (el) => {
+		const r = el.getBoundingClientRect();
+		const cs = getComputedStyle(el);
+		return {
+			l: r.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth),
+			r: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth),
+		};
+	};
+	function column(img, mode) {
+		const cell = img.closest(".table-cell-wrapper") || img.closest("td, th");
+		if (cell) return contentBox(cell);
+		const callout = img.closest(".callout-content");
+		if (callout) return contentBox(img.closest(".callout-content p") || callout);
+		if (mode === "reading") return contentBox(img.closest("p") || img.closest("li") || img.closest(".markdown-preview-sizer"));
+		return contentBox(img.closest(".cm-line") || img.closest(".cm-content"));
+	}
+	const normaliseText = (t) => t.replace(/^[\s>\-*+••]+/, "");
+	function textEl(mode, start) {
+		if (!start) return null;
+		const sel = mode === "reading" ? ".markdown-preview-view p, .markdown-preview-view li" : ".cm-content .cm-line, .cm-content p, .cm-content li";
+		const all = [...root(mode).querySelectorAll(sel)].filter((e) => normaliseText(e.textContent).startsWith(start));
+		// the innermost element that starts with the text
+		return all.find((e) => !all.some((o) => o !== e && e.contains(o))) || null;
+	}
+	const EXCLUDE = ".image-embed, img, .image-resize-container, .cm-widgetBuffer";
+	function textRects(el) {
+		if (!el) return [];
+		const out = [];
+		const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		const range = document.createRange();
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			if (!node.textContent.trim()) continue;
+			if (node.parentElement?.closest(EXCLUDE)) continue;
+			range.selectNodeContents(node);
+			for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) out.push(r);
+		}
+		for (const bullet of el.querySelectorAll(".list-bullet, .cm-formatting-list")) {
+			const r = bullet.getBoundingClientRect();
+			if (r.width > 0 && r.height > 0) out.push(r);
+		}
+		return out;
+	}
+	function lineRects(el) {
+		const lines = [];
+		for (const r of textRects(el).sort((a, b) => a.top - b.top)) {
+			const prev = lines[lines.length - 1];
+			if (prev && Math.abs(prev.t - r.top) < 3) {
+				prev.l = Math.min(prev.l, r.left);
+				prev.r = Math.max(prev.r, r.right);
+				prev.b = Math.max(prev.b, r.bottom);
+			} else lines.push({ t: r.top, b: r.bottom, l: r.left, r: r.right });
+		}
+		return lines;
+	}
+	// The block of text next to an image: the line or paragraph, and for lists and quotes the whole block
+	function textBlock(mode, el) {
+		if (!el) return [];
+		if (mode === "reading") return [el.closest("ul, ol, blockquote, .callout") || el];
+		const out = [el];
+		if (el.matches(".cm-line")) {
+			for (let next = el.nextElementSibling; next && next.matches(".cm-line") && next.textContent.trim(); next = next.nextElementSibling) out.push(next);
+		}
+		return out;
+	}
+	// The outermost floated box between the image and its line or block: the box text flows around
+	function floatBox(img) {
+		let found = null;
+		for (let el = img; el && !el.matches(".cm-line, p, li, td, th, .cm-content, .markdown-preview-sizer, .callout-content"); el = el.parentElement) {
+			if (getComputedStyle(el).float !== "none") found = el;
+		}
+		return found;
+	}
+
+	function measure(mode, c, img) {
+		const r = img.getBoundingClientRect();
+		const col = column(img, mode);
+		const dl = r.left - col.l;
+		const dr = col.r - r.right;
+		const dc = (r.left + r.right) / 2 - (col.l + col.r) / 2;
+		let pos;
+		if (Math.abs(dl) <= 2 && Math.abs(dr) <= 2) pos = "full";
+		else if (Math.abs(dl) <= 2) pos = "left";
+		else if (Math.abs(dr) <= 2) pos = "right";
+		else if (Math.abs(dc) <= 2) pos = "center";
+		else pos = `off (${R1(dl)}px from the left, ${R1(dr)}px from the right)`;
+		const m = { pos, imgW: R1(r.width), natW: img.naturalWidth, colW: R1(col.r - col.l) };
+		m.wantW = c.width ?? Math.min(naturalSize(c.key)[0], m.colW);
+		const embed = img.closest(".image-embed");
+		m.cls = [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => ALIGN_CLASSES.includes(x)).sort().join(" ");
+		if (embed && document.body.classList.contains("image-captions-enabled") && embed.getAttribute("alt")) {
+			const after = getComputedStyle(embed, "::after");
+			if (after.content && after.content !== "none") {
+				const ecs = getComputedStyle(embed);
+				const er = embed.getBoundingClientRect();
+				const cL = er.left + parseFloat(ecs.paddingLeft) + parseFloat(ecs.borderLeftWidth);
+				const cR = er.right - parseFloat(ecs.paddingRight) - parseFloat(ecs.borderRightWidth);
+				const cB = er.bottom - parseFloat(ecs.paddingBottom) - parseFloat(ecs.borderBottomWidth);
+				const cw = parseFloat(after.width);
+				const ai = ecs.alignItems;
+				const centre = ai === "center" ? (cL + cR) / 2 : /start/.test(ai) ? cL + cw / 2 : cR - cw / 2;
+				m.captionDx = R1(centre - (r.left + r.right) / 2);
+				m.captionGap = R1(cB - parseFloat(after.height) - r.bottom);
+				m.captionBottom = cB;
+			}
+		}
+		const F = floatBox(img);
+		m.floated = F ? (F === img ? "img" : [...F.classList].filter((x) => /embed|wrapper|container/.test(x)).join(".") || F.tagName.toLowerCase()) : "none";
+		const tEl = textEl(mode, c.text);
+		m.textFound = c.text ? Boolean(tEl) : null;
+		if (tEl) {
+			const beside = lineRects(tEl).filter((ln) => ln.t < r.bottom - 2 && ln.b > r.top + 2);
+			m.wrapped = beside.length > 0;
+		}
+		if (F) {
+			const fr = F.getBoundingClientRect();
+			const cs = getComputedStyle(F);
+			const fs = parseFloat(cs.fontSize);
+			const edgeR = fr.right + parseFloat(cs.marginRight);
+			const edgeL = fr.left - parseFloat(cs.marginLeft);
+			m.gapEm = R2((c.align === "right" ? r.left - edgeL : edgeR - r.right) / fs);
+			// below the caption when there is one: the caption sits between the image and the gap
+			const bottom = Math.max(r.bottom, m.captionBottom ?? 0);
+			m.belowEm = R2((fr.bottom + parseFloat(cs.marginBottom) - bottom) / fs);
+			if (tEl) {
+				const left = c.align === "right" ? edgeL + 1 : r.left + 1;
+				const right = c.align === "right" ? r.right - 1 : edgeR - 1;
+				const over = textBlock(mode, tEl)
+					.flatMap((el) => textRects(el))
+					.filter((t) => t.right > left && t.left < right && t.bottom > r.top + 2 && t.top < r.bottom - 2);
+				m.overText = over.length;
+			}
+		}
+		const owner = img.closest(".image-embed") || img;
+		let hits = 0;
+		for (let j = 0; j < 8; j++)
+			for (let i = 0; i < 8; i++) {
+				const el = document.elementFromPoint(r.left + ((i + 0.5) * r.width) / 8, r.top + ((j + 0.5) * r.height) / 8);
+				if (el && (el === owner || owner.contains(el))) hits++;
+			}
+		m.clicks = hits;
+		return m;
+	}
+
+	async function syntheticHover(mode, c) {
+		const img = findImg(mode, c.key);
+		const tEl = textEl(mode, c.text);
+		const before = { img: img.getBoundingClientRect(), lines: lineRects(tEl) };
+		const ir = before.img;
+		img.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: ir.left + ir.width / 2, clientY: ir.top + ir.height / 2, view: window }));
+		await frames(2);
+		const img2 = findImg(mode, c.key);
+		const after = { img: img2.getBoundingClientRect(), lines: lineRects(textEl(mode, c.text)) };
+		let moved = Math.max(Math.abs(after.img.left - before.img.left), Math.abs(after.img.top - before.img.top), Math.abs(after.img.width - before.img.width));
+		const n = Math.min(before.lines.length, after.lines.length);
+		for (let i = 0; i < n; i++) {
+			moved = Math.max(moved, Math.abs(after.lines[i].l - before.lines[i].l), Math.abs(after.lines[i].r - before.lines[i].r), Math.abs(after.lines[i].t - before.lines[i].t));
+		}
+		if (before.lines.length !== after.lines.length) moved = Math.max(moved, 999);
+		(tEl || root(mode)).dispatchEvent(new MouseEvent("mouseover", { bubbles: true, view: window }));
+		await frames(2);
+		return R1(moved);
+	}
+
+	async function retypeNextTo(c) {
+		const ed = leaf.view.editor;
+		const lines = ed.getValue().split("\n");
+		const line = lines.findIndex((l) => normaliseText(l).startsWith(c.text));
+		if (line < 0) return false;
+		const end = ed.getLine(line).length;
+		ed.replaceRange("x", { line, ch: end });
+		await frames(2);
+		await sleep(200);
+		ed.replaceRange("", { line, ch: end }, { line, ch: end + 1 });
+		await frames(2);
+		await sleep(250);
+		return true;
+	}
+
+	// ---------- suite: layout and captions
+
+	async function layoutSuite(themes, captions) {
+		const suite = captions ? "captions" : "layout";
+		await setCaptions(captions);
+		const still = document.head.createEl("style", { text: "*, *::before, *::after { transition: none !important; animation: none !important; }" });
+		try {
+			for (const theme of themes) {
+				await setTheme(theme);
+				for (const mode of ["lp", "reading"]) {
+					await openFresh(NOTE, mode);
+					for (const c of CASES) {
+						const ctx = { suite, theme: themeLabel(theme), mode, case: c.key, what: c.what };
+						setStatus(`${suite} · ${ctx.theme} · ${mode} · ${c.key}`);
+						try {
+							let img = await bringIntoView(NOTE, mode, c.key);
+							if (!img) {
+								rec(ctx, "drawn", false, "not drawn", "drawn");
+								continue;
+							}
+							// Layout checks apply alignment first; the persistence suite checks that it gets applied by itself.
+							await mgr().applyAlignmentsToNote(NOTE);
+							await frames(2);
+							img = findImg(mode, c.key);
+							const m = measure(mode, c, img);
+							if (c.align !== "none") {
+								const want = `image-position-${c.align} ${c.wrap ? "image-wrap" : "image-no-wrap"}`;
+								rec(ctx, "alignment classes", m.cls.includes(`image-position-${c.align}`) && m.cls.includes(c.wrap ? "image-wrap" : "image-no-wrap"), m.cls || "none", want);
+								rec(ctx, "position", m.pos === c.align || m.pos === "full", m.pos, c.align);
+							} else {
+								rec(ctx, "not floated", m.floated === "none", m.floated, "none");
+							}
+							if (c.text) {
+								if (!m.textFound) rec(ctx, "text found", false, "missing", c.text);
+								else rec(ctx, "text wraps", m.wrapped === c.wrap, m.wrapped ? "beside" : "below", c.wrap ? "beside" : "below");
+								if (m.overText !== undefined) rec(ctx, "text clear of image and gap", m.overText === 0, m.overText ? `${m.overText} text boxes over it` : "clear", "clear");
+							}
+							if (c.wrap && m.gapEm !== undefined) {
+								rec(ctx, "gap beside", Math.abs(m.gapEm - 2) <= 0.3, `${m.gapEm}em`, "2em");
+								rec(ctx, "gap below", Math.abs(m.belowEm - 1) <= 0.3, `${m.belowEm}em`, "1em");
+							}
+							rec(ctx, "width", Math.abs(m.imgW - m.wantW) <= 2, m.imgW, m.wantW);
+							rec(ctx, "clicks reach the image", m.clicks >= 62, `${m.clicks}/64`, "64/64");
+							const partner = { s2: "s1", p2: "p1", r2: "r1" }[c.key];
+							const partnerImg = partner && findImg(mode, partner);
+							if (partner && !partnerImg) rec(ctx, `${partner} drawn next to it`, false, "not drawn", "drawn");
+							else if (c.key === "s2") rec(ctx, "stacked under the first", rect(img).top >= rect(partnerImg).bottom - 1, `${R1(rect(img).top - rect(partnerImg).bottom)}px`, ">= 0px");
+							else if (partnerImg) {
+								const same = Math.abs(rect(img).top - rect(partnerImg).top) <= 2;
+								const got = `${R1(rect(img).top - rect(partnerImg).top)}px apart vertically`;
+								const themeKey = `${ctx.theme}|${mode}`;
+								if (c.key === "r2" && !captions) {
+									// unaligned images: whether they sit side by side is the theme's choice, not the plugin's
+									sideBySide.set(themeKey, same);
+									rec(ctx, "side by side (theme's own layout)", null, got, "same row");
+								} else if (c.key === "r2" && sideBySide.get(themeKey) === false) {
+									rec(ctx, "side by side", null, got, "the theme stacks them even without captions");
+								} else rec(ctx, "side by side", same, got, "same row");
+							}
+							if (captions && c.caption) {
+								if (m.captionDx === undefined) rec(ctx, "caption shown", false, "no caption", "caption");
+								else {
+									rec(ctx, "caption centred under image", Math.abs(m.captionDx) <= 2, `${m.captionDx}px`, "0px");
+									rec(ctx, "caption gap", m.captionGap >= 0 && m.captionGap <= 8, `${m.captionGap}px`, "0-8px");
+								}
+							}
+							if (!captions && mode === "lp" && (c.wrap || c.key === "u1") && c.text) {
+								const moved = await syntheticHover(mode, c);
+								rec(ctx, "hover keeps layout", moved <= 1.5, `${moved}px`, "0px");
+							}
+							if (!captions && mode === "lp" && RETYPE_CASES.includes(c.key)) {
+								if (await retypeNextTo(c)) {
+									// Live Preview redraws the image after an edit nearby
+									const redrawn = await bringIntoView(NOTE, mode, c.key);
+									if (!redrawn) {
+										rec(ctx, "drawn after typing", false, "not drawn", "drawn");
+										continue;
+									}
+									await mgr().applyAlignmentsToNote(NOTE);
+									await frames(2);
+									const again = measure(mode, c, findImg(mode, c.key));
+									rec(ctx, "text clear of image after typing", (again.overText || 0) === 0, again.overText ? `${again.overText} text boxes over it` : "clear", "clear");
+								}
+							}
+						} catch (error) {
+							rec(ctx, "no error", false, String(error?.message || error), "no error");
+						}
+					}
+				}
+			}
+		} finally {
+			still.remove();
+			if (captions) await setCaptions(false);
+		}
+	}
+	const rect = (el) => el.getBoundingClientRect();
+
+	// ---------- suite: real mouse input
+
+	let debuggerAttached = false;
+	async function cdp(method, params) {
+		if (!debuggerAttached) {
+			wc.debugger.attach("1.3");
+			debuggerAttached = true;
+		}
+		return wc.debugger.sendCommand(method, params);
+	}
+	const mouseMove = (x, y, buttons = 0) => cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: buttons ? "left" : "none", buttons });
+	async function pressKey(key, code, keyCode) {
+		await cdp("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode });
+		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+	}
+	function openMenus() {
+		return [...document.querySelectorAll(".menu")].filter((m) => m.isConnected);
+	}
+	async function rightClick(x, y) {
+		await mouseMove(x, y);
+		await sleep(120);
+		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
+		await sleep(40);
+		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", buttons: 0, clickCount: 1 });
+		const menu = await waitFor(() => openMenus().pop(), 600, 30);
+		const titles = menu ? [...menu.querySelectorAll(".menu-item-title")].map((t) => t.textContent) : [];
+		await pressKey("Escape", "Escape", 27);
+		await sleep(80);
+		openMenus().forEach((m) => m.remove());
+		if (titles.includes("Align image")) return "plugin menu";
+		return titles.length ? `other menu (${titles.slice(0, 2).join(", ")})` : "no menu";
+	}
+	async function realHover(mode, key) {
+		await mouseMove(2, 2);
+		await sleep(250);
+		const r0 = rect(findImg(mode, key));
+		const x = Math.round(r0.left + r0.width * 0.45);
+		const y = Math.round(r0.top + r0.height * 0.45);
+		await mouseMove(x, y);
+		let changes = 0;
+		let last = null;
+		let off = 0;
+		for (let t = 0; t < 20; t++) {
+			await sleep(40);
+			const img = findImg(mode, key);
+			const r = img ? rect(img) : { left: -1, top: -1, width: -1, height: -1, right: -1, bottom: -1 };
+			const sig = [r.left, r.top, r.width, r.height].map(Math.round).join(",");
+			if (last !== null && sig !== last) changes++;
+			last = sig;
+			if (!(x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) off++;
+			if (t % 5 === 4) await mouseMove(x + (t % 10 === 4 ? 1 : 0), y);
+		}
+		const r1 = rect(findImg(mode, key));
+		const moved = Math.max(Math.abs(r1.left - r0.left), Math.abs(r1.top - r0.top), Math.abs(r1.width - r0.width), Math.abs(r1.height - r0.height));
+		return { changes, moved: R1(moved), mouseOff: off > 8 };
+	}
+	function reachableHandles(mode, key) {
+		const img = findImg(mode, key);
+		const container = img?.closest(".image-resize-container");
+		if (!container) return null;
+		const handles = [...container.querySelectorAll(".image-resize-handle")];
+		const ok = handles.filter((h) => {
+			const b = rect(h);
+			const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+			return el === h || h.contains(el);
+		}).length;
+		return { ok, total: handles.length };
+	}
+
+	async function mouseSuite(themes) {
+		try {
+			await cdp("Runtime.evaluate", { expression: "1" });
+		} catch (error) {
+			rec({ suite: "mouse" }, "DevTools protocol available", false, String(error?.message || error), "attached");
+			return;
+		}
+		for (const theme of themes) {
+			await setTheme(theme);
+			for (const mode of ["lp", "reading"]) {
+				await openFresh(NOTE, mode);
+				for (const key of MOUSE_CASES) {
+					const c = CASES.find((x) => x.key === key);
+					const ctx = { suite: "mouse", theme: themeLabel(theme), mode, case: key, what: c.what };
+					setStatus(`mouse · ${ctx.theme} · ${mode} · ${key}`);
+					try {
+						let img = await bringIntoView(NOTE, mode, key);
+						if (!img) {
+							rec(ctx, "drawn", false, "not drawn", "drawn");
+							continue;
+						}
+						await mgr().applyAlignmentsToNote(NOTE);
+						await frames(2);
+						img = findImg(mode, key);
+						const got = [];
+						const jumps = [];
+						const scroller = () => leaf.view.contentEl.querySelector(mode === "reading" ? ".markdown-preview-view" : ".cm-scroller");
+						const ready = () =>
+							waitFor(() => {
+								const found = findImg(mode, key);
+								return found && found.complete && rect(found).width > 0 ? found : null;
+							}, 1500);
+						// The state people are usually in: the note opened with the text cursor at the top, then
+						// scrolled down to the image. A click that makes the editor scroll to its cursor jumps to the top.
+						const atImageWithCursorAtTop = async () => {
+							if (mode === "lp") {
+								leaf.view.editor.setCursor({ line: 0, ch: 0 });
+								await sleep(100);
+							}
+							return bringIntoView(NOTE, mode, key);
+						};
+						await atImageWithCursorAtTop();
+						for (const [fx, fy] of [[0.5, 0.5], [0.15, 0.2], [0.85, 0.8]]) {
+							// find the image again each time: the view can move after a click
+							const current = (await ready()) || (await atImageWithCursorAtTop());
+							if (!current) {
+								got.push("image not drawn");
+								continue;
+							}
+							const r = rect(current);
+							const before = scroller().scrollTop;
+							got.push(await rightClick(Math.round(r.left + fx * r.width), Math.round(r.top + fy * r.height)));
+							jumps.push(Math.round(scroller().scrollTop - before));
+						}
+						const worst = jumps.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0);
+						rec(ctx, "right-click keeps the note where it is", Math.abs(worst) <= 2, worst ? `scrolled ${worst}px` : "still", "still");
+						// Left click: only images in plain paragraphs. A click in a callout or table opens it for editing.
+						if (c.ctx === "para") {
+							const current = await atImageWithCursorAtTop();
+							if (current) {
+								const r = rect(current);
+								const x = Math.round(r.left + r.width / 2);
+								const y = Math.round(r.top + r.height / 2);
+								const before = scroller().scrollTop;
+								await mouseMove(x, y);
+								await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+								await sleep(40);
+								await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+								await sleep(400);
+								const moved = Math.round(scroller().scrollTop - before);
+								rec(ctx, "left click keeps the note where it is", Math.abs(moved) <= 2, moved ? `scrolled ${moved}px` : "still", "still");
+								await pressKey("Escape", "Escape", 27);
+								await sleep(100);
+								await bringIntoView(NOTE, mode, key);
+							}
+						}
+
+						const ok = got.filter((g) => g === "plugin menu").length;
+						rec(ctx, "right-click opens the plugin menu", ok === got.length, ok === got.length ? `${ok}/${got.length}` : `${ok}/${got.length}: ${got.filter((g) => g !== "plugin menu").join("; ")}`, `${got.length}/${got.length}`);
+						if (["u1", "w1", "w2"].includes(key)) {
+							const h = await realHover(mode, key);
+							rec(ctx, "hover: no flicker", h.changes < 3, `${h.changes} changes`, "< 3 changes");
+							rec(ctx, "hover: image stays put", h.moved <= 1.5 && !h.mouseOff, h.mouseOff ? "moved out from under the mouse" : `${h.moved}px`, "0px");
+							if (mode === "lp" && c.wrap) {
+								const handles = reachableHandles(mode, key);
+								rec(ctx, "resize handles reachable", handles && handles.ok === handles.total && handles.total === 8, handles ? `${handles.ok}/${handles.total}` : "no handles", "8/8");
+							}
+						}
+						await mouseMove(2, 2);
+					} catch (error) {
+						rec(ctx, "no error", false, String(error?.message || error), "no error");
+					}
+				}
+			}
+		}
+		await dragSuite();
+	}
+
+	async function dragSuite() {
+		await setTheme("");
+		const path = `${DIR}/Drag.md`;
+		await writeBinary(`${IMG}/d1.png`, await drawPng(600, 450, "d1", 200));
+		mgr().removeNoteFromCache(path);
+		await writeText(path, `Top.\n\n![[${IMG}/d1.png|240]]\nd1: ${LOREM}\n\nAfter.\n`);
+		await sleep(400);
+		await openFresh(path, "lp");
+		const img0 = await bringIntoView(path, "lp", "d1");
+		await aligner().updateImageAlignment(img0, { align: "left", wrap: true });
+		await sleep(600);
+		for (const [handle, dx, dy] of [["se", 40, 40], ["e", 40, 0], ["s", 0, 40]]) {
+			const ctx = { suite: "mouse", theme: "Default", mode: "lp", case: "d1", what: "wrapped image, drag a resize handle" };
+			setStatus(`mouse · drag ${handle}`);
+			try {
+				await mouseMove(2, 2);
+				await sleep(200);
+				let img = findImg("lp", "d1");
+				const before = rect(img);
+				await mouseMove(Math.round(before.left + before.width / 2), Math.round(before.top + before.height / 2));
+				await sleep(350);
+				const el = root("lp").querySelector(`.image-resize-handle-${handle}`);
+				if (!el) {
+					rec(ctx, `drag ${handle} handle`, false, "no handle", "handle");
+					continue;
+				}
+				const b = rect(el);
+				const x = Math.round(b.left + b.width / 2);
+				const y = Math.round(b.top + b.height / 2);
+				await mouseMove(x, y);
+				await sleep(100);
+				await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+				for (let i = 1; i <= 8; i++) {
+					await mouseMove(x + (dx * i) / 8, y + (dy * i) / 8, 1);
+					await sleep(30);
+				}
+				await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + dx, y: y + dy, button: "left", buttons: 0, clickCount: 1 });
+				await sleep(1000);
+				img = findImg("lp", "d1");
+				const after = rect(img);
+				const link = leaf.view.editor.getValue().split("\n").find((l) => l.includes("d1.png")) || "";
+				const linkWidth = Number((/\|(\d+)(x\d+)?\]\]/.exec(link) || [])[1]);
+				const grew = after.width - before.width;
+				rec(ctx, `drag ${handle} handle: image grows`, grew > 20, `${R1(grew)}px`, "> 20px");
+				rec(ctx, `drag ${handle} handle: link width follows`, Math.abs(linkWidth - after.width) <= 3, linkWidth || link, R1(after.width));
+				const cls = [...(img.closest(".image-embed")?.classList || [])];
+				rec(ctx, `drag ${handle} handle: alignment kept`, cls.includes("image-position-left") && cls.includes("image-wrap"), cls.filter((x) => ALIGN_CLASSES.includes(x)).join(" ") || "none", "image-position-left image-wrap");
+			} catch (error) {
+				rec(ctx, `drag ${handle} handle`, false, String(error?.message || error), "no error");
+			}
+		}
+		await mouseMove(2, 2);
+	}
+
+	// ---------- suite: persistence
+
+	const P_NOTE = `${DIR}/Long note.md`;
+	const P_OTHER = `${DIR}/Another note.md`;
+	const P_IMAGES = [
+		{ key: "pt", label: "top image", align: "right", wrap: true },
+		{ key: "pm", label: "middle image", align: "center", wrap: false },
+		{ key: "pb", label: "bottom image", align: "left", wrap: true },
+	];
+	const filler = (n, tag) => Array.from({ length: n }, (_, i) => `${tag} paragraph ${i + 1}. ${LOREM}`).join("\n\n");
+	const alignState = (img) => {
+		if (!img) return "not drawn";
+		const embed = img.closest(".image-embed");
+		return [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => /^image-position|^image-wrap|^image-no-wrap/.test(x)).sort().join(" ") || "none";
+	};
+	const wantState = (p) => [`image-position-${p.align}`, p.wrap ? "image-wrap" : "image-no-wrap"].sort().join(" ");
+
+	async function checkImages(path, mode, scenario, images = P_IMAGES) {
+		for (const p of images) {
+			const img = await bringIntoView(path, mode, p.key);
+			await sleep(250);
+			const got = alignState(findImg(mode, p.key) || img);
+			rec({ suite: "persistence", case: scenario, mode }, p.label, got === wantState(p), got, wantState(p));
+		}
+	}
+
+	async function persistenceSuite() {
+		await setTheme("");
+		await ensureFolder(DIR);
+		await ensureFolder(IMG);
+		for (const [i, p] of P_IMAGES.entries()) await writeBinary(`${IMG}/${p.key}.png`, await drawPng(600, 450, p.key, 30 + i * 90));
+		for (const path of [P_NOTE, `${DIR}/Long note renamed.md`, `${DIR}/moved/Long note renamed.md`]) {
+			mgr().removeNoteFromCache(path);
+			await deleteIfExists(path);
+		}
+		const text = [
+			"# A long note",
+			"",
+			`![[${IMG}/pt.png|200]]`,
+			LOREM,
+			"",
+			filler(90, "Upper"),
+			"",
+			`![[${IMG}/pm.png|200]]`,
+			"",
+			"Text after the middle image.",
+			"",
+			filler(90, "Lower"),
+			"",
+			`![[${IMG}/pb.png|200]]`,
+			LOREM,
+			"",
+			filler(12, "End"),
+			"",
+		].join("\n");
+		await writeText(P_NOTE, text);
+		await writeText(P_OTHER, "Another note, used to switch away and back.\n");
+		await sleep(500);
+
+		setStatus("persistence · set from the menu");
+		await openFresh(P_NOTE, "lp");
+		for (const p of P_IMAGES) {
+			const img = await bringIntoView(P_NOTE, "lp", p.key);
+			await aligner().updateImageAlignment(img, { align: p.align, wrap: p.wrap });
+			await sleep(300);
+		}
+		await sleep(500);
+		await checkImages(P_NOTE, "lp", "set from the menu");
+
+		setStatus("persistence · reopen");
+		await openFresh(P_NOTE, "lp");
+		await checkImages(P_NOTE, "lp", "reopen the note in Live Preview (#333, #235)");
+
+		setStatus("persistence · switch notes");
+		await leaf.openFile(app.vault.getAbstractFileByPath(P_OTHER));
+		await sleep(700);
+		await leaf.openFile(app.vault.getAbstractFileByPath(P_NOTE));
+		await sleep(900);
+		await checkImages(P_NOTE, "lp", "switch to another note and back (#295)");
+
+		setStatus("persistence · open in Reading view");
+		await openFresh(P_NOTE, "reading");
+		await checkImages(P_NOTE, "reading", "open the note in Reading view (#333)");
+
+		setStatus("persistence · switch modes");
+		await switchMode("lp");
+		await checkImages(P_NOTE, "lp", "switch from Reading view to Live Preview");
+		await switchMode("reading");
+		await checkImages(P_NOTE, "reading", "switch from Live Preview to Reading view");
+
+		setStatus("persistence · typing");
+		await openFresh(P_NOTE, "lp");
+		await mgr().applyAlignmentsToNote(P_NOTE);
+		const pm = P_IMAGES[1];
+		await bringIntoView(P_NOTE, "lp", pm.key);
+		await mgr().applyAlignmentsToNote(P_NOTE);
+		await sleep(200);
+		{
+			const ed = leaf.view.editor;
+			const line = ed.getValue().split("\n").findIndex((l) => l.startsWith("Text after the middle image."));
+			ed.replaceRange(" More words.", { line, ch: ed.getLine(line).length });
+			await sleep(700);
+			await checkImages(P_NOTE, "lp", "type next to an image", [pm]);
+			const imgLine = ed.getValue().split("\n").findIndex((l) => l.includes(`/${pm.key}.png`));
+			const l = ed.getLine(imgLine);
+			ed.replaceRange("|210]]", { line: imgLine, ch: l.lastIndexOf("|") }, { line: imgLine, ch: l.length });
+			ed.setCursor({ line: 0, ch: 0 });
+			await sleep(900);
+			await checkImages(P_NOTE, "lp", "change the width in the link", [pm]);
+			ed.scrollIntoView({ from: { line: ed.lineCount() - 1, ch: 0 }, to: { line: ed.lineCount() - 1, ch: 0 } }, true);
+			await sleep(700);
+			ed.scrollIntoView({ from: { line: 0, ch: 0 }, to: { line: 0, ch: 0 } }, true);
+			await sleep(700);
+			await checkImages(P_NOTE, "lp", "scroll far away and back", [pm]);
+			await leaf.view.save?.();
+		}
+
+		setStatus("persistence · restart the plugin");
+		closeTestLeaf();
+		await reloadPlugin();
+		await openFresh(P_NOTE, "lp");
+		await checkImages(P_NOTE, "lp", "after restarting the plugin, reopen the note (#235)");
+
+		setStatus("persistence · cache cleanup");
+		await mgr().cleanCache();
+		for (const p of P_IMAGES) {
+			const saved = mgr().getImageAlignment(P_NOTE, srcOfPath(`${IMG}/${p.key}.png`));
+			rec({ suite: "persistence", case: "cache cleanup keeps alignments" }, p.label, saved?.position === p.align, saved ? saved.position : "deleted", p.align);
+		}
+
+		setStatus("persistence · rename the image");
+		{
+			const file = app.vault.getAbstractFileByPath(`${IMG}/pt.png`);
+			await app.fileManager.renameFile(file, `${IMG}/pt-renamed.png`);
+			await sleep(900);
+			const renamed = { ...P_IMAGES[0], key: "pt-renamed" };
+			await openFresh(P_NOTE, "lp");
+			await mgr().applyAlignmentsToNote(P_NOTE);
+			await checkImages(P_NOTE, "lp", "rename the image file", [renamed]);
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(`${IMG}/pt-renamed.png`), `${IMG}/pt.png`);
+			await sleep(700);
+		}
+
+		setStatus("persistence · rename the note");
+		{
+			closeTestLeaf();
+			const renamedPath = `${DIR}/Long note renamed.md`;
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(P_NOTE), renamedPath);
+			await sleep(1200);
+			for (const p of P_IMAGES) {
+				const saved = mgr().getImageAlignment(renamedPath, srcOfPath(`${IMG}/${p.key}.png`));
+				rec({ suite: "persistence", case: "rename the note (#254): saved alignment" }, p.label, saved?.position === p.align, saved ? saved.position : "gone", p.align);
+			}
+			await openFresh(renamedPath, "lp");
+			await mgr().applyAlignmentsToNote(renamedPath);
+			await checkImages(renamedPath, "lp", "rename the note (#254): shown");
+
+			await ensureFolder(`${DIR}/moved`);
+			const movedPath = `${DIR}/moved/Long note renamed.md`;
+			closeTestLeaf();
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(renamedPath), movedPath);
+			await sleep(1200);
+			for (const p of P_IMAGES) {
+				const saved = mgr().getImageAlignment(movedPath, srcOfPath(`${IMG}/${p.key}.png`));
+				rec({ suite: "persistence", case: "move the note to another folder (#254)" }, p.label, saved?.position === p.align, saved ? saved.position : "gone", p.align);
+			}
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(movedPath), P_NOTE);
+			await sleep(800);
+		}
+
+		setStatus("persistence · #subpath link");
+		{
+			const path = `${DIR}/Subpath link.md`;
+			await writeBinary(`${IMG}/ps.png`, await drawPng(600, 450, "ps", 300));
+			mgr().removeNoteFromCache(path);
+			await writeText(path, `![[${IMG}/ps.png#part|200]]\nps: ${LOREM}\n`);
+			await sleep(400);
+			await openFresh(path, "lp");
+			const img = await bringIntoView(path, "lp", "ps");
+			await aligner().updateImageAlignment(img, { align: "center", wrap: false });
+			await sleep(600);
+			const ps = { key: "ps", label: "image", align: "center", wrap: false };
+			await checkImages(path, "lp", "link with a #subpath (#325): set", [ps]);
+			// The plugin checks a note's saved alignments against its links after any file is renamed or deleted
+			await mgr().validateNoteCache(path, await app.vault.adapter.read(path));
+			await openFresh(path, "lp");
+			await mgr().applyAlignmentsToNote(path);
+			await checkImages(path, "lp", "link with a #subpath (#325): after the saved alignments are checked", [ps]);
+		}
+		closeTestLeaf();
+	}
+	const srcOfPath = (path) => app.vault.getResourcePath(app.vault.getAbstractFileByPath(path));
+
+	// ---------- suite: performance
+
+	const PERF_NOTE = `${DIR}/Many images.md`;
+	const PERF_ALIGN = [
+		{ align: "left", wrap: true },
+		{ align: "center", wrap: false },
+		{ align: "right", wrap: true },
+		{ align: "none", wrap: false },
+	];
+	const perfKey = (i) => `q${String(i).padStart(3, "0")}`;
+
+	async function writePerfFixtures(count) {
+		await ensureFolder(`${IMG}/many`);
+		for (let i = 0; i < count; i++) {
+			const path = `${IMG}/many/${perfKey(i)}.png`;
+			if (!app.vault.getAbstractFileByPath(path)) await writeBinary(path, await drawPng(320, 200, String(i), (i * 47) % 360));
+		}
+		const parts = ["# Many images", ""];
+		for (let i = 0; i < count; i++) parts.push(`![[${IMG}/many/${perfKey(i)}.png|200]]`, `Image ${i}. ${LOREM}`, "");
+		mgr().removeNoteFromCache(PERF_NOTE);
+		await writeText(PERF_NOTE, parts.join("\n"));
+		await sleep(800);
+		for (let i = 0; i < count; i++) {
+			const a = PERF_ALIGN[i % PERF_ALIGN.length];
+			if (a.align === "none") continue;
+			mgr().cache[PERF_NOTE] = mgr().cache[PERF_NOTE] || {};
+			mgr().cache[PERF_NOTE][mgr().getImageHash(PERF_NOTE, `${IMG}/many/${perfKey(i)}.png`)] = { position: a.align, width: "", height: "", wrap: a.wrap };
+		}
+		await mgr().saveCache();
+	}
+
+	// Time spent inside the alignment code, synchronous part only: the part that blocks drawing
+	function profileAlignment() {
+		const totals = {};
+		const restore = [];
+		for (const target of [mgr(), aligner()]) {
+			if (!target) continue;
+			// prototype methods only: own function fields such as debouncers carry extra properties
+			for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(target))) {
+				if (name === "constructor" || Object.prototype.hasOwnProperty.call(target, name)) continue;
+				const fn = target[name];
+				if (typeof fn !== "function") continue;
+				target[name] = function (...args) {
+					const t0 = performance.now();
+					try {
+						return fn.apply(this, args);
+					} finally {
+						totals[name] = (totals[name] || 0) + performance.now() - t0;
+					}
+				};
+				restore.push(() => {
+					delete target[name];
+				});
+			}
+		}
+		return {
+			stop() {
+				restore.forEach((r) => r());
+				return totals;
+			},
+		};
+	}
+
+	function visibleImages(mode, scroller) {
+		const sr = scroller.getBoundingClientRect();
+		const out = [];
+		for (const img of root(mode).querySelectorAll("img")) {
+			const m = /\/(q\d{3})\.png/.exec(decodeURIComponent(img.getAttribute("src") || ""));
+			if (!m) continue;
+			const r = rect(img);
+			if (r.height > 0 && r.bottom > sr.top && r.top < sr.bottom) out.push({ key: m[1], img });
+		}
+		return out;
+	}
+	const perfWant = (key) => PERF_ALIGN[Number(key.slice(1)) % PERF_ALIGN.length];
+	const perfAligned = (img, want) => (want.align === "none" ? true : alignState(img).includes(`image-position-${want.align}`));
+
+	async function perfRun(mode, pluginOn, count) {
+		const longTasks = [];
+		const observer = new PerformanceObserver((list) => list.getEntries().forEach((e) => longTasks.push(e.duration)));
+		observer.observe({ entryTypes: ["longtask"] });
+		const prof = pluginOn ? profileAlignment() : null;
+		const result = {};
+		try {
+			await newTestLeaf();
+			const t0 = performance.now();
+			await leaf.setViewState({ type: "markdown", state: { file: PERF_NOTE, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+			app.workspace.setActiveLeaf(leaf, { focus: true });
+			const tImg = await waitFor(() => root(mode)?.querySelector('img[src*="/q0"]') && performance.now(), 6000, 10);
+			result.firstImageMs = tImg ? Math.round(tImg - t0) : null;
+			if (pluginOn) {
+				const tAligned = await waitFor(() => root(mode)?.querySelector(".image-converter-aligned, .image-embed.image-position-left") && performance.now(), 3000, 10);
+				result.firstAlignedMs = tAligned ? Math.round(tAligned - t0) : null;
+			}
+			await sleep(600);
+			const scroller = mode === "reading" ? leaf.view.contentEl.querySelector(".markdown-preview-view") : leaf.view.contentEl.querySelector(".cm-scroller");
+			// fast scroll to the bottom, one step per frame
+			const frameMs = [];
+			const seen = new Map();
+			let last = performance.now();
+			let guard = 0;
+			while (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 4 && guard++ < 3000) {
+				scroller.scrollTop += 240;
+				await new Promise((resolve) => requestAnimationFrame(resolve));
+				const now = performance.now();
+				frameMs.push(now - last);
+				last = now;
+				if (pluginOn) {
+					for (const { key, img } of visibleImages(mode, scroller)) {
+						const s = seen.get(key) || { aligned: false };
+						if (perfAligned(img, perfWant(key))) s.aligned = true;
+						seen.set(key, s);
+					}
+				}
+			}
+			const sorted = [...frameMs].sort((a, b) => a - b);
+			const pct = (p) => (sorted.length ? R1(sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]) : null);
+			result.scrollFrames = frameMs.length;
+			result.frameMedianMs = pct(0.5);
+			result.frameP95Ms = pct(0.95);
+			result.frameMaxMs = sorted.length ? R1(sorted[sorted.length - 1]) : null;
+			if (pluginOn) {
+				const values = [...seen.values()];
+				result.alignedWhileScrollingPct = values.length ? Math.round((values.filter((v) => v.aligned).length / values.length) * 100) : null;
+				// slow pass back up: one screen at a time, then look at what is on screen
+				const settled = new Map();
+				scroller.scrollTop = 0;
+				await sleep(500);
+				for (let top = 0; top <= scroller.scrollHeight; top += scroller.clientHeight * 0.8) {
+					scroller.scrollTop = top;
+					await sleep(250);
+					await frames(1);
+					for (const { key, img } of visibleImages(mode, scroller)) settled.set(key, perfAligned(img, perfWant(key)) || settled.get(key) === true);
+				}
+				const s = [...settled.values()];
+				result.imagesChecked = s.length;
+				result.alignedAfterSettlingPct = s.length ? Math.round((s.filter(Boolean).length / s.length) * 100) : null;
+			}
+			await sleep(300);
+		} finally {
+			observer.disconnect();
+			if (prof) {
+				const totals = prof.stop();
+				result.alignmentCodeMs = R1(Object.values(totals).reduce((a, b) => a + b, 0));
+				result.alignmentCodeTop = Object.entries(totals)
+					.sort((a, b) => b[1] - a[1])
+					.slice(0, 4)
+					.map(([k, v]) => `${k} ${R1(v)}ms`);
+			}
+			result.longTasks = longTasks.length;
+			result.longTaskMs = Math.round(longTasks.reduce((a, b) => a + b, 0));
+		}
+		return result;
+	}
+
+	async function perfSuite(count) {
+		await setTheme("");
+		setStatus("perf · writing fixtures");
+		await writePerfFixtures(count);
+		REPORT.perf = { images: count };
+		for (const mode of ["lp", "reading"]) {
+			REPORT.perf[mode] = {};
+			for (const pluginOn of [true, false, true]) {
+				const label = pluginOn ? "pluginOn" : "pluginOff";
+				setStatus(`perf · ${mode} · ${label}`);
+				if (!pluginOn && app.plugins.enabledPlugins.has(ID)) await app.plugins.disablePlugin(ID);
+				if (pluginOn && !plugin()) {
+					await app.plugins.enablePlugin(ID);
+					await waitFor(() => mgr(), 8000);
+					await sleep(800);
+				}
+				const run = await perfRun(mode, pluginOn, count);
+				// the first run warms caches: keep the second "on" run
+				REPORT.perf[mode][label] = run;
+			}
+			const on = REPORT.perf[mode].pluginOn;
+			if (on.alignedAfterSettlingPct !== null && on.alignedAfterSettlingPct !== undefined) {
+				rec({ suite: "perf", mode, case: `${count} images` }, "aligned after scrolling", on.alignedAfterSettlingPct === 100, `${on.alignedAfterSettlingPct}% of ${on.imagesChecked}`, "100%");
+			}
+		}
+		if (!plugin()) {
+			await app.plugins.enablePlugin(ID);
+			await waitFor(() => mgr(), 8000);
+		}
+	}
+
+	// ---------- run
+
+	async function run(opts) {
+		OPTS = opts || {};
+		const t0 = Date.now();
+		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], perf: null, errors: [] };
+		const onError = (e) => REPORT.errors.push(String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e));
+		window.addEventListener("error", onError);
+		window.addEventListener("unhandledrejection", onError);
+		const settingsPath = `${app.vault.configDir}/plugins/${ID}/data.json`;
+		const snapshot = {};
+		const themeBefore = app.customCss.theme;
+		wc.setBackgroundThrottling(false);
+		try {
+			if (!mgr()) throw new Error("Image Converter is not running, or its image alignment is off");
+			if (OPTS.window) remote.getCurrentWindow().setContentSize(OPTS.window[0], OPTS.window[1]);
+			if (OPTS.collapseSidebars) {
+				app.workspace.leftSplit?.collapse();
+				app.workspace.rightSplit?.collapse();
+			}
+			snapshot.settings = (await app.vault.adapter.exists(settingsPath)) ? await app.vault.adapter.read(settingsPath) : null;
+			snapshot.cachePath = mgr().cacheFilePath;
+			snapshot.cache = (await app.vault.adapter.exists(snapshot.cachePath)) ? await app.vault.adapter.read(snapshot.cachePath) : null;
+			const themes = OPTS.themes || [""];
+			REPORT.env = {
+				obsidian: electron.ipcRenderer.sendSync("version"),
+				platform: process.platform,
+				chrome: process.versions.chrome,
+				plugin: plugin().manifest.version,
+				zoom: R1(wc.getZoomFactor() * 100) / 100,
+				window: remote.getCurrentWindow().getContentSize(),
+				themes: Object.fromEntries(themes.map((t) => [themeLabel(t), t ? app.customCss.themes?.[t]?.version || "not installed" : "built in"])),
+			};
+			const missing = themes.filter((t) => t && !app.customCss.themes?.[t]);
+			for (const t of missing) rec({ suite: "setup", theme: t }, "theme installed", false, "not installed", "installed");
+			const usable = themes.filter((t) => !missing.includes(t));
+			if (plugin().settings.enableImageCaptions) await setCaptions(false);
+			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "perf"];
+			if (suites.some((s) => ["layout", "captions", "mouse"].includes(s))) await writeCaseFixtures();
+			if (suites.includes("layout")) await layoutSuite(usable, false);
+			if (suites.includes("captions")) await layoutSuite(usable, true);
+			if (suites.includes("mouse")) await mouseSuite(usable);
+			if (suites.includes("persistence")) await persistenceSuite();
+			if (suites.includes("perf")) await perfSuite(OPTS.perfImages || 150);
+		} catch (error) {
+			REPORT.fatal = String(error?.stack || error);
+		} finally {
+			window.removeEventListener("error", onError);
+			window.removeEventListener("unhandledrejection", onError);
+			rec({ suite: "general" }, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
+			try {
+				if (debuggerAttached) wc.debugger.detach();
+			} catch (error) {
+				// already detached
+			}
+			debuggerAttached = false;
+			closeTestLeaf();
+			if (server) server.close();
+			server = null;
+			try {
+				if (!plugin()) await app.plugins.enablePlugin(ID);
+				// put the settings and saved alignments back exactly as they were
+				if (snapshot.settings !== undefined) {
+					if (snapshot.settings !== null) await app.vault.adapter.write(settingsPath, snapshot.settings);
+					if (snapshot.cache !== null && snapshot.cachePath) await app.vault.adapter.write(snapshot.cachePath, snapshot.cache);
+					else if (snapshot.cachePath && (await app.vault.adapter.exists(snapshot.cachePath))) await app.vault.adapter.remove(snapshot.cachePath);
+					await reloadPlugin();
+				}
+			} catch (error) {
+				REPORT.restoreError = String(error?.stack || error);
+			}
+			app.customCss.setTheme(themeBefore);
+			wc.setBackgroundThrottling(true);
+			REPORT.durationMs = Date.now() - t0;
+			await app.vault.adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
+			// only now: the runner reads the report as soon as it sees this
+			H.status = REPORT.fatal ? `error ${REPORT.fatal.split("\n")[0]}` : "done";
+		}
+	}
+
+	H.start = (opts) => {
+		H.status = "running starting";
+		run(opts).catch((error) => {
+			H.status = `error ${error?.message || error}`;
+		});
+		return "started";
+	};
+	return "loaded";
+})();
