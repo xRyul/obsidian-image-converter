@@ -1320,7 +1320,7 @@ describe('ImageAlignmentManager — Windows vault keys', () => {
   });
 });
 
-describe('ImageAlignmentManager — web images in cleanup, notes renamed or moved', () => {
+describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web images', () => {
   const imgA = 'images/a.png';
   const imgB = 'images/sub/b.png';
   const web = 'https://example.com/pic.png';
@@ -1332,7 +1332,7 @@ describe('ImageAlignmentManager — web images in cleanup, notes renamed or move
 
   beforeEach(async () => {
     note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
-    contents = new Map([['Notes/n1.md', `![[${imgA}|200]]\n![](${web})\n![[b.png|100]]\n`]]);
+    contents = new Map([['Notes/n1.md', `![[${imgA}|200]]\n![](${web})\n![[b.png#part|100]]\n`]]);
     const vault: any = fakeVault({ files: [note, fakeTFile({ path: imgA }), fakeTFile({ path: imgB })] });
     vault.cachedRead = vi.fn(async (file: any) => contents.get(file.path) ?? '');
     app = fakeApp({ vault });
@@ -1404,6 +1404,29 @@ describe('ImageAlignmentManager — web images in cleanup, notes renamed or move
     await renameHandler(note, 'Notes/n1.md');
 
     expect(Object.keys(manager.cache['Notes/renamed.md'])).toHaveLength(3);
+  });
+
+  it('keeps the alignment of a link with a #subpath when the saved alignments are checked (#325)', async () => {
+    await manager.validateNoteCache('Notes/n1.md', contents.get('Notes/n1.md')!);
+
+    expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+  });
+
+  it('keeps the alignment of a markdown link with an encoded space or a link in a table', async () => {
+    const spaced = fakeTFile({ path: 'images/my pic.png' });
+    app.vault.getFiles().push(spaced);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'images/my pic.png', 'right', '', '', false);
+
+    await manager.validateNoteCache('Notes/n1.md', `![](images/my%20pic.png)\n| ![[${imgA}\\|200]] |`);
+
+    expect(manager.getImageAlignment('Notes/n1.md', 'images/my pic.png')?.position).toBe('right');
+    expect(manager.getImageAlignment('Notes/n1.md', imgA)?.position).toBe('right');
+  });
+
+  it('still drops the alignment of an image the note no longer links to', async () => {
+    await manager.validateNoteCache('Notes/n1.md', `![[${imgA}]]`);
+
+    expect(positions('Notes/n1.md')).toEqual(['right', 'gone', 'gone']);
   });
 
   it('keeps the alignment of a web image the note links to through cleanup', async () => {

@@ -30,7 +30,6 @@ const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "perf"];
 // Failures we know about. They are listed apart and do not fail the run. Once none of the checks an
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [
-	{ issue: "#325", reason: "A link with a #subpath loses its alignment when the note's saved alignments are checked", match: /^persistence · \w+ · link with a #subpath \(#325\): after/ },
 	{ issue: "#283", reason: "With captions on, two images on one line stack", match: /^captions · [^·]+ · \w+ · r2 · side by side$/ },
 	{
 		issue: "theme",

@@ -850,20 +850,13 @@ export class ImageAlignmentManager {
 				return;
 			}
 
-			// console.log("Extracted image links (before hashing):", imageLinks);
-
 			const cachedImages = Object.keys(this.cache[notePath]);
-			// console.log("Cached image hashes:", cachedImages);
 
-			// Convert image links to hashes, including the older Windows key
-			const imageHashes = imageLinks.flatMap((link) => {
-				const relativePath = this.getRelativePath(link);
-				return [
-					this.getImageHash(notePath, relativePath),
-					murmurHash3128(`${notePath}:/${relativePath}`, 0),
-				];
-			});
-			// console.log("Calculated image hashes:", imageHashes);
+			// The keys the note's images have, including the older Windows key
+			const imageHashes = this.linkedImageKeyPaths(notePath, imageLinks).flatMap((keyPath) => [
+				murmurHash3128(`${notePath}:${keyPath}`, 0),
+				murmurHash3128(`${notePath}:/${keyPath}`, 0),
+			]);
 
 			// Find cached images that are no longer in the note
 			const imagesToRemove = cachedImages.filter(
@@ -886,6 +879,30 @@ export class ImageAlignmentManager {
 			await this.saveCache();
 			// console.log("Cache after validation:", this.cache);
 			// console.log("------------------------------------");
+		});
+	}
+
+	/**
+	 * The key paths of the images a note links to: each image's vault path, resolved as Obsidian
+	 * resolves the link from the note, or a web image's URL. A link's #subpath, as in
+	 * ![[image.png#part|200]], is not part of the image's path.
+	 */
+	private linkedImageKeyPaths(notePath: string, links: string[]): string[] {
+		return links.map((link) => {
+			if (isWebUrl(link)) return link;
+			// A "|" escaped in a table leaves a trailing "\"; markdown links may be <wrapped>
+			const [linkpath] = link.replace(/\\$/, "").replace(/^<(.*)>$/, "$1").split("#");
+			let decoded = linkpath;
+			try {
+				decoded = decodeURIComponent(linkpath);
+			} catch {
+				// a literal % in the name
+			}
+			const { metadataCache } = this.app;
+			const file =
+				metadataCache.getFirstLinkpathDest?.(linkpath, notePath) ??
+				(decoded !== linkpath ? metadataCache.getFirstLinkpathDest?.(decoded, notePath) : null);
+			return file ? file.path.split("?")[0] : this.getRelativePath(decoded);
 		});
 	}
 
