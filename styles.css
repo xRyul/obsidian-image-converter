@@ -1206,6 +1206,14 @@ button.image-converter-encoder-detected:hover,
 	width: fit-content;
 }
 
+/* Two captioned images on one line sit side by side, as they do without captions (#283). An
+   unaligned captioned embed is an inline flex box: (0,8,0), and (0,10,0) in a note tab, over the
+   rule above. An aligned one stays a block box, which the alignment rules place, or floats */
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap),
+.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap) {
+	display: inline-flex;
+}
+
 /* Caption styling via ::after pseudo-element */
 .image-captions-enabled .image-embed[alt]:after {
 	display: block;

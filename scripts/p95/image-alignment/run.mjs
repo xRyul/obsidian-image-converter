@@ -30,7 +30,6 @@ const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "perf"];
 // Failures we know about. They are listed apart and do not fail the run. Once none of the checks an
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [
-	{ issue: "#283", reason: "With captions on, two images on one line stack", match: /^captions · [^·]+ · \w+ · r2 · side by side$/ },
 	{
 		issue: "theme",
 		reason: "Shimmering Focus shows images at half the width the link asks for, so sizes, gaps and some positions differ",
