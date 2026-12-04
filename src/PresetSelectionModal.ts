@@ -533,6 +533,17 @@ export class PresetSelectionModal extends Modal {
                         this.close();
                     });
             });
+
+        // Tab from the (auto-focused) filename field selects the Apply button directly —
+        // but only while the processing card is collapsed; when expanded, Tab flows
+        // naturally into the card's controls.
+        this.modalEl.addEventListener("keydown", (evt: KeyboardEvent) => {
+            if (evt.key !== "Tab" || evt.shiftKey || this.isProcessingCardExpanded) return;
+            if (document.activeElement === this.customFilenameText?.inputEl) {
+                evt.preventDefault();
+                (actionSection.querySelector("button.mod-cta") as HTMLElement | null)?.focus();
+            }
+        });
     }
 
     private createGlobalPresetDropdown(contentEl: HTMLElement): void {
