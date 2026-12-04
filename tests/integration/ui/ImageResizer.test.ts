@@ -2372,3 +2372,69 @@ describe('ImageResizer writes the link without scrolling the note (13.34)', () =
     expect(editor.transaction).toHaveBeenCalled();
   });
 });
+
+describe('ImageResizer keeps one resize frame at a time (13.35)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function setup() {
+    const made = makeResizer({ viewMode: 'source', overrides: { resizeCursorLocation: 'none' } });
+    const { container } = setupView();
+    const first = addInternalImage(container, 'app://vault/imgs/first.jpg');
+    const second = addInternalImage(container, 'app://vault/imgs/second.jpg');
+    for (const img of [first, second]) {
+      img.setAttribute('width', '200');
+      img.setAttribute('height', '100');
+      Object.defineProperty(img, 'clientWidth', { value: 200, configurable: true });
+      Object.defineProperty(img, 'clientHeight', { value: 100, configurable: true });
+    }
+    return { ...made, container, first, second };
+  }
+  const frames = () => [...document.querySelectorAll('.image-resize-container')];
+  const framed = (img: HTMLImageElement) => Boolean((img as any).matchParent('.image-resize-container'));
+
+  it('13.35.1 A scroll lets go of its image when it ends, and hovering the next image removes its frame', () => {
+    const { resizer, first, second } = setup();
+    const timers = setupFakeTimers();
+
+    try {
+      (resizer as any).handleImageHover({ target: first } as any);
+      first.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+      timers.advance(300);
+      expect((resizer as any).activeImage).toBeNull();
+
+      (resizer as any).handleImageHover({ target: second } as any);
+
+      expect(frames()).toHaveLength(1);
+      expect(framed(first)).toBe(false);
+      expect(framed(second)).toBe(true);
+    } finally {
+      timers.restore();
+    }
+  });
+
+  it('13.35.2 Hovering straight from one image to the next leaves only the next one framed', () => {
+    const { resizer, first, second } = setup();
+
+    (resizer as any).handleImageHover({ target: first } as any);
+    (resizer as any).handleImageHover({ target: second } as any);
+
+    expect(frames()).toHaveLength(1);
+    expect(framed(first)).toBe(false);
+    expect(framed(second)).toBe(true);
+  });
+
+  it('13.35.3 Turning the plugin off removes every frame, also with another image active', () => {
+    const { resizer, first } = setup();
+
+    (resizer as any).handleImageHover({ target: first } as any);
+    // The editor redrew the image after its link was written: the plugin still holds the old one
+    (resizer as any).activeImage = document.createElement('img');
+
+    resizer.onunload();
+
+    expect(frames()).toHaveLength(0);
+    expect(first.isConnected).toBe(true);
+  });
+});

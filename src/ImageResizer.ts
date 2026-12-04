@@ -957,13 +957,13 @@ export class ImageResizer extends Component {
     }
 
     /**
-     * Cleans up any existing resize handles or borders applied to the active image.
-     * Resets the cursor and clears the active image and last mouse event references.
+     * Cleans up any existing resize handles or borders applied to the active image, and every other
+     * resize frame in the view. Resets the cursor and clears the active image and last mouse event references.
      */
     private cleanupHandles(force = false) {
         if (this.resizeState.isResizing && !force) return;
         if (!this.activeImage) {
-            if (force) this.cleanupOrphanedResizeContainers();
+            this.cleanupOrphanedResizeContainers();
             return;
         }
 
@@ -1018,6 +1018,12 @@ export class ImageResizer extends Component {
 
         this.activeImage = null;
         this.lastMouseEvent = null;
+
+        // Only one image has a frame at a time, but the plugin can lose track of one: a scroll resize lets
+        // go of its image when it ends, the editor can redraw an image after its link is written, and a
+        // hover straight from one image to the next makes the next one active before this runs. A frame
+        // left behind stayed on its image, and turning the plugin off left it in the note.
+        this.cleanupOrphanedResizeContainers();
     }
 
     /**
