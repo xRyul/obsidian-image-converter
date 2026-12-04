@@ -508,7 +508,8 @@
 		else if (Math.abs(dr) <= 2) pos = "right";
 		else if (Math.abs(dc) <= 2) pos = "center";
 		else pos = `off (${R1(dl)}px from the left, ${R1(dr)}px from the right)`;
-		const m = { pos, imgW: R1(r.width), natW: img.naturalWidth, colW: R1(col.r - col.l) };
+		const pic = picture(img);
+		const m = { pos, imgW: R1(r.width), picW: R1(pic.width), picH: R1(pic.height), natW: img.naturalWidth, natH: img.naturalHeight, colW: R1(col.r - col.l) };
 		m.wantW = c.width ?? Math.min(naturalSize(c.key)[0], m.colW);
 		const embed = img.closest(".image-embed");
 		m.cls = [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => ALIGN_CLASSES.includes(x)).sort().join(" ");
@@ -690,6 +691,7 @@
 								rec(ctx, "gap below", Math.abs(m.belowEm - 1) <= 0.3, `${m.belowEm}em`, "1em");
 							}
 							rec(ctx, "width", Math.abs(m.imgW - m.wantW) <= 2, m.imgW, m.wantW);
+							if (m.natW && m.natH) rec(ctx, "keeps its shape", shapeOff(m.picW, m.picH, m.natW / m.natH) <= 0.02, `${m.picW}×${m.picH}`, `${m.picW}×${R1((m.picW * m.natH) / m.natW)}`);
 							rec(ctx, "clicks reach the image", m.clicks >= 62, `${m.clicks}/64`, "64/64");
 							const partner = { s2: "s1", p2: "p1", r2: "r1" }[c.key];
 							const partnerImg = partner && findImg(mode, partner);
@@ -749,6 +751,19 @@
 		}
 	}
 	const rect = (el) => el.getBoundingClientRect();
+	// How far a width and height are from a shape (width / height): 0 when they have it, 0.1 when 10% off
+	const shapeOff = (width, height, ratio) => Math.abs(width / height / ratio - 1);
+	// The size of the picture itself, inside the image's border and padding: a theme may put a border
+	// inside the image's box (Shimmering Focus does), which changes the box's shape but not the picture's
+	const picture = (img) => {
+		const r = img.getBoundingClientRect();
+		const cs = getComputedStyle(img);
+		const sum = (...keys) => keys.reduce((total, key) => total + (parseFloat(cs[key]) || 0), 0);
+		return {
+			width: r.width - sum("borderLeftWidth", "borderRightWidth", "paddingLeft", "paddingRight"),
+			height: r.height - sum("borderTopWidth", "borderBottomWidth", "paddingTop", "paddingBottom"),
+		};
+	};
 
 	// The text on the image's own line, Obsidian's indent for that line, and whether a line around it was moved down
 	function recOwnLine(ctx, m, when) {

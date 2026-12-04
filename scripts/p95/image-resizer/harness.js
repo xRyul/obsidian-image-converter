@@ -1,0 +1,1094 @@
+// Image resizer end-to-end harness. It runs inside Obsidian, through `obsidian eval`.
+//
+// scripts/p95/image-resizer/run.mjs copies this file into the vault, starts it with
+// window.__icResizerE2E.start(options) and reads the report it writes to _pi/image-resizer/report.json.
+// It is plain JavaScript because Obsidian evaluates it as it is.
+//
+// Suites:
+//   main window    resize handles appear on hover, a scroll resize lets go of the image when it ends,
+//                  and turning the plugin off leaves no resize frame or handle behind
+//   popout window  a click on an image shows its link instead of selecting it, handles appear, a drag
+//                  resizes, how long a drag takes to show, and a forced cleanup leaves nothing behind
+//   shape          an image keeps its shape and fits its line when it is resized with real scroll-wheel
+//                  steps and handle drags past the room it has in its line, and in a narrower window
+//   menu           the right-click menu's size field, Cut and "Delete image and link" change the note
+//                  without moving it to the text cursor
+//   general        no resize frame left in any window, no errors
+//
+// The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
+// they run. The plugin's settings are changed for the run and put back afterwards.
+(() => {
+	const ID = "image-converter";
+	const DIR = "_pi/image-resizer";
+	const IMAGE = `${DIR}/fixture.png`;
+	const NOTE = `${DIR}/fixture.md`;
+	const H = (window.__icResizerE2E = window.__icResizerE2E || {});
+	const running = () => Boolean(H.status && H.status.startsWith("running"));
+	if (running()) return "already running";
+
+	const electron = require("electron");
+	const { remote } = electron;
+	// A window in the background gets frames late, and a resize shows on the next frame: this window and
+	// the popout draw at full speed while the checks run. Other vaults' windows are left alone.
+	const unthrottled = new Set();
+	const drawAtFullSpeed = (windows) => {
+		for (const w of windows) {
+			try {
+				w.webContents.setBackgroundThrottling(false);
+				unthrottled.add(w);
+			} catch {}
+		}
+	};
+	const restoreThrottling = () => {
+		for (const w of unthrottled) {
+			try {
+				if (!w.isDestroyed()) w.webContents.setBackgroundThrottling(true);
+			} catch {}
+		}
+		unthrottled.clear();
+	};
+	const windowIds = () => new Set(remote.BrowserWindow.getAllWindows().map((w) => w.id));
+
+	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const round = (value) => Math.round(value * 100) / 100;
+	const percentile = (values, p) => {
+		if (!values.length) return Number.POSITIVE_INFINITY;
+		const sorted = [...values].sort((a, b) => a - b);
+		const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+		return round(sorted[index]);
+	};
+	const waitFor = async (predicate, timeoutMs, intervalMs = 25) => {
+		const startedAt = performance.now();
+		while (performance.now() - startedAt < timeoutMs) {
+			if (predicate()) return true;
+			await wait(intervalMs);
+		}
+		return predicate();
+	};
+
+	let OPTS = {};
+	let REPORT = null;
+	const rec = (ctx, check, ok, got, want) => {
+		REPORT.checks.push({ suite: ctx.suite, case: ctx.case ?? null, what: ctx.what ?? null, check, ok: ok === null ? null : Boolean(ok), got: got === undefined ? null : got, want: want === undefined ? null : want });
+	};
+	const setStatus = (text) => {
+		H.status = `running ${text}`;
+	};
+
+	// ---------- fixtures and helpers
+
+	async function drawPng(width, height) {
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const g = canvas.getContext("2d");
+		g.fillStyle = "hsl(200, 55%, 52%)";
+		g.fillRect(0, 0, width, height);
+		g.strokeStyle = "#1b1b1b";
+		g.lineWidth = 6;
+		g.strokeRect(3, 3, width - 6, height - 6);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		return blob.arrayBuffer();
+	}
+	const ensureFolder = async (folderPath) => {
+		let current = "";
+		for (const part of folderPath.split("/").filter(Boolean)) {
+			current = current ? `${current}/${part}` : part;
+			if (!app.vault.getAbstractFileByPath(current)) {
+				try {
+					await app.vault.createFolder(current);
+				} catch (error) {
+					if (!String(error).includes("already exists")) throw error;
+				}
+			}
+		}
+	};
+	const ensureFile = async (filePath, content) => {
+		const file = app.vault.getAbstractFileByPath(filePath);
+		if (!file) return app.vault.create(filePath, content);
+		await app.vault.modify(file, content);
+		return file;
+	};
+	const ensureBinary = async (filePath, buffer) => {
+		const file = app.vault.getAbstractFileByPath(filePath);
+		if (!file) return app.vault.createBinary(filePath, buffer);
+		await app.vault.modifyBinary(file, buffer);
+		return file;
+	};
+
+	const documents = new Set();
+	const addDocument = (doc) => {
+		if (doc?.body) documents.add(doc);
+	};
+	const collectDocuments = () => {
+		try {
+			addDocument(activeDocument);
+		} catch {}
+		try {
+			addDocument(app.workspace.containerEl?.ownerDocument);
+		} catch {}
+		try {
+			app.workspace.iterateAllLeaves?.((leaf) => {
+				addDocument(leaf?.view?.containerEl?.ownerDocument);
+				addDocument(leaf?.containerEl?.ownerDocument);
+			});
+		} catch (error) {
+			REPORT.notes.push(`collect documents: ${error}`);
+		}
+		return [...documents];
+	};
+	const countResizeContainers = (doc) => doc?.querySelectorAll?.(".image-resize-container")?.length ?? 0;
+	const countResizeHandles = (doc) => doc?.querySelectorAll?.(".image-resize-handle")?.length ?? 0;
+	const countAllResizeContainers = () => collectDocuments().reduce((sum, doc) => sum + countResizeContainers(doc), 0);
+	const unwrapResizeContainers = (doc) => {
+		for (const container of [...(doc?.querySelectorAll?.(".image-resize-container") ?? [])]) {
+			const image = container.querySelector("img");
+			if (image && container.parentNode) container.parentNode.insertBefore(image, container);
+			container.remove();
+		}
+	};
+
+	// An image outside the editor with fixed measurements: handles, drags and cleanup can be measured
+	// on it without the editor redrawing it or the link changing
+	const forceImageMetrics = (image, width = 120, height = 90) => {
+		image.style.width = `${width}px`;
+		image.style.height = `${height}px`;
+		for (const [key, value] of [["clientWidth", width], ["clientHeight", height], ["naturalWidth", width], ["naturalHeight", height]]) {
+			try {
+				Object.defineProperty(image, key, { configurable: true, value });
+			} catch {}
+		}
+		image.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, top: 10, right: 10 + width, bottom: 10 + height, width, height, toJSON: () => {} });
+	};
+	const createDomImageFixture = (leaf, label) => {
+		const containerEl = leaf?.view?.containerEl;
+		if (!containerEl) throw new Error(`Cannot create the ${label} image without a view`);
+		const doc = containerEl.ownerDocument;
+		const host = doc.createElement("div");
+		host.className = "e2e-image-resizer-fixture markdown-source-view";
+		host.setAttribute("data-e2e-resizer-fixture", label);
+		const embed = doc.createElement("div");
+		embed.className = "internal-embed image-embed";
+		const image = doc.createElement("img");
+		image.setAttribute("src", "app://vault/fixture.png");
+		image.setAttribute("alt", `${label} fixture`);
+		embed.appendChild(image);
+		host.appendChild(embed);
+		containerEl.appendChild(host);
+		forceImageMetrics(image);
+		return image;
+	};
+	const countFixtureImages = (doc, label) => doc?.querySelectorAll?.(`[data-e2e-resizer-fixture="${label}"] img`)?.length ?? 0;
+	const removeDomFixtures = (doc) => {
+		for (const fixture of [...(doc?.querySelectorAll?.("[data-e2e-resizer-fixture]") ?? [])]) fixture.remove();
+	};
+
+	const openFileInLeaf = async (leaf, file) => {
+		await leaf.openFile(file, { state: { mode: "source", source: false } });
+		await leaf.loadIfDeferred?.();
+		try {
+			app.workspace.setActiveLeaf?.(leaf, { focus: true });
+		} catch {}
+		await wait(OPTS.viewWaitMs);
+		for (const [name, arg] of [["file-open", file], ["active-leaf-change", leaf], ["layout-change"]]) {
+			try {
+				app.workspace.trigger?.(name, arg);
+			} catch (error) {
+				REPORT.notes.push(`trigger ${name}: ${error}`);
+			}
+		}
+		await wait(OPTS.openWaitMs);
+	};
+	const attachResizerToLeaf = async (leaf) => {
+		const resizer = app.plugins.plugins[ID]?.imageResizer;
+		if (!resizer) throw new Error("The plugin has no imageResizer");
+		if (leaf?.view && typeof resizer.attachView === "function") {
+			resizer.attachView(leaf.view);
+			await wait(OPTS.openWaitMs);
+		}
+		return resizer;
+	};
+	const dispatchHover = async (image) => {
+		const doc = image.ownerDocument;
+		const win = doc.defaultView ?? activeWindow;
+		image.dispatchEvent(new win.MouseEvent("mouseover", { bubbles: true, cancelable: true, clientX: 20, clientY: 20, view: win }));
+		await waitFor(() => Boolean(image.matchParent?.(".image-resize-container")), 1000);
+		await wait(OPTS.openWaitMs);
+	};
+	const ensureHandles = async (image, resizer, label) => {
+		const doc = image.ownerDocument;
+		await dispatchHover(image);
+		if (countResizeHandles(doc) === 0 && typeof resizer.createHandles === "function") {
+			REPORT.notes.push(`${label}: hovering did not add handles, so createHandles() added them, to measure the cleanup and drag listeners`);
+			resizer.createHandles(image);
+			await wait(OPTS.openWaitMs);
+		}
+	};
+	const dispatchWheel = async (image) => {
+		const doc = image.ownerDocument;
+		const win = doc.defaultView ?? activeWindow;
+		image.dispatchEvent(new win.WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100, clientX: 20, clientY: 20, view: win }));
+		await wait(OPTS.scrollSettleMs);
+	};
+
+	// A click on an image in the note, with the events a real click sends. The plugin takes over the
+	// pointerdown, stops Obsidian's own mousedown (which would select the image), moves focus out of
+	// the image and has Obsidian show the image's link.
+	const clickRealImage = async (leaf, image) => {
+		const doc = image.ownerDocument;
+		const win = doc.defaultView ?? activeWindow;
+		const embed = image.closest(".image-embed");
+		const focusProbe = doc.createElement("button");
+		focusProbe.textContent = "focus probe";
+		embed.appendChild(focusProbe);
+		focusProbe.focus();
+		const focused = doc.activeElement === focusProbe;
+
+		const r = image.getBoundingClientRect();
+		const at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: win, button: 0 };
+		const pointer = { pointerId: 1, pointerType: "mouse", isPrimary: true };
+		const events = {
+			pointerdown: new win.PointerEvent("pointerdown", { ...at, ...pointer, buttons: 1 }),
+			mousedown: new win.MouseEvent("mousedown", { ...at, buttons: 1 }),
+			pointerup: new win.PointerEvent("pointerup", { ...at, ...pointer, buttons: 0 }),
+			mouseup: new win.MouseEvent("mouseup", { ...at, buttons: 0 }),
+			click: new win.MouseEvent("click", { ...at, buttons: 0, detail: 1 }),
+		};
+		// Showing the link redraws the image, so each event after pointerdown goes where a real one would:
+		// to what is under the pointer by then
+		const under = () => doc.elementFromPoint(at.clientX, at.clientY) || image;
+		image.dispatchEvent(events.pointerdown);
+		const blurred = focused && doc.activeElement !== focusProbe;
+		const redrawn = !image.isConnected;
+		for (const type of ["mousedown", "pointerup", "mouseup", "click"]) under().dispatchEvent(events[type]);
+		focusProbe.remove();
+		await wait(400);
+
+		const editor = leaf.view.editor;
+		const linkLine = editor.getValue().split("\n").findIndex((line) => line.includes("fixture.png"));
+		const cursorLine = editor.getCursor().line;
+		const shownAsText = [...leaf.view.containerEl.querySelectorAll(".cm-line")].some((line) => line.textContent.includes("fixture.png"));
+		return {
+			taken: events.pointerdown.defaultPrevented,
+			stopped: events.mousedown.defaultPrevented,
+			focused,
+			blurred,
+			linkShown: cursorLine === linkLine && shownAsText,
+			redrawn,
+			cursorLine,
+			linkLine,
+			shownAsText,
+		};
+	};
+
+	const runPopoutDragTrial = async (image, handle, resizer, trialIndex) => {
+		const doc = image.ownerDocument;
+		const win = doc.defaultView ?? activeWindow;
+		forceImageMetrics(image, 120 + trialIndex, 90);
+		const beforeWidth = parseInt(image.style.width || "0", 10) || 120;
+		const startedAt = performance.now();
+		handle.dispatchEvent(new win.MouseEvent("mousedown", { button: 0, buttons: 1, bubbles: true, cancelable: true, clientX: 10, clientY: 10, view: win }));
+		await wait(20);
+		const started = Boolean(resizer.resizeState?.isResizing || resizer.resizeState?.isDragging);
+		doc.dispatchEvent(new win.MouseEvent("mousemove", { button: 0, buttons: 1, bubbles: true, cancelable: true, clientX: 70 + trialIndex, clientY: 45, view: win }));
+		await waitFor(() => (parseInt(image.style.width || "0", 10) || beforeWidth) !== beforeWidth, OPTS.interactionWaitMs);
+		const afterWidth = parseInt(image.style.width || "0", 10) || beforeWidth;
+		const changed = afterWidth !== beforeWidth;
+		const latency = changed ? round(performance.now() - startedAt) : Number.POSITIVE_INFINITY;
+		doc.dispatchEvent(new win.MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true, clientX: 70 + trialIndex, clientY: 45, view: win }));
+		await wait(OPTS.openWaitMs);
+		return { started, changed, latency, beforeWidth, afterWidth, maxWidth: resizer.activeImageMaxWidth, editorWidth: resizer.getCachedEditorMaxWidth?.(), offsetWidth: image.offsetWidth, connected: image.isConnected, style: image.getAttribute("style") };
+	};
+
+	// ---------- settings
+
+	// Alignment and the context menu off, resizing on, no scroll-wheel modifier
+	const SETTINGS = {
+		enableContextMenu: false,
+		isImageAlignmentEnabled: false,
+		isImageResizeEnbaled: true,
+		isDragResizeEnabled: true,
+		isScrollResizeEnabled: true,
+		isResizeInReadingModeEnabled: true,
+		isDragAspectRatioLocked: true,
+		disableObsidianImageSelectionOnClick: true,
+		resizeSensitivity: 0.2,
+		scrollwheelModifier: "None",
+		modalBehavior: "never",
+		outputFormat: "NONE",
+	};
+	const plugin = () => app.plugins.plugins[ID];
+	async function useSettings(settings) {
+		if (plugin()) {
+			await app.plugins.disablePlugin(ID);
+			await wait(250);
+		}
+		await app.vault.adapter.write(`${app.plugins.manifests[ID].dir}/data.json`, JSON.stringify(settings, null, 2));
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => plugin()?.imageResizer && (!settings.isImageAlignmentEnabled || plugin()?.ImageAlignmentManager), 8000);
+		await wait(700);
+	}
+
+	// ---------- suite: shape
+
+	// Each image is 1200×900 (4:3), in a link narrower than its line. A resize past the room the image has
+	// in its line, or a narrower window, draws it narrower than its link. The plugin used to keep its
+	// height then, so the image was squeezed, each scroll step after that made it only taller, and the
+	// squeezed size was saved in its link. Alignment is on: a wrapped image has less room than its line.
+	const IMG = `${DIR}/img`;
+	const RZ_NOTE = `${DIR}/Resize.md`;
+	const RZ_RATIO = 4 / 3;
+	const RZ_CASES = [
+		{ key: "rz1", what: "wrapped image in a list item", align: "left" },
+		{ key: "rz2", what: "wrapped image on a line indented under a list item", align: "right" },
+		{ key: "rz3", what: "image in a paragraph", align: null },
+		{ key: "rz4", what: "wrapped image in a list item, a link with a width and a height", align: "left" },
+	];
+	const rzText = () =>
+		[
+			"Top.",
+			"",
+			`- rz1: list item ![[${IMG}/rz1.png|400]]`,
+			`\trz2: indented line ![[${IMG}/rz2.png|400]]`,
+			"\t- child one",
+			"\t- child two",
+			"",
+			`rz3: paragraph ![[${IMG}/rz3.png|400]]`,
+			"",
+			`- rz4: list item ![[${IMG}/rz4.png|600x450]]`,
+			"\t- child",
+			"",
+			"After.",
+			"",
+		].join("\n");
+
+	const R1 = (n) => Math.round(n * 10) / 10;
+	const frames = (count = 2) =>
+		new Promise((resolve) => {
+			const step = (left) => (left ? requestAnimationFrame(() => step(left - 1)) : resolve());
+			step(count);
+		});
+	const rect = (el) => el.getBoundingClientRect();
+	// How far a width and height are from a shape (width / height): 0 when they have it, 0.1 when 10% off
+	const shapeOff = (width, height, ratio) => Math.abs(width / height / ratio - 1);
+	// The size of the picture itself, inside the image's border and padding, which a theme may add
+	const picture = (img) => {
+		const r = img.getBoundingClientRect();
+		const cs = getComputedStyle(img);
+		const sum = (...keys) => keys.reduce((total, key) => total + (parseFloat(cs[key]) || 0), 0);
+		return {
+			width: r.width - sum("borderLeftWidth", "borderRightWidth", "paddingLeft", "paddingRight"),
+			height: r.height - sum("borderTopWidth", "borderBottomWidth", "paddingTop", "paddingBottom"),
+		};
+	};
+	// The width of the line the image is on, inside its padding: the most room the image can have
+	const lineWidth = (img) => {
+		const line = img.closest(".cm-line") || img.closest(".cm-content");
+		const r = line.getBoundingClientRect();
+		const cs = getComputedStyle(line);
+		return r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+	};
+
+	const wc = remote.getCurrentWebContents();
+	let debuggerAttached = false;
+	async function cdp(method, params) {
+		if (!debuggerAttached) {
+			wc.debugger.attach("1.3");
+			debuggerAttached = true;
+		}
+		return wc.debugger.sendCommand(method, params);
+	}
+	const detachDebugger = () => {
+		try {
+			if (debuggerAttached) wc.debugger.detach();
+		} catch {}
+		debuggerAttached = false;
+	};
+	const mouseMove = (x, y, buttons = 0) => cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: buttons ? "left" : "none", buttons });
+	// The modifier keys the scroll-wheel resize asks for, as the DevTools protocol counts them
+	const wheelModifiers = () => ({ None: 0, Alt: 1, Control: 2, Meta: 4, Shift: 8 })[plugin().settings.scrollwheelModifier] ?? 0;
+
+	let testLeaf = null;
+	const findImg = (key) => {
+		const root = testLeaf?.view?.contentEl?.querySelector(".markdown-source-view");
+		if (!root) return null;
+		const re = new RegExp(`/${key}\\.png(\\?|$)`);
+		return [...root.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
+	};
+	async function imageLoaded(img) {
+		if (img.complete && img.naturalWidth) return;
+		await new Promise((resolve) => {
+			img.addEventListener("load", resolve, { once: true });
+			img.addEventListener("error", resolve, { once: true });
+			setTimeout(resolve, 4000);
+		});
+	}
+	// Bring an image into the middle of the view. CodeMirror sometimes drops an image while it
+	// re-measures after a big jump, so try again from a little higher up.
+	async function bringIntoView(key) {
+		const { editor } = testLeaf.view;
+		const line = editor.getValue().split("\n").findIndex((l) => l.includes(`/${key}.png`));
+		const last = editor.lineCount() - 1;
+		for (let attempt = 0; attempt < 4; attempt++) {
+			const target = Math.max(0, Math.min(line - (attempt % 2 ? 4 : 0), last));
+			editor.scrollIntoView({ from: { line: target, ch: 0 }, to: { line: Math.min(target + 2, last), ch: 0 } }, true);
+			await wait(200 + attempt * 300);
+			await frames(2);
+			const img = findImg(key);
+			if (!img) continue;
+			img.scrollIntoView({ block: "center" });
+			await frames(2);
+			await wait(150);
+			const again = findImg(key);
+			if (again) {
+				await imageLoaded(again);
+				await frames(1);
+				return findImg(key);
+			}
+		}
+		return null;
+	}
+	const rzLink = (key) => {
+		const line = testLeaf.view.editor.getValue().split("\n").find((l) => l.includes(`/${key}.png`)) || "";
+		const m = /\|(\d+)(?:x(\d+))?\]\]/.exec(line);
+		return m ? { w: Number(m[1]), h: m[2] ? Number(m[2]) : null, text: m[0].slice(1, -2) } : null;
+	};
+	// withLink: also check the link, which a resize writes and a narrower window does not
+	function rzCheck(ctx, when, key, withLink) {
+		const img = findImg(key);
+		if (!img) {
+			rec(ctx, `${when}: drawn`, false, "not drawn", "drawn");
+			return null;
+		}
+		const r = rect(img);
+		const pic = picture(img);
+		const room = lineWidth(img);
+		rec(ctx, `${when}: keeps its shape`, shapeOff(pic.width, pic.height, RZ_RATIO) <= 0.02, `${R1(pic.width)}×${R1(pic.height)}`, `${R1(pic.width)}×${R1(pic.width / RZ_RATIO)}`);
+		rec(ctx, `${when}: fits its line`, r.width <= room + 1, `${R1(r.width)}px`, `<= ${R1(room)}px`);
+		const link = rzLink(key);
+		if (withLink && link) {
+			rec(ctx, `${when}: link width is the width drawn`, Math.abs(link.w - r.width) <= 3, link.text, `${Math.round(r.width)}`);
+			if (link.h) rec(ctx, `${when}: link keeps the image's shape`, shapeOff(link.w, link.h, RZ_RATIO) <= 0.02, link.text, `${link.w}x${Math.round(link.w / RZ_RATIO)}`);
+		}
+		return r;
+	}
+	// Opens a note in Live Preview in the test tab, with the text cursor on its first line
+	async function openTestNote(path, text) {
+		// close the tab first: closing it saves its note, which would undo a write made before
+		try {
+			testLeaf?.detach();
+		} catch {}
+		testLeaf = null;
+		await wait(300);
+		await ensureFile(path, text);
+		await wait(400);
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ type: "markdown", state: { file: path, mode: "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		await waitFor(() => testLeaf.view?.contentEl?.querySelector(".markdown-source-view"), 3000);
+		await wait(700);
+		await frames(2);
+		// the resizer follows the active view: input sent before it does is ignored
+		await waitFor(() => plugin().imageResizer?.markdownView === testLeaf.view, 5000, 100);
+	}
+	async function rzOpen() {
+		plugin().ImageAlignmentManager.removeNoteFromCache(RZ_NOTE);
+		await openTestNote(RZ_NOTE, rzText());
+		for (const c of RZ_CASES.filter((x) => x.align)) {
+			const img = await bringIntoView(c.key);
+			if (img) await plugin().ImageAlignmentManager.imageAlignment.updateImageAlignment(img, { align: c.align, wrap: true });
+		}
+		await wait(600);
+		await frames(2);
+	}
+	// The text cursor in the text before the image, as after a click there. The plugin writes the new
+	// size into the link with Obsidian's editor.transaction(), which scrolls the text cursor into view,
+	// so with the cursor far away the note jumps there (see "cursor elsewhere" below)
+	function rzCursorBeside(key) {
+		const { editor } = testLeaf.view;
+		const lines = editor.getValue().split("\n");
+		const line = lines.findIndex((l) => l.includes(`/${key}.png`));
+		if (line >= 0) editor.setCursor({ line, ch: Math.max(0, lines[line].indexOf(`${key}:`)) + 1 });
+	}
+	const scrollTop = () => testLeaf.view.editor.cm.scrollDOM.scrollTop;
+	// Real scroll-wheel steps over the image, with the modifier key the setting asks for
+	async function rzWheel(key, steps, up) {
+		for (let i = 0; i < steps; i++) {
+			const img = findImg(key);
+			if (!img) return false;
+			const r = rect(img);
+			const x = Math.round(r.left + r.width / 2);
+			const y = Math.round(r.top + Math.min(r.height / 2, 60));
+			await mouseMove(x, y);
+			await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: up ? -100 : 100, modifiers: wheelModifiers() });
+			await wait(150);
+		}
+		await mouseMove(2, 2);
+		// the link is written once the scroll ends
+		await wait(1500);
+		await frames(2);
+		return true;
+	}
+	const describe = (el) => (el ? `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}` : "nothing");
+	const srcName = (img) => (img ? decodeURIComponent(img.getAttribute("src") || "").split("/").pop().split("?")[0] : "none");
+	// A real drag of the image's bottom-right handle, dx pixels across. Returns true, or why it could not.
+	// Hovering can move the page: removing the frame of the image hovered before makes the editor measure
+	// its lines again, and an image above that it had not shown yet takes its height. Then another image is
+	// under the pointer, so aim again, as a person would.
+	async function rzDrag(key, dx) {
+		let handle = null;
+		let why = "no image";
+		for (let attempt = 0; attempt < 3 && !handle; attempt++) {
+			await mouseMove(2, 2);
+			await wait(200);
+			const img = findImg(key);
+			if (!img) return why;
+			const r = rect(img);
+			const hx = Math.round(r.left + r.width / 2);
+			const hy = Math.round(r.top + Math.min(r.height / 2, 60));
+			await mouseMove(hx, hy);
+			await wait(350);
+			handle = findImg(key)?.closest(".image-resize-container")?.querySelector(".image-resize-handle-se") ?? null;
+			if (!handle) {
+				const framesNow = [...testLeaf.view.containerEl.querySelectorAll(".image-resize-container")].map((f) => srcName(f.querySelector("img")));
+				why = `no handle: under the pointer ${describe(document.elementFromPoint(hx, hy))}, frames on ${framesNow.join(", ") || "none"}, active image ${srcName(plugin().imageResizer?.activeImage)}`;
+			}
+		}
+		if (!handle) return why;
+		const b = rect(handle);
+		const x = Math.round(b.left + b.width / 2);
+		const y = Math.round(b.top + b.height / 2);
+		await mouseMove(x, y);
+		await wait(100);
+		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+		for (let i = 1; i <= 8; i++) {
+			await mouseMove(Math.round(x + (dx * i) / 8), y, 1);
+			await wait(30);
+		}
+		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + dx, y, button: "left", buttons: 0, clickCount: 1 });
+		await mouseMove(2, 2);
+		await wait(1200);
+		await frames(2);
+		return true;
+	}
+	async function inNarrowWindow(width, fn) {
+		const win = remote.getCurrentWindow();
+		const wasMaximized = win.isMaximized();
+		const bounds = win.getBounds();
+		try {
+			if (wasMaximized) {
+				win.unmaximize();
+				await wait(400);
+			}
+			win.setBounds({ ...win.getBounds(), width });
+			await wait(1000);
+			await frames(2);
+			return await fn();
+		} finally {
+			win.setBounds(bounds);
+			if (wasMaximized) win.maximize();
+			await wait(800);
+			await frames(2);
+		}
+	}
+
+	async function shapeSuite() {
+		await useSettings({ ...SETTINGS, isImageAlignmentEnabled: true });
+		await ensureFolder(IMG);
+		for (const c of RZ_CASES) await ensureBinary(`${IMG}/${c.key}.png`, await drawPng(1200, 900));
+		const ctxOf = (c) => ({ suite: "shape", case: c.key, what: c.what });
+		const step = async (c, name, fn) => {
+			setStatus(`shape · ${c.key} · ${name}`);
+			try {
+				await fn();
+			} catch (error) {
+				rec(ctxOf(c), `${name}: no error`, false, String(error?.message || error), "no error");
+			}
+		};
+
+		// scroll up past the room in the line, then back down
+		await rzOpen();
+		for (const c of RZ_CASES.slice(0, 3)) {
+			await step(c, "scroll", async () => {
+				const ctx = ctxOf(c);
+				rzCursorBeside(c.key);
+				if (!(await bringIntoView(c.key))) return rec(ctx, "drawn", false, "not drawn", "drawn");
+				rzCheck(ctx, "before", c.key, false);
+				await rzWheel(c.key, 10, true);
+				const grown = rzCheck(ctx, "scrolled up past its room", c.key, true);
+				await rzWheel(c.key, 4, false);
+				const shrunk = rzCheck(ctx, "scrolled back down", c.key, true);
+				if (grown && shrunk) rec(ctx, "scrolled back down: gets smaller", shrunk.width < grown.width - 10, `${R1(grown.width)} to ${R1(shrunk.width)}px`, "smaller");
+			});
+		}
+
+		// with the text cursor at the top of the note, a scroll over an image further down
+		await step(RZ_CASES[2], "cursor elsewhere", async () => {
+			const ctx = ctxOf(RZ_CASES[2]);
+			testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+			await wait(200);
+			if (!(await bringIntoView("rz3"))) return rec(ctx, "cursor elsewhere: drawn", false, "not drawn", "drawn");
+			const before = scrollTop();
+			await rzWheel("rz3", 1, false);
+			const moved = Math.round(scrollTop() - before);
+			rec(ctx, "cursor elsewhere: note stays where it is", Math.abs(moved) <= 2, moved ? `scrolled ${moved}px` : "still", "still");
+		});
+
+		// drag the corner past the room in the line, from the link's size again
+		await rzOpen();
+		await step(RZ_CASES[0], "drag", async () => {
+			const ctx = ctxOf(RZ_CASES[0]);
+			rzCursorBeside("rz1");
+			if (!(await bringIntoView("rz1"))) return rec(ctx, "drawn", false, "not drawn", "drawn");
+			const dragged = await rzDrag("rz1", 400);
+			if (dragged !== true) return rec(ctx, "dragged past its room: handle", false, dragged || "no image", "handle");
+			rzCheck(ctx, "dragged past its room", "rz1", true);
+		});
+
+		// a narrower window: every image keeps its shape, then a drag there
+		await inNarrowWindow(640, async () => {
+			for (const c of RZ_CASES) {
+				await step(c, "narrow window", async () => {
+					if (!(await bringIntoView(c.key))) return rec(ctxOf(c), "narrow window: drawn", false, "not drawn", "drawn");
+					rzCheck(ctxOf(c), "narrow window", c.key, false);
+				});
+			}
+			const c = RZ_CASES[3];
+			await step(c, "narrow window, drag", async () => {
+				const ctx = ctxOf(c);
+				rzCursorBeside(c.key);
+				if (!(await bringIntoView(c.key))) return rec(ctx, "narrow window, dragged smaller: drawn", false, "not drawn", "drawn");
+				const dragged = await rzDrag(c.key, -50);
+				if (dragged !== true) return rec(ctx, "narrow window, dragged smaller: handle", false, dragged || "no image", "handle");
+				rzCheck(ctx, "narrow window, dragged smaller", c.key, true);
+			});
+		});
+		await mouseMove(2, 2);
+	}
+
+	// ---------- suite: menu
+
+	// The right-click menu changes the note: its size and caption fields rewrite the image's link, and Cut
+	// and "Delete image and link" remove it. With Obsidian's setLine() and replaceRange(), which scroll the
+	// text cursor into view, the note jumped to a cursor left at its top. Each case gets its own image,
+	// far enough down the note that line 1 is off screen.
+	const menuNote = (key) => `${DIR}/${key}.md`;
+	const menuText = (key) => {
+		const filler = (from) => Array.from({ length: 25 }, (_, i) => `Line ${from + i}.`).join("\n\n");
+		return `The text cursor stays here, on line 1.\n\n${filler(2)}\n\n${key}: paragraph ![[${IMG}/${key}.png|400]]\n\n${filler(30)}\n`;
+	};
+	const openMenus = () => [...document.querySelectorAll(".menu")].filter((m) => m.isConnected);
+	const closeMenus = async () => {
+		await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await wait(100);
+		openMenus().forEach((m) => m.remove());
+	};
+	async function realClick(el, button = "left") {
+		const b = rect(el);
+		const x = Math.round(b.left + b.width / 2);
+		const y = Math.round(b.top + Math.min(b.height / 2, 60));
+		await mouseMove(x, y);
+		await wait(120);
+		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons: button === "right" ? 2 : 1, clickCount: 1 });
+		await wait(40);
+		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount: 1 });
+	}
+	const menuItem = (menu, title) => [...menu.querySelectorAll(".menu-item")].find((i) => i.querySelector(".menu-item-title")?.textContent === title) || null;
+	const linkLine = (key) => testLeaf.view.editor.getValue().split("\n").find((l) => l.includes(`/${key}.png`)) ?? null;
+
+	// Cut puts the link on the clipboard: what was there before is put back afterwards
+	const { clipboard } = electron.clipboard ? electron : remote;
+	const saveClipboard = () => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() });
+	const restoreClipboard = (saved) => {
+		const data = {};
+		if (saved.text) data.text = saved.text;
+		if (saved.html) data.html = saved.html;
+		if (saved.rtf) data.rtf = saved.rtf;
+		if (saved.image && !saved.image.isEmpty()) data.image = saved.image;
+		if (Object.keys(data).length) clipboard.write(data);
+		else clipboard.clear();
+	};
+
+	const MENU_CASES = [
+		{
+			key: "menu-size",
+			what: "set a width in the size field and confirm",
+			act: async (menu) => {
+				const width = menu.querySelector("#image-converter-width-input");
+				const height = menu.querySelector("#image-converter-height-input");
+				const confirm = menu.querySelector(".image-converter-contextmenu-confirm");
+				if (!width || !height || !confirm) return "no size field";
+				// the menu fills the fields with the current size a moment after it opens
+				await waitFor(() => width.value !== "", 2000);
+				width.value = "300";
+				height.value = "";
+				await realClick(confirm);
+				return true;
+			},
+			want: (line) => (line && line.includes("|300]]") ? true : `link ${line ?? "gone"}`),
+			wantText: "the link's width is 300",
+		},
+		{
+			key: "menu-cut",
+			what: "Cut",
+			act: async (menu) => {
+				const item = menuItem(menu, "Cut");
+				if (!item) return "no Cut item";
+				await realClick(item);
+				return true;
+			},
+			want: (line) => (line === null ? true : `link still there: ${line}`),
+			wantText: "the link is gone",
+		},
+		{
+			key: "menu-delete",
+			what: "Delete image and link",
+			act: async (menu) => {
+				const item = menuItem(menu, "Delete image and link");
+				if (!item) return "no Delete image and link item";
+				await realClick(item);
+				return true;
+			},
+			want: (line) => (line === null ? true : `link still there: ${line}`),
+			wantText: "the link is gone",
+		},
+	];
+
+	async function menuSuite() {
+		await useSettings({ ...SETTINGS, enableContextMenu: true });
+		await ensureFolder(IMG);
+		// Delete moves the image to the vault's own .trash folder, not the system's trash
+		const trashOption = app.vault.getConfig("trashOption");
+		app.vault.setConfig("trashOption", "local");
+		const savedClipboard = saveClipboard();
+		try {
+			for (const c of MENU_CASES) {
+				const ctx = { suite: "menu", case: c.key, what: c.what };
+				setStatus(`menu · ${c.what}`);
+				try {
+					await ensureBinary(`${IMG}/${c.key}.png`, await drawPng(1200, 900));
+					await openTestNote(menuNote(c.key), menuText(c.key));
+					testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+					await wait(200);
+					if (!(await bringIntoView(c.key))) {
+						const file = app.vault.getAbstractFileByPath(`${IMG}/${c.key}.png`);
+						const embeds = [...testLeaf.view.contentEl.querySelectorAll(".internal-embed")].map((e) => `${e.getAttribute("src")}${e.classList.contains("is-loaded") ? "" : " (not loaded)"}${e.querySelector("img") ? "" : " (no image)"}`);
+						rec(ctx, "image drawn", false, `not drawn: file ${file ? "there" : "missing"}, link ${linkLine(c.key) ? "there" : "missing"}, embeds: ${embeds.join(", ") || "none"}`, "drawn");
+						continue;
+					}
+					const before = scrollTop();
+					await realClick(findImg(c.key), "right");
+					const opened = await waitFor(() => openMenus().length > 0, 1500, 30);
+					const menu = opened ? openMenus().pop() : null;
+					if (!menu) {
+						rec(ctx, "the menu opens", false, "no menu", "menu");
+						continue;
+					}
+					const cursorLine = testLeaf.view.editor.getCursor().line;
+					const acted = await c.act(menu);
+					if (acted !== true) {
+						rec(ctx, "the menu offers it", false, acted, "offered");
+						await closeMenus();
+						continue;
+					}
+					await mouseMove(2, 2);
+					await wait(1000);
+					await frames(2);
+					const moved = Math.round(scrollTop() - before);
+					const done = c.want(linkLine(c.key));
+					rec(ctx, "the note changes", done === true, done === true ? c.wantText : done, c.wantText);
+					rec(ctx, "the note stays where it is", Math.abs(moved) <= 2, moved ? `scrolled ${moved}px (text cursor on line ${cursorLine + 1} when the menu opened)` : "still", "still");
+					await closeMenus();
+				} catch (error) {
+					rec(ctx, "no error", false, String(error?.message || error), "no error");
+					await closeMenus().catch(() => {});
+				}
+			}
+		} finally {
+			restoreClipboard(savedClipboard);
+			app.vault.setConfig("trashOption", trashOption);
+		}
+	}
+
+	// ---------- run
+
+	async function run(opts) {
+		OPTS = { trials: 5, viewWaitMs: 900, openWaitMs: 120, scrollSettleMs: 450, interactionWaitMs: 250, maxDragMs: 250, ...(opts || {}) };
+		const t0 = Date.now();
+		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], notes: [], errors: [] };
+		const onError = (e) => {
+			const text = String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e);
+			// Chromium's notice that a ResizeObserver callback changed sizes again: Obsidian's own observers
+			// cause it when windows open and resize, and it is not an exception
+			if (/^ResizeObserver loop/.test(text)) return;
+			REPORT.errors.push(text);
+		};
+		window.addEventListener("error", onError);
+		window.addEventListener("unhandledrejection", onError);
+
+		const manifest = app.plugins.manifests?.[ID];
+		const { adapter } = app.vault;
+		const dataPath = `${manifest?.dir}/data.json`;
+		let originalData;
+		let originallyLoaded = false;
+		const originalNativeMenus = app.vault.getConfig?.("nativeMenus");
+		let changedNativeMenus = false;
+		const themeBefore = app.customCss.theme;
+		let mainLeaf = null;
+		let popoutLeaf = null;
+		let previousActiveDocument = null;
+		const dragLatencies = [];
+		const main = { suite: "main window" };
+		const popout = { suite: "popout window" };
+
+		try {
+			if (!manifest?.dir) throw new Error(`Plugin ${ID} is not installed`);
+			originalData = (await adapter.exists(dataPath)) ? await adapter.read(dataPath) : null;
+			originallyLoaded = Boolean(app.plugins.plugins[ID]);
+			REPORT.env = {
+				obsidian: electron.ipcRenderer.sendSync("version"),
+				platform: process.platform,
+				chrome: process.versions.chrome,
+				plugin: manifest.version,
+			};
+			drawAtFullSpeed([remote.getCurrentWindow()]);
+			if (OPTS.window) remote.getCurrentWindow().setContentSize(OPTS.window[0], OPTS.window[1]);
+			if (OPTS.collapseSidebars) {
+				app.workspace.leftSplit?.collapse();
+				app.workspace.rightSplit?.collapse();
+			}
+
+			setStatus("setting up");
+			if (app.vault.setConfig && originalNativeMenus !== false) {
+				app.vault.setConfig("nativeMenus", false);
+				changedNativeMenus = true;
+			}
+			app.customCss.setTheme("");
+			await ensureFolder(DIR);
+			await ensureBinary(IMAGE, await drawPng(240, 180));
+			const file = await ensureFile(NOTE, "# Image resizer\n\n![[fixture.png|120x90]]\n\nA line under the image.\n");
+			await useSettings(SETTINGS);
+
+			// ---------- main window
+			setStatus("main window");
+			mainLeaf = app.workspace.getLeaf(true);
+			await openFileInLeaf(mainLeaf, file);
+			const mainDoc = mainLeaf.view?.containerEl?.ownerDocument ?? activeDocument;
+			addDocument(mainDoc);
+			const mainResizer = await attachResizerToLeaf(mainLeaf);
+			const mainImage = createDomImageFixture(mainLeaf, "main");
+			await ensureHandles(mainImage, mainResizer, "main");
+			const mainHandles = countResizeHandles(mainDoc);
+			rec({ ...main, case: "hover" }, "resize handles appear", mainHandles >= 1, mainHandles, ">= 1");
+			await dispatchWheel(mainImage);
+			rec({ ...main, case: "scroll resize" }, "lets go of the image once the scroll ends", mainResizer.activeImage == null, mainResizer.activeImage == null ? "let go" : "still held", "let go");
+			await app.plugins.disablePlugin(ID);
+			await wait(250);
+			const off = { ...main, case: "plugin turned off" };
+			rec(off, "no resize frame left", countResizeContainers(mainDoc) === 0, countResizeContainers(mainDoc), 0);
+			rec(off, "no resize handle left", countResizeHandles(mainDoc) === 0, countResizeHandles(mainDoc), 0);
+			rec(off, "image kept", countFixtureImages(mainDoc, "main") >= 1, countFixtureImages(mainDoc, "main"), ">= 1");
+			// remove what is left before the popout checks, so their results do not depend on these
+			unwrapResizeContainers(mainDoc);
+			await app.plugins.enablePlugin(ID);
+			await wait(700);
+
+			// ---------- popout window
+			setStatus("popout window");
+			try {
+				const canPopout = typeof app.workspace.openPopoutLeaf === "function";
+				rec(popout, "popout windows available", canPopout, canPopout ? "yes" : "no", "yes");
+				if (canPopout) {
+					const before = windowIds();
+					popoutLeaf = app.workspace.openPopoutLeaf();
+					await wait(900);
+					drawAtFullSpeed(remote.BrowserWindow.getAllWindows().filter((w) => !before.has(w.id)));
+					await openFileInLeaf(popoutLeaf, file);
+					const popoutDoc = popoutLeaf.view?.containerEl?.ownerDocument;
+					if (!popoutDoc || popoutDoc === mainDoc) throw new Error("openPopoutLeaf did not open a separate window");
+					addDocument(popoutDoc);
+					try {
+						previousActiveDocument = activeDocument;
+					} catch {}
+					try {
+						activeDocument = popoutDoc;
+					} catch (error) {
+						REPORT.notes.push(`activeDocument: ${error}`);
+					}
+					const popoutResizer = await attachResizerToLeaf(popoutLeaf);
+
+					const click = { ...popout, case: "click an image" };
+					const realImage = await waitFor(() => popoutLeaf.view.containerEl.querySelector(".cm-content .image-embed img"), 3000)
+						? popoutLeaf.view.containerEl.querySelector(".cm-content .image-embed img")
+						: null;
+					if (!realImage) rec(click, "image drawn", false, "no image", "image");
+					else {
+						await waitFor(() => realImage.complete && realImage.naturalWidth > 0, 3000);
+						const c = await clickRealImage(popoutLeaf, realImage);
+						rec(click, "the plugin takes the click", c.taken, c.taken ? "taken" : "not taken", "taken");
+						rec(click, "Obsidian does not select the image", c.stopped, `mousedown ${c.stopped ? "stopped" : "let through"}${c.redrawn ? " (image redrawn)" : ""}`, "mousedown stopped");
+						rec(click, "focus leaves the image", c.blurred, c.focused ? (c.blurred ? "left" : "stayed") : "could not focus", "left");
+						rec(click, "the image's link is shown", c.linkShown, `cursor on line ${c.cursorLine + 1}${c.shownAsText ? ", link shown" : ", link not shown"}`, `cursor on line ${c.linkLine + 1}, link shown`);
+					}
+
+					unwrapResizeContainers(popoutDoc);
+					popoutResizer.activeImage = null;
+					const popoutImage = createDomImageFixture(popoutLeaf, "popout");
+					await ensureHandles(popoutImage, popoutResizer, "popout");
+					const drag = { ...popout, case: "drag a handle" };
+					const popoutHandles = countResizeHandles(popoutDoc);
+					rec(drag, "resize handles appear", popoutHandles >= 1, popoutHandles, ">= 1");
+					const handle = popoutImage.matchParent?.(".image-resize-container")?.querySelector?.(".image-resize-handle-se");
+					if (!handle) rec(drag, "drag starts", false, "no corner handle", "starts");
+					else {
+						const trials = [];
+						for (let i = 0; i < OPTS.trials; i += 1) {
+							const trial = await runPopoutDragTrial(popoutImage, handle, popoutResizer, i);
+							trials.push(trial);
+							if (Number.isFinite(trial.latency)) dragLatencies.push(trial.latency);
+						}
+						rec(drag, "drag starts", trials.some((t) => t.started), `${trials.filter((t) => t.started).length} of ${trials.length}`, "at least 1");
+						rec(drag, "drag changes the width", trials.some((t) => t.changed), `${trials.filter((t) => t.changed).length} of ${trials.length}`, "at least 1");
+						const p95 = percentile(dragLatencies, 95);
+						rec(drag, "p95 time for a drag to show", p95 <= OPTS.maxDragMs, Number.isFinite(p95) ? `${p95}ms` : "never showed", `<= ${OPTS.maxDragMs}ms`);
+						REPORT.dragLatencyMs = dragLatencies;
+						REPORT.dragTrials = trials;
+					}
+
+					// cleanupHandles(true) when the view is already gone and the active document is a popout
+					unwrapResizeContainers(popoutDoc);
+					const fallbackContainer = popoutDoc.createElement("div");
+					fallbackContainer.className = "image-resize-container";
+					fallbackContainer.setAttribute("data-e2e-fallback", "true");
+					const fallbackImage = popoutDoc.createElement("img");
+					fallbackImage.setAttribute("src", "app://vault/fixture.png");
+					fallbackContainer.appendChild(fallbackImage);
+					popoutDoc.body.appendChild(fallbackContainer);
+					const savedView = popoutResizer.markdownView;
+					const savedActiveImage = popoutResizer.activeImage;
+					try {
+						popoutResizer.markdownView = null;
+						popoutResizer.activeImage = null;
+						popoutResizer.cleanupHandles?.(true);
+					} finally {
+						popoutResizer.markdownView = savedView;
+						popoutResizer.activeImage = savedActiveImage;
+					}
+					const leftOver = popoutDoc.querySelectorAll(".image-resize-container[data-e2e-fallback]").length;
+					rec({ ...popout, case: "forced cleanup without a view" }, "no resize frame left", leftOver === 0, leftOver, 0);
+				}
+			} catch (error) {
+				rec(popout, "no error", false, String(error?.message || error), "no error");
+			}
+			// close the popout window before the shape checks, which send input to this one
+			try {
+				popoutLeaf?.detach();
+			} catch (error) {
+				REPORT.notes.push(`close popout: ${error}`);
+			}
+			popoutLeaf = null;
+			try {
+				if (previousActiveDocument) activeDocument = previousActiveDocument;
+			} catch {}
+			await wait(500);
+
+			// ---------- shape
+			try {
+				await shapeSuite();
+			} catch (error) {
+				rec({ suite: "shape" }, "no error", false, String(error?.stack || error), "no error");
+			}
+
+			// ---------- menu
+			try {
+				await menuSuite();
+			} catch (error) {
+				rec({ suite: "menu" }, "no error", false, String(error?.stack || error), "no error");
+			}
+		} catch (error) {
+			REPORT.fatal = String(error?.stack || error);
+		} finally {
+			setStatus("cleaning up");
+			detachDebugger();
+			try {
+				plugin()?.ImageAlignmentManager?.removeNoteFromCache(RZ_NOTE);
+			} catch (error) {
+				REPORT.notes.push(`saved alignments: ${error}`);
+			}
+			// Turning the plugin off must take away every resize frame it added, in every window. While it is
+			// on, the last image hovered keeps its frame.
+			let leftInAnyWindow = null;
+			try {
+				if (plugin()) {
+					await app.plugins.disablePlugin(ID);
+					await wait(250);
+				}
+				leftInAnyWindow = countAllResizeContainers();
+				for (const doc of collectDocuments()) {
+					for (const container of doc.querySelectorAll(".image-resize-container")) {
+						const img = container.querySelector("img");
+						const where = container.closest("[data-e2e-resizer-fixture]") ? "added image" : container.closest(".cm-content") ? "note" : "elsewhere";
+						const tab = [[mainLeaf, "main tab"], [testLeaf, "shape tab"], [popoutLeaf, "popout tab"]].find(([l]) => l?.view?.containerEl?.contains(container))?.[1] || "no test tab";
+						REPORT.notes.push(`resize frame left: ${decodeURIComponent(img?.getAttribute("src") || "no image").split("/").pop().split("?")[0]}, ${where}, ${tab}, handles ${container.querySelectorAll(".image-resize-handle").length}`);
+					}
+				}
+			} catch (error) {
+				REPORT.notes.push(`turn the plugin off: ${error}`);
+			}
+			for (const doc of collectDocuments()) unwrapResizeContainers(doc);
+			for (const doc of collectDocuments()) removeDomFixtures(doc);
+			for (const leaf of [popoutLeaf, mainLeaf, testLeaf]) {
+				try {
+					leaf?.detach();
+				} catch (error) {
+					REPORT.notes.push(`close tab: ${error}`);
+				}
+			}
+			try {
+				if (previousActiveDocument) activeDocument = previousActiveDocument;
+			} catch {}
+			try {
+				if (app.plugins.plugins[ID]) {
+					await app.plugins.disablePlugin(ID);
+					await wait(150);
+				}
+				if (originalData !== undefined) {
+					if (originalData !== null) await adapter.write(dataPath, originalData);
+					else if (await adapter.exists(dataPath)) await adapter.remove(dataPath);
+				}
+				if (changedNativeMenus && app.vault.setConfig) app.vault.setConfig("nativeMenus", originalNativeMenus);
+				if (originallyLoaded && !app.plugins.plugins[ID]) await app.plugins.enablePlugin(ID);
+			} catch (error) {
+				REPORT.restoreError = String(error?.stack || error);
+			}
+			app.customCss.setTheme(themeBefore);
+			restoreThrottling();
+			window.removeEventListener("error", onError);
+			window.removeEventListener("unhandledrejection", onError);
+			const general = { suite: "general" };
+			rec(general, "no resize frame left in any window once the plugin is off", leftInAnyWindow === 0, leftInAnyWindow, 0);
+			rec(general, "settings put back", !REPORT.restoreError, REPORT.restoreError || "put back", "put back");
+			rec(general, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
+			REPORT.durationMs = Date.now() - t0;
+			await adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
+			// only now: the runner reads the report as soon as it sees this
+			H.status = REPORT.fatal ? `error ${REPORT.fatal.split("\n")[0]}` : "done";
+		}
+	}
+
+	H.start = (opts) => {
+		if (running() || H.busy) return `busy: another run is in progress (${H.status})`;
+		H.busy = true;
+		H.status = "running starting";
+		run(opts)
+			.catch((error) => {
+				H.status = `error ${error?.message || error}`;
+			})
+			.finally(() => {
+				H.busy = false;
+			});
+		return "started";
+	};
+	return "loaded";
+})();

@@ -15,7 +15,8 @@
 		"test:json": "vitest run --reporter=json",
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
-		"test:alignment": "node scripts/p95/image-alignment/run.mjs"
+		"test:alignment": "node scripts/p95/image-alignment/run.mjs",
+		"test:image-resizer": "node scripts/p95/image-resizer/run.mjs"
 	},
 	"keywords": [],
 	"author": "",

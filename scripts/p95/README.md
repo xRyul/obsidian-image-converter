@@ -1,28 +1,37 @@
 # P95 Obsidian runtime checks
 
-This directory holds Obsidian CLI checks that measure real plugin behaviour in a running Obsidian instance.
+This directory holds checks that measure the plugin's real behaviour in a running Obsidian, through the Obsidian CLI.
 
-Each script should:
+## Running them
 
-- create its own fixture data under `_pi/` in the target vault,
-- run through `obsidian eval`, not Vitest mocks,
-- print current metrics against an explicit ideal target,
-- keep the previous report so a second run shows before/after deltas,
-- exit non-zero when current metrics miss the target.
+Two checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
-Use `--no-fail` when intentionally capturing a known-bad baseline before a fix.
+```bash
+npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
+npm run test:image-resizer   # the image resizer (about a minute and a half)
+```
 
-Example:
+Both build the plugin, use the same test vault (`image-converter-e2e` in Obsidian's temp folder), open it in Obsidian, install the build, run their harness inside Obsidian and print what failed and what changed since the previous run. They take turns: one won't start while the other is running in that vault. What they share is in `lib/e2e.mjs`.
+
+What they need:
+
+- Obsidian 1.12.7 or later, running, with **Settings → General → Command line interface** on, and any vault open. The script asks that vault to open the test vault.
+- Node 18 or later, and the plugin's dependencies installed (`npm install`), because it builds the plugin first.
+- Internet access the first time, to install the themes (image alignment only).
+
+They work with Obsidian on Windows while the script runs in WSL: they convert paths with `wslpath`.
+
+The other scripts here are older. They each run one check against a vault you name (by default `plugin-testing-vault`), and they send all their code on the command line:
 
 ```bash
 node scripts/p95/context-menu-escape.mjs --vault plugin-testing-vault --id image-converter --no-fail
-# apply/build/copy a fix
-node scripts/p95/context-menu-escape.mjs --vault plugin-testing-vault --id image-converter
 ```
+
+Obsidian's CLI drops `eval` code longer than a few thousand characters (seen with Obsidian 1.15.1, from WSL), and theirs is 20,000 characters or more, so these scripts time out waiting for their report. They also look for the vault next to this repository. To move one to the shared runner, as the image resizer check was: put the code that runs inside Obsidian in `<name>/harness.js`, which sets `window.__ic<Name>E2E.start(options)` and `.status` and writes `report.json` next to itself, and write a `<name>/run.mjs` that calls `prepareVault` and `runHarness` from `lib/e2e.mjs`.
 
 ## Image alignment, end to end
 
-`image-alignment/run.mjs` checks image alignment the way people see it: in a real Obsidian, across themes, in Live Preview and Reading view. Unlike the scripts above, it doesn't need your testing vault. It makes its own.
+`image-alignment/run.mjs` checks image alignment the way people see it: in a real Obsidian, across themes, in Live Preview and Reading view.
 
 ```bash
 npm run test:alignment                                 # every suite, 14 themes (about 30 minutes)
@@ -30,18 +39,10 @@ npm run test:alignment -- --themes quick               # Default, Minimal and Bl
 npm run test:alignment -- --themes "Default,Minimal" --suites layout,persistence --skip-build
 ```
 
-### What it needs
-
-- Obsidian 1.12.7 or later, running, with **Settings → General → Command line interface** on, and any vault open. The script asks that vault to open the test vault.
-- Node 18 or later, and the plugin's dependencies installed (`npm install`), because it builds the plugin first.
-- Internet access the first time, to install the themes.
-
-It works with Obsidian on Windows while the script runs in WSL: it converts paths with `wslpath`.
-
 ### What it does
 
 1. Builds the plugin. Pass `--skip-build` to use the current `build/` folder, or `--plugin-dir <folder>` to test another version, such as a release.
-2. Creates a vault called `image-converter-e2e` in Obsidian's temp folder, opens it in a new window, copies the build in and turns the plugin on. `--vault-dir` puts the vault somewhere else, and `--fresh` deletes and recreates it.
+2. Creates a vault called `image-converter-e2e` in Obsidian's temp folder (or uses it, if an earlier run made it), opens it in a new window, copies the build in and turns the plugin on. `--vault-dir` puts the vault somewhere else, and `--fresh` deletes and recreates it.
 3. Installs any missing themes from the community list.
 4. Copies `harness.js` into the vault and runs it with `obsidian eval`. The harness draws its own images, writes its notes under `_pi/alignment/`, and serves web images from a small local server, so nothing depends on files you have.
 5. Prints what failed, the known failures, the speed figures, and what changed since the previous run, then exits non-zero if anything unexpected failed.
@@ -52,9 +53,9 @@ Leave the test window alone while it runs: the mouse checks send real clicks to 
 
 | Suite | What it checks |
 |---|---|
-| `layout` | 44 images: left, centre and right, with and without wrapping, with and without a width, markdown links, web images, inside list items, in a line indented under a list item, beside lists, quotes and indented lines, in callouts and tables, stacked, in pairs, a right and a left one that leave a narrow gap, a tall one beside a line that holds another, with captions. For each one: the alignment classes, where it sits, whether text wraps beside it, that no text is drawn over it or its gap, that no word beside it breaks across lines, that its own line's text and Obsidian's indent for that line leave it out, that no line around it is moved down (CodeMirror places lines by their heights, so clicks would land on other lines), the gap beside (2em) and below (1em), its width, that clicks reach every part of it, and that hovering moves nothing. In Live Preview it also types next to lists, quotes and indented lines, because Obsidian then measures their indent again. |
+| `layout` | 44 images: left, centre and right, with and without wrapping, with and without a width, markdown links, web images, inside list items, in a line indented under a list item, beside lists, quotes and indented lines, in callouts and tables, stacked, in pairs, a right and a left one that leave a narrow gap, a tall one beside a line that holds another, with captions. For each one: the alignment classes, where it sits, that it keeps the shape of its file, whether text wraps beside it, that no text is drawn over it or its gap, that no word beside it breaks across lines, that its own line's text and Obsidian's indent for that line leave it out, that no line around it is moved down (CodeMirror places lines by their heights, so clicks would land on other lines), the gap beside (2em) and below (1em), its width, that clicks reach every part of it, and that hovering moves nothing. In Live Preview it also types next to lists, quotes and indented lines, because Obsidian then measures their indent again. |
 | `captions` | The same with captions on, plus that each caption sits centred under its image, and that an image whose link gives no caption shows none (not its file path). |
-| `mouse` | Real clicks, sent through the DevTools protocol. A right-click opens the plugin's menu, and neither a right-click nor a left click moves the note. The clicks start from the usual state: the note opened with the text cursor at the top, then scrolled down to the image. Real hovering doesn't move or flicker the image. A wrapped image's resize handles can be reached and dragged. |
+| `mouse` | Real clicks, sent through the DevTools protocol. A right-click opens the plugin's menu, and neither a right-click nor a left click moves the note. The clicks start from the usual state: the note opened with the text cursor at the top, then scrolled down to the image. Real hovering doesn't move or flicker the image. A wrapped image's resize handles can be reached and dragged, and it stays aligned. How resizing changes an image's size and shape is checked by `npm run test:image-resizer`. |
 | `persistence` | Default theme. Whether alignment survives reopening a long note and scrolling down, switching notes, opening straight into Reading view, switching views, typing, restarting the plugin, the cache cleanup, renaming the image, renaming and moving the note, and a link with a `#subpath`. The long note has three vault images and a web image. These checks don't apply alignment themselves. |
 | `perf` | A note with 150 images (`--perf-images`), opened and scrolled to the bottom in both views, with the plugin on and off. It reports the time to the first image and first aligned image, frame times, long tasks, time spent in the alignment code (calls made from inside the alignment code count once), and the share of images that end up aligned. Compare the figures before and after a change to alignment. |
 
@@ -62,7 +63,7 @@ The `layout`, `captions` and `mouse` suites apply alignment to the note before m
 
 ### Known failures
 
-`KNOWN` at the top of `run.mjs` lists failures that are already reported, with their issue numbers. They are listed apart and don't fail the run. Once none of the checks an entry matches fails any more, the report says to remove the entry.
+`KNOWN` at the top of `image-alignment/run.mjs` lists failures that are already reported, with their issue numbers. They are listed apart and don't fail the run. Once none of the checks an entry matches fails any more, the report says to remove the entry.
 
 ### Reports
 
@@ -84,3 +85,23 @@ npm run test:alignment -- --plugin-dir /tmp/ic-1.5.5 --themes quick --no-fail
 ```
 
 `--vault <name>` runs in a vault you already have open instead. It copies the build into that vault, and it puts the plugin's settings and saved alignments back afterwards. It doesn't install themes there, and renaming checks follow that vault's link settings.
+
+## Image resizer, end to end
+
+`image-resizer/run.mjs` checks the image resizer in a real Obsidian, in a real note and in a popout window. Leave the test window alone while it runs: the shape checks send real mouse input to it. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`, and adds `--trials <n>`, the number of drags in the popout window (default 5).
+
+```bash
+npm run test:image-resizer
+npm run test:image-resizer -- --skip-build
+npm run test:image-resizer -- --plugin-dir /tmp/ic-1.5.5 --no-fail
+```
+
+| Suite | What it checks |
+|---|---|
+| `main window` | Hovering an image adds its resize handles, a scroll-wheel resize lets go of the image once it ends, and turning the plugin off leaves no resize frame or handle behind and keeps the image. |
+| `popout window` | A click on an image in a note in a popout window, with the events a real click sends: the plugin takes it, Obsidian doesn't select the image, focus leaves the image and the image's link is shown. Hovering adds the handles, a drag starts and changes the width, and the 95th percentile of the time a drag takes to show stays under 250ms. A forced cleanup with no view leaves no resize frame. |
+| `shape` | Default theme, alignment on. 4:3 images in a list item and on a line indented under a list item (both wrapped) and in a paragraph are resized with real scroll-wheel steps and handle drags past the room they have in their line, and the window is narrowed to 640px, with an image whose link gives a width and a height. After each step the image keeps its shape and fits its line, and its link holds the width drawn, in the image's shape. One check scrolls an image with the text cursor at the top of the note and checks that the note stays where it is. |
+| `menu` | The right-click menu, with the text cursor on line 1 and the image far below it: setting a width in the size field, **Cut**, and **Delete image and link** each change the note, and the note stays where it is. Cut puts the link on the clipboard, so the clipboard's text, HTML, RTF and image are put back afterwards. Delete moves the image to the vault's own `.trash` folder for the run, not the system trash. |
+| `general` | No resize frame left in any window once the plugin is turned off at the end, the plugin's settings put back, and no uncaught errors. |
+
+The handle, drag and cleanup checks use an image the harness adds outside the editor, with fixed measurements, so the editor doesn't redraw it while it's measured. The click checks use the image in the note, because the plugin only takes a click when Obsidian shows its own edit button on the image. The settings are changed for the run (alignment and the context menu off, resizing on, no scroll-wheel modifier; alignment on for the shape checks, the context menu on for the menu checks) and put back afterwards, with the theme and the test note's saved alignments. Each run writes `_pi/image-resizer/report.json` in the test vault and keeps the one before as `report.previous.json`.
