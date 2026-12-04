@@ -157,6 +157,8 @@ export class ImageResizer extends Component {
     private edgeCursor: ResizeCursor = 'default';
     // The image's inline size before a drag started, put back when the drag changes nothing
     private inlineSizeBeforeResize: { width: string; height: string } | null = null;
+    // The widest the dragged image can be made where it is, measured when the drag starts
+    private activeImageMaxWidth = Infinity;
 
     EDGE_SIZE = 30; // Increased constant for edge detection threshold
 
@@ -376,6 +378,80 @@ export class ImageResizer extends Component {
         return this.cachedEditorMaxWidth;
     }
 
+    /**
+     * The image's own shape, not the shape it is drawn in. CSS (max-width: 100%) narrows an image whose
+     * line has less room than its width, in a list line, beside a wrapped image or in a narrow window,
+     * and leaves its height, so the drawn box can be squeezed. Resizing kept that squeezed shape and
+     * wrote it to the link, and each scroll step squeezed the image further.
+     * A size set inline by a resize wins, as it does on screen, then the link's width and height, then
+     * the file's own shape. The drawn shape is left for when none of them is known.
+     */
+    private getImageAspectRatio(image: HTMLImageElement | HTMLVideoElement, drawnWidth: number, drawnHeight: number): number {
+        const ratioOf = (width: number, height: number) => (width > 0 && height > 0 ? width / height : 0);
+        const pixels = (value: string) => (value.endsWith("px") ? parseFloat(value) : 0);
+        const fileRatio = image.tagName === "VIDEO"
+            ? ratioOf((image as HTMLVideoElement).videoWidth, (image as HTMLVideoElement).videoHeight)
+            : ratioOf((image as HTMLImageElement).naturalWidth, (image as HTMLImageElement).naturalHeight);
+        return ratioOf(pixels(image.style.width), pixels(image.style.height))
+            || ratioOf(Number(image.getAttribute("width")), Number(image.getAttribute("height")))
+            || fileRatio
+            || drawnWidth / drawnHeight;
+    }
+
+    /**
+     * The image's drawn width, the height its own shape gives at that width, and that shape. When CSS
+     * has narrowed the image, the height is its shape's, not the height the narrowing left.
+     */
+    private getDrawnSizeInOwnShape(image: HTMLImageElement | HTMLVideoElement, rect: DOMRect): { width: number; height: number; aspectRatio: number } {
+        const aspectRatio = this.getImageAspectRatio(image, rect.width, rect.height);
+        const height = rect.width / aspectRatio;
+        return { width: rect.width, height: Number.isFinite(height) && height > 0 ? height : rect.height, aspectRatio };
+    }
+
+    /**
+     * The widest a resize can make the image: the editor's width, or the room the image has where it is
+     * when that is narrower. CSS (max-width: 100%) keeps an image within its line, which a list's indent,
+     * a wrapped image's gap or a narrow window makes narrower than the editor, and a wider size would only
+     * narrow the image and leave its height. Measured by asking for the editor's width, which is put back
+     * before anything is drawn. In a table the cell would widen instead, so there it is the editor's width.
+     */
+    private getMaxWidthForImage(image: HTMLImageElement | HTMLVideoElement): number {
+        const editorWidth = this.getCachedEditorMaxWidth();
+        if (this.isImageInTableWidget(image)) return editorWidth;
+        const { width } = image.style;
+        image.setCssStyles({ width: `${editorWidth}px` });
+        const room = image.offsetWidth;
+        image.setCssStyles({ width });
+        // 0 without layout
+        return room > 0 ? Math.min(room, editorWidth) : editorWidth;
+    }
+
+    /**
+     * Drops the size a resize set inline once the image's link holds it. Obsidian sets the link's size as
+     * the image's width and height attributes, which draw it the same, and the stylesheet keeps an image
+     * with both in its link's shape when its line narrows, as in a narrow window. An inline height wins
+     * over the stylesheet, so the image was squeezed instead: its width narrowed and its height stayed.
+     * Not while the image is still being resized: a drag reads its size back from the inline style when
+     * it ends. Obsidian may set the attributes after the edit is drawn, so this looks again a frame later.
+     */
+    private dropInlineSizeOnceLinkHoldsIt(image: HTMLImageElement | null) {
+        if (!image) return;
+        const drop = (): boolean => {
+            const isResizing = this.resizeState.isResizing || this.resizeState.isScrolling;
+            if (isResizing && this.activeImage === image) return true;
+            const attrWidth = Number(image.getAttribute("width"));
+            const attrHeight = Number(image.getAttribute("height"));
+            const { width, height } = image.style;
+            if (!(attrWidth > 0 && attrHeight > 0) || !width.endsWith("px") || !height.endsWith("px")) return false;
+            // Within a pixel: a resize can leave a fraction, and the link holds whole pixels
+            if (Math.abs(parseFloat(width) - attrWidth) > 1 || Math.abs(parseFloat(height) - attrHeight) > 1) return false;
+            image.style.removeProperty("width");
+            image.style.removeProperty("height");
+            return true;
+        };
+        if (!drop()) window.requestAnimationFrame(() => { drop(); });
+    }
+
     // onActiveLeafChange(markdownView: MarkdownView) {
     //     this.cleanupHandles();
     //     this.onload(markdownView);
@@ -447,7 +523,7 @@ export class ImageResizer extends Component {
         return tableWidget;
     }
 
-    private isImageInTableWidget(image: HTMLImageElement): boolean {
+    private isImageInTableWidget(image: HTMLElement): boolean {
         return image.closest(".cm-table-widget") !== null;
     }
 
@@ -1060,14 +1136,16 @@ export class ImageResizer extends Component {
             ? "border"
             : resizeTarget.getAttr("data-handle-type") || null;
 
-        // Get initial dimensions and calculate aspect ratio
+        // Get initial dimensions and the image's own shape: a narrowed image is drawn squeezed
         const rect = this.activeImage.getBoundingClientRect();
         if (rect) {
             this.startX = event.clientX;
             this.startY = event.clientY;
-            this.initialWidth = rect.width;
-            this.initialHeight = rect.height;
-            this.initialAspectRatio = this.initialWidth / this.initialHeight;
+            const start = this.getDrawnSizeInOwnShape(this.activeImage, rect);
+            this.initialWidth = start.width;
+            this.initialHeight = start.height;
+            this.initialAspectRatio = start.aspectRatio;
+            this.activeImageMaxWidth = this.getMaxWidthForImage(this.activeImage);
 
             // Ensure inline styles are initialized to pixel values so subsequent updates are visible
             if (this.activeImage) {
@@ -1172,8 +1250,8 @@ export class ImageResizer extends Component {
                 }
             }
 
-            // Apply editor width constraint
-            const maxEditorWidth = this.getCachedEditorMaxWidth();
+            // Apply the editor's width, or the room the image has in its line when that is narrower
+            const maxEditorWidth = Math.min(this.getCachedEditorMaxWidth(), this.activeImageMaxWidth);
 
             if (newWidth > maxEditorWidth) {
                 const aspectRatio = this.initialAspectRatio;
@@ -1289,6 +1367,8 @@ export class ImageResizer extends Component {
         // Mark flags
         this.resizeState.isDragging = false;
         this.resizeState.isResizing = false;
+        // The drag is over: once the link holds its size, the inline size goes
+        this.dropInlineSizeOnceLinkHoldsIt(this.activeImage);
 
         // The resize is over: the external image's cursor follows the pointer again
         if (this.activeImage.hasClass("image-resize-border")) {
@@ -1342,19 +1422,26 @@ export class ImageResizer extends Component {
         this.resizeState.isScrolling = true;
         this.activeImage = image;
 
-        // Get initial dimensions
+        // Get initial dimensions and the image's own shape: a narrowed image is drawn squeezed
         const rect = image.getBoundingClientRect();
         if (!rect) return;
 
-        this.initialWidth = rect.width;
-        this.initialHeight = rect.height;
-        this.initialAspectRatio = this.initialWidth / this.initialHeight;
+        const start = this.getDrawnSizeInOwnShape(image, rect);
+        this.initialWidth = start.width;
+        this.initialHeight = start.height;
+        this.initialAspectRatio = start.aspectRatio;
 
         // Calculate new dimensions
         let { newWidth, newHeight } = this.resizeImageScrollWheel(event, image);
 
-        // Apply editor width constraint
-        const maxEditorWidth = this.getCachedEditorMaxWidth();
+        // Prefer the declared style width units to decide whether to keep % or use px
+        const declaredWidth = image.style.width || "";
+
+        // Apply the editor's width, or for a width in pixels the room the image has in its line when that
+        // is narrower: past it, the image would only be narrowed, and grow taller on each step
+        const maxEditorWidth = declaredWidth.endsWith("%")
+            ? this.getCachedEditorMaxWidth()
+            : this.getMaxWidthForImage(image);
 
         if (newWidth > maxEditorWidth) {
             const aspectRatio = this.initialAspectRatio;
@@ -1363,8 +1450,6 @@ export class ImageResizer extends Component {
         }
 
         // Update visual dimensions immediately
-        // Prefer the declared style width units to decide whether to keep % or use px
-        const declaredWidth = image.style.width || "";
         if (declaredWidth.endsWith("%")) {
             image.style.width = `${newWidth}%`;
         } else {
@@ -1447,7 +1532,11 @@ export class ImageResizer extends Component {
             this.resizeState.isScrolling = false;
             this.activeImage = null;
 
-            if (!isTableImage) return;
+            if (!isTableImage) {
+                // The scroll is over: once the link holds its size, the inline size goes
+                this.dropInlineSizeOnceLinkHoldsIt(image);
+                return;
+            }
 
             if (tableScrollResizeContext) {
                 this.commitTableScrollResize(
@@ -1526,8 +1615,8 @@ export class ImageResizer extends Component {
             newWidth = Math.max(22, newWidth); // Minimum width
         }
 
-        // Calculate height maintaining aspect ratio
-        const aspectRatio = img.clientWidth / img.clientHeight;
+        // Calculate height maintaining the image's own aspect ratio, not the drawn one
+        const aspectRatio = this.getImageAspectRatio(img, img.clientWidth, img.clientHeight);
         let newHeight = Math.max(22, newWidth / aspectRatio);
 
         // Round values
@@ -1782,6 +1871,8 @@ export class ImageResizer extends Component {
         // Apply changes atomically
         if (changes.length > 0) {
             editor.transaction({ changes });
+            // Written after the resize ended, as when the size is saved with an alignment first
+            this.dropInlineSizeOnceLinkHoldsIt(image);
         }
         // Set cursor position based on setting, even if no textual changes were needed
         if (cursorPosition && this.plugin.settings.resizeCursorLocation !== "none") {

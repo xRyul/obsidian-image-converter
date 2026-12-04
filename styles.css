@@ -3287,6 +3287,21 @@ button.image-converter-encoder-detected:hover,
 	z-index: 1;
 }
 
+/* ===== An image with a width and a height keeps its shape when its line narrows ===== */
+/* A link's size, such as ![[image.png|257x740]], becomes the image's width and height attributes.
+   Obsidian narrows an image to its line (max-width: 100%) and keeps the height, so in a narrow window,
+   a list line or beside a wrapped image it was squeezed: 120x740. height: auto with the link's own
+   shape scales it down instead, and at full width it is the link's size, as before. The shape is the
+   link's, not the file's, so a link stretched on purpose stays stretched.
+   :where() keeps this at (0,0,1), above only the attributes, so a theme that sizes images wins.
+   attr() with a type needs Chromium 133: an older Obsidian installer keeps Obsidian's own behaviour */
+@supports (aspect-ratio: attr(width type(<number>)) / attr(height type(<number>))) {
+	:where(.markdown-source-view.mod-cm6, .markdown-rendered) img:where([width][height]) {
+		height: auto;
+		aspect-ratio: attr(width type(<number>)) / attr(height type(<number>));
+	}
+}
+
 /* --- List Handle Position --- */
 /* Reset line-height - probably not needed anymore */
 /* .cm-line .image-resize-container li {
