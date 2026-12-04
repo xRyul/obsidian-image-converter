@@ -7,7 +7,7 @@ import {
     FolderPreset,
     FilenamePreset,
     ConversionPreset,
-} from "./ImageConverterSettings";
+} from "./settings/types";
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { getVaultConfigString } from "./utils/vaultConfig";

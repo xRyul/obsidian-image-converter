@@ -15,7 +15,7 @@ import {
     ActiveSelection,
     Path,
 } from 'fabric';
-import { ConfirmDialog } from '../ImageConverterSettings';
+import { ConfirmDialog } from '../settings/modals/ConfirmDialog';
 import ImageConverterPlugin from '../main';
 import { ToolMode, ToolPreset, BlendMode, BRUSH_SIZES, BRUSH_OPACITIES, DrawingBrushWithComposite } from './types';
 import { hexToRgba, rgbaToHex, rgbaToHexWithAlpha, analyzeImageColors, updateRgbaOpacity } from './utils/colorUtils';

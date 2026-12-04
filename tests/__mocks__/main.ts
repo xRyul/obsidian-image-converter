@@ -3,7 +3,7 @@
  */
 
 import { Plugin } from 'obsidian';
-import type { ImageConverterSettings } from '../../src/ImageConverterSettings';
+import type { ImageConverterSettings } from '../../src/settings/types';
 
 export default class ImageConverterPlugin extends Plugin {
   settings: Partial<ImageConverterSettings> = {};

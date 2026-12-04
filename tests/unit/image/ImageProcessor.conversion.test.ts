@@ -24,7 +24,7 @@ vi.mock('sortablejs');
 vi.mock('@/main');
 
 import { ImageProcessor } from '../../../src/ImageProcessor';
-import { DEFAULT_SETTINGS } from '../../../src/ImageConverterSettings';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import { SupportedImageFormats } from '../../../src/SupportedImageFormats';
 import { 
   makePngBytes, 

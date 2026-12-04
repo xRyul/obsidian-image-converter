@@ -15,7 +15,7 @@ import moment from 'moment';
 import 'moment/locale/en-gb';
 import { FileSystemAdapter, Platform } from 'obsidian';
 import { VariableProcessor, getPlatformName } from '../../../src/VariableProcessor';
-import { DEFAULT_SETTINGS } from '../../../src/ImageConverterSettings';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
 // Suite 1: core variables

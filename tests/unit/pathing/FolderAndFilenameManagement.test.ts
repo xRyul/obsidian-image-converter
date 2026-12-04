@@ -5,7 +5,8 @@ import { FileSystemAdapter, type TFile } from 'obsidian';
 import { FolderAndFilenameManagement } from '../../../src/FolderAndFilenameManagement';
 import { VariableProcessor } from '../../../src/VariableProcessor';
 import { SupportedImageFormats } from '../../../src/SupportedImageFormats';
-import { DEFAULT_SETTINGS, type FolderPreset, type FilenamePreset, type ConversionPreset } from '../../../src/ImageConverterSettings';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import type { FolderPreset, FilenamePreset, ConversionPreset } from '../../../src/settings/types';
 import {
   fakeApp,
   fakeVault,

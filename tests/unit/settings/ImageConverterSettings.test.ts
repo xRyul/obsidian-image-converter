@@ -1,8 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/await-thenable, @typescript-eslint/unbound-method, obsidianmd/hardcoded-config-path */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
-import { AvailableVariablesModal, ImageConverterSettingTab, DEFAULT_SETTINGS, type ConversionPreset, type FilenamePreset } from '../../../src/ImageConverterSettings';
-import type { LinkFormatPreset } from '../../../src/LinkFormatSettings';
+import { ImageConverterSettingTab } from '../../../src/settings/ImageConverterSettingTab';
+import { AvailableVariablesModal } from '../../../src/settings/modals/AvailableVariablesModal';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import type { ConversionPreset, FilenamePreset } from '../../../src/settings/types';
+import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
 import { App, Notice, Platform } from 'obsidian';
 import { crossPlatformPathPattern } from '../../helpers/test-setup';
 

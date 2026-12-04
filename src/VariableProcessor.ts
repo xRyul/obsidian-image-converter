@@ -1,6 +1,6 @@
 // VariableProcessor.ts
 import { App, FileSystemAdapter, Platform, TFile, moment as obsidianMomentModule } from "obsidian";
-import { ImageConverterSettings } from "./ImageConverterSettings";
+import { ImageConverterSettings } from "./settings/types";
 
 type MomentModule = typeof import('moment');
 // Obsidian exports `moment`, but the upstream typings can treat it as non-callable in TS5.9.

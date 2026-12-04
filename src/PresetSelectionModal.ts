@@ -4,11 +4,11 @@ import {
     ConversionPreset,
     FilenamePreset,
     FolderPreset,
-    GlobalPreset,
-    AvailableVariablesModal
-} from "./ImageConverterSettings";
-import { LinkFormatPreset } from "./LinkFormatSettings";
-import { NonDestructiveResizePreset } from "./NonDestructiveResizeSettings";
+    GlobalPreset
+} from "./settings/types";
+import { AvailableVariablesModal } from "./settings/modals/AvailableVariablesModal";
+import { LinkFormatPreset } from "./settings/LinkFormatSettings";
+import { NonDestructiveResizePreset } from "./settings/NonDestructiveResizeSettings";
 import { VariableProcessor } from "./VariableProcessor";
 import ImageConverterPlugin from "./main";
 

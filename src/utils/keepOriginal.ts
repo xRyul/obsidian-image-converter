@@ -1,7 +1,7 @@
 // Decides when the original image is kept in place of the converted one:
 // the image was not converted, or the conversion saves too little.
 
-import type { ConversionPreset, ImageConverterSettings, OutputFormat } from "../ImageConverterSettings";
+import type { ConversionPreset, ImageConverterSettings, OutputFormat } from "../settings/types";
 import * as isobmff from "../metadata/containers/isobmff";
 import * as jpeg from "../metadata/containers/jpeg";
 import * as png from "../metadata/containers/png";

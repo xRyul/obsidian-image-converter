@@ -12,9 +12,9 @@ import { SupportedImageFormats } from "./SupportedImageFormats";
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
 import { ImageProcessor } from "./ImageProcessor";
 import { VariableProcessor } from "./VariableProcessor";
-import { LinkFormatPreset } from "./LinkFormatSettings";
+import { LinkFormatPreset } from "./settings/LinkFormatSettings";
 import { LinkFormatter } from "./LinkFormatter";
-import { NonDestructiveResizePreset } from "./NonDestructiveResizeSettings";
+import { NonDestructiveResizePreset } from "./settings/NonDestructiveResizeSettings";
 import { ContextMenu } from "./ContextMenu";
 // import { ImageAlignment } from './ImageAlignment';
 import { ImageAlignmentManager } from './ImageAlignmentManager';
@@ -33,13 +33,13 @@ import { loadOsAndPath } from "./utils/nodeModules";
 // Settings tab and all DEFAULTS
 import {
     ImageConverterSettings,
-    DEFAULT_SETTINGS,
-    ImageConverterSettingTab,
     ConversionPreset,
     FilenamePreset,
-    FolderPreset,
-    ConfirmDialog
-} from "./ImageConverterSettings";
+    FolderPreset
+} from "./settings/types";
+import { DEFAULT_SETTINGS } from "./settings/defaults";
+import { ImageConverterSettingTab } from "./settings/ImageConverterSettingTab";
+import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
 import { PresetSelectionModal } from "./PresetSelectionModal";
 

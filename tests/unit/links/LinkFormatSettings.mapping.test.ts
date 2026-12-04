@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LinkFormatter } from '../../../src/LinkFormatter';
-import { type LinkFormatPreset } from '../../../src/LinkFormatSettings';
+import { type LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
 import { fakeAppWithResourcePath, fakeTFile } from '../../factories/obsidian';
 
 function makeAppWithFile(path: string): { app: ReturnType<typeof fakeAppWithResourcePath>['app']; file: ReturnType<typeof fakeTFile> } {

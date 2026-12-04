@@ -17,7 +17,7 @@ import {
 import { joinVaultPath, parseVaultPath, vaultDirname } from "./utils/vaultPath";
 import ImageConverterPlugin from "./main";
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
-import { ConfirmDialog } from "./ImageConverterSettings";
+import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { ImageAnnotationModal } from "./ImageAnnotation";
 import { Crop } from "./Crop";

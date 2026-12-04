@@ -1,7 +1,8 @@
 // ImageProcessor.ts
 import { Notice, Platform } from "obsidian";
 import { SupportedImageFormats } from "./SupportedImageFormats";
-import { ConversionPreset, ImageConverterSettings, DEFAULT_SETTINGS } from "./ImageConverterSettings";
+import { ConversionPreset, ImageConverterSettings } from "./settings/types";
+import { DEFAULT_SETTINGS } from "./settings/defaults";
 import { normalizeExecutablePath } from "./utils/ffmpegPath";
 import { type ChildProcess, importNodeModules, importSpawn, loadOsAndPath } from "./utils/nodeModules";
 import { transferMetadata } from "./metadata/transferMetadata";

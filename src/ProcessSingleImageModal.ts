@@ -1,7 +1,7 @@
 // ProcessSingleImageModal.ts
 import { App, Modal, Notice, TFile, Setting, MarkdownView } from "obsidian";
 import ImageConverterPlugin from "./main";
-import { OutputFormat, ResizeMode, EnlargeReduce } from "./ImageConverterSettings";
+import { OutputFormat, ResizeMode, EnlargeReduce } from "./settings/types";
 import { ENCODER_CONFIGS, ImageProcessor } from "./ImageProcessor";
 import { findFfmpegExecutablePath, normalizeExecutablePath } from "./utils/ffmpegPath";
 import { addInfoIcon } from "./utils/settingInfo";

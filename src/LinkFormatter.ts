@@ -5,8 +5,8 @@ import { EditorView } from "@codemirror/view";
 interface ObsidianEditorWithCM {
     cm: EditorView;
 }
-import { LinkFormat, PathFormat } from "./LinkFormatSettings";
-import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./NonDestructiveResizeSettings";
+import { LinkFormat, PathFormat } from "./settings/LinkFormatSettings";
+import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./settings/NonDestructiveResizeSettings";
 
 
 export class LinkFormatter {

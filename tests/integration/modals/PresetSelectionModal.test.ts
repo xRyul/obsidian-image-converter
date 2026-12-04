@@ -4,9 +4,9 @@ import { PresetSelectionModal } from '../../../src/PresetSelectionModal';
 import ImageConverterPlugin from '../../../src/main';
 import { App } from 'obsidian';
 import { VariableProcessor } from '../../../src/VariableProcessor';
-import type { ConversionPreset, FilenamePreset, FolderPreset } from '../../../src/ImageConverterSettings';
-import type { LinkFormatPreset } from '../../../src/LinkFormatSettings';
-import type { NonDestructiveResizePreset } from '../../../src/NonDestructiveResizeSettings';
+import type { ConversionPreset, FilenamePreset, FolderPreset } from '../../../src/settings/types';
+import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
+import type { NonDestructiveResizePreset } from '../../../src/settings/NonDestructiveResizeSettings';
 
 function makeAppWithVault(files: string[] = []) {
   const imageFiles = files.map((name) => ({
