@@ -229,12 +229,6 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	/* HIDDEN - Remove this to show titles */
 }
 
-.image-converter-preset-group-description {
-	font-size: var(--font-ui-smaller);
-	color: var(--text-muted);
-	margin-bottom: 1em;
-}
-
 /* ---------------------- Preset Card ------------------------------- */
 .image-converter-preset-card {
 	border: 1px solid var(--background-modifier-border);

@@ -292,8 +292,9 @@ export class Setting {
   }
   
   setClass(cls: string): this { this.settingEl.classList.add(cls); return this; }
-  setName(_name: string): this { return this; }
-  setDesc(_desc: string): this { return this; }
+  setName(name: string): this { this.nameEl.textContent = name; return this; }
+  setDesc(desc: string): this { this.descEl.textContent = desc; return this; }
+  setHeading(): this { this.settingEl.classList.add('setting-item-heading'); return this; }
   setTooltip(_text: string): this { return this; }
   addText(cb: (text: TextComponent) => void): this { const textComponent = new TextComponent(this.controlEl); cb(textComponent); this.components.push(textComponent); return this; }
   addTextArea(cb: (text: TextComponent) => void): this { const textComponent = new TextComponent(this.controlEl); cb(textComponent); this.components.push(textComponent); return this; }

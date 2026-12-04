@@ -665,6 +665,24 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(plugin.settings.nonDestructiveResizeSettings.selectedResizePreset).toBe(DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset);
   });
 
+  it.each([
+    ['folder', 'Folder presets', 'Define where converted images will be stored.'],
+    ['filename', 'Filename presets', 'Control how converted images are named.'],
+    ['conversion', 'Conversion presets', 'Control the output format, quality, and resizing options'],
+    ['linkformat', 'Link format presets', 'Determine how image links are inserted into notes.'],
+    ['resize', 'Resize presets', 'Configure non-destructive resizing options'],
+  ] as const)('the %s tab titles its presets with a settings heading, not an HTML heading', (category, title, description) => {
+    tab.activeTab = category;
+    tab.display();
+
+    const header = tab.containerEl.querySelector('.image-converter-preset-group-header')!;
+    const heading = header.querySelector('.setting-item-heading')!;
+
+    expect(header.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+    expect(heading.textContent).toContain(title);
+    expect(heading.textContent).toContain(description);
+  });
+
   it('11.10 Filename preset cards show stored preset names and the template in the summary', async () => {
     tab.activeTab = 'filename';
     tab.display();

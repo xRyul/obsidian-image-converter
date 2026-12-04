@@ -1435,15 +1435,10 @@ export class ImageConverterSettingTab extends PluginSettingTab {
             "image-converter-preset-group-header" // Add a wrapper for header and description
         );
 
-        headerContainer.createEl("h3", { text: title, cls: "settings-group-heading" });
-
-        // --- Add explanation here ---
+        const heading = new Setting(headerContainer).setName(title).setHeading();
         const description = this.getPresetGroupDescription(activePresetSetting);
         if (description) {
-            headerContainer.createEl("p", {
-                text: description,
-                cls: "image-converter-preset-group-description",
-            });
+            heading.setDesc(description);
         }
 
         const cardsContainer = groupContainer.createDiv(
