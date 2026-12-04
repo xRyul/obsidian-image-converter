@@ -10,6 +10,8 @@
 //   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
 //   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
 //                restarting the plugin, renaming and moving notes and images
+//   windows      a note in a popout window, the same note in two windows, another note beside it
+//                with the same image, and turning the plugin off with a popout window open
 //   perf         time to open and scroll a long note with many images, plugin on and off
 (() => {
 	const ID = "image-converter";
@@ -144,6 +146,8 @@
 	const setStatus = (text) => {
 		H.status = `running ${text}`;
 	};
+	// Uncaught errors, in the main window and in a popout window the checks open
+	const recordUncaught = (e) => REPORT?.errors.push(String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e));
 
 	// ---------- fixtures
 
@@ -330,10 +334,11 @@
 		await sleep(700);
 		await frames(2);
 	}
-	const root = (mode) => leaf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-reading-view" : ".markdown-source-view");
+	// lf: another tab than the test tab, such as one in a popout window
+	const root = (mode, lf = leaf) => lf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-reading-view" : ".markdown-source-view");
 	const keyRe = (key) => new RegExp(`/${key}\\.png(\\?|$)`);
-	const findImg = (mode, key) => {
-		const r = root(mode);
+	const findImg = (mode, key, lf = leaf) => {
+		const r = root(mode, lf);
 		if (!r) return null;
 		const re = keyRe(key);
 		return [...r.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
@@ -420,10 +425,10 @@
 		return contentBox(img.closest(".cm-line") || img.closest(".cm-content"));
 	}
 	const normaliseText = (t) => t.replace(/^[\s>\-*+••]+/, "");
-	function textEl(mode, start) {
+	function textEl(mode, start, lf = leaf) {
 		if (!start) return null;
 		const sel = mode === "reading" ? ".markdown-preview-view p, .markdown-preview-view li" : ".cm-content .cm-line, .cm-content p, .cm-content li";
-		const all = [...root(mode).querySelectorAll(sel)].filter((e) => normaliseText(e.textContent).startsWith(start));
+		const all = [...root(mode, lf).querySelectorAll(sel)].filter((e) => normaliseText(e.textContent).startsWith(start));
 		// the innermost element that starts with the text
 		return all.find((e) => !all.some((o) => o !== e && e.contains(o))) || null;
 	}
@@ -431,8 +436,10 @@
 	function textRects(el) {
 		if (!el) return [];
 		const out = [];
-		const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-		const range = document.createRange();
+		// the element's own document: it can be in a popout window
+		const doc = el.ownerDocument;
+		const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		const range = doc.createRange();
 		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 			if (!node.textContent.trim()) continue;
 			if (node.parentElement?.closest(EXCLUDE)) continue;
@@ -1200,6 +1207,287 @@
 	}
 	const srcOfPath = (path) => app.vault.getResourcePath(app.vault.getAbstractFileByPath(path));
 
+	// ---------- suite: windows
+
+	// Which window and which note get an alignment, and what is left once the plugin is turned off.
+	// Default theme only: no theme changes either.
+	const W_NOTE = `${DIR}/Windows note.md`;
+	const W_OTHER = `${DIR}/Windows other note.md`;
+	const W_KEY = "wa";
+	const ALIGN_SELECTOR = ALIGN_CLASSES.map((c) => `.${c}`).join(",");
+	// elements with an alignment class, in a document or an element
+	const alignedIn = (el) => (el ? el.querySelectorAll(ALIGN_SELECTOR).length : 0);
+	const floatOf = (img) => {
+		const box = img.closest(".image-embed") || img;
+		return box.ownerDocument.defaultView.getComputedStyle(box).float;
+	};
+	const viewState = (path, mode) => ({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false } });
+	// { leaf, win }: the popout window open now
+	let popout = null;
+	// a tab beside the test tab, in the main window
+	let splitLeaf = null;
+
+	async function openPopout(path, mode) {
+		if (typeof app.workspace.openPopoutLeaf !== "function") throw new Error("this Obsidian has no popout windows (app.workspace.openPopoutLeaf)");
+		const before = new Set(remote.BrowserWindow.getAllWindows().map((w) => w.id));
+		const lf = app.workspace.openPopoutLeaf();
+		await sleep(900);
+		// The same size each run, and drawn at full speed while it is behind the main window
+		for (const w of remote.BrowserWindow.getAllWindows()) {
+			if (before.has(w.id)) continue;
+			try {
+				w.setContentSize(900, 760);
+				w.webContents.setBackgroundThrottling(false);
+			} catch (error) {
+				// a window that closed meanwhile
+			}
+		}
+		const win = lf.view?.containerEl?.ownerDocument?.defaultView;
+		if (!win || win === window) {
+			lf.detach();
+			throw new Error("openPopoutLeaf did not open a separate window");
+		}
+		win.addEventListener("error", recordUncaught);
+		win.addEventListener("unhandledrejection", recordUncaught);
+		popout = { leaf: lf, win };
+		await lf.setViewState({ ...viewState(path, mode), active: true });
+		await waitFor(() => root(mode, lf), 3000);
+		await sleep(700);
+		await frames(2);
+		return lf;
+	}
+	function closePopout() {
+		if (!popout) return;
+		try {
+			popout.win.removeEventListener("error", recordUncaught);
+			popout.win.removeEventListener("unhandledrejection", recordUncaught);
+		} catch (error) {
+			// the window is already closed
+		}
+		popout.leaf.detach();
+		popout = null;
+	}
+	function closeSplit() {
+		if (splitLeaf) splitLeaf.detach();
+		splitLeaf = null;
+	}
+
+	async function imageIn(lf, mode) {
+		const img = await waitFor(() => findImg(mode, W_KEY, lf), 4000);
+		if (img) await imageLoaded(img);
+		await frames(1);
+		return findImg(mode, W_KEY, lf);
+	}
+	// Whether the text after a right image sits beside it: every line beside the image ends left of it
+	function textBeside(mode, lf, img) {
+		const box = (img.closest(".image-embed") || img).getBoundingClientRect();
+		const lines = lineRects(textEl(mode, `${W_KEY}: `, lf));
+		const beside = lines.filter((l) => l.t < box.bottom - 2 && l.b > box.top + 2);
+		const under = beside.filter((l) => l.r > box.left + 1);
+		if (!lines.length) return { ok: false, got: "no text found" };
+		if (!beside.length) return { ok: false, got: "all of it below the image" };
+		if (under.length) return { ok: false, got: `${under.length} of ${beside.length} lines beside it run under it` };
+		return { ok: true, got: `${beside.length} lines beside it` };
+	}
+	// Changes the alignment the way the image's menu does, from the given tab
+	async function alignFromMenu(lf, mode, align, wrap) {
+		app.workspace.setActiveLeaf(lf, { focus: true });
+		await frames(2);
+		const active = app.workspace.getActiveFile()?.path;
+		if (active !== W_NOTE) throw new Error(`the active note is ${active || "none"}, not ${W_NOTE}`);
+		const img = findImg(mode, W_KEY, lf);
+		if (!img) throw new Error("the image is not drawn in that tab");
+		await aligner().updateImageAlignment(img, { align, wrap });
+		await sleep(500);
+		await frames(2);
+	}
+
+	async function windowsInView(mode, src) {
+		const ctx = (c) => ({ suite: "windows", mode, case: c });
+		await mgr().saveImageAlignmentToCache(W_NOTE, src, "right", "", "", true);
+
+		setStatus(`windows · ${mode} · open a note in a popout window`);
+		const pl = await openPopout(W_NOTE, mode);
+		{
+			// The plugin aligns it by itself: nothing here applies alignment
+			const c = ctx("open a note in a popout window");
+			const img = await imageIn(pl, mode);
+			const want = wantState({ align: "right", wrap: true });
+			rec(c, "saved alignment shown", alignState(img) === want, alignState(img), want);
+			if (img) {
+				rec(c, "floats right", floatOf(img) === "right", floatOf(img), "right");
+				const t = textBeside(mode, pl, img);
+				rec(c, "text wraps beside it", t.ok, t.got, "every line beside it ends left of it");
+			}
+		}
+
+		setStatus(`windows · ${mode} · the same note in two windows`);
+		await openFresh(W_NOTE, mode);
+		await imageIn(leaf, mode);
+		app.workspace.setActiveLeaf(leaf, { focus: false });
+		await frames(1);
+		splitLeaf = app.workspace.getLeaf("split", "vertical");
+		await splitLeaf.setViewState({ ...viewState(W_OTHER, mode), active: false });
+		await waitFor(() => root(mode, splitLeaf), 3000);
+		await imageIn(splitLeaf, mode);
+
+		const same = ctx("the same note in the main window and a popout window");
+		// in the main window, beside the note: the same document as the image changed from the main window
+		const beside = ctx("another note beside it shows the same image");
+		const otherState = () => {
+			const img = findImg(mode, W_KEY, splitLeaf);
+			return img ? `${alignState(img)}, float ${floatOf(img)}` : "not drawn";
+		};
+		for (const [from, to, lf, align, wrap] of [
+			["the main window", "the popout", leaf, "left", true],
+			["the popout", "the main window", pl, "center", false],
+		]) {
+			await alignFromMenu(lf, mode, align, wrap);
+			const want = wantState({ align, wrap });
+			const inMain = alignState(findImg(mode, W_KEY, leaf));
+			const inPopout = alignState(findImg(mode, W_KEY, pl));
+			rec(same, `a change in ${from} shows in ${to}`, inMain === want && inPopout === want, `main: ${inMain}, popout: ${inPopout}`, `both: ${want}`);
+			const other = otherState();
+			rec(beside, `keeps its own alignment after a change in ${from}`, other === "none, float none", other, "none, float none");
+		}
+		closeSplit();
+		closeTestLeaf();
+		closePopout();
+		await sleep(300);
+	}
+
+	// Obsidian's event handlers, per emitter and event: Obsidian keeps them in each emitter's `_`
+	function handlerCounts() {
+		const out = {};
+		for (const [name, emitter] of [["vault", app.vault], ["workspace", app.workspace], ["metadataCache", app.metadataCache]]) {
+			const map = emitter?._;
+			if (!map || typeof map !== "object") return null;
+			for (const [event, list] of Object.entries(map)) out[`${name} ${event}`] = Array.isArray(list) ? list.length : 0;
+		}
+		return out;
+	}
+	async function setDefaultAlignment(value) {
+		if (plugin()) {
+			plugin().settings.imageAlignmentDefaultAlignment = value;
+			await plugin().saveSettings();
+			return;
+		}
+		const path = `${app.vault.configDir}/plugins/${ID}/data.json`;
+		const data = JSON.parse(await app.vault.adapter.read(path));
+		data.imageAlignmentDefaultAlignment = value;
+		await app.vault.adapter.write(path, JSON.stringify(data, null, 2));
+	}
+
+	async function windowsPluginOff(src) {
+		const on = { suite: "windows", mode: "lp", case: "turn the plugin on with a popout window open" };
+		const off = { suite: "windows", mode: "lp", case: "turn the plugin off with a popout window open" };
+		const defaultBefore = plugin().settings.imageAlignmentDefaultAlignment;
+		await mgr().saveImageAlignmentToCache(W_NOTE, src, "right", "", "", true);
+		try {
+			setStatus("windows · turn the plugin on with a popout window open");
+			const pl = await openPopout(W_NOTE, "lp");
+			await openFresh(W_NOTE, "lp");
+			await imageIn(leaf, "lp");
+			await imageIn(pl, "lp");
+			await app.plugins.disablePlugin(ID);
+			await sleep(300);
+			const handlersOff = handlerCounts();
+			await app.plugins.enablePlugin(ID);
+			await waitFor(() => mgr(), 8000);
+			await sleep(1200);
+			{
+				const want = wantState({ align: "right", wrap: true });
+				const inMain = alignState(findImg("lp", W_KEY));
+				const inPopout = alignState(findImg("lp", W_KEY, pl));
+				rec(on, "saved alignment shown in both windows", inMain === want && inPopout === want, `main: ${inMain}, popout: ${inPopout}`, `both: ${want}`);
+			}
+
+			setStatus("windows · turn the plugin off with a popout window open");
+			// With a default alignment, anything the plugin still did once off would show: it has
+			// forgotten the saved alignments by then, so it would give the image the default and save that
+			await setDefaultAlignment("left");
+			app.workspace.setActiveLeaf(leaf, { focus: true });
+			await frames(2);
+			const img = findImg("lp", W_KEY);
+			if (!img) throw new Error("the image is not drawn in the main window");
+			// A change from the menu applies the note's alignments again 50ms later: turn the plugin off before that
+			await aligner().updateImageAlignment(img, { align: "center", wrap: false });
+			const t0 = performance.now();
+			await app.plugins.disablePlugin(ID);
+			const offMs = R1(performance.now() - t0);
+			const handlersAfter = handlerCounts();
+			const popoutDoc = pl.view.containerEl.ownerDocument;
+			const counts = () => `main: ${alignedIn(document)}, popout: ${alignedIn(popoutDoc)}`;
+			rec(off, "turns off within 1 s", offMs <= 1000, `${offMs}ms`, "<= 1000ms");
+			rec(off, "no alignment left in the main window", alignedIn(document) === 0, `${alignedIn(document)} elements`, "0 elements");
+			rec(off, "no alignment left in the popout window", alignedIn(popoutDoc) === 0, `${alignedIn(popoutDoc)} elements`, "0 elements");
+			if (!handlersOff || !handlersAfter) rec(off, "removes the event handlers it added", null, "this Obsidian keeps its event handlers elsewhere", "none left");
+			else {
+				const left = Object.keys(handlersAfter)
+					.filter((k) => handlersAfter[k] > (handlersOff[k] || 0))
+					.map((k) => `${k} +${handlersAfter[k] - (handlersOff[k] || 0)}`);
+				rec(off, "removes the event handlers it added", left.length === 0, left.join(", ") || "none left", "none left");
+			}
+			await sleep(600);
+			rec(off, "nothing aligns an image afterwards", alignedIn(document) + alignedIn(popoutDoc) === 0, counts(), "main: 0, popout: 0");
+			// Both windows draw their image again, in Reading view. A tab keeps its Live Preview too, so
+			// only the Reading view is counted: what is drawn now, not what an earlier check found
+			await switchMode("reading");
+			await pl.setViewState({ ...viewState(W_NOTE, "reading"), active: false });
+			await sleep(900);
+			const drawn = [findImg("reading", W_KEY), findImg("reading", W_KEY, pl)].every(Boolean);
+			const inMain = alignedIn(root("reading"));
+			const inPopout = alignedIn(root("reading", pl));
+			rec(off, "images drawn after turning off are not aligned", drawn && inMain + inPopout === 0, drawn ? `main: ${inMain}, popout: ${inPopout}` : "an image was not drawn", "main: 0, popout: 0");
+		} finally {
+			closeTestLeaf();
+			closePopout();
+			await sleep(300);
+			// the default goes back before the plugin starts again, so it aligns nothing with it
+			await setDefaultAlignment(defaultBefore);
+			if (!plugin()) {
+				await app.plugins.enablePlugin(ID);
+				await waitFor(() => mgr(), 8000);
+				await sleep(800);
+			}
+		}
+		const saved = mgr().getImageAlignment(W_NOTE, src);
+		const got = saved ? `${saved.position}${saved.wrap ? ", wrap" : ""}` : "none saved";
+		rec(off, "the alignment chosen just before turning off is saved", got === "center", got, "center");
+	}
+
+	async function windowsSuite() {
+		await setTheme("");
+		// The test tabs open beside this one, in the main window: make it before a popout window is active
+		await ensureBaseLeaf();
+		await ensureFolder(IMG);
+		await writeBinary(`${IMG}/${W_KEY}.png`, await drawPng(600, 450, W_KEY, 200));
+		for (const path of [W_NOTE, W_OTHER]) mgr().removeNoteFromCache(path);
+		await writeText(W_NOTE, ["# Windows", "", `![[${IMG}/${W_KEY}.png|200]]`, `${W_KEY}: ${LOREM}`, "", "The end of the note.", ""].join("\n"));
+		await writeText(W_OTHER, ["# Another note with the same image", "", `![[${IMG}/${W_KEY}.png|200]]`, `wo: ${LOREM}`, ""].join("\n"));
+		// removeNoteFromCache finishes later: save only after it has
+		await sleep(600);
+		const src = srcOfPath(`${IMG}/${W_KEY}.png`);
+		await mgr().saveImageAlignmentToCache(W_OTHER, src, "none", "", "", false);
+
+		const parts = [
+			["lp", () => windowsInView("lp", src)],
+			["reading", () => windowsInView("reading", src)],
+			["lp", () => windowsPluginOff(src)],
+		];
+		for (const [mode, part] of parts) {
+			try {
+				await part();
+			} catch (error) {
+				rec({ suite: "windows", mode, case: "setup" }, "runs without an error", false, String(error?.message || error), "no error");
+			} finally {
+				closeSplit();
+				closeTestLeaf();
+				closePopout();
+			}
+		}
+	}
+
 	// ---------- suite: performance
 
 	const PERF_NOTE = `${DIR}/Many images.md`;
@@ -1400,9 +1688,8 @@
 		OPTS = opts || {};
 		const t0 = Date.now();
 		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], perf: null, errors: [] };
-		const onError = (e) => REPORT.errors.push(String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e));
-		window.addEventListener("error", onError);
-		window.addEventListener("unhandledrejection", onError);
+		window.addEventListener("error", recordUncaught);
+		window.addEventListener("unhandledrejection", recordUncaught);
 		const settingsPath = `${app.vault.configDir}/plugins/${ID}/data.json`;
 		const snapshot = {};
 		const themeBefore = app.customCss.theme;
@@ -1431,18 +1718,19 @@
 			for (const t of missing) rec({ suite: "setup", theme: t }, "theme installed", false, "not installed", "installed");
 			const usable = themes.filter((t) => !missing.includes(t));
 			if (plugin().settings.enableImageCaptions) await setCaptions(false);
-			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "perf"];
+			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "windows", "perf"];
 			if (suites.some((s) => ["layout", "captions", "mouse"].includes(s))) await writeCaseFixtures();
 			if (suites.includes("layout")) await layoutSuite(usable, false);
 			if (suites.includes("captions")) await layoutSuite(usable, true);
 			if (suites.includes("mouse")) await mouseSuite(usable);
 			if (suites.includes("persistence")) await persistenceSuite();
+			if (suites.includes("windows")) await windowsSuite();
 			if (suites.includes("perf")) await perfSuite(OPTS.perfImages || 150);
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {
-			window.removeEventListener("error", onError);
-			window.removeEventListener("unhandledrejection", onError);
+			window.removeEventListener("error", recordUncaught);
+			window.removeEventListener("unhandledrejection", recordUncaught);
 			rec({ suite: "general" }, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
 			try {
 				if (debuggerAttached) wc.debugger.detach();
@@ -1450,6 +1738,8 @@
 				// already detached
 			}
 			debuggerAttached = false;
+			closeSplit();
+			closePopout();
 			closeTestLeaf();
 			if (server) server.close();
 			server = null;

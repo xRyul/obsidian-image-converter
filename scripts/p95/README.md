@@ -57,9 +57,16 @@ Leave the test window alone while it runs: the mouse checks send real clicks to 
 | `captions` | The same with captions on, plus that each caption sits centred under its image, and that an image whose link gives no caption shows none (not its file path). |
 | `mouse` | Real clicks, sent through the DevTools protocol. A right-click opens the plugin's menu, and neither a right-click nor a left click moves the note. The clicks start from the usual state: the note opened with the text cursor at the top, then scrolled down to the image. Real hovering doesn't move or flicker the image. A wrapped image's resize handles can be reached and dragged, and it stays aligned. How resizing changes an image's size and shape is checked by `npm run test:image-resizer`. |
 | `persistence` | Default theme. Whether alignment survives reopening a long note and scrolling down, switching notes, opening straight into Reading view, switching views, typing, restarting the plugin, the cache cleanup, renaming the image, renaming and moving the note, and a link with a `#subpath`. The long note has three vault images and a web image. These checks don't apply alignment themselves. |
+| `windows` | Default theme, Live Preview and Reading view. A note opened in a popout window shows its saved alignment by itself: the image floats and its text wraps beside it. With the note open in the main window and in a popout, an alignment changed from the image's menu in either window shows in the other, and another note open beside it in the main window, which shows the same image, keeps its own alignment. Then, with a popout open: turning the plugin on aligns the image in both windows. Turning it off straight after an alignment change, before the plugin applies the note's alignments again (50ms later), takes under a second, leaves no alignment class in either window, removes every vault, workspace and metadata cache event handler it added, and nothing aligns an image afterwards, either from that change or as the windows draw their image again. The change is saved. For these checks the plugin has a default alignment, so anything it still did once off would show, and would save the default over the image's alignment. |
 | `perf` | A note with 150 images (`--perf-images`), opened and scrolled to the bottom in both views, with the plugin on and off. It reports the time to the first image and first aligned image, frame times, long tasks, time spent in the alignment code (calls made from inside the alignment code count once), and the share of images that end up aligned. Compare the figures before and after a change to alignment. |
 
-The `layout`, `captions` and `mouse` suites apply alignment to the note before measuring. Whether alignment gets applied by itself is what `persistence` and `perf` check.
+The `layout`, `captions` and `mouse` suites apply alignment to the note before measuring. Whether alignment gets applied by itself is what `persistence`, `windows` and `perf` check.
+
+`persistence` and `windows` always run in the Default theme. To run one on its own, pass `--themes Default` too, so the run doesn't install the other themes first:
+
+```bash
+npm run test:alignment -- --suites windows --themes Default    # about half a minute
+```
 
 ### Known failures
 

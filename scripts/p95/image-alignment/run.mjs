@@ -21,7 +21,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/alignment";
 const DEFAULT_THEMES = ["", "Arcane", "Baseline", "Blue Topaz", "Border", "Cupertino", "Flexoki", "ITS Theme", "Lorens", "Minimal", "Shimmering Focus", "Things", "Tiniri", "Tokyo Night"];
 const QUICK_THEMES = ["", "Minimal", "Blue Topaz"];
-const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "perf"];
+const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "windows", "perf"];
 
 // Failures we know about. They are listed apart and do not fail the run. Once none of the checks an
 // entry matches fails any more, the report says so: remove the entry then.
