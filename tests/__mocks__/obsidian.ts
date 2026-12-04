@@ -95,15 +95,55 @@ export class PluginSettingTab {
   app: App;
   plugin: Plugin;
   containerEl: HTMLElement;
-  
+  settingItems: any[] = [];
+
   constructor(app: App, plugin: Plugin) {
     this.app = app;
     this.plugin = plugin;
     this.containerEl = document.createElement('div');
   }
-  
+
+  getSettingDefinitions(): any[] { return []; }
+  update() { this.settingItems = this.getSettingDefinitions(); }
+  refreshDomState() {}
+  getControlValue(key: string): unknown { return (this.plugin as any).settings?.[key]; }
+  setControlValue(key: string, value: unknown): void | Promise<void> {
+    (this.plugin as any).settings[key] = value;
+  }
   display() {}
   hide() {}
+}
+
+// Obsidian 1.13+: a page of settings drawn by its own display()
+export class SettingPage {
+  rootEl: HTMLElement = document.createElement('div');
+  titlebarEl: HTMLElement = document.createElement('div');
+  containerEl: HTMLElement = document.createElement('div');
+  title = '';
+  display() {}
+  hide() {}
+}
+
+export class ExtraButtonComponent {
+  extraSettingsEl: HTMLElement;
+  disabled = false;
+
+  constructor(containerEl: HTMLElement) {
+    this.extraSettingsEl = document.createElement('div');
+    containerEl.appendChild(this.extraSettingsEl);
+  }
+
+  setIcon(_icon: string): this { return this; }
+  setTooltip(text: string): this { this.extraSettingsEl.setAttribute('aria-label', text); return this; }
+  setDisabled(disabled: boolean): this {
+    this.disabled = disabled;
+    this.extraSettingsEl.classList.toggle('is-disabled', disabled);
+    return this;
+  }
+  onClick(callback: () => void): this {
+    this.extraSettingsEl.addEventListener('click', () => { if (!this.disabled) callback(); });
+    return this;
+  }
 }
 
 export class AbstractInputSuggest<T> {

@@ -6,7 +6,8 @@ import { AvailableVariablesModal } from '../../../src/settings/modals/AvailableV
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import type { ConversionPreset, FilenamePreset } from '../../../src/settings/types';
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
-import { App, Notice, Platform } from 'obsidian';
+import { App, ExtraButtonComponent, Notice, Platform, Setting } from 'obsidian';
+import type { PresetCategoryPage } from '../../../src/settings/presets/PresetCategoryPage';
 import { crossPlatformPathPattern } from '../../helpers/test-setup';
 
 // Mock SortableJS to capture onEnd callbacks for reorder (11.9)
@@ -47,14 +48,52 @@ function makeAppWithStorage() {
   return app;
 }
 
+type PresetCategoryId = 'folder' | 'filename' | 'conversion' | 'linkformat' | 'resize';
+
+const PRESET_ENTRY_NAMES: Record<PresetCategoryId, string> = {
+  folder: 'Folder',
+  filename: 'Filename',
+  conversion: 'Conversion',
+  linkformat: 'Link format',
+  resize: 'Resize',
+};
+
+/** Every definition of the tab, with each group's items after the group. */
+function definitionsOf(tab: ImageConverterSettingTab): any[] {
+  return tab.getSettingDefinitions().flatMap((item: any) => [item, ...(item.items ?? [])]);
+}
+
+function definitionNamed(tab: ImageConverterSettingTab, name: string): any {
+  const definition = definitionsOf(tab).find(item => item.name === name);
+  if (!definition) throw new Error(`No setting named "${name}"`);
+  return definition;
+}
+
+function isVisible(definition: any): boolean {
+  return typeof definition.visible === 'function' ? definition.visible() : definition.visible !== false;
+}
+
+/** Opens a preset category's page, as clicking its entry in the settings does. */
+function openPresetPage(tab: ImageConverterSettingTab, category: PresetCategoryId): PresetCategoryPage {
+  const page = definitionNamed(tab, PRESET_ENTRY_NAMES[category]).page() as PresetCategoryPage;
+  page.display();
+  return page;
+}
+
+function findCard(page: PresetCategoryPage, name: string): HTMLElement {
+  const card = Array.from(page.containerEl.querySelectorAll<HTMLElement>('.image-converter-preset-card:not(.image-converter-add-new-preset)'))
+    .find(item => item.querySelector('.image-converter-preset-card-title')?.textContent === name);
+  if (!card) throw new Error(`No preset card named "${name}"`);
+  return card;
+}
+
+function activeCardTitle(page: PresetCategoryPage): string | null | undefined {
+  return page.containerEl.querySelector('.image-converter-active-preset .image-converter-preset-card-title')?.textContent;
+}
+
 function click(el: Element | null | undefined) {
   if (!el) throw new Error('Element to click was not found');
   (el as HTMLElement).click();
-}
-
-function changeSelect(sel: HTMLSelectElement, value: string) {
-  sel.value = value;
-  sel.dispatchEvent(new Event('change'));
 }
 
 
@@ -320,32 +359,26 @@ describe('Settings defaults, global preset application, and field constraints (1
     (presets as any[]).push(cardPreset);
     let stored: any;
     vi.spyOn(plugin, 'saveData').mockImplementation(async data => { stored = JSON.parse(JSON.stringify(data)); });
-    tab.activeTab = category;
-    tab.display();
-    const selectGlobal = async (name: string) => {
-      changeSelect(tab.containerEl.querySelector<HTMLSelectElement>('.image-converter-global-preset-container select')!, name);
-      await vi.waitFor(() => expect(tab.containerEl.querySelector<HTMLSelectElement>('.image-converter-global-preset-container select')!.value).toBe(name));
-      await Promise.resolve();
-    };
-    await selectGlobal(target.name);
-    const card = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card'))
-      .find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === cardPreset.name)!;
+    await tab.setControlValue('selectedGlobalPreset', target.name);
+    let page = openPresetPage(tab, category);
+    const card = findCard(page, cardPreset.name);
 
     click(card);
     await vi.waitFor(() => expect(stored.globalPresets[0][key]).toBe(cardPreset.name));
 
     expect(target).toEqual({ ...original, name: target.name, [key]: cardPreset.name });
     expect(other).toEqual({ ...original, name: other.name });
-    expect(tab.containerEl.contains(card)).toBe(true);
-    await selectGlobal(other.name);
-    await selectGlobal(target.name);
+    expect(page.containerEl.contains(card)).toBe(true);
     expect(card.classList.contains('image-converter-active-preset')).toBe(true);
-    expect(tab.containerEl.querySelector('.image-converter-active-preset .image-converter-preset-card-title')?.textContent).toBe(cardPreset.name);
+    await tab.setControlValue('selectedGlobalPreset', other.name);
+    await tab.setControlValue('selectedGlobalPreset', target.name);
+    page = openPresetPage(tab, category);
+    expect(activeCardTitle(page)).toBe(cardPreset.name);
     vi.mocked(plugin.loadData).mockImplementation(async () => stored);
     await plugin.loadSettings();
-    tab.display();
+    page = openPresetPage(tab, category);
     expect(plugin.settings.globalPresets[0][key]).toBe(cardPreset.name);
-    expect(tab.containerEl.querySelector('.image-converter-active-preset .image-converter-preset-card-title')?.textContent).toBe(cardPreset.name);
+    expect(activeCardTitle(page)).toBe(cardPreset.name);
   });
 
   it.each(['', 'missing combination'])('does not change any global preset when the selection is %s', async selected => {
@@ -353,11 +386,9 @@ describe('Settings defaults, global preset application, and field constraints (1
     plugin.settings.selectedGlobalPreset = selected;
     plugin.settings.selectedFolderPreset = 'Default (Obsidian setting)';
     const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-    tab.display();
-    const card = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card'))
-      .find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === 'Root folder')!;
+    const page = openPresetPage(tab, 'folder');
 
-    click(card);
+    click(findCard(page, 'Root folder'));
     await Promise.resolve();
 
     expect(plugin.settings.selectedFolderPreset).toBe('Root folder');
@@ -370,9 +401,8 @@ describe('Settings defaults, global preset application, and field constraints (1
     const target = plugin.settings.globalPresets[0];
     plugin.settings.selectedGlobalPreset = target.name;
     const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-    tab.display();
-    const card = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card'))
-      .find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === 'Root folder')!;
+    const page = openPresetPage(tab, 'folder');
+    const card = findCard(page, 'Root folder');
 
     click(card);
     await Promise.resolve();
@@ -396,24 +426,20 @@ describe('Settings defaults, global preset application, and field constraints (1
       const custom = { ...presets[0], name: 'Card A' };
       (presets as any[]).push(custom);
       const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-      tab.activeTab = category;
-      tab.display();
-      const findCard = (name: string) => Array.from(tab.containerEl.querySelectorAll<HTMLElement>(
-        '.image-converter-preset-card:not(.image-converter-add-new-preset)'
-      )).find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === name)!;
-      const a = findCard(custom.name);
-      const b = findCard(presets[0].name);
+      const page = openPresetPage(tab, category);
+      const a = findCard(page, custom.name);
+      const b = findCard(page, presets[0].name);
 
       click(a.querySelector('.image-converter-preset-card-actions button'));
       await Promise.resolve();
-      const form = tab.formContainer.querySelector('.image-converter-preset-form');
+      const form = page.formContainer.querySelector('.image-converter-preset-form');
       expect(form).toBeTruthy();
       expect(saveSpy).not.toHaveBeenCalled(); // Editing is not selection.
 
       click(b);
       await Promise.resolve();
-      expect(findCard(custom.name)).toBe(a);
-      expect(tab.formContainer.querySelector('.image-converter-preset-form')).toBe(form);
+      expect(findCard(page, custom.name)).toBe(a);
+      expect(page.formContainer.querySelector('.image-converter-preset-form')).toBe(form);
       expect(b.classList.contains('image-converter-active-preset')).toBe(true);
       click(a);
       await Promise.resolve();
@@ -424,31 +450,29 @@ describe('Settings defaults, global preset application, and field constraints (1
       expect(b.classList.contains('image-converter-active-preset')).toBe(true);
 
       // A later full redraw must also render the edited card, not an empty shell.
-      tab.display();
-      expect(findCard(custom.name)?.querySelector('.image-converter-preset-card-actions button')).toBeTruthy();
-      expect(tab.formContainer.classList.contains('visible')).toBe(true);
-      expect(tab.containerEl.querySelectorAll('.image-converter-preset-form')).toHaveLength(1);
+      page.display();
+      expect(findCard(page, custom.name).querySelector('.image-converter-preset-card-actions button')).toBeTruthy();
+      expect(page.formContainer.classList.contains('visible')).toBe(true);
+      expect(page.containerEl.querySelectorAll('.image-converter-preset-form')).toHaveLength(1);
     }
   );
 
   it('preserves filename form input and preview DOM when selecting a neighboring card', async () => {
     plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: '{imagename}', skipRenamePatterns: '' });
     vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-    tab.activeTab = 'filename';
-    tab.display();
-    const cards = Array.from(tab.containerEl.querySelectorAll<HTMLElement>('.image-converter-preset-card'));
-    const a = cards.find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === 'Card A')!;
+    const page = openPresetPage(tab, 'filename');
+    const a = findCard(page, 'Card A');
     click(a.querySelector('.image-converter-preset-card-actions button'));
-    const input = tab.formContainer.querySelector<HTMLInputElement>('.image-converter-custom-template-setting-wrapper input')!;
+    const input = page.formContainer.querySelector<HTMLInputElement>('.image-converter-custom-template-setting-wrapper input')!;
     input.value = '{notename}-draft';
     input.dispatchEvent(new Event('change'));
-    const b = cards.find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === 'Keep original name')!;
+    const b = findCard(page, 'Keep original name');
     const preview = b.querySelector('.image-converter-summary-example');
 
     click(b);
     await Promise.resolve();
 
-    expect(tab.formContainer.querySelector('.image-converter-custom-template-setting-wrapper input')).toBe(input);
+    expect(page.formContainer.querySelector('.image-converter-custom-template-setting-wrapper input')).toBe(input);
     expect(input.value).toBe('{notename}-draft');
     expect(b.querySelector('.image-converter-summary-example')).toBe(preview);
   });
@@ -457,12 +481,9 @@ describe('Settings defaults, global preset application, and field constraints (1
     plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: '{imagename}', skipRenamePatterns: '' });
     const selected = plugin.settings.selectedFilenamePreset;
     const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-    tab.activeTab = 'filename';
-    tab.display();
-    const a = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card'))
-      .find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === 'Card A')!;
+    const page = openPresetPage(tab, 'filename');
 
-    click(a.querySelector('.image-converter-preset-card-actions button.danger'));
+    click(findCard(page, 'Card A').querySelector('.image-converter-preset-card-actions button.danger'));
     await Promise.resolve();
 
     expect(plugin.settings.selectedFilenamePreset).toBe(selected);
@@ -471,20 +492,17 @@ describe('Settings defaults, global preset application, and field constraints (1
 
   it('switching from adding to editing keeps a single edit form after a redraw', () => {
     plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: '{imagename}', skipRenamePatterns: '' });
-    tab.activeTab = 'filename';
-    tab.display();
-    click(tab.containerEl.querySelector('.image-converter-add-new-preset'));
+    const page = openPresetPage(tab, 'filename');
+    click(page.containerEl.querySelector('.image-converter-add-new-preset'));
     expect(tab.presetUIState.filename.newPreset).toBeTruthy();
-    const a = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card'))
-      .find(card => card.querySelector('.image-converter-preset-card-title')?.textContent === 'Card A')!;
-    click(a.querySelector('.image-converter-preset-card-actions button'));
+    click(findCard(page, 'Card A').querySelector('.image-converter-preset-card-actions button'));
 
-    tab.display();
+    page.display();
 
     expect(tab.presetUIState.filename.newPreset).toBeNull();
-    expect(tab.containerEl.querySelectorAll('.image-converter-preset-form')).toHaveLength(1);
-    expect(tab.formContainer.querySelector<HTMLInputElement>('input')?.value).toBe('Card A');
-    expect(tab.formContainer.querySelector('.image-converter-form-buttons button.cta')?.textContent).toBe('Save');
+    expect(page.containerEl.querySelectorAll('.image-converter-preset-form')).toHaveLength(1);
+    expect(page.formContainer.querySelector<HTMLInputElement>('input')?.value).toBe('Card A');
+    expect(page.formContainer.querySelector('.image-converter-form-buttons button.cta')?.textContent).toBe('Save');
   });
 
   it('11.11 Auto-detect FFmpeg populates preset and modal settings', async () => {
@@ -513,13 +531,10 @@ describe('Settings defaults, global preset application, and field constraints (1
       ffmpegPreset: 'medium'
     } as ConversionPreset);
 
-    tab.display();
-    tab.activeTab = 'conversion';
-    tab.display();
     tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF preset') ?? null;
-    tab.display();
+    const page = openPresetPage(tab, 'conversion');
 
-    const refreshedSetting = tab.containerEl.querySelector('.image-converter-ffmpeg-executable-path') as HTMLElement;
+    const refreshedSetting = page.containerEl.querySelector('.image-converter-ffmpeg-executable-path') as HTMLElement;
     expect(refreshedSetting).toBeTruthy();
 
     const button = refreshedSetting.querySelector('.image-converter-icon-button') as HTMLButtonElement;
@@ -593,13 +608,10 @@ describe('Settings defaults, global preset application, and field constraints (1
         ffmpegPreset: 'medium'
       } as ConversionPreset);
 
-      tab.display();
-      tab.activeTab = 'conversion';
-      tab.display();
       tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF env preset') ?? null;
-      tab.display();
+      const page = openPresetPage(tab, 'conversion');
 
-      const refreshedSetting = tab.containerEl.querySelector('.image-converter-ffmpeg-executable-path') as HTMLElement;
+      const refreshedSetting = page.containerEl.querySelector('.image-converter-ffmpeg-executable-path') as HTMLElement;
       expect(refreshedSetting).toBeTruthy();
 
       const button = refreshedSetting.querySelector('.image-converter-icon-button') as HTMLButtonElement;
@@ -643,15 +655,12 @@ describe('Settings defaults, global preset application, and field constraints (1
   });
 
   it('11.7 Global preset application: selecting and resetting via dropdown updates selected presets', async () => {
-    tab.display();
-    const container = tab.containerEl.querySelector('.image-converter-global-preset-container') as HTMLElement;
-    expect(container).toBeTruthy();
-
-    const select = container.querySelector('select') as HTMLSelectElement;
-    expect(select).toBeTruthy();
+    const dropdown = definitionNamed(tab, 'Global preset').control;
+    expect(dropdown).toMatchObject({ type: 'dropdown', key: 'selectedGlobalPreset' });
+    expect(Object.keys(dropdown.options)).toEqual(['', 'WebP 75']);
 
     // Apply built-in global preset "WebP 75"
-    changeSelect(select, 'WebP 75');
+    await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
 
     expect(plugin.settings.selectedFolderPreset).toBe('Default (Obsidian setting)');
     expect(plugin.settings.selectedFilenamePreset).toBe('NoteName-Timestamp');
@@ -660,7 +669,7 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(plugin.settings.nonDestructiveResizeSettings.selectedResizePreset).toBe(DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset);
 
     // Reset to None
-    changeSelect(select, '');
+    await tab.setControlValue('selectedGlobalPreset', '');
     expect(plugin.settings.selectedFolderPreset).toBe(DEFAULT_SETTINGS.selectedFolderPreset);
     expect(plugin.settings.selectedFilenamePreset).toBe(DEFAULT_SETTINGS.selectedFilenamePreset);
     expect(plugin.settings.selectedConversionPreset).toBe(DEFAULT_SETTINGS.selectedConversionPreset);
@@ -669,103 +678,87 @@ describe('Settings defaults, global preset application, and field constraints (1
   });
 
   it.each([
-    ['folder', 'Folder presets', 'Define where converted images will be stored.'],
-    ['filename', 'Filename presets', 'Control how converted images are named.'],
-    ['conversion', 'Conversion presets', 'Control the output format, quality, and resizing options'],
-    ['linkformat', 'Link format presets', 'Determine how image links are inserted into notes.'],
-    ['resize', 'Resize presets', 'Configure non-destructive resizing options'],
-  ] as const)('the %s tab titles its presets with a settings heading, not an HTML heading', (category, title, description) => {
-    tab.activeTab = category;
-    tab.display();
+    ['folder', 'Folder', 'Define where converted images will be stored.'],
+    ['filename', 'Filename', 'Control how converted images are named.'],
+    ['conversion', 'Conversion', 'Control the output format, quality, and resizing options'],
+    ['linkformat', 'Link format', 'Determine how image links are inserted into notes.'],
+    ['resize', 'Resize', 'Configure non-destructive resizing options'],
+  ] as const)('the %s page is titled "%s" and explains its presets without an HTML heading', (category, title, description) => {
+    const page = openPresetPage(tab, category);
+    const header = page.containerEl.querySelector('.image-converter-preset-group-header')!;
 
-    const header = tab.containerEl.querySelector('.image-converter-preset-group-header')!;
-    const heading = header.querySelector('.setting-item-heading')!;
-
+    expect(page.title).toBe(title);
     expect(header.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
-    expect(heading.textContent).toContain(title);
-    expect(heading.textContent).toContain(description);
+    expect(header.textContent).toContain(description);
   });
 
   it('11.10 Filename preset cards show stored preset names and the template in the summary', async () => {
-    tab.activeTab = 'filename';
-    tab.display();
+    const page = openPresetPage(tab, 'filename');
 
-    const cardTitles = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card-title'))
+    const cardTitles = Array.from(page.containerEl.querySelectorAll('.image-converter-preset-card-title'))
       .map((el) => (el.textContent || '').trim());
 
     expect(cardTitles).toContain('Keep original name');
     expect(cardTitles).toContain('NoteName-Timestamp');
-    expect(tab.containerEl.textContent || '').toContain('Template: {notename}-{timestamp}');
+    expect(page.containerEl.textContent || '').toContain('Template: {notename}-{timestamp}');
   });
 
   it('11.6 Field constraints: sliders have correct min/max and accept sanitized values', async () => {
-    tab.display();
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
-    // Image alignment cache cleanup interval slider (0..120 minutes)
-    const alignSection = tab.containerEl.querySelector('.image-alignment-settings-section') as HTMLElement;
-    const alignSlider = alignSection?.querySelector('input[type="range"]') as HTMLInputElement;
-    expect(alignSlider?.min).toBe('0');
-    expect(alignSlider?.max).toBe('120');
+    // Image alignment cache cleanup interval slider (0..120 minutes, stored in milliseconds)
+    const interval = definitionNamed(tab, 'Image alignment cache cleanup interval');
+    const setting = new Setting(document.createElement('div'));
+    interval.render(setting, undefined);
+    const alignSlider = setting.controlEl.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(alignSlider.min).toBe('0');
+    expect(alignSlider.max).toBe('120');
+    expect(alignSlider.value).toBe('60');
+    alignSlider.value = '15';
+    alignSlider.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(plugin.settings.imageAlignmentCacheCleanupInterval).toBe(15 * 60 * 1000));
 
     // Scroll-wheel resize sensitivity slider (0.01..1)
-    const scrollSection = tab.containerEl.querySelector('.scroll-resize-settings') as HTMLElement;
-    const sensSlider = scrollSection?.querySelector('input[type="range"]') as HTMLInputElement;
-    expect(sensSlider?.min).toBe('0.01');
-    expect(sensSlider?.max).toBe('1');
+    expect(definitionNamed(tab, 'Scroll-wheel resize sensitivity').control).toMatchObject({
+      type: 'slider', key: 'resizeSensitivity', min: 0.01, max: 1,
+    });
   });
 
   it('Image selection toggle shows the standard reload notification', async () => {
-    tab.display();
-
-    const resizeSection = tab.containerEl.querySelector('.image-drag-resize-settings-section');
-    const cursorSelect = Array.from(resizeSection?.querySelectorAll('select') ?? [])
-      .find((select) => select.querySelector('option[value="below"]'));
-    const imageSelectionToggle = cursorSelect?.parentElement?.parentElement
-      ?.previousElementSibling?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-
-    expect(imageSelectionToggle).toBeTruthy();
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    expect(definitionNamed(tab, 'Disable Obsidian image selection on click').control)
+      .toMatchObject({ type: 'toggle', key: 'disableObsidianImageSelectionOnClick' });
     Notice.instances.length = 0;
 
-    imageSelectionToggle!.checked = true;
-    imageSelectionToggle!.dispatchEvent(new Event('change'));
+    await tab.setControlValue('disableObsidianImageSelectionOnClick', true);
 
-    await vi.waitFor(() => {
-      expect(plugin.settings.disableObsidianImageSelectionOnClick).toBe(true);
-      expect(Notice.instances.at(-1)).toMatchObject({
-        message: 'Obsidian image selection disabled. Reload Obsidian to see changes.',
-        timeout: 5000
-      });
+    expect(plugin.settings.disableObsidianImageSelectionOnClick).toBe(true);
+    expect(Notice.instances.at(-1)).toMatchObject({
+      message: 'Obsidian image selection disabled. Reload Obsidian to see changes.',
+      timeout: 5000
     });
 
-    imageSelectionToggle!.checked = false;
-    imageSelectionToggle!.dispatchEvent(new Event('change'));
+    await tab.setControlValue('disableObsidianImageSelectionOnClick', false);
 
-    await vi.waitFor(() => {
-      expect(plugin.settings.disableObsidianImageSelectionOnClick).toBe(false);
-      expect(Notice.instances.at(-1)).toMatchObject({
-        message: 'Obsidian image selection enabled. Reload Obsidian to see changes.',
-        timeout: 5000
-      });
+    expect(plugin.settings.disableObsidianImageSelectionOnClick).toBe(false);
+    expect(Notice.instances.at(-1)).toMatchObject({
+      message: 'Obsidian image selection enabled. Reload Obsidian to see changes.',
+      timeout: 5000
     });
   });
 
   it('Given the metadata dropdown, When an option is chosen, Then the setting is saved', async () => {
-    tab.display();
     const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue();
+    const metadata = definitionNamed(tab, 'Image metadata').control;
 
-    const metadataSelect = Array.from(tab.containerEl.querySelectorAll('select'))
-      .find((select) => select.querySelector('option[value="strip-location"]'));
+    expect(metadata.key).toBe('metadataMode');
+    expect(tab.getControlValue('metadataMode')).toBe('keep-all');
+    expect(Object.keys(metadata.options)).toEqual(['keep-all', 'strip-location', 'strip-all']);
 
-    expect(metadataSelect).toBeTruthy();
-    expect(metadataSelect!.value).toBe('keep-all');
-    expect(Array.from(metadataSelect!.options).map((option) => option.value)).toEqual(['keep-all', 'strip-location', 'strip-all']);
+    await tab.setControlValue('metadataMode', 'strip-all');
 
-    changeSelect(metadataSelect!, 'strip-all');
-
-    await vi.waitFor(() => {
-      expect(plugin.settings.metadataMode).toBe('strip-all');
-      expect(save).toHaveBeenCalled();
-    });
+    expect(plugin.settings.metadataMode).toBe('strip-all');
+    expect(save).toHaveBeenCalled();
   });
 
   it('Given settings saved before the metadata setting existed, When loadSettings, Then all metadata is kept', async () => {
@@ -802,6 +795,157 @@ describe('Settings defaults, global preset application, and field constraints (1
 });
 
 // -----------------------------
+// Declarative settings tab (Obsidian 1.13+)
+// -----------------------------
+
+describe('Declarative settings tab', () => {
+  let app: App;
+  let plugin: ImageConverterPlugin;
+  let tab: ImageConverterSettingTab;
+
+  beforeEach(async () => {
+    app = makeAppWithStorage();
+    plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    plugin.settings = JSON.parse(JSON.stringify(plugin.settings));
+    tab = new ImageConverterSettingTab(app, plugin);
+  });
+
+  it('binds every control to a stored setting and gives every setting a unique name', () => {
+    const definitions = definitionsOf(tab);
+    const controls = definitions.filter(definition => definition.control);
+    const names = definitions.filter(definition => definition.name).map(definition => definition.name);
+
+    expect(controls.length).toBeGreaterThan(30);
+    for (const { control } of controls) {
+      expect(DEFAULT_SETTINGS).toHaveProperty(control.key);
+    }
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('puts the general settings first, then a group per feature', () => {
+    const headings = tab.getSettingDefinitions().map((item: any) => item.heading);
+
+    expect(headings).toEqual([undefined, 'Drop/paste', 'Right-click menu', 'Image alignment', 'Drag & scroll resize', 'Captions']);
+    expect(definitionNamed(tab, 'Enable right-click menu').control).toMatchObject({ type: 'toggle', key: 'enableContextMenu' });
+  });
+
+  it('keeps the settings for every processed image apart from those only drop and paste use', () => {
+    const [general, dropPaste] = tab.getSettingDefinitions() as any[];
+
+    expect(general.items.map((item: any) => item.control.key)).toEqual(['showSpaceSavedNotification', 'metadataMode']);
+    expect(dropPaste.items.map((item: any) => item.name)).toEqual([
+      'Global preset', 'Folder', 'Filename', 'Conversion', 'Link format', 'Resize',
+      'Show window', 'Cursor position', 'Never process these filenames',
+    ]);
+    expect(definitionNamed(tab, 'Cursor position').aliases).toContain('Cursor position after drop/paste');
+  });
+
+  it('shows the alignment, resize and caption settings only while their feature is on', () => {
+    plugin.settings.isImageAlignmentEnabled = false;
+    plugin.settings.isImageResizeEnbaled = true;
+    plugin.settings.isDragResizeEnabled = false;
+    plugin.settings.isScrollResizeEnabled = true;
+    plugin.settings.enableImageCaptions = false;
+
+    expect(isVisible(definitionNamed(tab, 'Enable image alignment'))).toBe(true);
+    expect(isVisible(definitionNamed(tab, 'Default alignment for new images'))).toBe(false);
+    expect(isVisible(definitionNamed(tab, 'Image alignment cache cleanup interval'))).toBe(false);
+    expect(isVisible(definitionNamed(tab, 'Lock the aspect ratio when dragging'))).toBe(false);
+    expect(isVisible(definitionNamed(tab, 'Scroll-wheel modifier key'))).toBe(true);
+    expect(isVisible(definitionNamed(tab, 'Font size'))).toBe(false);
+
+    plugin.settings.isImageAlignmentEnabled = true;
+    plugin.settings.isDragResizeEnabled = true;
+    plugin.settings.isImageResizeEnbaled = false;
+    plugin.settings.enableImageCaptions = true;
+
+    expect(isVisible(definitionNamed(tab, 'Default alignment for new images'))).toBe(true);
+    // Turning resizing off hides its settings, whatever each of them is set to
+    expect(isVisible(definitionNamed(tab, 'Lock the aspect ratio when dragging'))).toBe(false);
+    expect(isVisible(definitionNamed(tab, 'Scroll-wheel modifier key'))).toBe(false);
+    expect(isVisible(definitionNamed(tab, 'Font size'))).toBe(true);
+  });
+
+  it('restyles captions after a caption style changes, before saving', async () => {
+    const applyCaptionStyles = vi.fn();
+    plugin.captionManager = { applyCaptionStyles } as any;
+    const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+
+    await tab.setControlValue('captionColor', 'red');
+
+    expect(plugin.settings.captionColor).toBe('red');
+    expect(applyCaptionStyles).toHaveBeenCalledTimes(1);
+    expect(applyCaptionStyles.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0]);
+
+    await tab.setControlValue('skipCaptionExtensions', 'png');
+    expect(applyCaptionStyles).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['isImageAlignmentEnabled', false, 'Image alignment disabled. Reload Obsidian to see changes.'],
+    ['isImageResizeEnbaled', true, 'Image resizing enabled. Reload Obsidian to see changes.'],
+    ['enableImageCaptions', false, 'Image captions disabled. Reload Obsidian to see changes.'],
+    ['enableContextMenu', true, 'Context menu enabled. Reload Obsidian to see changes.'],
+  ] as const)('turning %s to %s asks for a reload', async (key, value, message) => {
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    Notice.instances.length = 0;
+
+    await tab.setControlValue(key, value);
+
+    expect(plugin.settings[key]).toBe(value);
+    expect(Notice.instances.at(-1)).toMatchObject({ message, timeout: 5000 });
+  });
+
+  it('disables the delete button while no global preset is selected', async () => {
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    plugin.settings.selectedGlobalPreset = '';
+    const group = tab.getSettingDefinitions().find((item: any) => item.heading === 'Drop/paste') as any;
+    const [, deleteButton] = group.extraButtons.map((addButton: (button: ExtraButtonComponent) => unknown) => {
+      const button = new ExtraButtonComponent(document.createElement('div'));
+      addButton(button);
+      return button;
+    });
+
+    expect(deleteButton.disabled).toBe(true);
+    await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
+    expect(deleteButton.disabled).toBe(false);
+    await tab.setControlValue('selectedGlobalPreset', '');
+    expect(deleteButton.disabled).toBe(true);
+  });
+
+  it('shows the selected preset on each preset entry and refreshes the tab when the global preset changes', async () => {
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    const update = vi.spyOn(tab, 'update');
+    const conversion = definitionNamed(tab, 'Conversion');
+    const linkFormat = definitionNamed(tab, 'Link format');
+
+    plugin.settings.selectedConversionPreset = 'None';
+    expect(conversion.displayValue()).toBe('None');
+    expect(linkFormat.displayValue()).toBe(plugin.settings.linkFormatSettings.selectedLinkFormatPreset);
+
+    await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
+
+    expect(conversion.displayValue()).toBe('WEBP (75, no resizing)');
+    expect(update).toHaveBeenCalled();
+  });
+
+  it('closing a preset page drops its open form and refreshes the tab', () => {
+    const update = vi.spyOn(tab, 'update');
+    const page = openPresetPage(tab, 'filename');
+    click(page.containerEl.querySelector('.image-converter-add-new-preset'));
+    expect(tab.presetUIState.filename.newPreset).toBeTruthy();
+
+    page.hide();
+
+    expect(tab.presetUIState.filename.newPreset).toBeNull();
+    expect(update).toHaveBeenCalled();
+    expect(openPresetPage(tab, 'filename').containerEl.querySelector('.image-converter-form-container.visible')).toBeNull();
+  });
+});
+
+// -----------------------------
 // 11.3–11.5 Preset management
 // -----------------------------
 
@@ -820,15 +964,13 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
 
   it('11.3 Preset creation: adding Filename and Conversion presets appear and are selectable', async () => {
     // Filename add
-    tab.activeTab = 'filename';
-    tab.display();
+    const page = openPresetPage(tab, 'filename');
 
     // Click "+ Add New"
-    const addNewCard = tab.containerEl.querySelector('.image-converter-add-new-preset');
-    click(addNewCard);
+    click(page.containerEl.querySelector('.image-converter-add-new-preset'));
 
     // Fill form: name and custom imagename
-    const form = tab.containerEl.querySelector('.image-converter-preset-form') as HTMLElement;
+    const form = page.containerEl.querySelector('.image-converter-preset-form') as HTMLElement;
     // First input is preset name
     const nameInput = form.querySelector('input') as HTMLInputElement;
     nameInput.value = 'My Filename Preset';
@@ -841,26 +983,22 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
       customInput.dispatchEvent(new Event('change'));
     }
 
-    const saveBtn = form.querySelector('.image-converter-form-buttons button.cta') as HTMLButtonElement;
-    click(saveBtn);
+    click(form.querySelector('.image-converter-form-buttons button.cta'));
 
-    // Assert preset added
+    // Assert preset added, and its card drawn once the save finishes
     const createdFilename = plugin.settings.filenamePresets.find((preset: FilenamePreset) => preset.name === 'My Filename Preset');
     expect(createdFilename).toBeTruthy();
+    await vi.waitFor(() => expect(() => findCard(page, 'My Filename Preset')).not.toThrow());
 
     // Now click on the new card to select it
-    tab.display(); // re-render
-    const cardTitleEls = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card-title')) as HTMLElement[];
-    const newCardTitle = cardTitleEls.find(el => el.textContent === 'My Filename Preset');
-    click(newCardTitle);
+    click(findCard(page, 'My Filename Preset'));
     expect(plugin.settings.selectedFilenamePreset).toBe('My Filename Preset');
 
     // Conversion add
-    tab.activeTab = 'conversion';
-    tab.display();
-    click(tab.containerEl.querySelector('.image-converter-add-new-preset'));
+    const conversionPage = openPresetPage(tab, 'conversion');
+    click(conversionPage.containerEl.querySelector('.image-converter-add-new-preset'));
 
-    const convForm = tab.containerEl.querySelector('.image-converter-preset-form') as HTMLElement;
+    const convForm = conversionPage.containerEl.querySelector('.image-converter-preset-form') as HTMLElement;
     const convNameInput = convForm.querySelector('input') as HTMLInputElement;
     convNameInput.value = 'My Conversion Preset';
     convNameInput.dispatchEvent(new Event('change'));
@@ -870,9 +1008,8 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
     expect(plugin.settings.conversionPresets.some((preset: ConversionPreset) => preset.name === 'My Conversion Preset')).toBe(true);
 
     // Select it
-    tab.display();
-    const convCard = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card-title')).find(el => el.textContent === 'My Conversion Preset');
-    click(convCard);
+    await vi.waitFor(() => expect(() => findCard(conversionPage, 'My Conversion Preset')).not.toThrow());
+    click(findCard(conversionPage, 'My Conversion Preset'));
     expect(plugin.settings.selectedConversionPreset).toBe('My Conversion Preset');
   });
 
@@ -887,18 +1024,13 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
 
     const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
-    tab.activeTab = 'conversion';
-    tab.display();
+    const page = openPresetPage(tab, 'conversion');
 
     // Open edit by clicking the first action button (pencil) on the target card
-    const card = Array.from(tab.containerEl.querySelectorAll('.image-converter-preset-card')).find(el =>
-      !!(el.querySelector('.image-converter-preset-card-title') as HTMLElement)?.textContent?.includes('TMP conv')
-    ) as HTMLElement;
-    const editBtn = card.querySelector('.image-converter-preset-card-actions button') as HTMLButtonElement; // first is edit
-    click(editBtn);
+    click(findCard(page, 'TMP conv').querySelector('.image-converter-preset-card-actions button')); // first is edit
 
     // Change name
-    const form = tab.containerEl.querySelector('.image-converter-preset-form') as HTMLElement;
+    const form = page.containerEl.querySelector('.image-converter-preset-form') as HTMLElement;
     const nameInput = form.querySelector('input') as HTMLInputElement;
     nameInput.value = 'TMP conv updated';
     nameInput.dispatchEvent(new Event('change'));
@@ -916,8 +1048,7 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
     plugin.settings.linkFormatSettings.linkFormatPresets.push(custom);
     plugin.settings.linkFormatSettings.selectedLinkFormatPreset = 'Custom Link';
 
-    tab.activeTab = 'linkformat';
-    tab.display();
+    openPresetPage(tab, 'linkformat');
 
     // Simulate deletion (ConfirmDialog is not interactive in test env)
     plugin.settings.linkFormatSettings.linkFormatPresets = plugin.settings.linkFormatSettings.linkFormatPresets.filter((preset: LinkFormatPreset) => preset.name !== 'Custom Link');
@@ -933,8 +1064,7 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
   it('11.11 Preset reordering (drag-and-drop): on drop, new order persists', async () => {
     const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
-    tab.activeTab = 'conversion';
-    tab.display();
+    openPresetPage(tab, 'conversion');
 
     const before = plugin.settings.conversionPresets.map((preset: ConversionPreset) => preset.name);
     expect(before.length).toBeGreaterThanOrEqual(2);
@@ -988,18 +1118,16 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
       detectedEncoder: 'libaom-av1'
     } as ConversionPreset);
 
-    tab.activeTab = 'conversion';
-    tab.display();
     tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF cached') ?? null;
-    tab.display();
+    const page = openPresetPage(tab, 'conversion');
 
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    const encoderSetting = tab.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
+    const encoderSetting = page.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
     expect(encoderSetting).toBeTruthy();
     expect(encoderSetting.classList.contains('image-converter-encoder-detected')).toBe(true);
 
-    const crfSetting = tab.containerEl.querySelector('.image-converter-ffmpeg-crf') as HTMLElement;
+    const crfSetting = page.containerEl.querySelector('.image-converter-ffmpeg-crf') as HTMLElement;
     expect(crfSetting).toBeTruthy();
     expect(crfSetting.classList.contains('image-converter-encoder-detected')).toBe(true);
   });
@@ -1043,12 +1171,10 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
       detectedEncoder: 'libaom-av1'
     };
 
-    tab.activeTab = 'conversion';
-    tab.display();
     tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF change') ?? null;
-    tab.display();
+    const page = openPresetPage(tab, 'conversion');
 
-    const ffmpegSetting = tab.containerEl.querySelector('.image-converter-ffmpeg-executable-path input') as HTMLInputElement;
+    const ffmpegSetting = page.containerEl.querySelector('.image-converter-ffmpeg-executable-path input') as HTMLInputElement;
     ffmpegSetting.value = '/opt/ffmpeg';
     ffmpegSetting.dispatchEvent(new Event('change'));
 
@@ -1056,7 +1182,7 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     expect(plugin.settings.detectedEncoder).toBeUndefined();
     expect(plugin.settings.singleImageModalSettings?.detectedEncoder).toBeUndefined();
 
-    const encoderSetting = tab.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
+    const encoderSetting = page.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
     expect(encoderSetting.classList.contains('image-converter-encoder-detected')).toBe(false);
   });
 });
