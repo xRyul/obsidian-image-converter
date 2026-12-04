@@ -4,14 +4,15 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Two checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Three checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
 npm run test:image-resizer   # the image resizer (about a minute and a half)
+npm run test:context-menu    # the right-click menu (about 15 seconds)
 ```
 
-Both build the plugin, use the same test vault (`image-converter-e2e` in Obsidian's temp folder), open it in Obsidian, install the build, run their harness inside Obsidian and print what failed and what changed since the previous run. They take turns: one won't start while the other is running in that vault. What they share is in `lib/e2e.mjs`.
+Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
 
 What they need:
 
@@ -24,10 +25,10 @@ They work with Obsidian on Windows while the script runs in WSL: they convert pa
 The other scripts here are older. They each run one check against a vault you name (by default `plugin-testing-vault`), and they send all their code on the command line:
 
 ```bash
-node scripts/p95/context-menu-escape.mjs --vault plugin-testing-vault --id image-converter --no-fail
+node scripts/p95/main-runtime-safety.mjs --vault plugin-testing-vault --id image-converter --no-fail
 ```
 
-Obsidian's CLI drops `eval` code longer than a few thousand characters (seen with Obsidian 1.15.1, from WSL), and theirs is 20,000 characters or more, so these scripts time out waiting for their report. They also look for the vault next to this repository. To move one to the shared runner, as the image resizer check was: put the code that runs inside Obsidian in `<name>/harness.js`, which sets `window.__ic<Name>E2E.start(options)` and `.status` and writes `report.json` next to itself, and write a `<name>/run.mjs` that calls `prepareVault` and `runHarness` from `lib/e2e.mjs`.
+Obsidian's CLI drops `eval` code longer than a few thousand characters (seen with Obsidian 1.15.1, from WSL), and theirs is 20,000 characters or more, so these scripts time out waiting for their report. They also look for the vault next to this repository. To move one to the shared runner, as the image resizer and right-click menu checks were: put the code that runs inside Obsidian in `<name>/harness.js`, which sets `window.__ic<Name>E2E.start(options)` and `.status` and writes `report.json` next to itself, and write a `<name>/run.mjs` that calls `prepareVault` and `runHarness` from `lib/e2e.mjs`.
 
 ## Image alignment, end to end
 
@@ -112,3 +113,21 @@ npm run test:image-resizer -- --plugin-dir /tmp/ic-1.5.5 --no-fail
 | `general` | No resize frame left in any window once the plugin is turned off at the end, the plugin's settings put back, and no uncaught errors. |
 
 The handle, drag and cleanup checks use an image the harness adds outside the editor, with fixed measurements, so the editor doesn't redraw it while it's measured. The click checks use the image in the note, because the plugin only takes a click when Obsidian shows its own edit button on the image. The settings are changed for the run (alignment and the context menu off, resizing on, no scroll-wheel modifier; alignment on for the shape checks, the context menu on for the menu checks) and put back afterwards, with the theme and the test note's saved alignments. Each run writes `_pi/image-resizer/report.json` in the test vault and keeps the one before as `report.previous.json`.
+
+## Right-click menu, end to end
+
+`context-menu/run.mjs` checks the plugin's right-click menu in a real Obsidian, in a note in the main window and in a popout window. Leave the test window alone while it runs: it sends real right-clicks, clicks and Escape presses through the DevTools protocol. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`, and adds `--trials <n>`, the number of rounds of 10 right-clicks in the main window (default 5).
+
+```bash
+npm run test:context-menu
+npm run test:context-menu -- --skip-build
+npm run test:context-menu -- --plugin-dir /tmp/ic-1.5.5 --no-fail
+```
+
+| Suite | What it checks |
+|---|---|
+| `main window` | Each round right-clicks the image 10 times in a row, each time where no menu covers it, then presses Escape once. Every right-click opens the plugin's menu (Obsidian shows its own when the plugin doesn't take one), only one menu is ever open, one Escape closes it, and the 95th percentile of the time it takes stays under 250ms. **Copy image** puts the image on the clipboard at its file's size, and **Copy as Base64 encoded image** an `<img>` whose data is that image. Neither the right-clicks nor the copies leave anything the plugin keeps until it is turned off: the cleanups Obsidian keeps for each event, DOM event and interval registered with the plugin and its components stay the same in number. |
+| `popout window` | A right-click on the image in a note in a popout window opens the plugin's menu in that window and none in the main window, three right-clicks in a row leave one menu, and one Escape closes it. |
+| `general` | The plugin's settings put back, and no uncaught errors in either window. |
+
+Every feature of the plugin is on for the run, as many people use it, so the other features' listeners take part in each right-click too. The window counts as focused while the checks run, because the copy items write with `navigator.clipboard`, which works only in a focused window. Obsidian's own menus are used instead of the system's (its `nativeMenus` setting is turned off), so the checks can find them in the page. The plugin's settings, that setting, the theme and the clipboard (text, HTML, RTF and image) are put back afterwards. Each run writes `_pi/context-menu/report.json` in the test vault and keeps the one before as `report.previous.json`.

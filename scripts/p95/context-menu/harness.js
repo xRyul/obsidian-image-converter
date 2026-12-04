@@ -1,0 +1,564 @@
+// Right-click menu end-to-end harness. It runs inside Obsidian, through `obsidian eval`.
+//
+// scripts/p95/context-menu/run.mjs copies this file into the vault, starts it with
+// window.__icContextMenuE2E.start(options) and reads the report it writes to _pi/context-menu/report.json.
+// It is plain JavaScript because Obsidian evaluates it as it is.
+//
+// Suites:
+//   main window    right-clicking an image again and again leaves one menu open, and one Escape closes
+//                  it, quickly. "Copy image" and "Copy as Base64 encoded image" copy the image. Neither
+//                  leaves anything in the plugin that it keeps until it is turned off
+//   popout window  a right-click on an image in a popout window opens the menu there, right-clicking
+//                  again leaves one menu, and one Escape closes it
+//   general        settings put back, no uncaught errors in either window
+//
+// The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
+// they run. The plugin's settings, Obsidian's menu setting, the theme and the clipboard are put back afterwards.
+(() => {
+	const ID = "image-converter";
+	const DIR = "_pi/context-menu";
+	const IMG = `${DIR}/img`;
+	const NOTE = `${DIR}/Menu.md`;
+	const KEY = "menu";
+	// the image's file, and the width its link gives it
+	const SIZE = [800, 600];
+	const LINK_WIDTH = 500;
+	const H = (window.__icContextMenuE2E = window.__icContextMenuE2E || {});
+	// A run in progress keeps its own closure: loading this file again must not replace it
+	const running = () => Boolean(H.status && H.status.startsWith("running"));
+	if (running()) return "already running";
+
+	const electron = require("electron");
+	const { remote } = electron;
+	const { clipboard } = electron.clipboard ? electron : remote;
+	const nativeImage = electron.nativeImage || remote.nativeImage;
+	const mainWc = remote.getCurrentWebContents();
+
+	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const frames = (count = 2) =>
+		new Promise((resolve) => {
+			const step = (left) => (left ? requestAnimationFrame(() => step(left - 1)) : resolve());
+			step(count);
+		});
+	const waitFor = async (predicate, timeoutMs, intervalMs = 25) => {
+		const startedAt = performance.now();
+		while (performance.now() - startedAt < timeoutMs) {
+			const value = predicate();
+			if (value) return value;
+			await wait(intervalMs);
+		}
+		return predicate();
+	};
+	const R1 = (n) => Math.round(n * 10) / 10;
+	const percentile = (values, p) => {
+		if (!values.length) return Number.POSITIVE_INFINITY;
+		const sorted = [...values].sort((a, b) => a - b);
+		return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
+	};
+	const plugin = () => app.plugins.plugins[ID];
+
+	let OPTS = {};
+	let REPORT = null;
+	const rec = (ctx, check, ok, got, want) => {
+		REPORT.checks.push({ suite: ctx.suite, case: ctx.case ?? null, what: ctx.what ?? null, check, ok: ok === null ? null : Boolean(ok), got: got === undefined ? null : got, want: want === undefined ? null : want });
+	};
+	const setStatus = (text) => {
+		H.status = `running ${text}`;
+	};
+	const onError = (e) => {
+		const text = String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e);
+		// Chromium's notice that a ResizeObserver callback changed sizes again: Obsidian's own observers
+		// cause it when windows open and resize, and it is not an exception
+		if (/^ResizeObserver loop/.test(text)) return;
+		REPORT.errors.push(text);
+	};
+
+	// ---------- fixtures and settings
+
+	async function drawPng(width, height) {
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const g = canvas.getContext("2d");
+		g.fillStyle = "hsl(30, 55%, 52%)";
+		g.fillRect(0, 0, width, height);
+		g.strokeStyle = "#1b1b1b";
+		g.lineWidth = 6;
+		g.strokeRect(3, 3, width - 6, height - 6);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		return blob.arrayBuffer();
+	}
+	const ensureFolder = async (folderPath) => {
+		let current = "";
+		for (const part of folderPath.split("/").filter(Boolean)) {
+			current = current ? `${current}/${part}` : part;
+			if (!app.vault.getAbstractFileByPath(current)) {
+				try {
+					await app.vault.createFolder(current);
+				} catch (error) {
+					if (!String(error).includes("already exists")) throw error;
+				}
+			}
+		}
+	};
+	const ensureFile = async (filePath, content) => {
+		const file = app.vault.getAbstractFileByPath(filePath);
+		if (!file) return app.vault.create(filePath, content);
+		await app.vault.modify(file, content);
+		return file;
+	};
+	const ensureBinary = async (filePath, buffer) => {
+		const file = app.vault.getAbstractFileByPath(filePath);
+		if (!file) return app.vault.createBinary(filePath, buffer);
+		await app.vault.modifyBinary(file, buffer);
+		return file;
+	};
+
+	// Every feature on, as many people use it: the other features' listeners take part in a right-click too
+	const SETTINGS = {
+		enableContextMenu: true,
+		isImageAlignmentEnabled: true,
+		isImageResizeEnbaled: true,
+		isDragResizeEnabled: true,
+		isScrollResizeEnabled: true,
+		isResizeInReadingModeEnabled: true,
+		enableImageCaptions: true,
+		skipCaptionExtensions: "icns",
+		disableObsidianImageSelectionOnClick: true,
+		modalBehavior: "never",
+		outputFormat: "NONE",
+	};
+	async function useSettings(settings) {
+		if (plugin()) {
+			await app.plugins.disablePlugin(ID);
+			await wait(250);
+		}
+		await app.vault.adapter.write(`${app.plugins.manifests[ID].dir}/data.json`, JSON.stringify(settings, null, 2));
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => plugin()?.contextMenu, 8000);
+		await wait(700);
+	}
+
+	// The cleanups Obsidian's Component keeps for each event, DOM event and interval registered with it,
+	// over the plugin and every component under it: what the plugin keeps until it is turned off
+	function keptByPlugin() {
+		const seen = new Set();
+		let total = 0;
+		const walk = (component) => {
+			if (!component || seen.has(component)) return true;
+			seen.add(component);
+			if (!Array.isArray(component._events)) return false;
+			total += component._events.length;
+			return (component._children || []).every(walk);
+		};
+		return walk(plugin()) ? total : null;
+	}
+
+	// ---------- input, through the DevTools protocol of each window
+
+	const attached = new Set();
+	async function cdp(w, method, params) {
+		if (!attached.has(w)) {
+			w.debugger.attach("1.3");
+			attached.add(w);
+			// The copy items write with navigator.clipboard, which works only in a focused window: the
+			// window counts as focused while the checks run, even when another app is in front
+			await w.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+		}
+		return w.debugger.sendCommand(method, params);
+	}
+	function detach(w) {
+		try {
+			if (!w.isDestroyed() && w.debugger.isAttached()) w.debugger.detach();
+		} catch (error) {
+			// already detached
+		}
+		attached.delete(w);
+	}
+	const mouseMove = (w, x, y) => cdp(w, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+	async function click(w, x, y, button) {
+		await mouseMove(w, x, y);
+		await wait(60);
+		await cdp(w, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons: button === "right" ? 2 : 1, clickCount: 1 });
+		await wait(40);
+		await cdp(w, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount: 1 });
+	}
+	async function pressEscape(w) {
+		await cdp(w, "Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await cdp(w, "Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+	}
+
+	// ---------- menus and the image
+
+	// Menus open in a window, not the submenus inside them
+	const menusIn = (doc) => [...doc.querySelectorAll(".menu")].filter((m) => m.isConnected && !m.parentElement?.closest(".menu"));
+	const menuItem = (menu, title) => [...menu.querySelectorAll(".menu-item")].find((i) => i.querySelector(".menu-item-title")?.textContent === title) || null;
+	// Obsidian shows its own menu when the plugin does not take a right-click: only the plugin's has this item
+	const isPluginMenu = (menu) => Boolean(menu && menuItem(menu, "Copy as Base64 encoded image"));
+	const menuTitles = (menu) => [...(menu?.querySelectorAll(".menu-item-title") || [])].slice(0, 3).map((t) => t.textContent).join(", ");
+	// Escape until no menu is left, so a check starts with none
+	async function closeMenus(w, doc) {
+		for (let i = 0; i < 12 && menusIn(doc).length; i++) {
+			await pressEscape(w);
+			await wait(60);
+		}
+		menusIn(doc).forEach((m) => m.remove());
+	}
+
+	const viewState = (mode) => ({ type: "markdown", state: { file: NOTE, mode: mode === "reading" ? "preview" : "source", source: false } });
+	const findImg = (lf) => {
+		const root = lf?.view?.contentEl?.querySelector(".markdown-source-view");
+		if (!root) return null;
+		const re = new RegExp(`/${KEY}\\.png(\\?|$)`);
+		return [...root.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
+	};
+	async function imageIn(lf) {
+		const img = await waitFor(() => findImg(lf), 4000);
+		if (!img) return null;
+		if (!(img.complete && img.naturalWidth)) {
+			await new Promise((resolve) => {
+				img.addEventListener("load", resolve, { once: true });
+				img.addEventListener("error", resolve, { once: true });
+				setTimeout(resolve, 4000);
+			});
+		}
+		await frames(1);
+		return findImg(lf);
+	}
+	// A point on the image that no menu covers, away from its edges and the resize handles there: a
+	// right-click there reaches the image
+	function freePoint(img) {
+		const doc = img.ownerDocument;
+		const r = img.getBoundingClientRect();
+		for (const fy of [0.2, 0.5, 0.8]) {
+			for (const fx of [0.15, 0.5, 0.85]) {
+				const x = Math.round(r.left + r.width * fx);
+				const y = Math.round(r.top + r.height * fy);
+				const hit = doc.elementFromPoint(x, y);
+				if (hit && !hit.closest(".menu, .image-resize-handle") && img.closest(".image-embed")?.contains(hit)) return { x, y };
+			}
+		}
+		return null;
+	}
+	// Right-clicks the image and waits for the plugin's menu
+	async function openMenu(w, lf) {
+		const img = findImg(lf);
+		if (!img) return "the image is not drawn";
+		const p = freePoint(img);
+		if (!p) return "no point on the image is free of menus";
+		const doc = img.ownerDocument;
+		const before = new Set(menusIn(doc));
+		await click(w, p.x, p.y, "right");
+		const menu = await waitFor(() => menusIn(doc).find((m) => !before.has(m)), 1500, 20);
+		if (!menu) return "no menu";
+		if (!isPluginMenu(menu)) return `Obsidian's own menu (${menuTitles(menu)})`;
+		// a second menu would follow straight after the first
+		await wait(80);
+		return true;
+	}
+
+	// Right-clicks the image `opens` times in a row, counting the menus after each, then presses Escape once
+	async function menuTrial(w, lf, opens) {
+		const doc = lf.view.containerEl.ownerDocument;
+		await closeMenus(w, doc);
+		const counts = [];
+		for (let i = 0; i < opens; i++) {
+			const opened = await openMenu(w, lf);
+			if (opened !== true) return { error: opened, counts };
+			counts.push(menusIn(doc).length);
+		}
+		const t0 = performance.now();
+		await pressEscape(w);
+		const closed = await waitFor(() => menusIn(doc).length === 0, 1000, 5);
+		const hideMs = closed ? R1(performance.now() - t0) : null;
+		const left = menusIn(doc).length;
+		await closeMenus(w, doc);
+		return { counts, closed: Boolean(closed), left, hideMs };
+	}
+	const countsText = (counts) => {
+		const other = counts.filter((n) => n !== 1);
+		return other.length ? `menus open after each right-click: ${counts.join(", ")}` : `1 after each of ${counts.length}`;
+	};
+
+	// The clipboard is put back as it was: text, HTML, RTF and image
+	const saveClipboard = () => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() });
+	const restoreClipboard = (saved) => {
+		const data = {};
+		if (saved.text) data.text = saved.text;
+		if (saved.html) data.html = saved.html;
+		if (saved.rtf) data.rtf = saved.rtf;
+		if (saved.image && !saved.image.isEmpty()) data.image = saved.image;
+		if (Object.keys(data).length) clipboard.write(data);
+		else clipboard.clear();
+	};
+	const sizeText = (image) => {
+		const { width, height } = image.getSize();
+		return `${width}×${height}`;
+	};
+
+	// Opens the menu and clicks one of its items
+	async function chooseFromMenu(w, lf, title) {
+		const opened = await openMenu(w, lf);
+		if (opened !== true) return opened;
+		const doc = lf.view.containerEl.ownerDocument;
+		const item = menuItem(menusIn(doc).pop(), title);
+		if (!item) return `the menu has no ${title}`;
+		const r = item.getBoundingClientRect();
+		await click(w, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
+		return true;
+	}
+
+	// ---------- suite: main window
+
+	let testLeaf = null;
+	let popout = null;
+
+	async function mainSuite() {
+		const ctx = { suite: "main window", case: "right-click the image" };
+		setStatus("main window · right-click the image");
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ ...viewState("lp"), active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		if (!(await imageIn(testLeaf))) {
+			rec(ctx, "image drawn", false, "not drawn", "drawn");
+			return;
+		}
+		await mouseMove(mainWc, 2, 2);
+		const keptBefore = keptByPlugin();
+
+		const trials = [];
+		for (let i = 0; i < OPTS.trials; i++) {
+			setStatus(`main window · right-click the image · trial ${i + 1} of ${OPTS.trials}`);
+			trials.push(await menuTrial(mainWc, testLeaf, OPTS.opens));
+		}
+		REPORT.trials = trials;
+		const failed = trials.find((t) => t.error);
+		const counts = trials.flatMap((t) => t.counts);
+		rec(ctx, "the plugin's menu opens", !failed && counts.length > 0, failed ? failed.error : "opens", "opens");
+		rec(ctx, "each right-click leaves one menu", !failed && counts.every((n) => n === 1), countsText(counts), `1 after each of ${OPTS.trials * OPTS.opens}`);
+		const done = trials.filter((t) => !t.error);
+		const closedByOne = done.filter((t) => t.closed).length;
+		rec(ctx, "one Escape closes it", done.length > 0 && closedByOne === done.length, `${closedByOne} of ${done.length} closed${done.some((t) => !t.closed) ? `, ${Math.max(...done.map((t) => t.left))} left open` : ""}`, `${done.length} of ${done.length} closed`);
+		const hideMs = done.filter((t) => t.closed).map((t) => t.hideMs);
+		REPORT.escapeMs = hideMs;
+		const p95 = percentile(hideMs, 95);
+		rec(ctx, "p95 time for Escape to close it", p95 <= OPTS.maxHideMs, Number.isFinite(p95) ? `${p95}ms` : "never closed", `<= ${OPTS.maxHideMs}ms`);
+		const keptAfterOpens = keptByPlugin();
+		if (keptBefore === null || keptAfterOpens === null) rec(ctx, "keeps nothing until the plugin is turned off", null, "this Obsidian keeps a component's cleanups elsewhere", "nothing added");
+		else rec(ctx, "keeps nothing until the plugin is turned off", keptAfterOpens === keptBefore, keptAfterOpens === keptBefore ? "nothing added" : `${keptAfterOpens - keptBefore} added`, "nothing added");
+
+		// The copy items
+		const copy = { suite: "main window", case: "copy from the menu" };
+		const want = `${SIZE[0]}×${SIZE[1]}`;
+		setStatus("main window · Copy image");
+		clipboard.clear();
+		const copied = await chooseFromMenu(mainWc, testLeaf, "Copy image");
+		if (copied !== true) rec(copy, "Copy image copies the image", false, copied, want);
+		else {
+			const image = await waitFor(() => (clipboard.readImage().isEmpty() ? null : clipboard.readImage()), 3000, 50);
+			rec(copy, "Copy image copies the image", Boolean(image) && sizeText(image) === want, image ? `an image, ${sizeText(image)}` : "nothing on the clipboard", `an image, ${want}`);
+		}
+		await closeMenus(mainWc, document);
+
+		setStatus("main window · Copy as Base64 encoded image");
+		clipboard.clear();
+		const prefix = '<img src="data:image/png;base64,';
+		const copiedBase64 = await chooseFromMenu(mainWc, testLeaf, "Copy as Base64 encoded image");
+		if (copiedBase64 !== true) rec(copy, "Copy as Base64 copies an <img> with the image", false, copiedBase64, want);
+		else {
+			const text = await waitFor(() => (clipboard.readText().startsWith(prefix) ? clipboard.readText() : null), 3000, 50);
+			const dataUrl = text ? /^<img src="([^"]+)"/.exec(text)?.[1] : null;
+			const image = dataUrl ? nativeImage.createFromDataURL(dataUrl) : null;
+			const got = !text ? `clipboard text: ${JSON.stringify(clipboard.readText().slice(0, 40))}` : image && !image.isEmpty() ? `an <img>, ${sizeText(image)}` : "an <img> with no image";
+			rec(copy, "Copy as Base64 copies an <img> with the image", Boolean(image) && !image.isEmpty() && sizeText(image) === want, got, `an <img>, ${want}`);
+		}
+		await closeMenus(mainWc, document);
+		const keptAfterCopies = keptByPlugin();
+		if (keptAfterOpens === null || keptAfterCopies === null) rec(copy, "keeps nothing until the plugin is turned off", null, "this Obsidian keeps a component's cleanups elsewhere", "nothing added");
+		else rec(copy, "keeps nothing until the plugin is turned off", keptAfterCopies === keptAfterOpens, keptAfterCopies === keptAfterOpens ? "nothing added" : `${keptAfterCopies - keptAfterOpens} added`, "nothing added");
+	}
+
+	// ---------- suite: popout window
+
+	async function openPopout() {
+		if (typeof app.workspace.openPopoutLeaf !== "function") throw new Error("this Obsidian has no popout windows (app.workspace.openPopoutLeaf)");
+		const before = new Set(remote.BrowserWindow.getAllWindows().map((w) => w.id));
+		const lf = app.workspace.openPopoutLeaf();
+		await wait(900);
+		const bw = remote.BrowserWindow.getAllWindows().find((w) => !before.has(w.id));
+		if (!bw) {
+			lf.detach();
+			throw new Error("openPopoutLeaf did not open a window");
+		}
+		// The same size each run, and drawn at full speed while it is behind the main window
+		bw.setContentSize(900, 760);
+		bw.webContents.setBackgroundThrottling(false);
+		const win = lf.view?.containerEl?.ownerDocument?.defaultView;
+		if (!win || win === window) {
+			lf.detach();
+			throw new Error("openPopoutLeaf did not open a separate window");
+		}
+		win.addEventListener("error", onError);
+		win.addEventListener("unhandledrejection", onError);
+		popout = { leaf: lf, win, wc: bw.webContents };
+		await lf.setViewState({ ...viewState("lp"), active: true });
+		app.workspace.setActiveLeaf(lf, { focus: true });
+		await wait(700);
+		return popout;
+	}
+	function closePopout() {
+		if (!popout) return;
+		detach(popout.wc);
+		try {
+			popout.win.removeEventListener("error", onError);
+			popout.win.removeEventListener("unhandledrejection", onError);
+		} catch (error) {
+			// the window is already closed
+		}
+		popout.leaf.detach();
+		popout = null;
+	}
+
+	async function popoutSuite() {
+		const ctx = { suite: "popout window", case: "right-click the image" };
+		setStatus("popout window · right-click the image");
+		const p = await openPopout();
+		if (!(await imageIn(p.leaf))) {
+			rec(ctx, "image drawn", false, "not drawn", "drawn");
+			return;
+		}
+		const popoutDoc = p.leaf.view.containerEl.ownerDocument;
+		await closeMenus(mainWc, document);
+		const opened = await openMenu(p.wc, p.leaf);
+		const inPopout = menusIn(popoutDoc).length;
+		const inMain = menusIn(document).length;
+		rec(ctx, "the plugin's menu opens in the popout window", opened === true && inPopout === 1 && inMain === 0, opened === true ? `popout: ${inPopout}, main window: ${inMain}` : opened, "popout: 1, main window: 0");
+		await closeMenus(p.wc, popoutDoc);
+		const t = await menuTrial(p.wc, p.leaf, 3);
+		REPORT.popoutTrial = t;
+		rec(ctx, "each right-click leaves one menu", !t.error && t.counts.every((n) => n === 1), t.error || countsText(t.counts), "1 after each of 3");
+		rec(ctx, "one Escape closes it", !t.error && t.closed, t.error || (t.closed ? `closed in ${t.hideMs}ms` : `${t.left} left open`), "closed");
+	}
+
+	// ---------- run
+
+	async function run(opts) {
+		OPTS = { trials: 5, opens: 10, maxHideMs: 250, ...(opts || {}) };
+		const t0 = Date.now();
+		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], notes: [], errors: [] };
+		window.addEventListener("error", onError);
+		window.addEventListener("unhandledrejection", onError);
+
+		const manifest = app.plugins.manifests?.[ID];
+		const { adapter } = app.vault;
+		const dataPath = `${manifest?.dir}/data.json`;
+		let originalData;
+		let originallyLoaded = false;
+		const originalNativeMenus = app.vault.getConfig?.("nativeMenus");
+		let changedNativeMenus = false;
+		const themeBefore = app.customCss.theme;
+		let savedClipboard = null;
+
+		try {
+			if (!manifest?.dir) throw new Error(`Plugin ${ID} is not installed`);
+			originalData = (await adapter.exists(dataPath)) ? await adapter.read(dataPath) : null;
+			originallyLoaded = Boolean(plugin());
+			REPORT.env = {
+				obsidian: electron.ipcRenderer.sendSync("version"),
+				platform: process.platform,
+				chrome: process.versions.chrome,
+				plugin: manifest.version,
+			};
+			mainWc.setBackgroundThrottling(false);
+			if (OPTS.window) remote.getCurrentWindow().setContentSize(OPTS.window[0], OPTS.window[1]);
+			if (OPTS.collapseSidebars) {
+				app.workspace.leftSplit?.collapse();
+				app.workspace.rightSplit?.collapse();
+			}
+
+			setStatus("setting up");
+			// Obsidian's own menus, drawn in the page, not the system's
+			if (app.vault.setConfig && originalNativeMenus !== false) {
+				app.vault.setConfig("nativeMenus", false);
+				changedNativeMenus = true;
+			}
+			app.customCss.setTheme("");
+			await ensureFolder(IMG);
+			await ensureBinary(`${IMG}/${KEY}.png`, await drawPng(SIZE[0], SIZE[1]));
+			await ensureFile(NOTE, ["# Right-click menu", "", "The image below is right-clicked again and again.", "", `![[${IMG}/${KEY}.png|${LINK_WIDTH}]]`, "", "Text after the image.", ""].join("\n"));
+			await useSettings(SETTINGS);
+			savedClipboard = saveClipboard();
+
+			try {
+				await mainSuite();
+			} catch (error) {
+				rec({ suite: "main window" }, "no error", false, String(error?.stack || error), "no error");
+			}
+			try {
+				await popoutSuite();
+			} catch (error) {
+				rec({ suite: "popout window" }, "no error", false, String(error?.stack || error), "no error");
+			}
+		} catch (error) {
+			REPORT.fatal = String(error?.stack || error);
+		} finally {
+			setStatus("cleaning up");
+			try {
+				if (popout) await closeMenus(popout.wc, popout.leaf.view.containerEl.ownerDocument);
+				await closeMenus(mainWc, document);
+			} catch (error) {
+				REPORT.notes.push(`close menus: ${error}`);
+			}
+			closePopout();
+			detach(mainWc);
+			try {
+				testLeaf?.detach();
+			} catch (error) {
+				REPORT.notes.push(`close tab: ${error}`);
+			}
+			testLeaf = null;
+			if (savedClipboard) restoreClipboard(savedClipboard);
+			try {
+				if (plugin()) {
+					await app.plugins.disablePlugin(ID);
+					await wait(150);
+				}
+				if (originalData !== undefined) {
+					if (originalData !== null) await adapter.write(dataPath, originalData);
+					else if (await adapter.exists(dataPath)) await adapter.remove(dataPath);
+				}
+				if (changedNativeMenus && app.vault.setConfig) app.vault.setConfig("nativeMenus", originalNativeMenus);
+				if (originallyLoaded && !plugin()) await app.plugins.enablePlugin(ID);
+			} catch (error) {
+				REPORT.restoreError = String(error?.stack || error);
+			}
+			app.customCss.setTheme(themeBefore);
+			mainWc.setBackgroundThrottling(true);
+			window.removeEventListener("error", onError);
+			window.removeEventListener("unhandledrejection", onError);
+			const general = { suite: "general" };
+			rec(general, "settings put back", !REPORT.restoreError, REPORT.restoreError || "put back", "put back");
+			rec(general, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
+			REPORT.durationMs = Date.now() - t0;
+			await adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
+			// only now: the runner reads the report as soon as it sees this
+			H.status = REPORT.fatal ? `error ${REPORT.fatal.split("\n")[0]}` : "done";
+		}
+	}
+
+	// Two runs at once would share one report and one test note
+	H.start = (opts) => {
+		if (running() || H.busy) return `busy: another run is in progress (${H.status})`;
+		H.busy = true;
+		H.status = "running starting";
+		run(opts)
+			.catch((error) => {
+				H.status = `error ${error?.message || error}`;
+			})
+			.finally(() => {
+				H.busy = false;
+			});
+		return "started";
+	};
+	return "loaded";
+})();
