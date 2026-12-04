@@ -2282,3 +2282,93 @@ describe('ImageResizer drops the inline size once the link holds it (13.33)', ()
     }
   });
 });
+
+describe('ImageResizer writes the link without scrolling the note (13.34)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /**
+   * An editor with a CodeMirror view. Obsidian's editor.transaction() always scrolls the text cursor into
+   * view, so a link written through it jumped the note to a cursor left elsewhere.
+   */
+  function makeEditorWithView(initialLine: string) {
+    let line = initialLine;
+    const dispatch = vi.fn((spec: any) => {
+      // CodeMirror applies every change against the note as it was before the transaction
+      const changes = [...spec.changes].sort((a: any, b: any) => b.from - a.from);
+      for (const change of changes) line = `${line.slice(0, change.from)}${change.insert}${line.slice(change.to)}`;
+    });
+    return {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      posToOffset: (pos: { line: number; ch: number }) => pos.ch,
+      setCursor: vi.fn(),
+      transaction: vi.fn(),
+      cm: { dispatch },
+      currentLine: () => line
+    };
+  }
+
+  function setup(line: string, resizeCursorLocation: string) {
+    const made = makeResizer({ viewMode: 'source', overrides: { resizeCursorLocation } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    img.setAttribute('width', '200');
+    img.setAttribute('height', '100');
+    const editor = makeEditorWithView(line);
+    (made.markdownView as any).editor = editor;
+    (made.resizer as any).editor = editor;
+    return { ...made, img, editor };
+  }
+
+  function dragWider(resizer: any, img: HTMLImageElement) {
+    resizer.handleImageHover({ target: img } as any);
+    const handle = (img as any).matchParent('.image-resize-container')!.querySelector('.image-resize-handle-se') as HTMLElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 100, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }
+
+  it('13.34.1 With "Don\'t move cursor", the link is written without scrolling and the cursor stays', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]]', 'none');
+
+    dragWider(resizer, img);
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]]');
+    expect(editor.cm.dispatch).toHaveBeenCalled();
+    for (const [spec] of editor.cm.dispatch.mock.calls) expect(spec.scrollIntoView).toBeUndefined();
+    expect(editor.transaction).not.toHaveBeenCalled();
+    expect(editor.setCursor).not.toHaveBeenCalled();
+  });
+
+  it('13.34.2 The cursor setting still moves the cursor to the link afterwards', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]]', 'back');
+
+    dragWider(resizer, img);
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]]');
+    expect(editor.setCursor).toHaveBeenLastCalledWith({ line: 0, ch: '![[imgs/pic.jpg|300x150]]'.length });
+  });
+
+  it('13.34.3 Two links to the image on one line change in one transaction', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]] and ![[imgs/pic.jpg|200x100]]', 'none');
+
+    dragWider(resizer, img);
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]] and ![[imgs/pic.jpg|300x150]]');
+    const [spec] = editor.cm.dispatch.mock.calls.at(-1)!;
+    expect(spec.changes).toHaveLength(2);
+  });
+
+  it('13.34.4 Without a CodeMirror view, the link is written with editor.transaction()', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]]', 'none');
+    delete (editor as any).cm;
+
+    dragWider(resizer, img);
+
+    expect(editor.transaction).toHaveBeenCalled();
+  });
+});

@@ -25,6 +25,7 @@ import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
+import { replaceRangeWithoutScrolling, setLineWithoutScrolling } from "./utils/editorWithoutScrolling";
 interface ImageMatch {
 	lineNumber: number;
 	line: string;
@@ -770,7 +771,7 @@ export class ContextMenu extends Component {
 					width,
 					height
 				);
-				editor.setLine(match.lineNumber, updatedLine);
+				setLineWithoutScrolling(editor, match.lineNumber, updatedLine);
 			}
 			new Notice(
 				newCaption === null
@@ -1633,14 +1634,15 @@ export class ContextMenu extends Component {
 
 		// If this is the only content on the line, delete the entire line
 		if (line.trim() === fullMatch.trim()) {
-			editor.replaceRange(
+			replaceRangeWithoutScrolling(
+				editor,
 				"",
 				{ line: lineNumber, ch: 0 },
 				{ line: lineNumber + 1, ch: 0 }
 			);
 		} else {
 			// Otherwise, just delete the match and its trailing whitespace
-			editor.replaceRange("", startPos, {
+			replaceRangeWithoutScrolling(editor, "", startPos, {
 				line: lineNumber,
 				ch: endPos.ch + trailingWhitespace,
 			});

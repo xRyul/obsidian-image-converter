@@ -818,3 +818,76 @@ describe('14.7–14.10 ContextMenu caption edit in tables (pipe escaping)', () =
     });
   });
 });
+
+describe('14.17 ContextMenu changes the note without scrolling it', () => {
+  let app: any;
+  let plugin: any;
+  let contextMenuCls: any;
+  const note = fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' });
+
+  beforeEach(async () => {
+    contextMenuCls = (await import('../../../src/ContextMenu')).ContextMenu;
+    const vault = fakeVault({ files: [note] });
+    app = fakeApp({ vault });
+    const manifest = fakePluginManifest({ id: 'image-converter', name: 'Image Converter' });
+    plugin = new ImageConverterPlugin(app as any, manifest as any);
+    plugin.manifest = manifest as any;
+    plugin.settings = { enableContextMenu: true, isImageAlignmentEnabled: false } as any;
+    plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+  });
+
+  /**
+   * An editor with a CodeMirror view. Obsidian's setLine() and replaceRange() scroll the text cursor into
+   * view, so with the cursor at the top of the note, the note jumped there from the image.
+   */
+  function makeEditor(text: string) {
+    let doc = text;
+    const lines = () => doc.split('\n');
+    const dispatch = vi.fn((spec: any) => {
+      const changes = [].concat(spec.changes).sort((a: any, b: any) => b.from - a.from);
+      for (const change of changes as any[]) doc = `${doc.slice(0, change.from)}${change.insert}${doc.slice(change.to)}`;
+    });
+    return {
+      lineCount: () => lines().length,
+      getLine: (n: number) => lines()[n],
+      getValue: () => doc,
+      posToOffset: ({ line, ch }: { line: number; ch: number }) =>
+        line >= lines().length ? doc.length : lines().slice(0, line).reduce((sum, l) => sum + l.length + 1, 0) + ch,
+      setLine: vi.fn(),
+      replaceRange: vi.fn(),
+      cm: { dispatch },
+      text: () => doc,
+    };
+  }
+
+  it('14.17.1 Cut and Delete remove the link without scrolling', async () => {
+    const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
+    const editor = makeEditor('The cursor is here.\nsee ![[pic.jpg|400]] here\n![[pic.jpg]]');
+
+    await (ctx as any).removeImageLinkFromEditor(editor, 1, editor.getLine(1), '![[pic.jpg|400]]', false);
+    await (ctx as any).removeImageLinkFromEditor(editor, 2, editor.getLine(2), '![[pic.jpg]]', false);
+
+    expect(editor.text()).toBe('The cursor is here.\nsee here\n');
+    for (const [spec] of editor.cm.dispatch.mock.calls) expect(spec.scrollIntoView).toBeUndefined();
+    expect(editor.replaceRange).not.toHaveBeenCalled();
+    (ctx as any).onunload?.();
+  });
+
+  it('14.17.2 The size field writes the new width without scrolling', async () => {
+    const folderAndFilenameManagement = { getImagePath: () => 'pic.jpg' };
+    const ctx = new contextMenuCls(app as any, plugin, folderAndFilenameManagement as any, {} as any);
+    const editor = makeEditor('The cursor is here.\n\n![[pic.jpg|400]]\n');
+    app.workspace.getActiveViewOfType = () => ({ editor });
+    app.workspace.getActiveFile = () => note;
+    const input = (value: string) => Object.assign(document.createElement('input'), { value });
+    const img = document.createElement('img');
+
+    await (ctx as any).handleDimensionsAndCaptionUpdate({ hide: vi.fn() }, null, input('300'), input(''), img, note, true);
+
+    expect(editor.text()).toBe('The cursor is here.\n\n![[pic.jpg|300]]\n');
+    expect(editor.cm.dispatch).toHaveBeenCalled();
+    for (const [spec] of editor.cm.dispatch.mock.calls) expect(spec.scrollIntoView).toBeUndefined();
+    expect(editor.setLine).not.toHaveBeenCalled();
+    (ctx as any).onunload?.();
+  });
+});

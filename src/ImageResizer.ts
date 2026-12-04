@@ -3,6 +3,7 @@ import ImageConverterPlugin from "./main";
 import { ImagePositionData } from './ImageAlignmentManager';
 import { LinkFormatter } from './LinkFormatter';
 import { hasUnescapedPipe } from './utils/markdownPipes';
+import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
@@ -1870,7 +1871,8 @@ export class ImageResizer extends Component {
 
         // Apply changes atomically
         if (changes.length > 0) {
-            editor.transaction({ changes });
+            // Without scrolling: the cursor setting moves the cursor to the link afterwards, which scrolls to it
+            transactionWithoutScrolling(editor, changes);
             // Written after the resize ended, as when the size is saved with an alignment first
             this.dropInlineSizeOnceLinkHoldsIt(image);
         }
