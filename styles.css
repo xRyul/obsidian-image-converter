@@ -393,17 +393,6 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	color: var(--text-error);
 }
 
-.image-converter-preset-card-lock {
-	display: flex;
-	flex: none;
-	color: var(--text-faint);
-}
-
-.image-converter-preset-card-lock svg {
-	width: 13px;
-	height: 13px;
-}
-
 /*
  * The header's marker slot takes the same room on every card, shown or not, so a tick or saved mark
  * appearing never rewraps a title or changes a card's size. Its marks sit on top of each other.

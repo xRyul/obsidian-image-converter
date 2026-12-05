@@ -256,12 +256,6 @@ export class PresetCategoryView {
                         }
                     ).open();
                 });
-        } else if (!hasResult) {
-            // Built-in presets have no edit or delete; the lock says so where those would be. Folder
-            // and filename cards go without: most of them are built in, so a lock on each says nothing.
-            const lock = cardHeader.createSpan({ cls: "image-converter-preset-card-lock" });
-            setIcon(lock, "lock");
-            setTooltip(lock, "Built-in preset: it can't be edited or deleted");
         }
 
         // Card Body (Summary)

@@ -1339,19 +1339,22 @@ describe('Declarative settings tab', () => {
     expect(row.containerEl.querySelector('.image-converter-preset-cards .image-converter-add-new-preset')).toBeNull();
   });
 
-  it('marks built-in presets with a lock where custom ones have edit and delete', () => {
+  it('gives custom presets edit and delete, and built-in presets neither, with no lock in any category', () => {
     plugin.settings.conversionPresets.push({ ...plugin.settings.conversionPresets[0], name: 'Card A' });
     const row = openPresetPage(tab, 'conversion');
     const builtIn = findCard(row, 'None');
     const custom = findCard(row, 'Card A');
 
-    expect(builtIn.querySelector('.image-converter-preset-card-lock')).toBeTruthy();
     expect(builtIn.querySelector('.image-converter-preset-card-actions')).toBeNull();
-    expect(custom.querySelector('.image-converter-preset-card-lock')).toBeNull();
     expect(custom.querySelector('.image-converter-preset-card-actions')).toBeTruthy();
+    for (const category of ['folder', 'filename', 'conversion', 'linkformat', 'resize'] as const) {
+      click(segment(row, category));
+      expect(row.containerEl.querySelectorAll('.image-converter-preset-card')).not.toHaveLength(0);
+      expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
+    }
   });
 
-  it('shows on each folder card the folder it saves to, its tooltip naming the note, without locks', async () => {
+  it('shows on each folder card the folder it saves to, its tooltip naming the note', async () => {
     const note = { path: 'Notes/Topic/Active.md', basename: 'Active', extension: 'md', parent: { path: 'Notes/Topic' } };
     (app.workspace.getActiveFile as any).mockReturnValue(note);
     (app.vault as any).getFiles = () => [];
@@ -1365,7 +1368,6 @@ describe('Declarative settings tab', () => {
 
     // No line above the cards names the note; each folder's tooltip does
     expect(row.containerEl.querySelector('.image-converter-preset-group-header')?.children).toHaveLength(1);
-    expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
     const root = findCard(row, 'Root folder');
     expect(root.querySelector('.image-converter-card-hint')?.textContent).toBe('Top level of the vault');
     expect(root.querySelector('.image-converter-card-result-text')?.textContent).toBe('/Vault root');
@@ -1375,7 +1377,7 @@ describe('Declarative settings tab', () => {
     expect(current.querySelector('.image-converter-card-result')?.getAttribute('aria-label')).toBe('Notes/Topic/, for Notes/Topic/Active.md');
   });
 
-  it('shows on each filename card its template, its rule for a taken name, and the name it gives, without locks', async () => {
+  it('shows on each filename card its template, its rule for a taken name, and the name it gives', async () => {
     const note = { path: 'Notes/Topic/Active.md', basename: 'Active', extension: 'md', parent: { path: 'Notes/Topic' } };
     (app.workspace.getActiveFile as any).mockReturnValue(note);
     (app.vault as any).getFiles = () => [];
@@ -1391,7 +1393,6 @@ describe('Declarative settings tab', () => {
 
     // No line above the cards names the image and note; each name's tooltip does
     expect(row.containerEl.querySelector('.image-converter-preset-group-header')?.children).toHaveLength(1);
-    expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
     const card = findCard(row, 'Card A');
     expect(Array.from(card.querySelectorAll('.image-converter-card-hint')).map(el => el.textContent))
       .toEqual(['img-{notename}', 'If taken: links the existing file', 'Not renamed: *.gif']);
