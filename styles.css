@@ -498,6 +498,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	margin-top: 0;
 	cursor: move;
 	/* Indicate draggable */
+	/* A touch on the header drags the card instead of scrolling the settings */
+	touch-action: none;
 }
 
 .image-converter-preset-card-title {
@@ -531,12 +533,6 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	color: var(--text-error);
 }
 
-/* --- SortableJS Ghost Styling --- */
-.image-converter-sortable-ghost {
-	opacity: 0.5;
-	box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
-}
-
 .image-converter-preset-card-body {
 	color: var(--text-mute);
 	font-size: 0.75em;
@@ -555,12 +551,37 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 /* --- Preset Cards Grid --- */
 .image-converter-preset-cards {
+	/* The cards' offset parent, which dragging measures them against */
+	position: relative;
 	display: grid;
 	gap: 15px;
 	grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
 	/* Responsive grid */
 	cursor: grab;
 	/* Indicate draggable */
+}
+
+/* While a card is dragged, the cards it passes slide out of its way, and it rides above them */
+.image-converter-preset-cards.is-reordering .image-converter-preset-card {
+	transition: transform 150ms ease;
+}
+
+.image-converter-preset-cards.is-reordering .image-converter-preset-card.is-settling {
+	transition: none;
+}
+
+.image-converter-preset-cards.is-reordering .image-converter-preset-card.is-dragging {
+	position: relative;
+	z-index: 1;
+	transition: none;
+	box-shadow: var(--shadow-s);
+	cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.image-converter-preset-cards.is-reordering .image-converter-preset-card {
+		transition: none;
+	}
 }
 
 /* Media Query for 3-column layout on larger screens */

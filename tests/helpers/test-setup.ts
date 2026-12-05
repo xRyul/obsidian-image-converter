@@ -145,6 +145,12 @@ beforeEach(() => {
   if (!proto.setCssStyles) {
     proto.setCssStyles = function (styles: Record<string, string>) { Object.assign(this.style, styles); return this; };
   }
+  if (!proto.setCssProps) {
+    // Obsidian sets each one with style.setProperty, so an empty value removes it
+    proto.setCssProps = function (props: Record<string, string>) {
+      for (const [name, value] of Object.entries(props)) this.style.setProperty(name, value);
+    };
+  }
   if (!proto.detach) {
     proto.detach = function () { this.remove(); };
   }

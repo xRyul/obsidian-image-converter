@@ -20,7 +20,6 @@ vi.mock('child_process');
 vi.mock('fs/promises');
 vi.mock('os');
 vi.mock('path');
-vi.mock('sortablejs');
 vi.mock('@/main');
 
 import { ImageProcessor } from '../../../src/ImageProcessor';

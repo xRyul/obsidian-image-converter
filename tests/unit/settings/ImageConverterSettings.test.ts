@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/await-thenable, @typescript-eslint/unbound-method, obsidianmd/hardcoded-config-path */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/unbound-method, obsidianmd/hardcoded-config-path */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ImageConverterSettingTab } from '../../../src/settings/ImageConverterSettingTab';
@@ -10,17 +10,6 @@ import type { ConversionPreset, FilenamePreset } from '../../../src/settings/typ
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
 import { App, Menu, MenuItem, Notice, Platform, Setting } from 'obsidian';
 import { crossPlatformPathPattern } from '../../helpers/test-setup';
-
-// Mock SortableJS to capture onEnd callbacks for reorder (11.9)
-vi.mock('sortablejs', () => {
-  return {
-    default: class SortableMock {
-      constructor(_el: HTMLElement, options: any) {
-        ;(globalThis as any).__lastSortableOnEnd = options?.onEnd;
-      }
-    }
-  };
-});
 
 vi.mock('fs/promises', () => ({
   access: vi.fn(),
@@ -157,6 +146,10 @@ function findCard(page: PresetCategoryRow, name: string): HTMLElement {
     .find(item => item.querySelector('.image-converter-preset-card-title')?.textContent === name);
   if (!card) throw new Error(`No preset card named "${name}"`);
   return card;
+}
+
+function cardTitles(page: PresetCategoryRow): string[] {
+  return Array.from(page.containerEl.querySelectorAll('.image-converter-preset-card-title')).map(el => el.textContent ?? '');
 }
 
 function activeCardTitle(page: PresetCategoryRow): string | null | undefined {
@@ -1466,24 +1459,74 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
     expect(plugin.settings.linkFormatSettings.selectedLinkFormatPreset).toBe(DEFAULT_SETTINGS.linkFormatSettings.selectedLinkFormatPreset);
   });
 
-  it('11.11 Preset reordering (drag-and-drop): on drop, new order persists', async () => {
+  /**
+   * Lays a drawn category's cards out in a grid of three 200×150 cells, as a browser would, so a
+   * drag can measure them. happy-dom does no layout.
+   */
+  function layOutCards(page: PresetCategoryRow) {
+    const grid = page.containerEl.querySelector<HTMLElement>('.image-converter-preset-cards')!;
+    vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0 } as DOMRect);
+    const place = (card: HTMLElement) => Array.from(grid.children).indexOf(card);
+    for (const card of Array.from(grid.querySelectorAll<HTMLElement>('.image-converter-preset-card'))) {
+      Object.defineProperties(card, {
+        offsetLeft: { configurable: true, get: () => (place(card) % 3) * 200 },
+        offsetTop: { configurable: true, get: () => Math.floor(place(card) / 3) * 150 },
+        offsetWidth: { configurable: true, get: () => 200 },
+        offsetHeight: { configurable: true, get: () => 150 },
+      });
+    }
+  }
+
+  function pointer(target: Element, type: string, clientX: number, clientY: number) {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, clientY, pointerId: 1, button: 0 }));
+  }
+
+  it('11.11 Preset reordering: dragging a card by its header moves the preset, and the new order persists', async () => {
     const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-
-    openPresetPage(tab, 'conversion');
-
+    const page = openPresetPage(tab, 'conversion');
+    // The drag follows the pointer on the document, as it does in Obsidian
+    document.body.appendChild(page.containerEl);
     const before = plugin.settings.conversionPresets.map((preset: ConversionPreset) => preset.name);
     expect(before.length).toBeGreaterThanOrEqual(2);
+    layOutCards(page);
+    const selected = plugin.settings.selectedConversionPreset;
+    const card = findCard(page, before[1]);
+    const header = card.querySelector('.image-converter-preset-card-header')!;
 
-    const onEnd = (globalThis as any).__lastSortableOnEnd as ((evt: { oldIndex: number; newIndex: number }) => void);
-    expect(typeof onEnd).toBe('function');
-
-    // Move item at index 1 to index 0
-    await onEnd({ oldIndex: 1, newIndex: 0 });
+    // From the second card's header to the middle of the first card
+    pointer(header, 'pointerdown', 300, 20);
+    pointer(header, 'pointermove', 250, 40);
+    pointer(header, 'pointermove', 100, 75);
+    pointer(header, 'pointerup', 100, 75);
+    // The browser then clicks where the pointer went up; a drag isn't a pick
+    click(card);
 
     const after = plugin.settings.conversionPresets.map((preset: ConversionPreset) => preset.name);
-    expect(after[0]).toBe(before[1]);
-    expect(after[1]).toBe(before[0]);
-    expect(saveSpy).toHaveBeenCalled();
+    expect(after).toEqual([before[1], before[0], ...before.slice(2)]);
+    expect(plugin.settings.selectedConversionPreset).toBe(selected);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(cardTitles(page)).toEqual(after));
+    page.containerEl.remove();
+  });
+
+  it('11.11 Preset reordering: a press on a card header that barely moves still picks the card', async () => {
+    const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    const page = openPresetPage(tab, 'folder');
+    document.body.appendChild(page.containerEl);
+    layOutCards(page);
+    const card = findCard(page, 'Root folder');
+    const header = card.querySelector('.image-converter-preset-card-header')!;
+
+    pointer(header, 'pointerdown', 300, 20);
+    pointer(header, 'pointermove', 302, 21);
+    pointer(header, 'pointerup', 302, 21);
+    click(card);
+    await Promise.resolve();
+
+    expect(plugin.settings.selectedFolderPreset).toBe('Root folder');
+    expect(plugin.settings.folderPresets.map(preset => preset.name)).toEqual(['Default (Obsidian setting)', 'Root folder', 'Same folder as current note']);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    page.containerEl.remove();
   });
 });
 

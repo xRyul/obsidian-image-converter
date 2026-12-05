@@ -1,5 +1,4 @@
 import { App, ButtonComponent, Notice, Setting, setIcon, setTooltip } from "obsidian";
-import Sortable from "sortablejs";
 import ImageConverterPlugin from "../../main";
 import { LinkFormatPreset } from "../LinkFormatSettings";
 import { NonDestructiveResizePreset } from "../NonDestructiveResizeSettings";
@@ -15,6 +14,7 @@ import { PresetSummaries } from "./PresetSummaries";
 import { ResizePresetForm } from "./ResizePresetForm";
 import { getGlobalPresetChoice, getSelectedGlobalPreset } from "./globalPresets";
 import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
+import { makeDragReorderable } from "./dragReorder";
 import { addSkipPatternsSetting } from "./skipPatternsSetting";
 
 /** What every preset view shares with the settings tab: the forms, the card summaries and the edit state. */
@@ -92,59 +92,12 @@ export class PresetCategoryView {
             "image-converter-preset-cards"
         );
 
-        // Initialize SortableJS for drag and drop
-        new Sortable(cardsContainer, {
-            animation: 150, // Add a smooth animation
-            handle: ".image-converter-preset-card-header", // Make the card header the drag handle
-            draggable: ".image-converter-preset-card", // Only allow preset cards to be dragged
-            ghostClass: 'image-converter-sortable-ghost',
-            onEnd: (evt) => {
-                if (evt.oldIndex !== undefined && evt.newIndex !== undefined) {
-                    if (activePresetSetting === "selectedFolderPreset") {
-                        const reorderedPresets = this.arrayMove(
-                            this.plugin.settings.folderPresets,
-                            evt.oldIndex,
-                            evt.newIndex
-                        );
-                        this.plugin.settings.folderPresets = reorderedPresets;
-                        void this.plugin.saveSettings().then(() => this.display());
-                    } else if (activePresetSetting === "selectedFilenamePreset") {
-                        // Duplicate the logic for filename presets
-                        const reorderedPresets = this.arrayMove(
-                            this.plugin.settings.filenamePresets,
-                            evt.oldIndex,
-                            evt.newIndex
-                        );
-                        this.plugin.settings.filenamePresets = reorderedPresets;
-                        void this.plugin.saveSettings().then(() => this.display());
-                    } else if (activePresetSetting === "selectedConversionPreset") {
-                        // Duplicate the logic for conversion presets
-                        const reorderedPresets = this.arrayMove(
-                            this.plugin.settings.conversionPresets,
-                            evt.oldIndex,
-                            evt.newIndex
-                        );
-                        this.plugin.settings.conversionPresets = reorderedPresets;
-                        void this.plugin.saveSettings().then(() => this.display());
-                    } else if (activePresetSetting === "selectedLinkFormatPreset") {
-                        const reorderedPresets = this.arrayMove(
-                            this.plugin.settings.linkFormatSettings.linkFormatPresets,
-                            evt.oldIndex,
-                            evt.newIndex
-                        );
-                        this.plugin.settings.linkFormatSettings.linkFormatPresets = reorderedPresets;
-                        void this.plugin.saveSettings().then(() => this.display());
-                    } else if (activePresetSetting === "selectedResizePreset") {
-                        const reorderedPresets = this.arrayMove(
-                            this.plugin.settings.nonDestructiveResizeSettings.resizePresets,
-                            evt.oldIndex,
-                            evt.newIndex
-                        );
-                        this.plugin.settings.nonDestructiveResizeSettings.resizePresets = reorderedPresets;
-                        void this.plugin.saveSettings().then(() => this.display());
-                    }
-                }
-            },
+        // Dragging a card by its header reorders the presets; its edit and delete buttons stay buttons
+        makeDragReorderable(cardsContainer, {
+            itemSelector: ".image-converter-preset-card",
+            handleSelector: ".image-converter-preset-card-header",
+            ignoreSelector: "button",
+            onMove: (from, to) => this.movePreset(from, to),
         });
 
         // Add all default cards
@@ -204,11 +157,12 @@ export class PresetCategoryView {
         return `${preset.name}`;
     }
 
-    private arrayMove<T>(array: T[], fromIndex: number, toIndex: number): T[] {
-        const newArray = array.slice();
-        const [movedItem] = newArray.splice(fromIndex, 1);
-        newArray.splice(toIndex, 0, movedItem);
-        return newArray;
+    /** Moves a preset to another place in its category, as dragging its card does. */
+    private movePreset(from: number, to: number): void {
+        const presets = getPresets(this.plugin.settings, this.category.setting);
+        const [moved] = presets.splice(from, 1);
+        presets.splice(to, 0, moved);
+        void this.plugin.saveSettings().then(() => this.display());
     }
 
     renderPresetCard<
