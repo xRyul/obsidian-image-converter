@@ -4,13 +4,14 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Four checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Five checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
 npm run test:image-resizer   # the image resizer (about a minute and a half)
 npm run test:context-menu    # the right-click menu (about 15 seconds)
 npm run test:variables       # the folder variables (about 15 seconds)
+npm run test:captions        # the right-click menu's caption and size fields (about a minute)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -150,3 +151,20 @@ npm run test:variables -- --plugin-dir /tmp/ic-1.5.7 --no-fail
 | `general` | The plugin's settings put back, and no uncaught errors. |
 
 The folder variables depend on where the note is, so the test notes are in the vault root and in top-level folders, all named `IC Variables …`. Each run deletes them and the folders it saves to (`IC Attachments`, `IC Out`) first, and leaves them afterwards to look at. The presets it uses are added to the plugin's settings in memory only, and the settings and the clipboard are put back afterwards. Each run writes `_pi/variables/report.json` in the test vault and keeps the one before as `report.previous.json`.
+
+## Captions, end to end
+
+`captions/run.mjs` checks the right-click menu's caption and size fields in a real Obsidian: a change made there goes to the link of the image that was right-clicked, and to no other. It sends real right-clicks, clicks and typing through the DevTools protocol, so leave the test window alone while it runs. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`.
+
+```bash
+npm run test:captions
+npm run test:captions -- --skip-build
+npm run test:captions -- --plugin-dir /tmp/ic-1.5.7 --no-fail
+```
+
+| Suite | What it checks |
+|---|---|
+| `menu` | Each case is a note of its own. Two images on one line, as in #284: a new caption for the second leaves the first one's, in Live Preview and in Reading view, and the same for the first. A new size for the second of two leaves the first one's caption and size. A Markdown link beside a wiki link, and a wiki link beside a Markdown link: only the one right-clicked changes. The same image twice on one line: the menu asks about both links, then gives both the new caption. `antipasta.png` and `pasta.png` on other lines: a change to `antipasta.png` changes only its link, without asking about `pasta.png`. A Markdown link that gives only a width (`![caption\|200](…)`): its caption field shows its caption, and a new size keeps it. The size field with captions turned off: the menu has no caption field, and a new size for the second of two images leaves the first one's. For each case: the caption field shows the image's caption, the note as saved holds the change in the right link and nowhere else, and the captions drawn under the images are the ones in their links. |
+| `general` | The plugin's settings put back, and no uncaught errors. |
+
+It reads the note from its file, not from the editor: in Reading view, a change made only in the view's editor is neither shown nor saved. Every feature of the plugin is on for the run, and Obsidian's own menus are used instead of the system's (its `nativeMenus` setting is turned off). The plugin's settings, that setting and the theme are put back afterwards. The test notes and images are in `_pi/captions/`, and each run writes them again. Each run writes `_pi/captions/report.json` in the test vault and keeps the one before as `report.previous.json`.

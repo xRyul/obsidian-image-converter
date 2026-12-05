@@ -1,0 +1,595 @@
+// Caption end-to-end harness. It runs inside Obsidian, through `obsidian eval`.
+//
+// scripts/p95/captions/run.mjs copies this file into the vault, starts it with
+// window.__icCaptionsE2E.start(options) and reads the report it writes to _pi/captions/report.json.
+// It is plain JavaScript because Obsidian evaluates it as it is.
+//
+// Suites:
+//   menu      the caption and size fields of the right-click menu change the link of the image that was
+//             right-clicked and no other: not another image on its line (#284), whichever link style
+//             either uses, not an image whose file name ends the clicked one's name. The same image twice
+//             on one line is asked about, then both links change. Live Preview and Reading view, and the
+//             size field with captions turned off
+//   general   settings put back, no uncaught errors
+//
+// The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
+// they run. The plugin's settings, Obsidian's menu setting and the theme are put back afterwards.
+(() => {
+	const ID = "image-converter";
+	const DIR = "_pi/captions";
+	const IMG = `${DIR}/img`;
+	const H = (window.__icCaptionsE2E = window.__icCaptionsE2E || {});
+	// A run in progress keeps its own closure: loading this file again must not replace it
+	const running = () => Boolean(H.status && H.status.startsWith("running"));
+	if (running()) return "already running";
+
+	const electron = require("electron");
+	const { remote } = electron;
+	const mainWc = remote.getCurrentWebContents();
+
+	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const frames = (count = 2) =>
+		new Promise((resolve) => {
+			const step = (left) => (left ? requestAnimationFrame(() => step(left - 1)) : resolve());
+			step(count);
+		});
+	const waitFor = async (predicate, timeoutMs, intervalMs = 25) => {
+		const startedAt = performance.now();
+		while (performance.now() - startedAt < timeoutMs) {
+			const value = predicate();
+			if (value) return value;
+			await wait(intervalMs);
+		}
+		return predicate();
+	};
+	const plugin = () => app.plugins.plugins[ID];
+
+	let OPTS = {};
+	let REPORT = null;
+	const rec = (ctx, check, ok, got, want) => {
+		REPORT.checks.push({ suite: ctx.suite, mode: ctx.mode ?? null, case: ctx.case ?? null, what: ctx.what ?? null, check, ok: ok === null ? null : Boolean(ok), got: got === undefined ? null : got, want: want === undefined ? null : want });
+	};
+	const setStatus = (text) => {
+		H.status = `running ${text}`;
+	};
+	const onError = (e) => {
+		const text = String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e);
+		// Chromium's notice that a ResizeObserver callback changed sizes again: Obsidian's own observers
+		// cause it when windows open and resize, and it is not an exception
+		if (/^ResizeObserver loop/.test(text)) return;
+		REPORT.errors.push(text);
+	};
+
+	// ---------- fixtures and settings
+
+	async function drawPng(width, height, hue) {
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const g = canvas.getContext("2d");
+		g.fillStyle = `hsl(${hue}, 55%, 52%)`;
+		g.fillRect(0, 0, width, height);
+		g.strokeStyle = "#1b1b1b";
+		g.lineWidth = 6;
+		g.strokeRect(3, 3, width - 6, height - 6);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		return blob.arrayBuffer();
+	}
+	const ensureFolder = async (folderPath) => {
+		let current = "";
+		for (const part of folderPath.split("/").filter(Boolean)) {
+			current = current ? `${current}/${part}` : part;
+			if (!app.vault.getAbstractFileByPath(current)) {
+				try {
+					await app.vault.createFolder(current);
+				} catch (error) {
+					if (!String(error).includes("already exists")) throw error;
+				}
+			}
+		}
+	};
+	const ensureFile = async (filePath, content) => {
+		const file = app.vault.getAbstractFileByPath(filePath);
+		if (!file) return app.vault.create(filePath, content);
+		await app.vault.modify(file, content);
+		return file;
+	};
+	const ensureBinary = async (filePath, buffer) => {
+		const file = app.vault.getAbstractFileByPath(filePath);
+		if (!file) return app.vault.createBinary(filePath, buffer);
+		await app.vault.modifyBinary(file, buffer);
+		return file;
+	};
+
+	// Every feature on, as many people use it: the other features' listeners take part in a right-click too
+	const SETTINGS = {
+		enableContextMenu: true,
+		isImageAlignmentEnabled: true,
+		isImageResizeEnbaled: true,
+		isDragResizeEnabled: true,
+		isScrollResizeEnabled: true,
+		isResizeInReadingModeEnabled: true,
+		enableImageCaptions: true,
+		skipCaptionExtensions: "icns",
+		disableObsidianImageSelectionOnClick: true,
+		modalBehavior: "never",
+		outputFormat: "NONE",
+	};
+	async function useSettings(settings) {
+		if (plugin()) {
+			await app.plugins.disablePlugin(ID);
+			await wait(250);
+		}
+		await app.vault.adapter.write(`${app.plugins.manifests[ID].dir}/data.json`, JSON.stringify(settings, null, 2));
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => plugin()?.contextMenu, 8000);
+		await wait(700);
+	}
+
+	// ---------- input, through the DevTools protocol
+
+	let attached = false;
+	async function cdp(method, params) {
+		if (!attached) {
+			mainWc.debugger.attach("1.3");
+			attached = true;
+			await mainWc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+		}
+		return mainWc.debugger.sendCommand(method, params);
+	}
+	function detach() {
+		try {
+			if (mainWc.debugger.isAttached()) mainWc.debugger.detach();
+		} catch (error) {
+			// already detached
+		}
+		attached = false;
+	}
+	const mouseMove = (x, y) => cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+	async function clickAt(x, y, button = "left") {
+		await mouseMove(x, y);
+		await wait(60);
+		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons: button === "right" ? 2 : 1, clickCount: 1 });
+		await wait(40);
+		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount: 1 });
+	}
+	async function clickEl(el, button = "left") {
+		const r = el.getBoundingClientRect();
+		await clickAt(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), button);
+	}
+	async function pressEscape() {
+		await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+	}
+	// Clicks into a field, selects what it holds and types over it, as a person would
+	async function typeInto(input, text) {
+		await clickEl(input);
+		await wait(80);
+		input.focus();
+		input.select();
+		await cdp("Input.insertText", { text });
+		await wait(80);
+		return input.value === text ? true : `the field holds ${JSON.stringify(input.value)} after typing ${JSON.stringify(text)}`;
+	}
+
+	// ---------- menus, dialogs and images
+
+	// Menus open in the window, not the submenus inside them
+	const menusIn = () => [...document.querySelectorAll(".menu")].filter((m) => m.isConnected && !m.parentElement?.closest(".menu"));
+	const dialogs = () => [...document.querySelectorAll(".modal-container .modal")].filter((m) => m.isConnected);
+	async function closeAll() {
+		for (let i = 0; i < 12 && (menusIn().length || dialogs().length); i++) {
+			await pressEscape();
+			await wait(80);
+		}
+		menusIn().forEach((m) => m.remove());
+	}
+
+	let testLeaf = null;
+	const modeRoot = (mode) => testLeaf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-preview-view" : ".markdown-source-view");
+	const fileOf = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
+	// Obsidian may draw a Markdown link's image without an embed around it
+	const holder = (img) => img.closest(".image-embed, .internal-embed") || img;
+	// not CodeMirror's spacers beside each widget, which are <img> elements too
+	const imagesIn = (mode) => [...(modeRoot(mode)?.querySelectorAll("img") || [])].filter((img) => img.isConnected && !img.closest(".menu") && !img.classList.contains("cm-widgetBuffer") && fileOf(img));
+	// The image drawn for a link: the nth image of that file, in the order of the note
+	const findImg = (mode, name, nth = 0) => imagesIn(mode).filter((img) => fileOf(img) === name)[nth] || null;
+	async function imageReady(mode, name, nth) {
+		const img = await waitFor(() => findImg(mode, name, nth), 4000);
+		if (!img) return null;
+		if (!(img.complete && img.naturalWidth)) {
+			await new Promise((resolve) => {
+				img.addEventListener("load", resolve, { once: true });
+				img.addEventListener("error", resolve, { once: true });
+				setTimeout(resolve, 4000);
+			});
+		}
+		await frames(2);
+		return findImg(mode, name, nth);
+	}
+	// A point on the image that nothing covers, away from its edges and the resize handles there
+	function freePoint(img) {
+		const r = img.getBoundingClientRect();
+		for (const fy of [0.5, 0.3, 0.7]) {
+			for (const fx of [0.5, 0.3, 0.7]) {
+				const x = Math.round(r.left + r.width * fx);
+				const y = Math.round(r.top + r.height * fy);
+				const hit = document.elementFromPoint(x, y);
+				if (hit && !hit.closest(".menu, .image-resize-handle") && holder(img).contains(hit)) return { x, y };
+			}
+		}
+		return null;
+	}
+	// The captions drawn under the images: the plugin shows each embed's alt
+	const captionsShown = (mode) => imagesIn(mode).map((img) => `${fileOf(img)}: ${holder(img).getAttribute("alt") ?? ""}`);
+
+	async function openNote(path, text, mode) {
+		// close the tab first: closing it saves its note, which would undo a write made before
+		try {
+			testLeaf?.detach();
+		} catch (error) {
+			// already closed
+		}
+		testLeaf = null;
+		await wait(300);
+		await ensureFile(path, text);
+		await wait(400);
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		await waitFor(() => modeRoot(mode), 3000);
+		if (mode !== "reading") testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+		await wait(700);
+		await frames(2);
+	}
+	// The note as saved: in Reading view a change made only in the view's editor is never saved, so the
+	// editor's text is not enough. Live Preview saves two seconds after a change.
+	const savedText = (path) => app.vault.adapter.read(path);
+	async function waitForSaved(path, predicate, timeoutMs) {
+		const startedAt = performance.now();
+		let text = await savedText(path);
+		while (!predicate(text) && performance.now() - startedAt < timeoutMs) {
+			await wait(100);
+			text = await savedText(path);
+		}
+		return text;
+	}
+	const lineOf = (text, n) => text.split("\n")[n];
+
+	// ---------- the cases
+
+	// Each case is a note whose links are on the lines in `lines`. `click` is the image right-clicked: its
+	// file and, for a file linked twice, which of its links. `caption` and `size` are typed into the
+	// menu's fields. `want` is the lines after the change. `asks` is the number of links the menu should
+	// ask to update, when it should ask.
+	const ISSUE_A = "cap-2025-04-10-1745873237586.png";
+	const ISSUE_B = "cap-2025-04-10-1745873237585.png";
+	const CASES = [
+		{
+			key: "issue-284",
+			what: "two images on one line (#284): change the second's caption",
+			files: [ISSUE_A, ISSUE_B],
+			lines: [`![[${ISSUE_A}|Ship|250x233]] ![[${ISSUE_B}|Pastafarian|250x233]]`],
+			click: { file: ISSUE_B },
+			captionBefore: "Pastafarian",
+			caption: "Flying Spaghetti",
+			want: [`![[${ISSUE_A}|Ship|250x233]] ![[${ISSUE_B}|Flying Spaghetti|250x233]]`],
+			shown: [`${ISSUE_A}: Ship`, `${ISSUE_B}: Flying Spaghetti`],
+		},
+		{
+			key: "issue-284",
+			mode: "reading",
+			what: "two images on one line (#284): change the second's caption",
+			files: [ISSUE_A, ISSUE_B],
+			lines: [`![[${ISSUE_A}|Ship|250x233]] ![[${ISSUE_B}|Pastafarian|250x233]]`],
+			click: { file: ISSUE_B },
+			captionBefore: "Pastafarian",
+			caption: "Flying Spaghetti",
+			want: [`![[${ISSUE_A}|Ship|250x233]] ![[${ISSUE_B}|Flying Spaghetti|250x233]]`],
+			shown: [`${ISSUE_A}: Ship`, `${ISSUE_B}: Flying Spaghetti`],
+		},
+		{
+			key: "first-of-two",
+			what: "two images on one line: change the first's caption",
+			files: ["cap-first-a.png", "cap-first-b.png"],
+			lines: ["Before ![[cap-first-a.png|Left|200]] middle ![[cap-first-b.png|Right|200]] after"],
+			click: { file: "cap-first-a.png" },
+			captionBefore: "Left",
+			caption: "New left",
+			want: ["Before ![[cap-first-a.png|New left|200]] middle ![[cap-first-b.png|Right|200]] after"],
+			shown: ["cap-first-a.png: New left", "cap-first-b.png: Right"],
+		},
+		{
+			key: "size-of-two",
+			what: "two images on one line: change the second's size",
+			files: ["cap-size-a.png", "cap-size-b.png"],
+			lines: ["![[cap-size-a.png|Ship|250x233]] ![[cap-size-b.png|Pastafarian|320x240]]"],
+			click: { file: "cap-size-b.png" },
+			captionBefore: "Pastafarian",
+			size: ["300", "225"],
+			want: ["![[cap-size-a.png|Ship|250x233]] ![[cap-size-b.png|Pastafarian|300x225]]"],
+			shown: ["cap-size-a.png: Ship", "cap-size-b.png: Pastafarian"],
+		},
+		{
+			key: "markdown-width-only",
+			what: "a Markdown link that gives only a width: change its size, keep its caption",
+			files: ["cap-md-width.png"],
+			lines: ["![Kept caption|200](cap-md-width.png)"],
+			click: { file: "cap-md-width.png" },
+			captionBefore: "Kept caption",
+			size: ["300", "225"],
+			want: ["![Kept caption|300x225](cap-md-width.png)"],
+			shown: ["cap-md-width.png: Kept caption"],
+		},
+		{
+			key: "markdown-beside-wiki",
+			what: "a Markdown link beside a wiki link: change the Markdown one's caption",
+			files: ["cap-mixed-wiki.png", "cap-mixed-md.png"],
+			lines: ["![[cap-mixed-wiki.png|Wiki caption|200]] ![Markdown caption|200](cap-mixed-md.png)"],
+			click: { file: "cap-mixed-md.png" },
+			captionBefore: "Markdown caption",
+			caption: "New Markdown caption",
+			want: ["![[cap-mixed-wiki.png|Wiki caption|200]] ![New Markdown caption|200](cap-mixed-md.png)"],
+			shown: ["cap-mixed-wiki.png: Wiki caption", "cap-mixed-md.png: New Markdown caption"],
+		},
+		{
+			key: "wiki-beside-markdown",
+			what: "a wiki link beside a Markdown link: change the wiki one's caption",
+			files: ["cap-mixed2-wiki.png", "cap-mixed2-md.png"],
+			lines: ["![Markdown caption|200](cap-mixed2-md.png) ![[cap-mixed2-wiki.png|Wiki caption|200]]"],
+			click: { file: "cap-mixed2-wiki.png" },
+			captionBefore: "Wiki caption",
+			caption: "New wiki caption",
+			want: ["![Markdown caption|200](cap-mixed2-md.png) ![[cap-mixed2-wiki.png|New wiki caption|200]]"],
+			shown: ["cap-mixed2-md.png: Markdown caption", "cap-mixed2-wiki.png: New wiki caption"],
+		},
+		{
+			key: "same-image-twice",
+			what: "the same image twice on one line: change its caption, confirm updating both",
+			files: ["cap-twice.png"],
+			lines: ["![[cap-twice.png|One|200]] ![[cap-twice.png|Two|150]]"],
+			click: { file: "cap-twice.png" },
+			captionBefore: "One",
+			caption: "Both",
+			asks: 2,
+			want: ["![[cap-twice.png|Both|200]] ![[cap-twice.png|Both|200]]"],
+			shown: ["cap-twice.png: Both", "cap-twice.png: Both"],
+		},
+		{
+			key: "name-ends-another",
+			what: "an image whose file name ends another's, on another line: change the longer name's caption",
+			files: ["antipasta.png", "pasta.png"],
+			lines: ["![[antipasta.png|Antipasta|200]]", "", "![[pasta.png|Pasta|200]]"],
+			click: { file: "antipasta.png" },
+			captionBefore: "Antipasta",
+			caption: "Starter",
+			want: ["![[antipasta.png|Starter|200]]", "", "![[pasta.png|Pasta|200]]"],
+			shown: ["antipasta.png: Starter", "pasta.png: Pasta"],
+		},
+		{
+			key: "size-captions-off",
+			what: "two images on one line, captions turned off: change the second's size",
+			settings: { enableImageCaptions: false },
+			files: ["cap-off-a.png", "cap-off-b.png"],
+			lines: ["![[cap-off-a.png|Ship|250x233]] ![[cap-off-b.png|Pastafarian|320x240]]"],
+			click: { file: "cap-off-b.png" },
+			size: ["300", "225"],
+			want: ["![[cap-off-a.png|Ship|250x233]] ![[cap-off-b.png|Pastafarian|300x225]]"],
+		},
+	];
+
+	async function runCase(c) {
+		const mode = c.mode || "lp";
+		const ctx = { suite: "menu", mode: mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what };
+		setStatus(`menu · ${ctx.mode} · ${c.key}`);
+		let hue = 20;
+		for (const f of c.files) {
+			await ensureBinary(`${IMG}/${f}`, await drawPng(800, 600, hue));
+			hue += 140;
+		}
+		const path = `${DIR}/${c.key}.md`;
+		const header = ["# Captions", "", `${c.what}.`, ""];
+		await openNote(path, [...header, ...c.lines, "", "Text after the images.", ""].join("\n"), mode);
+		const first = header.length;
+
+		const img = await imageReady(mode, c.click.file, c.click.nth || 0);
+		if (!img) {
+			rec(ctx, "image drawn", false, `not drawn (images: ${imagesIn(mode).map(fileOf).join(", ") || "none"})`, "drawn");
+			return;
+		}
+		img.scrollIntoView({ block: "center" });
+		await frames(2);
+		await wait(150);
+		const target = findImg(mode, c.click.file, c.click.nth || 0);
+		const p = target && freePoint(target);
+		if (!p) {
+			rec(ctx, "the menu opens", false, "no point on the image is free", "menu");
+			return;
+		}
+		await closeAll();
+		await clickAt(p.x, p.y, "right");
+		const menu = await waitFor(() => menusIn()[0], 1500, 20);
+		if (!menu) {
+			rec(ctx, "the menu opens", false, "no menu", "menu");
+			return;
+		}
+		const captionField = menu.querySelector("#image-converter-caption-input");
+		const widthField = menu.querySelector("#image-converter-width-input");
+		const heightField = menu.querySelector("#image-converter-height-input");
+		const confirm = menu.querySelector(".image-converter-contextmenu-confirm");
+		const wantsCaption = c.captionBefore !== undefined;
+		if ((wantsCaption && !captionField) || !widthField || !heightField || !confirm) {
+			rec(ctx, "the menu has the caption and size fields", false, "missing", "there");
+			await closeAll();
+			return;
+		}
+		if (!wantsCaption) rec(ctx, "the menu has no caption field", !captionField, captionField ? "has one" : "none", "none");
+		// the menu fills the fields from the link a moment after it opens
+		await waitFor(() => widthField.value !== "" && (!captionField || captionField.placeholder !== "Loading caption..."), 2000);
+		await wait(100);
+		if (wantsCaption) rec(ctx, "the caption field shows its caption", captionField.value === c.captionBefore, captionField.value, c.captionBefore);
+
+		if (c.caption !== undefined) {
+			const typed = await typeInto(captionField, c.caption);
+			if (typed !== true) rec(ctx, "type the caption", false, typed, "typed");
+		}
+		if (c.size) {
+			const typedW = await typeInto(widthField, c.size[0]);
+			const typedH = await typeInto(heightField, c.size[1]);
+			if (typedW !== true || typedH !== true) rec(ctx, "type the size", false, typedW !== true ? typedW : typedH, "typed");
+		}
+		await clickEl(confirm);
+		await mouseMove(2, 2);
+		const dialog = await waitFor(() => dialogs()[0], 1200, 30);
+		const asked = dialog ? Number(/Found (\d+)/.exec(dialog.textContent || "")?.[1]) || dialog.textContent.trim().slice(0, 60) : null;
+		if (c.asks) rec(ctx, "asks before changing more than one link", asked === c.asks, asked ? `asks about ${asked} links` : "does not ask", `asks about ${c.asks} links`);
+		else rec(ctx, "changes one link without asking", !dialog, dialog ? `asks about ${asked} links` : "does not ask", "does not ask");
+		if (dialog) {
+			// as a person would who trusts it: the note then shows what it changed
+			const update = [...dialog.querySelectorAll("button")].find((b) => b.textContent.trim() === "Update");
+			if (update) await clickEl(update);
+			await wait(150);
+		}
+		await mouseMove(2, 2);
+
+		const want = c.want.join("\n");
+		const linksIn = (text) => text.split("\n").slice(first, first + c.want.length).join("\n");
+		const saved = await waitForSaved(path, (text) => linksIn(text) === want, 5000);
+		rec(ctx, "changes only the image's own link, and saves it", linksIn(saved) === want, linksIn(saved), want);
+
+		await closeAll();
+		if (c.shown) {
+			const shownWant = c.shown.join(" · ");
+			const shown = (await waitFor(() => (captionsShown(mode).join(" · ") === shownWant ? shownWant : null), 3000, 50)) || captionsShown(mode).join(" · ");
+			rec(ctx, "the captions drawn under the images", shown === shownWant, shown, shownWant);
+		}
+		// the lines around the links are unchanged
+		const lines = saved.split("\n");
+		const around = [...lines.slice(0, first), "…", ...lines.slice(first + c.want.length)].join("\n");
+		const aroundWant = [...header, "…", "", "Text after the images.", ""].join("\n");
+		rec(ctx, "leaves the rest of the note", around === aroundWant, around, aroundWant);
+	}
+
+	async function menuSuite() {
+		await ensureFolder(IMG);
+		let current = SETTINGS;
+		for (const c of CASES) {
+			try {
+				const settings = { ...SETTINGS, ...(c.settings || {}) };
+				if (JSON.stringify(settings) !== JSON.stringify(current)) {
+					setStatus(`menu · ${c.key} · settings`);
+					await useSettings(settings);
+					current = settings;
+				}
+				await runCase(c);
+			} catch (error) {
+				rec({ suite: "menu", mode: c.mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+				await closeAll().catch(() => {});
+			}
+		}
+	}
+
+	// ---------- run
+
+	async function run(opts) {
+		OPTS = { ...(opts || {}) };
+		const t0 = Date.now();
+		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], notes: [], errors: [] };
+		window.addEventListener("error", onError);
+		window.addEventListener("unhandledrejection", onError);
+
+		const manifest = app.plugins.manifests?.[ID];
+		const { adapter } = app.vault;
+		const dataPath = `${manifest?.dir}/data.json`;
+		let originalData;
+		let originallyLoaded = false;
+		const originalNativeMenus = app.vault.getConfig?.("nativeMenus");
+		let changedNativeMenus = false;
+		const themeBefore = app.customCss.theme;
+
+		try {
+			if (!manifest?.dir) throw new Error(`Plugin ${ID} is not installed`);
+			originalData = (await adapter.exists(dataPath)) ? await adapter.read(dataPath) : null;
+			originallyLoaded = Boolean(plugin());
+			REPORT.env = {
+				obsidian: electron.ipcRenderer.sendSync("version"),
+				platform: process.platform,
+				chrome: process.versions.chrome,
+				plugin: manifest.version,
+			};
+			mainWc.setBackgroundThrottling(false);
+			if (OPTS.window) remote.getCurrentWindow().setContentSize(OPTS.window[0], OPTS.window[1]);
+			if (OPTS.collapseSidebars) {
+				app.workspace.leftSplit?.collapse();
+				app.workspace.rightSplit?.collapse();
+			}
+
+			setStatus("setting up");
+			// Obsidian's own menus, drawn in the page, not the system's
+			if (app.vault.setConfig && originalNativeMenus !== false) {
+				app.vault.setConfig("nativeMenus", false);
+				changedNativeMenus = true;
+			}
+			app.customCss.setTheme("");
+			await useSettings(SETTINGS);
+			await menuSuite();
+		} catch (error) {
+			REPORT.fatal = String(error?.stack || error);
+		} finally {
+			setStatus("cleaning up");
+			try {
+				await closeAll();
+			} catch (error) {
+				REPORT.notes.push(`close menus: ${error}`);
+			}
+			detach();
+			try {
+				testLeaf?.detach();
+			} catch (error) {
+				REPORT.notes.push(`close tab: ${error}`);
+			}
+			testLeaf = null;
+			try {
+				if (plugin()) {
+					await app.plugins.disablePlugin(ID);
+					await wait(150);
+				}
+				if (originalData !== undefined) {
+					if (originalData !== null) await adapter.write(dataPath, originalData);
+					else if (await adapter.exists(dataPath)) await adapter.remove(dataPath);
+				}
+				if (changedNativeMenus && app.vault.setConfig) app.vault.setConfig("nativeMenus", originalNativeMenus);
+				if (originallyLoaded && !plugin()) await app.plugins.enablePlugin(ID);
+			} catch (error) {
+				REPORT.restoreError = String(error?.stack || error);
+			}
+			app.customCss.setTheme(themeBefore);
+			mainWc.setBackgroundThrottling(true);
+			window.removeEventListener("error", onError);
+			window.removeEventListener("unhandledrejection", onError);
+			const general = { suite: "general" };
+			rec(general, "settings put back", !REPORT.restoreError, REPORT.restoreError || "put back", "put back");
+			rec(general, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
+			REPORT.durationMs = Date.now() - t0;
+			await adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
+			// only now: the runner reads the report as soon as it sees this
+			H.status = REPORT.fatal ? `error ${REPORT.fatal.split("\n")[0]}` : "done";
+		}
+	}
+
+	// Two runs at once would share one report and one test note
+	H.start = (opts) => {
+		if (running() || H.busy) return `busy: another run is in progress (${H.status})`;
+		H.busy = true;
+		H.status = "running starting";
+		run(opts)
+			.catch((error) => {
+				H.status = `error ${error?.message || error}`;
+			})
+			.finally(() => {
+				H.busy = false;
+			});
+		return "started";
+	};
+	return "loaded";
+})();
