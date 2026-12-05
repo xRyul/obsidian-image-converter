@@ -12,7 +12,7 @@ This document provides a detailed explanation of all available variables for the
 - [System Information](#system-information)
 - [Examples and Use Cases](#examples-and-use-cases)
 
-A template is checked before an image is saved. If it has a `{…}` that is not one of the variables below, such as a misspelt `{notname}`, the image is not saved, and a notice says which one. The same goes for a folder template with a `.` or `..` folder, such as `../images`: a custom folder starts at the vault root, so use `{directory}` for the note's folder, or `{directory:N}` for a folder above it. The preset's card in the settings, and the preview under the template as you type it, show the same message.
+A template is checked before an image is saved. If it has a `{…}` that is not one of the variables below, such as a misspelt `{notname}`, the image is not saved, and a notice says which one. Variables are case-sensitive (`{MM}` is the month, `{mm}` the minute), so for one written in the wrong case, such as `{noteName}`, the notice names the right one: `{notename}`. The same goes for a folder template with a `.` or `..` folder, such as `../images`: a custom folder starts at the vault root, so use `{directory}` for the note's folder, or `{directory:N}` for a folder above it. The preset's card in the settings, and the preview under the template as you type it, show the same message.
 
 ## Basic File Information
 

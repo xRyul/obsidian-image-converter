@@ -692,19 +692,53 @@ export class VariableProcessor {
      */
     private unknownVariableError(token: string): string {
         const listed = this.listedPlaceholder(token);
-        if (!listed) return `Cannot use ${token} - it is not a variable. Please modify your template.`;
+        if (!listed) {
+            const sameApartFromCase = this.variablesApartFromCase(token);
+            return sameApartFromCase.length
+                ? `Cannot use ${token} - variables are case-sensitive: use ${sameApartFromCase.join(" or ")}. Please modify your template.`
+                : `Cannot use ${token} - it is not a variable. Please modify your template.`;
+        }
         let shared = 0;
         while (shared < listed.name.length && listed.name[shared] === listed.example[shared]) shared++;
         const placeholder = listed.name.slice(shared, -1);
         return `Cannot use ${token} as it is - replace ${placeholder} with a value, as in ${listed.example}. Please modify your template.`;
     }
 
-    /** The `{…}` in a template that no variable fills, or that is a placeholder from the list, each once. */
-    unknownVariables(template: string): string[] {
-        const known = new Set([
+    /**
+     * The variables a token is apart from upper and lower case, such as `{notename}` for
+     * `{noteName}` (#304), or `{date:YYYY}` for `{Date:YYYY}`. Variables are case-sensitive, as
+     * `{MM}` is the month and `{mm}` the minute (#273), so a token can be more than one.
+     */
+    private variablesApartFromCase(token: string): string[] {
+        const lowerToken = token.toLowerCase();
+        const matches = this.variableNames().filter(name => name.toLowerCase() === lowerToken);
+        // One with a value: the name before the colon, such as {Date:YYYY}
+        const colon = token.indexOf(":");
+        if (colon > 0) {
+            const lowerName = token.slice(0, colon).toLowerCase();
+            for (const variable of this.allVariables) {
+                if (!variable.name.includes(":")) continue;
+                const name = variable.name.slice(0, variable.name.indexOf(":"));
+                const corrected = name + token.slice(colon);
+                if (name.toLowerCase() === lowerName && corrected !== token && this.unknownVariables(corrected).length === 0) {
+                    matches.push(corrected);
+                }
+            }
+        }
+        return [...new Set(matches)];
+    }
+
+    /** The variables that take no value, such as `{notename}`. */
+    private variableNames(): string[] {
+        return [
             ...this.allVariables.map(variable => variable.name).filter(name => !name.includes(":")),
             ...UNLISTED_VARIABLES,
-        ]);
+        ];
+    }
+
+    /** The `{…}` in a template that no variable fills, or that is a placeholder from the list, each once. */
+    unknownVariables(template: string): string[] {
+        const known = new Set(this.variableNames());
         const unknown = [...template.matchAll(TOKEN_PATTERN)]
             .map(([token]) => token)
             .filter(token => this.listedPlaceholder(token)

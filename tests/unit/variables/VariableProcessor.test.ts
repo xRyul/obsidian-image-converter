@@ -451,9 +451,9 @@ describe('VariableProcessor unknown variables', () => {
   });
 
   it('2.66 a misspelt, removed or malformed variable is refused, once however often it is used', () => {
-    const res = processor.validateTemplate('{notname}/{notname}/{useragent}/{date:}/{size:GB:2}/{MD5:a:b}/{sha256:}/{}/{NoteName}', { file, activeFile: note as any });
+    const res = processor.validateTemplate('{notname}/{notname}/{useragent}/{date:}/{size:GB:2}/{MD5:a:b}/{sha256:}/{}', { file, activeFile: note as any });
     expect(res.valid).toBe(false);
-    expect(res.errors).toEqual(['{notname}', '{useragent}', '{date:}', '{size:GB:2}', '{MD5:a:b}', '{sha256:}', '{}', '{NoteName}']
+    expect(res.errors).toEqual(['{notname}', '{useragent}', '{date:}', '{size:GB:2}', '{MD5:a:b}', '{sha256:}', '{}']
       .map(token => `Cannot use ${token} - it is not a variable. Please modify your template.`));
   });
 
@@ -527,6 +527,21 @@ describe('VariableProcessor unknown variables', () => {
     // Double braces, as other plugins write them
     expect(errors('{{notename}}')).toEqual([unclosed, unopened]);
     expect(errors('{notename}-{date:YYYY}')).toEqual([]);
+  });
+
+  it('2.75 a variable written in the wrong case is told the right one (#304)', () => {
+    const errors = (template: string) => processor.validateTemplate(template, { file, activeFile: note as any }).errors;
+    const hint = (token: string, use: string) => `Cannot use ${token} - variables are case-sensitive: use ${use}. Please modify your template.`;
+    expect(errors('{noteName}_{ImageName}')).toEqual([hint('{noteName}', '{notename}'), hint('{ImageName}', '{imagename}')]);
+    // {MM} is the month and {mm} the minute
+    expect(errors('{mM}')).toEqual([hint('{mM}', '{MM} or {mm}')]);
+    expect(errors('{Date:YYYY}/{md5:image:8}/{Folder:2}/{Platform}')).toEqual([
+      hint('{Date:YYYY}', '{date:YYYY}'), hint('{md5:image:8}', '{MD5:image:8}'), hint('{Folder:2}', '{folder:2}'), hint('{Platform}', '{platform}'),
+    ]);
+    // No variable has this name in any case
+    expect(errors('{fileName}')).toEqual(['Cannot use {fileName} - it is not a variable. Please modify your template.']);
+    // A placeholder from the list still says what to put in it
+    expect(errors('{Folder:N}')).toEqual(['Cannot use {Folder:N} as it is - replace N with a value, as in {folder:2}. Please modify your template.']);
   });
 
   it('2.69 text without braces, and text in a variable\'s value, is not checked', () => {
