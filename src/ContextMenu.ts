@@ -30,6 +30,8 @@ interface ImageMatch {
 	lineNumber: number;
 	line: string;
 	fullMatch: string;
+	/** Where fullMatch starts in line: another image's link may share the line */
+	index: number;
 }
 
 
@@ -494,9 +496,9 @@ export class ContextMenu extends Component {
 			}
 		}
 
-		// Handle markdown-style links (non-table)
+		// Handle markdown-style links (non-table). The size may give a width only: ![caption|200](path)
 		const markdownMatch = fullMatch.match(
-			/!\[([^|\]]*?)(?:\\?\|(\d+x\d+))?\]\(([^)]+)\)/
+			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/
 		);
 		if (markdownMatch) {
 			const caption = markdownMatch[1] || "";
@@ -646,9 +648,13 @@ export class ContextMenu extends Component {
 		}
 	}
 
+	/**
+	 * The line with the matched link given the new caption and size. Only that link changes: other
+	 * images on the line keep their own captions and sizes (#284).
+	 */
 	private async updateImageLinkWithDimensions(
 		editor: Editor,
-		match: { lineNumber: number; line: string },
+		match: ImageMatch,
 		newCaption: string | null,
 		width: string,
 		height: string
@@ -660,18 +666,28 @@ export class ContextMenu extends Component {
 				: width
 			: "";
 
-		const { line } = match;
+		const { line, fullMatch, index } = match;
+		// The line changed since the link was found: leave it as it is
+		if (!line.startsWith(fullMatch, index)) return line;
 
-		// Check if line is inside a table row
-		const inTable = this.isTableRow(line);
+		const updatedLink = this.rewriteImageLink(fullMatch, this.isTableRow(line), newCaption, dimensionsPart);
+		return `${line.slice(0, index)}${updatedLink}${line.slice(index + fullMatch.length)}`;
+	}
 
+	/** One image link, wiki or Markdown, with the new caption and size */
+	private rewriteImageLink(
+		link: string,
+		inTable: boolean,
+		newCaption: string | null,
+		dimensionsPart: string
+	): string {
 		// Pipe character: escaped in tables to prevent table column split
 		const wikiPipe = inTable ? "\\|" : "|";
 
 		// Handle Wiki-style links
-		if (line.includes("![[")) {
-			return line.replace(
-				/!\[\[([^\]]+?)(?:\\?\|([^|\]]+?))?\s*(?:\\?\|([^|\]]+?))?\]\]/g,
+		if (link.startsWith("![[")) {
+			return link.replace(
+				/!\[\[([^\]]+?)(?:\\?\|([^|\]]+?))?\s*(?:\\?\|([^|\]]+?))?\]\]/,
 				(fullMatch, path) => {
 					const effectiveCaption = newCaption === null
 						? this.getCaptionFromFullMatch(fullMatch, inTable)
@@ -697,8 +713,8 @@ export class ContextMenu extends Component {
 		// Handle Markdown-style links
 		// For markdown, the pipe between caption and dimension in alt text needs escaping in tables
 		const mdPipe = inTable ? "\\|" : "|";
-		return line.replace(
-			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/g,
+		return link.replace(
+			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/,
 			(fullMatch, caption, dimensions, path) => {
 				const effectiveCaption = newCaption === null
 					? this.getCaptionFromFullMatch(fullMatch, inTable)
@@ -719,6 +735,54 @@ export class ContextMenu extends Component {
 				return `![](${path})`;
 			}
 		);
+	}
+
+	/**
+	 * Gives each matched link the new caption and size. The links on a line change from its right end, so
+	 * those before them keep their places, and each line is written once.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view. Reading view shows the note from the
+	 * view's own copy, not from its editor, and a change made in the editor there is neither shown nor
+	 * saved. So there the change goes to the file, and Obsidian shows it.
+	 */
+	private async applyLinkUpdates(
+		editor: Editor,
+		matches: ImageMatch[],
+		newCaption: string | null,
+		width: string,
+		height: string,
+		readingViewFile: TFile | null = null
+	): Promise<void> {
+		const byLine = new Map<number, ImageMatch[]>();
+		for (const match of matches) {
+			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
+		}
+		const changed = new Map<number, { before: string; after: string }>();
+		for (const [lineNumber, lineMatches] of byLine) {
+			const before = editor.getLine(lineNumber);
+			let after = before;
+			for (const match of [...lineMatches].sort((left, right) => right.index - left.index)) {
+				after = await this.updateImageLinkWithDimensions(editor, { ...match, line: after }, newCaption, width, height);
+			}
+			if (after !== before) changed.set(lineNumber, { before, after });
+		}
+		if (changed.size === 0) return;
+
+		if (readingViewFile) {
+			await this.app.vault.process(readingViewFile, (data) => {
+				const lines = data.split("\n");
+				for (const [lineNumber, { before, after }] of changed) {
+					// Only a line that still holds what the links were found in. A note saved with
+					// Windows line endings keeps them.
+					const line = lines[lineNumber] ?? "";
+					const lineEnd = line.endsWith("\r") ? "\r" : "";
+					if (line.slice(0, line.length - lineEnd.length) === before) lines[lineNumber] = `${after}${lineEnd}`;
+				}
+				return lines.join("\n");
+			});
+			return;
+		}
+		for (const [lineNumber, { after }] of changed) setLineWithoutScrolling(editor, lineNumber, after);
 	}
 
 	private async handleDimensionsAndCaptionUpdate(
@@ -762,17 +826,9 @@ export class ContextMenu extends Component {
 			return;
 		}
 
+		const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
 		const handleConfirmation = async () => {
-			for (const match of matches) {
-				const updatedLine = await this.updateImageLinkWithDimensions(
-					editor,
-					match,
-					newCaption,
-					width,
-					height
-				);
-				setLineWithoutScrolling(editor, match.lineNumber, updatedLine);
-			}
+			await this.applyLinkUpdates(editor, matches, newCaption, width, height, readingViewFile);
 			new Notice(
 				newCaption === null
 					? "Image dimensions updated successfully."
@@ -1324,6 +1380,18 @@ export class ContextMenu extends Component {
 	 * @param path - The image path to normalize.
 	 * @returns The normalized image path, always starting with a '/'.
 	 */
+	/**
+	 * Whether a link's path, normalized, names the image's: the same path, or its end after a folder, as a
+	 * link by file name gives. "img/antipasta.png" ends with "pasta.png", but a link to "pasta.png" is
+	 * another image.
+	 */
+	private linkPathNamesImage(normalizedImagePath: string, normalizedLinkPath: string): boolean {
+		const image = normalizedImagePath.replace(/^\/+/, "");
+		const link = normalizedLinkPath.replace(/^\/+/, "");
+		if (!link) return false;
+		return image === link || image.endsWith(`/${link}`);
+	}
+
 	private normalizeImagePath(path: string): string {
 		if (!path) return "";
 
@@ -1408,7 +1476,7 @@ export class ContextMenu extends Component {
 		editor: Editor,
 		imagePath: string | null,
 		isExternal: boolean
-	): Promise<{ lineNumber: number; line: string; fullMatch: string }[]> {
+	): Promise<ImageMatch[]> {
 		// Helper function to resolve relative paths
 		const resolveRelativePath = (
 			linkPath: string,
@@ -1423,11 +1491,13 @@ export class ContextMenu extends Component {
 
 		const lineCount = editor.lineCount();
 		const frontmatterEnd = this.findFrontmatterEnd(editor);
-		const matches: {
-			lineNumber: number;
-			line: string;
-			fullMatch: string;
-		}[] = [];
+		const matches: ImageMatch[] = [];
+		// A link is listed once, even when more than one of the checks below finds it
+		const addMatch = (lineNumber: number, line: string, fullMatch: string, index: number) => {
+			if (!matches.some((found) => found.lineNumber === lineNumber && found.index === index)) {
+				matches.push({ lineNumber, line, fullMatch, index });
+			}
+		};
 		const activeFile = this.app.workspace.getActiveFile();
 
 		if (!activeFile) return matches;
@@ -1455,17 +1525,8 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						// Check for exact match or if the normalized image path ends with the resolved path
-						if (
-							normalizedImagePath === normalizedResolvedPath ||
-							normalizedImagePath.endsWith(normalizedResolvedPath)
-						) {
-							matches.push({ lineNumber: i, line, fullMatch });
-							// console.log('Wiki match found:', {
-							// 	normalizedImagePath,
-							// 	normalizedResolvedPath,
-							// 	fullMatch
-							// });
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+							addMatch(i, line, fullMatch, match.index);
 						}
 					}
 				}
@@ -1492,43 +1553,16 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						// Check for exact match or if the normalized image path ends with the resolved path
-						if (
-							normalizedImagePath === normalizedResolvedPath ||
-							normalizedImagePath.endsWith(normalizedResolvedPath)
-						) {
-							matches.push({ lineNumber: i, line, fullMatch });
-							// console.log('Markdown match found:', {
-							// 	normalizedImagePath,
-							// 	normalizedResolvedPath,
-							// 	fullMatch
-							// });
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+							addMatch(i, line, fullMatch, match.index);
 						}
 
 						// Additional check for paths starting with ./
 						if (linkPath.startsWith("./")) {
-							const linkPathWithoutDotSlash =
-								linkPath.substring(2);
 							const normalizedLinkPathWithoutDotSlash =
-								this.normalizeImagePath(
-									linkPathWithoutDotSlash
-								);
-
-							if (
-								normalizedImagePath.endsWith(
-									normalizedLinkPathWithoutDotSlash
-								)
-							) {
-								matches.push({
-									lineNumber: i,
-									line,
-									fullMatch,
-								});
-								// console.log('Markdown dot-slash match found:', {
-								// 	normalizedImagePath,
-								// 	normalizedLinkPathWithoutDotSlash,
-								// 	fullMatch
-								// });
+								this.normalizeImagePath(linkPath.substring(2));
+							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
+								addMatch(i, line, fullMatch, match.index);
 							}
 						}
 					}
@@ -1537,11 +1571,7 @@ export class ContextMenu extends Component {
 					(linkPath.startsWith("http://") ||
 						linkPath.startsWith("https://"))
 				) {
-					matches.push({ lineNumber: i, line, fullMatch });
-					// console.log('External link match found:', {
-					// 	linkPath,
-					// 	fullMatch
-					// });
+					addMatch(i, line, fullMatch, match.index);
 				}
 			}
 		}
