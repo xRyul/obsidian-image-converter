@@ -17,7 +17,8 @@
 		"test:coverage": "vitest run --coverage",
 		"test:alignment": "node scripts/p95/image-alignment/run.mjs",
 		"test:image-resizer": "node scripts/p95/image-resizer/run.mjs",
-		"test:context-menu": "node scripts/p95/context-menu/run.mjs"
+		"test:context-menu": "node scripts/p95/context-menu/run.mjs",
+		"test:variables": "node scripts/p95/variables/run.mjs"
 	},
 	"keywords": [],
 	"author": "",

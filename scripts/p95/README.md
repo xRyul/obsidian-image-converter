@@ -4,12 +4,13 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Three checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Four checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
 npm run test:image-resizer   # the image resizer (about a minute and a half)
 npm run test:context-menu    # the right-click menu (about 15 seconds)
+npm run test:variables       # the folder variables (about 15 seconds)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -131,3 +132,21 @@ npm run test:context-menu -- --plugin-dir /tmp/ic-1.5.5 --no-fail
 | `general` | The plugin's settings put back, and no uncaught errors in either window. |
 
 Every feature of the plugin is on for the run, as many people use it, so the other features' listeners take part in each right-click too. The window counts as focused while the checks run, because the copy items write with `navigator.clipboard`, which works only in a focused window. Obsidian's own menus are used instead of the system's (its `nativeMenus` setting is turned off), so the checks can find them in the page. The plugin's settings, that setting, the theme and the clipboard (text, HTML, RTF and image) are put back afterwards. Each run writes `_pi/context-menu/report.json` in the test vault and keeps the one before as `report.previous.json`.
+
+## Folder variables, end to end
+
+`variables/run.mjs` checks the variables that work from the note's place in the vault, in a real Obsidian: `{grandparentfolder}`, `{directory}`, `{notepath}`, `{parentfolder}` and `{notefolder}`. It pastes an image the way Ctrl+V does: it puts the image on the system clipboard and calls `webContents.paste()`, as Obsidian's Edit menu does, so the editor gets a real paste event. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`.
+
+```bash
+npm run test:variables
+npm run test:variables -- --skip-build
+npm run test:variables -- --plugin-dir /tmp/ic-1.5.7 --no-fail
+```
+
+| Suite | What it checks |
+|---|---|
+| `paste` | Notes in the vault root, one folder deep (`IC Variables Topic/Item 3.md`), two deep and three deep (`IC Variables Docs/Photos/Vacation/MyNote.md`). `{grandparentfolder}/Pictures` saves the images of notes one and two folders deep to `IC Variables Topic/Pictures`, as #244 meant, and refuses a note in the vault root with a notice. `IC Attachments/{directory}` saves to `IC Attachments/` followed by the note's folder, and to `IC Attachments` for a note in the vault root. `{parentfolder}~{notefolder}~{grandparentfolder}` names the image `Vacation~Vacation~Photos`, as the variables guide says. `IC Attachments/{notepath}` saves a root note's image to `IC Attachments/IC Variables Root`. Each saved image is linked in its note. |
+| `settings` | The settings tab, for the note that is open: the `{grandparentfolder}/Pictures` card shows `IC Variables Topic/Pictures/` for a note one folder deep, the folder preset form previews `IC Attachments/{notepath}` as `IC Attachments/IC Variables Root` for a note in the vault root, and the list of variables it opens has `{directory}`. |
+| `general` | The plugin's settings put back, and no uncaught errors. |
+
+The folder variables depend on where the note is, so the test notes are in the vault root and in top-level folders, all named `IC Variables …`. Each run deletes them and the folders it saves to (`IC Attachments`, `IC Out`) first, and leaves them afterwards to look at. The presets it uses are added to the plugin's settings in memory only, and the settings and the clipboard are put back afterwards. Each run writes `_pi/variables/report.json` in the test vault and keeps the one before as `report.previous.json`.
