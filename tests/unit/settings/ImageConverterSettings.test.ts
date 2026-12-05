@@ -678,14 +678,15 @@ describe('Settings defaults, global preset application, and field constraints (1
     input.value = '{notename}-draft';
     input.dispatchEvent(new Event('change'));
     const b = findCard(page, 'Keep original name');
-    const preview = b.querySelector('.image-converter-summary-example');
+    const preview = b.querySelector('.image-converter-card-result');
 
     click(b);
     await Promise.resolve();
 
     expect(page.formContainer.querySelector('.image-converter-custom-template-setting-wrapper input')).toBe(input);
     expect(input.value).toBe('{notename}-draft');
-    expect(b.querySelector('.image-converter-summary-example')).toBe(preview);
+    expect(preview).toBeTruthy();
+    expect(b.querySelector('.image-converter-card-result')).toBe(preview);
   });
 
   it('delete button does not activate its card or save settings before confirmation', async () => {
@@ -972,7 +973,8 @@ describe('Settings defaults, global preset application, and field constraints (1
 
     expect(cardTitles).toContain('Keep original name');
     expect(cardTitles).toContain('NoteName-Timestamp');
-    expect(page.containerEl.textContent || '').toContain('Template: {notename}-{timestamp}');
+    const template = findCard(page, 'NoteName-Timestamp').querySelector('.image-converter-card-template');
+    expect(template?.textContent).toBe('{notename}-{timestamp}');
   });
 
   it('11.6 Field constraints: sliders have correct min/max and accept sanitized values', async () => {
@@ -1332,9 +1334,9 @@ describe('Declarative settings tab', () => {
   });
 
   it('marks built-in presets with a lock where custom ones have edit and delete', () => {
-    plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: '{imagename}', skipRenamePatterns: '' });
-    const row = openPresetPage(tab, 'filename');
-    const builtIn = findCard(row, 'Keep original name');
+    plugin.settings.conversionPresets.push({ ...plugin.settings.conversionPresets[0], name: 'Card A' });
+    const row = openPresetPage(tab, 'conversion');
+    const builtIn = findCard(row, 'None');
     const custom = findCard(row, 'Card A');
 
     expect(builtIn.querySelector('.image-converter-preset-card-lock')).toBeTruthy();
@@ -1358,11 +1360,37 @@ describe('Declarative settings tab', () => {
     expect(row.containerEl.querySelector('.image-converter-preview-note code')?.textContent).toBe('Notes/Topic/Active.md');
     expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
     const root = findCard(row, 'Root folder');
-    expect(root.querySelector('.image-converter-folder-card-hint')?.textContent).toBe('Top level of the vault');
-    expect(root.querySelector('.image-converter-folder-card-path-text')?.textContent).toBe('/Vault root');
+    expect(root.querySelector('.image-converter-card-hint')?.textContent).toBe('Top level of the vault');
+    expect(root.querySelector('.image-converter-card-result-text')?.textContent).toBe('/Vault root');
     const current = findCard(row, 'Same folder as current note');
-    expect(current.querySelector('.image-converter-folder-card-path-text')?.textContent).toBe('Notes/Topic/');
-    expect(current.querySelector('.image-converter-folder-card-path-var')?.textContent).toBe('Notes/Topic');
+    expect(current.querySelector('.image-converter-card-result-text')?.textContent).toBe('Notes/Topic/');
+    expect(current.querySelector('.image-converter-card-result-var')?.textContent).toBe('Notes/Topic');
+  });
+
+  it('shows on each filename card its template, its rule for a taken name, and the name it gives, without locks', async () => {
+    const note = { path: 'Notes/Topic/Active.md', basename: 'Active', extension: 'md', parent: { path: 'Notes/Topic' } };
+    (app.workspace.getActiveFile as any).mockReturnValue(note);
+    (app.vault as any).getFiles = () => [];
+    plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: 'img-{notename}', skipRenamePatterns: '*.gif', conflictResolution: 'reuse' });
+    const previewFilename = vi.fn(async () => ({
+      parts: [{ text: 'img-' }, { text: 'Active', source: '{notename}' }],
+      extension: '.webp',
+    }));
+    plugin.folderAndFilenameManagement = { previewFilename } as any;
+
+    const row = openPresetPage(tab, 'filename');
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(row.containerEl.querySelector('.image-converter-preview-note')?.textContent)
+      .toBe('Names shown forexample-image.pnginNotes/Topic/Active.md');
+    expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
+    const card = findCard(row, 'Card A');
+    expect(Array.from(card.querySelectorAll('.image-converter-card-hint')).map(el => el.textContent))
+      .toEqual(['img-{notename}', 'If taken: links the existing file', 'Not renamed: *.gif']);
+    expect(card.querySelector('.image-converter-card-result-text')?.textContent).toBe('img-Active.webp');
+    expect(card.querySelector('.image-converter-card-result-var')?.getAttribute('aria-label')).toBe('From {notename}');
+    // The extension comes from the selected conversion preset
+    expect((previewFilename.mock.calls[0] as any[])[3]?.name).toBe(plugin.settings.selectedConversionPreset);
   });
 
   it('ticks the selected card, and shows the new selection once the global preset changes', async () => {

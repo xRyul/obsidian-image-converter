@@ -1,5 +1,5 @@
 import { setIcon, setTooltip } from "obsidian";
-import type { FolderPresetPreview } from "../../FolderAndFilenameManagement";
+import type { FilenamePresetPreview, FolderPresetPreview, PreviewPart } from "../../FolderAndFilenameManagement";
 import ImageConverterPlugin from "../../main";
 import { LinkFormatPreset } from "../LinkFormatSettings";
 import { NonDestructiveResizePreset } from "../NonDestructiveResizeSettings";
@@ -15,29 +15,50 @@ const FOLDER_HINTS: Record<FolderPresetType, string> = {
     CUSTOM: "Custom path",
 };
 
-/** Draws a folder preview into a folder card's path box: pieces split at their slashes, then a trailing slash. */
-function renderFolderPath(pathEl: HTMLElement, textEl: HTMLElement, preview: FolderPresetPreview): void {
-    textEl.empty();
-    if ("error" in preview) {
-        pathEl.addClass("is-error");
-        textEl.setText(preview.error);
-        setTooltip(pathEl, preview.error);
-        return;
-    }
+/** What a filename preset does when the folder already has a file with the name. */
+const CONFLICT_HINTS: Record<FilenamePreset["conflictResolution"], string> = {
+    increment: "If taken: adds -1, -2…",
+    reuse: "If taken: links the existing file",
+};
 
-    const addSeparator = (parentEl: HTMLElement) => parentEl.createSpan({ text: "/", cls: "image-converter-folder-card-path-sep" });
+/** A line on a folder or filename card, cut short with an ellipsis; the tooltip has it whole. */
+function addHint(containerEl: HTMLElement, text: string, isTemplate = false): void {
+    const hintEl = containerEl.createEl("p", {
+        text,
+        cls: isTemplate ? "image-converter-card-hint image-converter-card-template" : "image-converter-card-hint",
+    });
+    setTooltip(hintEl, text);
+}
 
-    if (preview.parts.length === 0) {
-        addSeparator(textEl);
-        textEl.createSpan({ text: "Vault root", cls: "image-converter-folder-card-path-root" });
-        setTooltip(pathEl, "The top level of the vault");
-        return;
-    }
+/** The box along the bottom of a folder or filename card that shows what the preset makes. */
+function addResultBox(containerEl: HTMLElement, icon: string): { resultEl: HTMLElement; textEl: HTMLElement } {
+    const resultEl = containerEl.createDiv("image-converter-card-result");
+    setIcon(resultEl.createSpan("image-converter-card-result-icon"), icon);
+    const textEl = resultEl.createSpan({ cls: "image-converter-card-result-text", text: "…" });
+    return { resultEl, textEl };
+}
 
-    preview.parts.forEach((part, index) => {
-        if (index > 0) addSeparator(textEl);
+/** Shows in a result box why the preset has no result. */
+function showResultError(resultEl: HTMLElement, textEl: HTMLElement, error: string): void {
+    resultEl.addClass("is-error");
+    textEl.setText(error);
+    setTooltip(resultEl, error);
+}
+
+function addSeparator(parentEl: HTMLElement): void {
+    parentEl.createSpan({ text: "/", cls: "image-converter-card-result-sep" });
+}
+
+/**
+ * Draws pieces into a result box, with a slash between them when they are folders. Each slash is a
+ * quiet separator, and each piece that came from a variable or the note is marked, its tooltip
+ * naming where it came from.
+ */
+function renderParts(textEl: HTMLElement, parts: PreviewPart[], areFolders: boolean): void {
+    parts.forEach((part, index) => {
+        if (areFolders && index > 0) addSeparator(textEl);
         const partEl = part.source
-            ? textEl.createSpan({ cls: "image-converter-folder-card-path-var" })
+            ? textEl.createSpan({ cls: "image-converter-card-result-var" })
             : textEl;
         part.text.split("/").forEach((name, nameIndex) => {
             if (nameIndex > 0) addSeparator(partEl);
@@ -45,8 +66,37 @@ function renderFolderPath(pathEl: HTMLElement, textEl: HTMLElement, preview: Fol
         });
         if (part.source) setTooltip(partEl, `From ${part.source}`);
     });
+}
+
+/** Draws a folder card's folder: its pieces and a trailing slash, or "/ Vault root". */
+function renderFolderResult(resultEl: HTMLElement, textEl: HTMLElement, preview: FolderPresetPreview): void {
+    textEl.empty();
+    if ("error" in preview) {
+        showResultError(resultEl, textEl, preview.error);
+        return;
+    }
+    if (preview.parts.length === 0) {
+        addSeparator(textEl);
+        textEl.createSpan({ text: "Vault root", cls: "image-converter-card-result-root" });
+        setTooltip(resultEl, "The top level of the vault");
+        return;
+    }
+    renderParts(textEl, preview.parts, true);
     addSeparator(textEl);
-    setTooltip(pathEl, `${preview.parts.map(part => part.text).join("/")}/`);
+    setTooltip(resultEl, `${preview.parts.map(part => part.text).join("/")}/`);
+}
+
+/** Draws a filename card's name: its pieces, then the extension in a quieter colour. */
+function renderFilenameResult(resultEl: HTMLElement, textEl: HTMLElement, preview: FilenamePresetPreview): void {
+    textEl.empty();
+    if ("error" in preview) {
+        showResultError(resultEl, textEl, preview.error);
+        return;
+    }
+    renderParts(textEl, preview.parts, false);
+    textEl.createSpan({ text: preview.extension, cls: "image-converter-card-result-ext" });
+    const filename = `${preview.parts.map(part => part.text).join("")}${preview.extension}`;
+    setTooltip(resultEl, preview.keptOriginal ? `${filename}: the image matches a skip pattern, so keeps its name` : filename);
 }
 
 /** The summaries shown on preset cards. */
@@ -58,8 +108,7 @@ export class PresetSummaries {
 
     /**
      * A folder card's body: a short line on what the preset does, or its template, then the folder
-     * it saves to for the preview note. Pieces that change from note to note are marked, and their
-     * tooltip says what they came from.
+     * it saves to for the preview note.
      */
     async generateFolderPresetSummary(containerEl: HTMLElement, preset: FolderPreset): Promise<void> {
         containerEl.empty();
@@ -68,19 +117,10 @@ export class PresetSummaries {
         const template = preset.type === "CUSTOM"
             ? preset.customTemplate
             : preset.type === "SUBFOLDER" ? this.plugin.settings.subfolderTemplate : undefined;
-        if (template) {
-            containerEl.createEl("p", {
-                text: template,
-                cls: "image-converter-folder-card-hint image-converter-folder-card-template",
-            });
-        } else {
-            containerEl.createEl("p", { text: FOLDER_HINTS[preset.type], cls: "image-converter-folder-card-hint" });
-        }
+        if (template) addHint(containerEl, template, true);
+        else addHint(containerEl, FOLDER_HINTS[preset.type]);
 
-        const pathEl = containerEl.createDiv("image-converter-folder-card-path");
-        setIcon(pathEl.createSpan("image-converter-folder-card-path-icon"), "folder");
-        const textEl = pathEl.createSpan({ cls: "image-converter-folder-card-path-text", text: "…" });
-
+        const { resultEl, textEl } = addResultBox(containerEl, "folder");
         let preview: FolderPresetPreview;
         try {
             const { file, activeFile } = this.previewContext.getPreviewContext();
@@ -89,58 +129,59 @@ export class PresetSummaries {
             console.error("Folder preview error:", error);
             preview = { error: "Couldn't work out the folder" };
         }
-        renderFolderPath(pathEl, textEl, preview);
+        renderFolderResult(resultEl, textEl, preview);
     }
 
-    /** The line above the folder cards naming the note their folders are worked out for. */
-    renderPreviewNote(containerEl: HTMLElement): void {
-        let notePath: string;
+    /**
+     * A filename card's body: the template, what happens when the name is taken, the images that
+     * keep their own name if any, then the name the preview image gets, with the extension the
+     * selected conversion preset gives it.
+     */
+    async generateFilenamePresetSummary(containerEl: HTMLElement, preset: FilenamePreset): Promise<void> {
+        containerEl.empty();
+        this.previewContext.resetCachedMarkdownFile();
+
+        addHint(containerEl, preset.customTemplate || "{imagename}", true);
+        addHint(containerEl, CONFLICT_HINTS[preset.conflictResolution] ?? CONFLICT_HINTS.reuse);
+        if (preset.skipRenamePatterns) addHint(containerEl, `Not renamed: ${preset.skipRenamePatterns}`);
+
+        const { resultEl, textEl } = addResultBox(containerEl, "file-image");
+        let preview: FilenamePresetPreview;
         try {
-            notePath = this.previewContext.getPreviewContext().activeFile.path;
+            const { settings } = this.plugin;
+            const conversionPreset = settings.conversionPresets.find(
+                conversion => conversion.name === settings.selectedConversionPreset
+            );
+            const { file, activeFile } = this.previewContext.getPreviewContext();
+            preview = await this.plugin.folderAndFilenameManagement.previewFilename(preset, file, activeFile, conversionPreset);
+        } catch (error) {
+            console.error("Filename preview error:", error);
+            preview = { error: "Couldn't work out the name" };
+        }
+        renderFilenameResult(resultEl, textEl, preview);
+    }
+
+    /**
+     * The line above the folder or filename cards naming the note, and for names the image, that
+     * their results are worked out for.
+     */
+    renderPreviewContext(containerEl: HTMLElement, kind: "folder" | "filename"): void {
+        let context: ReturnType<SettingsPreviewContext["getPreviewContext"]>;
+        try {
+            context = this.previewContext.getPreviewContext();
         } catch {
             return;
         }
         const line = containerEl.createDiv("image-converter-preview-note");
-        setIcon(line.createSpan("image-converter-preview-note-icon"), "file-text");
-        line.createSpan({ text: "Paths shown for" });
-        line.createEl("code", { text: notePath });
-    }
-
-    async generateFilenamePresetSummary(containerEl: HTMLElement, preset: FilenamePreset): Promise<void> {
-        containerEl.empty(); // Clear existing content
-        this.previewContext.resetCachedMarkdownFile();
-
-        const fragment = createFragment();
-
-        const addLine = (text: string) => {
-            fragment.createEl("p", { text });
-        };
-
-        const addExample = async (template: string) => {
-            const exampleEl = fragment.createEl("p", { cls: "image-converter-summary-example" });
-            exampleEl.textContent = "Example: loading..."; // Placeholder
-
-            try {
-                const ctx = this.previewContext.getPreviewContext();
-                const processedPath = await this.plugin.variableProcessor.processTemplate(template, ctx);
-                exampleEl.textContent = `Example: ${processedPath}`;
-            } catch (error) {
-                console.error('Preview generation error:', error);
-                exampleEl.textContent = 'Example: error generating preview';
-            }
-        };
-
-        addLine(`Template: ${preset.customTemplate || "{imagename}"}`);
-        void addExample(preset.customTemplate || "{imagename}");
-
-        if (preset.skipRenamePatterns) {
-            addLine(`Skip rename patterns: ${preset.skipRenamePatterns}`);
+        setIcon(line.createSpan("image-converter-preview-note-icon"), kind === "folder" ? "file-text" : "file-image");
+        if (kind === "folder") {
+            line.createSpan({ text: "Paths shown for" });
+        } else {
+            line.createSpan({ text: "Names shown for" });
+            line.createEl("code", { text: context.file.name });
+            line.createSpan({ text: "in" });
         }
-        if (preset.conflictResolution) {
-            addLine(`If an output file already exists: ${preset.conflictResolution}`);
-        }
-
-        containerEl.appendChild(fragment);
+        line.createEl("code", { text: context.activeFile.path });
     }
 
     getLinkFormatPresetSummary(preset: LinkFormatPreset): string {

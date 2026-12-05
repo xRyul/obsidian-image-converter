@@ -56,6 +56,21 @@ describe('VariableProcessor core variables', () => {
     expect(out).toBe('photo.JPEG');
   });
 
+  it('2.2b resolveTemplatePieces splits a template into its text and variables, which join into processTemplate\'s result', async () => {
+    const file = new File([new Uint8Array(10)], 'photo.JPEG', { type: 'image/jpeg' });
+    const context = { file, activeFile: activeNote };
+    const template = 'img-{notename}_{nope}_{imagename}';
+    const pieces = await processor.resolveTemplatePieces(template, context);
+    expect(pieces).toEqual([
+      { text: 'img-' },
+      { text: 'Active Note', variable: '{notename}' },
+      // An unknown {token} stays text, as processTemplate leaves it
+      { text: '_{nope}_' },
+      { text: 'photo', variable: '{imagename}' },
+    ]);
+    expect(pieces.map(piece => piece.text).join('')).toBe(await processor.processTemplate(template, context));
+  });
+
   it('2.3 sizeb from File input', async () => {
     const file = new File([new Uint8Array(1024)], 'a.png', { type: 'image/png' });
     const out = await processor.processTemplate('{sizeb}', { file, activeFile: activeNote });

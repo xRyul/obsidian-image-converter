@@ -499,6 +499,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preview-note code {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -506,28 +507,28 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 /*
- * Folder cards: the name, one line on what the preset does, then the folder it saves to, the
- * card's main line. The body grows so the folders line up along the bottom of a row, however
- * many lines a name wraps to.
+ * Folder and filename cards: the name, a line or two on what the preset does, then the folder or
+ * name it makes, the card's main line. The body grows so those line up along the bottom of a
+ * row, however many lines a name wraps to.
  */
-.image-converter-folder-preset-card .image-converter-preset-card-body {
+.image-converter-result-card .image-converter-preset-card-body {
 	display: flex;
 	flex: 1 1 auto;
 	flex-direction: column;
 	gap: var(--size-4-2);
 }
 
-.image-converter-folder-card-hint {
+.image-converter-card-hint {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.image-converter-folder-card-template {
+.image-converter-card-template {
 	font-family: var(--font-monospace);
 }
 
-.image-converter-folder-card-path {
+.image-converter-card-result {
 	display: flex;
 	align-items: center;
 	gap: var(--size-2-3);
@@ -541,45 +542,49 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	white-space: nowrap;
 }
 
-.image-converter-active-preset .image-converter-folder-card-path {
+.image-converter-active-preset .image-converter-card-result {
 	border-color: color-mix(in oklch, var(--interactive-accent) 45%, var(--background-modifier-border));
 }
 
-.image-converter-folder-card-path-icon {
+.image-converter-card-result-icon {
 	display: flex;
 	flex: none;
 	color: var(--text-muted);
 }
 
-.image-converter-folder-card-path-icon svg {
+.image-converter-card-result-icon svg {
 	width: 13px;
 	height: 13px;
 }
 
-.image-converter-folder-card-path-text {
+.image-converter-card-result-text {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-.image-converter-folder-card-path-sep {
+.image-converter-card-result-sep {
 	color: var(--text-faint);
 }
 
 /* A piece that changes from note to note; its tooltip says what it came from */
-.image-converter-folder-card-path-var {
+.image-converter-card-result-var {
 	color: var(--text-accent);
 	text-decoration: underline dotted;
 	text-underline-offset: 3px;
 }
 
-.image-converter-folder-card-path-root {
+.image-converter-card-result-root {
 	margin-left: var(--size-2-2);
 	color: var(--text-muted);
 	font-family: var(--font-interface);
 }
 
-.image-converter-folder-card-path.is-error {
+.image-converter-card-result-ext {
+	color: var(--text-muted);
+}
+
+.image-converter-card-result.is-error {
 	color: var(--text-error);
 	font-family: var(--font-interface);
 }
@@ -871,10 +876,6 @@ html[data-theme="dark"] {
 
 .image-converter-preset-summary .summary-value-bold {
 	font-weight: bold;
-}
-
-.image-converter-summary-example {
-	font-style: italic;
 }
 
 /* --------------------------- Form Container ----------- */

@@ -315,6 +315,55 @@ describe('FolderAndFilenameManagement destination resolution', () => {
       expect(await ffm.previewDestinationDirectory({ type: 'CUSTOM', name: 'Empty' }, image(), active)).toEqual({ error: 'No folder template' });
     });
   });
+
+  describe('previewFilename, for the filename cards', () => {
+    const image = () => new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const webp = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'WEBP' } as ConversionPreset;
+    const preset = (customTemplate: string, extra: Partial<FilenamePreset> = {}): FilenamePreset => (
+      { name: 'Preset', customTemplate, skipRenamePatterns: '', conflictResolution: 'increment', ...extra }
+    );
+
+    it('3.20 marks the pieces that come from variables, and adds the conversion preset\'s extension', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewFilename(preset('{notename}-{imagename}'), image(), active, webp);
+      expect(preview).toEqual({
+        parts: [{ text: 'Active', source: '{notename}' }, { text: '-' }, { text: 'img', source: '{imagename}' }],
+        extension: '.webp',
+      });
+    });
+
+    it('3.21 keeps the original extension without conversion, and the original name for a skip pattern', async () => {
+      const { ffm } = makeDepsDest();
+      const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
+      expect(await ffm.previewFilename(preset('{notename}', { skipRenamePatterns: '*.png' }), image(), active, none))
+        .toEqual({ parts: [{ text: 'img' }], extension: '.png', keptOriginal: true });
+    });
+
+    it('3.22 shows a name that saving makes safe whole, since its pieces no longer match', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewFilename(preset('a:b-{notename}'), image(), active, webp);
+      expect(preview).toEqual({ parts: [{ text: 'a_b-Active' }], extension: '.webp' });
+    });
+
+    it.each(['{notename}-{imagename}', 'a:b-{notename}', 'shot.png'])(
+      '3.23 the name for %s is the one saving gives',
+      async (template) => {
+        const { ffm } = makeDepsDest();
+        const filenamePreset = preset(template, { conflictResolution: 'reuse' });
+        const folder: FolderPreset = { type: 'ROOT', name: 'Root' };
+        const saved = await ffm.determineDestination(image(), active, webp, filenamePreset, folder);
+        const preview = await ffm.previewFilename(filenamePreset, image(), active, webp) as any;
+        expect(preview.parts.map((part: any) => part.text).join('') + preview.extension).toBe(saved.newFilename);
+      }
+    );
+
+    it('3.24 a template that saving would refuse shows why', async () => {
+      const { ffm } = makeDepsDest();
+      const rootNote = fakeTFile({ path: 'Root.md', name: 'Root.md', basename: 'Root', parent: { path: '/', name: '/', parent: null, children: [] } as any });
+      const preview = await ffm.previewFilename(preset('{parentfolder}-img'), image(), rootNote, webp);
+      expect((preview as any).error).toContain('{parentfolder}');
+    });
+  });
 });
 
 // -----------------------------------------------------------------------------

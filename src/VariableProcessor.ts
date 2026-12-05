@@ -12,6 +12,13 @@ export interface VariableContext {
     activeFile: TFile;
 }
 
+/** A piece of a processed template: text from the template, or the value of one of its variables. */
+export interface TemplatePiece {
+    text: string;
+    /** The variable the text is the value of, such as `{notename}`. */
+    variable?: string;
+}
+
 // --- Variable List ---
 export interface VariableInfo {
     name: string;
@@ -523,6 +530,29 @@ export class VariableProcessor {
         }
 
         return result;
+    }
+
+    /**
+     * A template split into its text and its variables, each variable with the value that
+     * {@link processTemplate} puts in its place, so the settings can show which part of a name
+     * came from which variable. Joined, the pieces are the processed template. Each variable is
+     * worked out once, so a piece such as `{timestamp}` agrees with the whole.
+     */
+    async resolveTemplatePieces(template: string, context: VariableContext): Promise<TemplatePiece[]> {
+        const variables = await this.getAvailableVariables(context, template);
+        const pieces: TemplatePiece[] = [];
+        let textStart = 0;
+        for (const match of template.matchAll(/\{[^{}]*\}/g)) {
+            const [token] = match;
+            const value = Object.prototype.hasOwnProperty.call(variables, token) ? variables[token] : undefined;
+            // An unknown {token} stays as text, as processTemplate leaves it
+            if (value === undefined) continue;
+            if (match.index > textStart) pieces.push({ text: template.slice(textStart, match.index) });
+            pieces.push({ text: value, variable: token });
+            textStart = match.index + token.length;
+        }
+        if (textStart < template.length) pieces.push({ text: template.slice(textStart) });
+        return pieces;
     }
 
     /**

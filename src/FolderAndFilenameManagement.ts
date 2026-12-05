@@ -14,15 +14,23 @@ import { getVaultConfigString } from "./utils/vaultConfig";
 
 const WINDOWS_MAX_PATH = 260;
 
-/** A piece of a folder path, as a folder preset's card shows it. */
-export interface FolderPathPart {
+/** A piece of a folder path or file name, as a preset's card shows it. */
+export interface PreviewPart {
     text: string;
-    /** What the piece came from, such as `{notename}`, when it changes from note to note. */
+    /** What the piece came from, such as `{notename}`, when it changes from image to image or note to note. */
     source?: string;
 }
 
 /** The folder a folder preset saves to, in pieces (none for the vault root), or why it has none. */
-export type FolderPresetPreview = { parts: FolderPathPart[] } | { error: string };
+export type FolderPresetPreview = { parts: PreviewPart[] } | { error: string };
+
+/**
+ * The name a filename preset gives an image, in pieces, and the extension the conversion preset
+ * gives it, or why it has none. `keptOriginal` says the image matched the preset's skip patterns.
+ */
+export type FilenamePresetPreview =
+    | { parts: PreviewPart[]; extension: string; keptOriginal?: boolean }
+    | { error: string };
 
 const NOTE_FOLDER_SOURCE = "the note's folder";
 
@@ -46,7 +54,7 @@ function splitTemplatePath(template: string): string[] {
 }
 
 /** A folder path as one plain piece, or no pieces for the vault root. */
-function plainParts(folder: string): FolderPathPart[] {
+function plainParts(folder: string): PreviewPart[] {
     const normalized = normalizePath(folder);
     return normalized === "" || normalized === "/" ? [] : [{ text: normalized }];
 }
@@ -260,7 +268,7 @@ export class FolderAndFilenameManagement {
     }
 
     /** The folder the note is in, as one piece, or no pieces when the note is in the vault root. */
-    private noteFolderParts(activeFile: TFile): FolderPathPart[] {
+    private noteFolderParts(activeFile: TFile): PreviewPart[] {
         const folder = activeFile.parent?.path;
         return !folder || folder === "/" ? [] : [{ text: folder, source: NOTE_FOLDER_SOURCE }];
     }
@@ -274,7 +282,7 @@ export class FolderAndFilenameManagement {
         const validation = this.variableProcessor.validateTemplate(template, { file, activeFile });
         if (!validation.valid) return { error: validation.errors.join(" ") };
 
-        const parts: FolderPathPart[] = [];
+        const parts: PreviewPart[] = [];
         for (const segment of splitTemplatePath(template)) {
             const text = await this.processSubfolderVariables(segment, file, activeFile);
             if (text === "" || text === "/") continue;
@@ -286,6 +294,45 @@ export class FolderAndFilenameManagement {
         const whole = await this.processSubfolderVariables(template, file, activeFile);
         if (parts.map(part => part.text).join("/") !== whole) return { parts: plainParts(whole) };
         return { parts };
+    }
+
+    /**
+     * The name a filename preset gives an image, for the preset's card in the settings: the name
+     * as {@link determineDestination} makes it before checking for a file that already has it, in
+     * pieces that say which came from a variable, and the extension the conversion preset gives it.
+     */
+    async previewFilename(
+        preset: FilenamePreset,
+        file: File | TFile,
+        activeFile: TFile,
+        conversionPreset?: ConversionPreset
+    ): Promise<FilenamePresetPreview> {
+        const extension = this.addCorrectExtension("", file, conversionPreset);
+        const dotIndex = file.name.lastIndexOf(".");
+        const originalName = dotIndex > 0 ? file.name.substring(0, dotIndex) : file.name;
+
+        if (this.shouldSkipRename(file.name, preset)) {
+            return { parts: [{ text: originalName }], extension, keptOriginal: true };
+        }
+        const template = preset.customTemplate;
+        if (!template) return { parts: [{ text: originalName }], extension };
+
+        const context: VariableContext = { file, activeFile };
+        const validation = this.variableProcessor.validateTemplate(template, context);
+        if (!validation.valid) return { error: validation.errors.join(" ") };
+
+        const pieces = (await this.variableProcessor.resolveTemplatePieces(template, context))
+            .filter(piece => piece.text !== "");
+        const resolved = pieces.map(piece => piece.text).join("");
+        const name = await this.validateAndRemoveExtension(this.cleanUpPath(resolved), file);
+
+        // Saving makes the name safe, such as replacing characters a file name can't have. Where
+        // that changes it, the pieces no longer match, so the card shows the safe name whole.
+        if (name !== resolved) return { parts: [{ text: name }], extension };
+        return {
+            parts: pieces.map(piece => (piece.variable ? { text: piece.text, source: piece.variable } : { text: piece.text })),
+            extension,
+        };
     }
 
     /**
@@ -519,7 +566,7 @@ export class FolderAndFilenameManagement {
         return newFilename;
     }
 
-    private async validateAndRemoveExtension(filename: string, file: File): Promise<string> {
+    private async validateAndRemoveExtension(filename: string, file: File | TFile): Promise<string> {
         const lastDotIndex = filename.lastIndexOf(".");
         if (lastDotIndex === -1) {
             return filename; // No extension found
@@ -529,8 +576,11 @@ export class FolderAndFilenameManagement {
 
         // Check if the potential extension is supported
         if (this.supportedImageFormats.supportedExtensions.has(potentialExtension)) {
-            // Get the mime type of the file
-            const mimeType = await this.supportedImageFormats.getMimeTypeFromFile(file);
+            // Get the mime type of the file. The settings preview may name a vault file, which
+            // isn't read here, so its type counts as unknown.
+            const mimeType = file instanceof Blob
+                ? await this.supportedImageFormats.getMimeTypeFromFile(file)
+                : "unknown";
 
             // If mime type is known, validate the extension against it
             if (mimeType !== "unknown") {
@@ -554,7 +604,7 @@ export class FolderAndFilenameManagement {
 
     private addCorrectExtension(
         filename: string,
-        file: File,
+        file: File | TFile,
         selectedConversionPreset?: ConversionPreset
     ): string {
         const originalExtension = file.name
@@ -855,18 +905,21 @@ export class FolderAndFilenameManagement {
             activeFile,
         };
 
-        let result = await this.variableProcessor.processTemplate(
+        const result = await this.variableProcessor.processTemplate(
             template,
             context
         );
+        return this.cleanUpPath(result);
+    }
 
-        // Clean up the path
-        result = result.replace(/\/+/g, "/");
-        result = result
+    /** A processed template made safe as a path: each segment sanitized, without extra slashes. */
+    private cleanUpPath(path: string): string {
+        const result = path
+            .replace(/\/+/g, "/")
             .split("/")
             .map((segment) => this.sanitizeFilename(segment))
-            .join("/");
-        result = result.replace(/^\/+|\/+$/g, "");
+            .join("/")
+            .replace(/^\/+|\/+$/g, "");
 
         return normalizePath(result);
     }

@@ -88,7 +88,9 @@ export class PresetCategoryView {
         );
         headerContainer.createEl("p", { text: this.category.description, cls: "setting-item-description" });
         if (activePresetSetting === "selectedFolderPreset") {
-            this.context.presetSummaries.renderPreviewNote(headerContainer);
+            this.context.presetSummaries.renderPreviewContext(headerContainer, "folder");
+        } else if (activePresetSetting === "selectedFilenamePreset") {
+            this.context.presetSummaries.renderPreviewContext(headerContainer, "filename");
         }
 
         const cardsContainer = groupContainer.createDiv(
@@ -183,12 +185,13 @@ export class PresetCategoryView {
         uiState: PresetCategoryUIState<T>
     ): void {
 
-        const isFolderCard = activePresetSetting === "selectedFolderPreset";
+        // Folder and filename cards end in a box with the folder or name the preset makes
+        const hasResult = activePresetSetting === "selectedFolderPreset" || activePresetSetting === "selectedFilenamePreset";
         const card = containerEl.createDiv({
             cls: `image-converter-preset-card ${this.isDefaultPreset(preset, activePresetSetting)
                 ? "image-converter-default-preset"
                 : ""
-                } ${isActive ? "image-converter-active-preset" : ""} ${isFolderCard ? "image-converter-folder-preset-card" : ""}`,
+                } ${isActive ? "image-converter-active-preset" : ""} ${hasResult ? "image-converter-result-card" : ""}`,
         });
 
         // Preset Name and Summary
@@ -258,9 +261,9 @@ export class PresetCategoryView {
                         }
                     ).open();
                 });
-        } else if (!isFolderCard) {
+        } else if (!hasResult) {
             // Built-in presets have no edit or delete; the lock says so where those would be. Folder
-            // cards go without: most of them are built in, so a lock on each says nothing.
+            // and filename cards go without: most of them are built in, so a lock on each says nothing.
             const lock = cardHeader.createSpan({ cls: "image-converter-preset-card-lock" });
             setIcon(lock, "lock");
             setTooltip(lock, "Built-in preset: it can't be edited or deleted");
