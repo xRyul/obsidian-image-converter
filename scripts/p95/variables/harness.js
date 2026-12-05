@@ -7,10 +7,15 @@
 // Suites:
 //   paste     an image pasted with Ctrl+V into notes in the vault root, one folder deep and three
 //             folders deep, with folder and filename presets that use {grandparentfolder},
-//             {directory}, {notepath}, {parentfolder} and {notefolder}: where the image is saved,
-//             that the note links it, and that a template the note can't fill is refused
-//   settings  the settings tab: a folder preset card's folder, the folder preset form's preview and
-//             the list of variables, for the note that is open
+//             {directory}, {notepath}, {parentfolder} and {notefolder}, and into notes one to four
+//             folders deep in one project, with {directory:2} and {folder:2} (#310): where the image
+//             is saved, that the note links it, and that a template the note can't fill is refused,
+//             as are a ".." folder and a {…} that is not a variable
+//   links     the link a paste puts in the note opens the saved image, and Reading view shows it,
+//             with each of the plugin's link formats and each of Obsidian's own link settings, and
+//             when an image with the same name is in another project
+//   settings  the settings tab: folder preset cards' folders and errors, the folder preset form's
+//             preview and the list of variables, for the note that is open
 //   general   settings put back, no uncaught errors
 //
 // The folder variables work from the note's place in the vault, so the test notes are in the vault
@@ -25,23 +30,43 @@
 	const TWO_DEEP = `${TOPIC}/Subtopic/Item 1.md`;
 	const DOCS = "IC Variables Docs";
 	const THREE_DEEP = `${DOCS}/Photos/Vacation/MyNote.md`;
+	// #310: a vault of {category}/{project}/…, with notes at different depths in one project
+	const GAMING = "IC Variables Gaming";
+	const PROJECT = `${GAMING}/game1`;
+	const CATEGORY_NOTE = `${GAMING}/Ideas.md`;
+	const PROJECT_NOTE = `${PROJECT}/Overview.md`;
+	const ROOM_NOTE = `${PROJECT}/rooms/Room.md`;
+	const SECRET_NOTE = `${PROJECT}/rooms/secret/Secret.md`;
 	const ATTACHMENTS = "IC Attachments";
 	const OUT = "IC Out";
 	// Deleted before each run
-	const MADE = [ROOT_NOTE, TOPIC, DOCS, ATTACHMENTS, OUT];
+	const MADE = [ROOT_NOTE, TOPIC, DOCS, GAMING, ATTACHMENTS, OUT];
 
 	const FOLDER_PRESETS = [
 		{ type: "CUSTOM", name: "E2E grandparent", customTemplate: "{grandparentfolder}/Pictures" },
 		{ type: "CUSTOM", name: "E2E directory", customTemplate: `${ATTACHMENTS}/{directory}` },
 		{ type: "CUSTOM", name: "E2E notepath", customTemplate: `${ATTACHMENTS}/{notepath}` },
 		{ type: "CUSTOM", name: "E2E out", customTemplate: OUT },
+		{ type: "CUSTOM", name: "E2E project images", customTemplate: "{directory:2}/images" },
+		{ type: "CUSTOM", name: "E2E images by project", customTemplate: `${ATTACHMENTS}/{folder:2}` },
+		{ type: "CUSTOM", name: "E2E up", customTemplate: "../images" },
+		{ type: "CUSTOM", name: "E2E misspelt", customTemplate: `${ATTACHMENTS}/{notname}` },
 	];
 	const FILENAME_PRESETS = [
 		{ name: "E2E gp", customTemplate: "gp-{notename}" },
 		{ name: "E2E dir", customTemplate: "dir-{notename}" },
 		{ name: "E2E np", customTemplate: "np-{notename}" },
 		{ name: "E2E folders", customTemplate: "{parentfolder}~{notefolder}~{grandparentfolder}" },
+		{ name: "E2E proj", customTemplate: "proj-{notename}" },
+		{ name: "E2E byproj", customTemplate: "byproj-{notename}" },
+		{ name: "E2E link", customTemplate: "link-{notename}" },
+		{ name: "E2E same name", customTemplate: "same" },
 	].map((p) => ({ ...p, skipRenamePatterns: "", conflictResolution: "increment" }));
+
+	// Each of the plugin's link formats, and each of Obsidian's own link settings, which the plugin
+	// does not read: the link must open the image whichever they are
+	const LINK_PRESETS = ["wikilink", "markdown"].flatMap((linkFormat) => ["shortest", "relative", "absolute"].map((pathFormat) => ({ name: `E2E ${linkFormat} ${pathFormat}`, linkFormat, pathFormat, prependCurrentDir: false, hideFolders: false })));
+	const OBSIDIAN_LINKS = [false, true].flatMap((useMarkdownLinks) => ["shortest", "relative", "absolute"].map((newLinkFormat) => ({ newLinkFormat, useMarkdownLinks })));
 
 	const H = (window.__icVariablesE2E = window.__icVariablesE2E || {});
 	// A run in progress keeps its own closure: loading this file again must not replace it
@@ -134,10 +159,15 @@
 		s.folderPresets = [...s.folderPresets.filter((p) => !p.name.startsWith("E2E ")), ...FOLDER_PRESETS.map((p) => ({ ...p }))];
 		s.filenamePresets = [...s.filenamePresets.filter((p) => !p.name.startsWith("E2E ")), ...FILENAME_PRESETS.map((p) => ({ ...p }))];
 	}
-	function select(folder, filename) {
+	function select(folder, filename, link) {
 		const s = plugin().settings;
 		s.selectedFolderPreset = folder;
 		s.selectedFilenamePreset = filename;
+		if (link) {
+			const l = s.linkFormatSettings;
+			l.linkFormatPresets = [...l.linkFormatPresets.filter((p) => !p.name.startsWith("E2E ")), ...LINK_PRESETS.map((p) => ({ ...p }))];
+			l.selectedLinkFormatPreset = link;
+		}
 	}
 
 	// ---------- pasting, as Ctrl+V does
@@ -236,6 +266,117 @@
 		await pasteCase({ suite, case: "{parentfolder}~{notefolder}~{grandparentfolder}, note three folders deep", what: THREE_DEEP }, { note: THREE_DEEP, folder: "E2E out", filename: "E2E folders", want: `${OUT}/Vacation~Vacation~Photos.png` });
 		// saving with {notepath} from the vault root
 		await pasteCase({ suite, case: "{notepath}, note in the vault root", what: ROOT_NOTE }, { note: ROOT_NOTE, folder: "E2E notepath", filename: "E2E np", want: `${ATTACHMENTS}/IC Variables Root/np-IC Variables Root.png` });
+		// #310: every note in a project, however deep, saves to the same folder
+		const name = (note) => note.split("/").pop().replace(/\.md$/, "");
+		for (const [note, depth] of [[PROJECT_NOTE, "two"], [ROOM_NOTE, "three"], [SECRET_NOTE, "four"]]) {
+			await pasteCase({ suite, case: `{directory:2}/images, note ${depth} folders deep`, what: note }, { note, folder: "E2E project images", filename: "E2E proj", want: `${PROJECT}/images/proj-${name(note)}.png` });
+			await pasteCase({ suite, case: `{folder:2}, note ${depth} folders deep`, what: note }, { note, folder: "E2E images by project", filename: "E2E byproj", want: `${ATTACHMENTS}/game1/byproj-${name(note)}.png` });
+		}
+		// a note above the project: {directory:2} gives its own folder, and {folder:2} has nothing to give
+		await pasteCase({ suite, case: "{directory:2}/images, note one folder deep", what: CATEGORY_NOTE }, { note: CATEGORY_NOTE, folder: "E2E project images", filename: "E2E proj", want: `${GAMING}/images/proj-Ideas.png` });
+		await pasteCase({ suite, case: "{folder:2}, note one folder deep", what: CATEGORY_NOTE }, { note: CATEGORY_NOTE, folder: "E2E images by project", filename: "E2E byproj", refused: "{folder:2}" });
+		// saving would clean ".." out of the path, and keep a {…} that is not a variable as a folder
+		await pasteCase({ suite, case: "../images", what: ROOM_NOTE }, { note: ROOM_NOTE, folder: "E2E up", filename: "E2E proj", refused: 'Cannot use ".."' });
+		await pasteCase({ suite, case: "a misspelt variable, {notname}", what: ROOM_NOTE }, { note: ROOM_NOTE, folder: "E2E misspelt", filename: "E2E proj", refused: "Cannot use {notname} - it is not a variable" });
+	}
+
+	// ---------- links
+
+	const BASE_TEXT = (notePath) => `# ${notePath}\n\nAn image is pasted below.\n\n`;
+
+	// The link the paste put at the end of the note, as written
+	const lastLink = (text) => {
+		const m = text.match(/(!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\))\s*$/);
+		return m ? m[1] : null;
+	};
+
+	// Obsidian's own reading of the note's embeds, once the note is saved and indexed
+	async function resolvedTargets(notePath) {
+		await leaf.view.save();
+		const file = app.vault.getAbstractFileByPath(notePath);
+		return waitFor(() => {
+			const embeds = app.metadataCache.getFileCache(file)?.embeds || [];
+			if (!embeds.length) return null;
+			return embeds.map((e) => app.metadataCache.getFirstLinkpathDest(e.link.split("#")[0].split("|")[0], notePath)?.path || `unresolved: ${e.link}`);
+		}, 4000);
+	}
+
+	// The image Reading view shows for the note's only embed
+	async function shownInReadingView(notePath, savedPath) {
+		await leaf.setViewState({ type: "markdown", state: { file: notePath, mode: "preview" }, active: true });
+		const saved = app.vault.getAbstractFileByPath(savedPath);
+		const want = saved ? app.vault.getResourcePath(saved).split("?")[0] : null;
+		// Reading view draws the note again a moment after switching, so the image of the previous
+		// case can still be there: wait for this case's, and say what is shown if it never comes
+		const shownImage = () => leaf.view.containerEl.querySelector(".markdown-preview-view img");
+		await waitFor(() => {
+			const el = shownImage();
+			return el && el.complete && el.naturalWidth > 0 && el.getAttribute("src")?.split("?")[0] === want;
+		}, 4000);
+		const img = shownImage();
+		const src = img?.getAttribute("src")?.split("?")[0] || null;
+		return { ok: Boolean(want && src === want), got: img ? (src === want ? savedPath : `another image: ${decodeURIComponent(src || "")}`) : "no image shown" };
+	}
+
+	async function linkCase(ctx, { note, folder, filename, link, obsidian }) {
+		setStatus(`links: ${ctx.case}`);
+		select(folder, filename, link);
+		if (obsidian) for (const [key, value] of Object.entries(obsidian)) app.vault.setConfig(key, value);
+		const file = app.vault.getAbstractFileByPath(note);
+		await app.vault.modify(file, BASE_TEXT(note));
+		let r;
+		try {
+			r = await paste(note, OPTS.png);
+		} catch (error) {
+			rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			return;
+		}
+		if (r.created.length !== 1) {
+			rec(ctx, "saved", false, r.created.join(", ") || `nothing saved; ${r.notices.join(" | ")}`, "one image");
+			return;
+		}
+		const [saved] = r.created;
+		const written = lastLink(r.text);
+		const targets = await resolvedTargets(note);
+		rec(ctx, "the link opens the saved image", targets?.length === 1 && targets[0] === saved, `${written} -> ${targets ? targets.join(", ") : "no link indexed"}`, saved);
+		const shown = await shownInReadingView(note, saved);
+		rec(ctx, "Reading view shows it", shown.ok, shown.got, saved);
+	}
+
+	async function linksSuite() {
+		const suite = "links";
+		const original = { newLinkFormat: app.vault.getConfig("newLinkFormat"), useMarkdownLinks: app.vault.getConfig("useMarkdownLinks") };
+		const restore = () => {
+			app.vault.setConfig("newLinkFormat", original.newLinkFormat);
+			app.vault.setConfig("useMarkdownLinks", original.useMarkdownLinks);
+		};
+		try {
+			// A note four folders deep whose images go to another top-level folder: the longest relative link
+			for (const obsidian of OBSIDIAN_LINKS) {
+				for (const preset of LINK_PRESETS) {
+					const setting = `Obsidian: ${obsidian.useMarkdownLinks ? "markdown" : "wikilinks"}, ${obsidian.newLinkFormat}`;
+					await linkCase({ suite, case: `${preset.linkFormat} ${preset.pathFormat} · ${setting} · {folder:2}`, what: SECRET_NOTE }, { note: SECRET_NOTE, folder: "E2E images by project", filename: "E2E link", link: preset.name, obsidian });
+				}
+			}
+			restore();
+			// {directory:2}/images from each depth of the project
+			for (const preset of LINK_PRESETS) {
+				for (const [note, depth] of [[PROJECT_NOTE, 2], [ROOM_NOTE, 3], [SECRET_NOTE, 4]]) {
+					await linkCase({ suite, case: `${preset.linkFormat} ${preset.pathFormat} · {directory:2}/images, ${depth} deep`, what: note }, { note, folder: "E2E project images", filename: "E2E link", link: preset.name });
+				}
+			}
+			// An image with the same name in another project: the link must still open this project's
+			const other = `${GAMING}/game2/images/same.png`;
+			await ensureFolder(`${GAMING}/game2/images`);
+			if (!app.vault.getAbstractFileByPath(other)) await app.vault.createBinary(other, await drawPng(40, 40));
+			for (const preset of LINK_PRESETS) {
+				const mine = app.vault.getAbstractFileByPath(`${PROJECT}/images/same.png`);
+				if (mine) await app.vault.delete(mine, true);
+				await linkCase({ suite, case: `${preset.linkFormat} ${preset.pathFormat} · same name in another project`, what: ROOM_NOTE }, { note: ROOM_NOTE, folder: "E2E project images", filename: "E2E same name", link: preset.name });
+			}
+		} finally {
+			restore();
+		}
 	}
 
 	// ---------- the settings tab
@@ -284,6 +425,56 @@
 			await wait(300);
 		}
 
+		// #310: the card of a folder preset that counts folders from the vault root
+		setStatus("settings: project card");
+		try {
+			await openSettingsAt(SECRET_NOTE);
+			const resultText = await waitFor(() => {
+				const t = card("E2E project images")?.querySelector(".image-converter-card-result-text")?.textContent;
+				return t && t !== "…" ? t : null;
+			}, 4000);
+			const isError = Boolean(card("E2E project images")?.querySelector(".image-converter-card-result")?.classList.contains("is-error"));
+			rec({ suite, case: "{directory:2}/images card", what: SECRET_NOTE }, "shows the folder", !isError && resultText === `${PROJECT}/images/`, `${isError ? "error: " : ""}${resultText}`, `${PROJECT}/images/`);
+		} catch (error) {
+			rec({ suite, case: "{directory:2}/images card" }, "no error", false, String(error?.stack || error), "no error");
+		} finally {
+			closeSettings();
+			await wait(300);
+		}
+
+		// A template saving would refuse shows why on its card
+		setStatus("settings: refused card");
+		try {
+			await openSettingsAt(ROOM_NOTE);
+			const result = await waitFor(() => {
+				const el = card("E2E up")?.querySelector(".image-converter-card-result");
+				const t = el?.textContent?.trim();
+				return t && t !== "…" ? el : null;
+			}, 4000);
+			const text = result?.textContent?.trim() || "no card";
+			const isError = Boolean(result?.classList.contains("is-error"));
+			rec({ suite, case: "../images card", what: ROOM_NOTE }, "shows why it is refused", isError && text.includes('Cannot use ".."'), `${isError ? "error: " : ""}${text}`, 'error: Cannot use ".." …');
+
+			// and the form's preview, as the template is typed
+			const edit = card("E2E misspelt")?.querySelector('[aria-label="Edit"]');
+			if (!edit) throw new Error('No Edit button on the "E2E misspelt" card');
+			edit.click();
+			const previewEl = await waitFor(() => {
+				const el = settingsEl().querySelector(".image-converter-custom-path-setting-wrapper .image-converter-preview-path");
+				return el?.textContent ? el : null;
+			}, 4000);
+			const previewError = Boolean(previewEl?.classList.contains("is-error"));
+			const previewText = previewEl?.textContent || "no preview";
+			rec({ suite, case: `${ATTACHMENTS}/{notname} form preview`, what: ROOM_NOTE }, "shows why it is refused", previewError && previewText.includes("Cannot use {notname} - it is not a variable"), `${previewError ? "error: " : ""}${previewText}`, "error: Cannot use {notname} - it is not a variable …");
+			const cancel = [...settingsEl().querySelectorAll(".image-converter-form-buttons button")].find((b) => b.textContent.trim() === "Cancel");
+			cancel?.click();
+		} catch (error) {
+			rec({ suite, case: "../images card" }, "no error", false, String(error?.stack || error), "no error");
+		} finally {
+			closeSettings();
+			await wait(300);
+		}
+
 		// The form's preview, and the list of variables it opens
 		setStatus("settings: preset form");
 		try {
@@ -300,8 +491,10 @@
 			help.click();
 			const modal = await waitFor(variablesModal, 4000);
 			const names = modal ? [...modal.querySelectorAll(".variable-name")].map((cell) => cell.textContent) : [];
-			const listed = names.includes("{directory}");
-			rec({ suite, case: "variables list" }, "lists {directory}", listed, modal ? (listed ? "listed" : `not listed (${names.length} variables)`) : "the list did not open", "listed");
+			for (const variable of ["{directory}", "{directory:N}", "{folder:N}"]) {
+				const listed = names.includes(variable);
+				rec({ suite, case: "variables list" }, `lists ${variable}`, listed, modal ? (listed ? "listed" : `not listed (${names.length} variables)`) : "the list did not open", "listed");
+			}
 			modal?.querySelector(".modal-close-button")?.click();
 			const cancel = [...settingsEl().querySelectorAll(".image-converter-form-buttons button")].find((b) => b.textContent.trim() === "Cancel");
 			cancel?.click();
@@ -344,7 +537,7 @@
 			setStatus("setting up");
 			savedClipboard = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
 			await deleteMade();
-			for (const note of [ROOT_NOTE, ONE_DEEP, TWO_DEEP, THREE_DEEP]) await makeNote(note);
+			for (const note of [ROOT_NOTE, ONE_DEEP, TWO_DEEP, THREE_DEEP, CATEGORY_NOTE, PROJECT_NOTE, ROOM_NOTE, SECRET_NOTE]) await makeNote(note);
 			OPTS.png = await drawPng(320, 200);
 			// Drop and paste on, no dialog, no conversion: the image is saved as it is pasted
 			await useSettings({ enableDropPaste: true, modalBehavior: "never", selectedConversionPreset: "None", selectedGlobalPreset: "", showSpaceSavedNotification: false });
@@ -354,6 +547,11 @@
 				await pasteSuite();
 			} catch (error) {
 				rec({ suite: "paste" }, "no error", false, String(error?.stack || error), "no error");
+			}
+			try {
+				await linksSuite();
+			} catch (error) {
+				rec({ suite: "links" }, "no error", false, String(error?.stack || error), "no error");
 			}
 			try {
 				await settingsSuite();

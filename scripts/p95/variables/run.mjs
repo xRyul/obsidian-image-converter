@@ -25,12 +25,12 @@ const KNOWN = [];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { timeoutMin: 5 },
+		defaults: { timeoutMin: 10 },
 		help: `Usage: node scripts/p95/variables/run.mjs [options]
 
 Options:
 ${COMMON_HELP}
-  --timeout-min <n>    Give up after this many minutes (default: 5)`,
+  --timeout-min <n>    Give up after this many minutes (default: 10)`,
 	});
 }
 
