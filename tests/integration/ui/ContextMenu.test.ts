@@ -1024,3 +1024,103 @@ describe('14.18 The caption and size fields change only the right-clicked image\
     (ctx as any).onunload?.();
   });
 });
+
+describe('14.19 Cut and Delete image and link take out the right links, and save them in Reading view', () => {
+  let app: any;
+  let plugin: any;
+  let contextMenuCls: any;
+  const note = fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' });
+  const image = fakeTFile({ path: 'pic.png', name: 'pic.png', extension: 'png' });
+
+  beforeEach(async () => {
+    contextMenuCls = (await import('../../../src/ContextMenu')).ContextMenu;
+    const vault = fakeVault({ files: [note, image] });
+    app = fakeApp({ vault });
+    app.fileManager.trashFile = vi.fn(async () => {});
+    const manifest = fakePluginManifest({ id: 'image-converter', name: 'Image Converter' });
+    plugin = new ImageConverterPlugin(app as any, manifest as any);
+    plugin.manifest = manifest as any;
+    plugin.settings = { enableContextMenu: true, isImageAlignmentEnabled: false } as any;
+    plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+  });
+
+  // The menu for pic.png, in a note holding text, open in Live Preview (source) or Reading view (preview)
+  function menuFor(text: string, mode: 'source' | 'preview' = 'source') {
+    const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => 'pic.png' } as any, {} as any);
+    const editor = makeEditor(text);
+    app.workspace.getActiveViewOfType = () => ({ editor, getMode: () => mode, file: note });
+    app.workspace.getActiveFile = () => note;
+    return { ctx, editor };
+  }
+  const rightClicked = () => {
+    const img = document.createElement('img');
+    img.setAttribute('src', 'pic.png');
+    return { target: img } as any;
+  };
+  // The note's file, for Reading view, where the change goes there
+  function fileHolding(text: string) {
+    const file = { text };
+    app.vault.process = vi.fn(async (_file: unknown, change: (data: string) => string) => {
+      file.text = change(file.text);
+      return file.text;
+    });
+    return file;
+  }
+
+  it('14.19.1 an image linked alone on two lines: both lines go, and no other', async () => {
+    const { ctx, editor } = menuFor('![[pic.png|300]]\nBetween\n![[pic.png|200]]\nAfter the second link\nLast line');
+    const matches = await (ctx as any).findImageMatches(editor, 'pic.png', false);
+
+    await (ctx as any).removeImageLinks(editor, matches);
+
+    expect(editor.text()).toBe('Between\nAfter the second link\nLast line');
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.2 an image linked twice on one line: both links go', async () => {
+    const { ctx, editor } = menuFor('Two: ![[pic.png|200]] ![[pic.png|150]] end\nBelow');
+    const matches = await (ctx as any).findImageMatches(editor, 'pic.png', false);
+    expect(matches).toHaveLength(2);
+
+    await (ctx as any).removeImageLinks(editor, matches);
+
+    expect(editor.text()).toBe('Two: end\nBelow');
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.3 a link alone on the last line: its text goes, and the line break before it stays', async () => {
+    const { ctx, editor } = menuFor('Above\n![[pic.png]]');
+    const matches = await (ctx as any).findImageMatches(editor, 'pic.png', false);
+
+    await (ctx as any).removeImageLinks(editor, matches);
+
+    expect(editor.text()).toBe('Above\n');
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.4 Delete image and link in Reading view takes the link out of the note\'s file and trashes the image', async () => {
+    const { ctx, editor } = menuFor('Above\n![[pic.png|300]]\nBelow\n', 'preview');
+    const file = fileHolding('Above\r\n![[pic.png|300]]\r\nBelow\r\n');
+
+    await (ctx as any).deleteImageAndLinkFromNote(rightClicked());
+
+    expect(file.text).toBe('Above\r\nBelow\r\n');
+    expect(editor.cm.dispatch).not.toHaveBeenCalled();
+    expect(app.fileManager.trashFile).toHaveBeenCalledWith(image);
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.5 Cut in Reading view takes the link out of the note\'s file and puts it on the clipboard', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { ctx, editor } = menuFor('Before ![[pic.png|300]] after\n', 'preview');
+    const file = fileHolding('Before ![[pic.png|300]] after\n');
+
+    await (ctx as any).cutImageAndLinkFromNote(rightClicked());
+
+    expect(file.text).toBe('Before after\n');
+    expect(writeText).toHaveBeenCalledWith('![[pic.png|300]]');
+    expect(editor.cm.dispatch).not.toHaveBeenCalled();
+    (ctx as any).onunload?.();
+  });
+});

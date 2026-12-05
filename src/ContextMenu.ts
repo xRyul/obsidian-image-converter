@@ -34,6 +34,13 @@ interface ImageMatch {
 	index: number;
 }
 
+/** A line of the note to change: what it holds, and what it is to hold, or null to take it out */
+interface LineChange {
+	lineNumber: number;
+	before: string;
+	after: string | null;
+}
+
 
 /** Internal MarkdownView type with file property (not in public API) */
 type MarkdownViewWithFile = MarkdownView & { file?: TFile | null };
@@ -741,9 +748,7 @@ export class ContextMenu extends Component {
 	 * Gives each matched link the new caption and size. The links on a line change from its right end, so
 	 * those before them keep their places, and each line is written once.
 	 *
-	 * readingViewFile: the note, when it is open in Reading view. Reading view shows the note from the
-	 * view's own copy, not from its editor, and a change made in the editor there is neither shown nor
-	 * saved. So there the change goes to the file, and Obsidian shows it.
+	 * readingViewFile: the note, when it is open in Reading view (see writeLineChanges).
 	 */
 	private async applyLinkUpdates(
 		editor: Editor,
@@ -757,32 +762,54 @@ export class ContextMenu extends Component {
 		for (const match of matches) {
 			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
 		}
-		const changed = new Map<number, { before: string; after: string }>();
+		const changes: LineChange[] = [];
 		for (const [lineNumber, lineMatches] of byLine) {
 			const before = editor.getLine(lineNumber);
 			let after = before;
 			for (const match of [...lineMatches].sort((left, right) => right.index - left.index)) {
 				after = await this.updateImageLinkWithDimensions(editor, { ...match, line: after }, newCaption, width, height);
 			}
-			if (after !== before) changed.set(lineNumber, { before, after });
+			if (after !== before) changes.push({ lineNumber, before, after });
 		}
-		if (changed.size === 0) return;
+		await this.writeLineChanges(editor, changes, readingViewFile);
+	}
+
+	/**
+	 * Writes changed lines into the note, from the bottom, so the line numbers above still hold. A line
+	 * changes only if it still holds `before`; `after: null` takes it out.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view. Reading view shows the note from the
+	 * view's own copy, not from its editor, and a change made in the editor there is neither shown nor
+	 * saved. So there the change goes to the file, and Obsidian shows it.
+	 */
+	private async writeLineChanges(editor: Editor, changes: LineChange[], readingViewFile: TFile | null): Promise<void> {
+		if (changes.length === 0) return;
+		const fromBottom = [...changes].sort((left, right) => right.lineNumber - left.lineNumber);
 
 		if (readingViewFile) {
 			await this.app.vault.process(readingViewFile, (data) => {
 				const lines = data.split("\n");
-				for (const [lineNumber, { before, after }] of changed) {
-					// Only a line that still holds what the links were found in. A note saved with
-					// Windows line endings keeps them.
+				for (const { lineNumber, before, after } of fromBottom) {
+					// A note saved with Windows line endings keeps them
 					const line = lines[lineNumber] ?? "";
 					const lineEnd = line.endsWith("\r") ? "\r" : "";
-					if (line.slice(0, line.length - lineEnd.length) === before) lines[lineNumber] = `${after}${lineEnd}`;
+					if (line.slice(0, line.length - lineEnd.length) !== before) continue;
+					if (after === null) lines.splice(lineNumber, 1);
+					else lines[lineNumber] = `${after}${lineEnd}`;
 				}
 				return lines.join("\n");
 			});
 			return;
 		}
-		for (const [lineNumber, { after }] of changed) setLineWithoutScrolling(editor, lineNumber, after);
+
+		for (const { lineNumber, before, after } of fromBottom) {
+			if (editor.getLine(lineNumber) !== before) continue;
+			if (after === null) {
+				replaceRangeWithoutScrolling(editor, "", { line: lineNumber, ch: 0 }, { line: lineNumber + 1, ch: 0 });
+			} else {
+				setLineWithoutScrolling(editor, lineNumber, after);
+			}
+		}
 	}
 
 	private async handleDimensionsAndCaptionUpdate(
@@ -1638,45 +1665,51 @@ export class ContextMenu extends Component {
 		lineNumber: number,
 		line: string,
 		fullMatch: string,
-		copyToClipboard: boolean
+		copyToClipboard: boolean,
+		readingViewFile: TFile | null = null
 	) {
 		if (copyToClipboard) {
 			await navigator.clipboard.writeText(fullMatch);
 		}
+		await this.removeImageLinks(
+			editor,
+			[{ lineNumber, line, fullMatch, index: line.indexOf(fullMatch) }],
+			readingViewFile
+		);
+	}
 
-		const startPos = {
-			line: lineNumber,
-			ch: line.indexOf(fullMatch),
-		};
-		const endPos = {
-			line: lineNumber,
-			ch: startPos.ch + fullMatch.length,
-		};
-
-		// Calculate trailing whitespace
-		let trailingWhitespace = 0;
-		while (
-			line[endPos.ch + trailingWhitespace] === " " ||
-			line[endPos.ch + trailingWhitespace] === "\t"
-		) {
-			trailingWhitespace++;
+	/**
+	 * Takes the matched links out of the note, each with the spaces after it. A line left with nothing
+	 * but white space goes too, except the note's last line, which is left empty. The links on a line go
+	 * from its right end and the lines from the bottom, so the places found for the others still hold.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view (see writeLineChanges).
+	 */
+	private async removeImageLinks(
+		editor: Editor,
+		matches: ImageMatch[],
+		readingViewFile: TFile | null = null
+	): Promise<void> {
+		const byLine = new Map<number, ImageMatch[]>();
+		for (const match of matches) {
+			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
 		}
-
-		// If this is the only content on the line, delete the entire line
-		if (line.trim() === fullMatch.trim()) {
-			replaceRangeWithoutScrolling(
-				editor,
-				"",
-				{ line: lineNumber, ch: 0 },
-				{ line: lineNumber + 1, ch: 0 }
-			);
-		} else {
-			// Otherwise, just delete the match and its trailing whitespace
-			replaceRangeWithoutScrolling(editor, "", startPos, {
-				line: lineNumber,
-				ch: endPos.ch + trailingWhitespace,
-			});
+		const lastLine = editor.lineCount() - 1;
+		const changes: LineChange[] = [];
+		for (const [lineNumber, lineMatches] of byLine) {
+			const before = editor.getLine(lineNumber);
+			let after = before;
+			for (const { fullMatch, index } of [...lineMatches].sort((left, right) => right.index - left.index)) {
+				if (!after.startsWith(fullMatch, index)) continue;
+				let end = index + fullMatch.length;
+				while (after[end] === " " || after[end] === "\t") end++;
+				after = `${after.slice(0, index)}${after.slice(end)}`;
+			}
+			if (after === before) continue;
+			const empty = after.trim() === "";
+			changes.push({ lineNumber, before, after: empty ? (lineNumber < lastLine ? null : "") : after });
 		}
+		await this.writeLineChanges(editor, changes, readingViewFile);
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -1715,6 +1748,7 @@ export class ContextMenu extends Component {
 
 		try {
 			const { editor } = activeView;
+			const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
 
 			if (src.startsWith("data:image/")) {
 				const found = await this.processBase64Image(
@@ -1726,7 +1760,8 @@ export class ContextMenu extends Component {
 							lineNumber,
 							line,
 							fullMatch,
-							true
+							true,
+							readingViewFile
 						);
 					}
 				);
@@ -1756,15 +1791,9 @@ export class ContextMenu extends Component {
 			}
 
 			const handleConfirmation = async () => {
-				for (const match of matches) {
-					await this.removeImageLinkFromEditor(
-						editor,
-						match.lineNumber,
-						match.line,
-						match.fullMatch,
-						true
-					);
-				}
+				// the first link: for links to one image, the one at the top of the note
+				await navigator.clipboard.writeText(matches[0].fullMatch);
+				await this.removeImageLinks(editor, matches, readingViewFile);
 				new Notice(
 					"Image link(s) cut from note and copied to clipboard"
 				);
@@ -2322,6 +2351,7 @@ export class ContextMenu extends Component {
 
 		try {
 			const { editor } = activeView;
+			const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
 
 			if (src.startsWith("data:image/")) {
 				const found = await this.processBase64Image(
@@ -2333,7 +2363,8 @@ export class ContextMenu extends Component {
 							lineNumber,
 							line,
 							fullMatch,
-							false
+							false,
+							readingViewFile
 						);
 					}
 				);
@@ -2360,41 +2391,9 @@ export class ContextMenu extends Component {
 				return;
 			}
 
-			// Identify unique matches based on line number, line content, and full match
-			const uniqueMatchesMap: Map<string, ImageMatch> = new Map();
-			for (const match of matches) {
-				const key = `${match.lineNumber}-${match.line}-${match.fullMatch}`; // Create a unique key
-				if (!uniqueMatchesMap.has(key)) {
-					uniqueMatchesMap.set(key, match); // Add to map if not already present
-				}
-			}
-			const uniqueMatches: ImageMatch[] = Array.from(
-				uniqueMatchesMap.values()
-			);
-
-			if (uniqueMatches.length === 0) {
-				new Notice(
-					"Failed to find unique image links in the current note."
-				); // Should not happen ideally as 'matches.length > 0' check is before, but good to have.
-				return;
-			}
-
+			// findImageMatches lists each link once, by its place: two links on one line are two matches
 			const handleConfirmation = async () => {
-				// Sort matches by line number in descending order to handle deletions from bottom to top
-				// This prevents line number shifting from affecting subsequent deletions
-				const sortedMatches = uniqueMatches.sort(
-					(matchA, matchB) => matchB.lineNumber - matchA.lineNumber
-				);
-
-				for (const match of sortedMatches) {
-					await this.removeImageLinkFromEditor(
-						editor,
-						match.lineNumber,
-						match.line,
-						match.fullMatch,
-						false
-					);
-				}
+				await this.removeImageLinks(editor, matches, readingViewFile);
 
 				new Notice("Image link(s) removed from note");
 
@@ -2413,15 +2412,15 @@ export class ContextMenu extends Component {
 			};
 
 			// Show info in confirmation MODAL if more than 1 UNIQUE image were found
-			if (uniqueMatches.length > 1) {
+			if (matches.length > 1) {
 				// Build the details as a DocumentFragment
 				const detailsFragment = createFragment((fragment) => {
 					const messageContainer = fragment.createDiv();
 					messageContainer.createEl("p", {
-						text: `Found ${uniqueMatches.length} unique matching image links inside current note. Do you want to delete all of them?`,
+						text: `Found ${matches.length} unique matching image links inside current note. Do you want to delete all of them?`,
 					});
 
-					uniqueMatches.forEach((match, index) => {
+					matches.forEach((match, index) => {
 						const lineNumber = match.lineNumber + 1;
 						const lineContent = match.line.trim();
 						messageContainer
@@ -2442,12 +2441,9 @@ export class ContextMenu extends Component {
 						});
 					}
 				).open();
-			} else if (uniqueMatches.length === 1) {
-				// if only 1 unique match, proceed directly without confirmation for multiple
-				await handleConfirmation();
 			} else {
-				// This case should not happen because of the initial check `if (uniqueMatches.length === 0)` but for completeness.
-				new Notice("No unique image links found to delete.");
+				// One link: no need to ask
+				await handleConfirmation();
 			}
 		} catch (error) {
 			console.error("Error deleting image:", error);
