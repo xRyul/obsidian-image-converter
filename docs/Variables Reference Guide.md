@@ -20,10 +20,10 @@ This document provides a detailed explanation of all available variables for the
 - `{notename}` - Current note name e.g.: If editing "Travel Log.md" → "Travel Log"
 - `{notename_nospaces}` - Current note name with underscores replacing spaces e.g.: "Travel Log" → "Travel_Log" 
 - `{filetype}` - File extension e.g.: "jpg", "png", "pdf"
-- `{parentfolder}` - Parent folder name e.g.: In "Documents/Photos/Vacation" → "Photos"
-- `{grandparentfolder}` - Grandparent folder name e.g.: "Documents/Photos/Vacation" → "Documents"
-- `{notepath}` - Full path of the current note e.g.: "Documents/Photos/Vacation/MyNote"
-- `{notefolder}` - Current note's folder name e.g.: In "Documents/Photos/Vacation" → "Vacation"
+- `{parentfolder}` - Name of the folder the note is in, the same as `{notefolder}` e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Vacation". Can't be used for a note in the vault root.
+- `{grandparentfolder}` - Name of the folder above the note's folder e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Photos". For a note one folder below the vault root, such as "Topic/MyNote.md", it gives the note's own folder, "Topic". Can't be used for a note in the vault root.
+- `{notepath}` - Path of the current note without ".md" e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation/MyNote". For a note in the vault root, just its name, "MyNote".
+- `{notefolder}` - Name of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Vacation"
 - `{vaultname}` - Obsidian vault name e.g.: "My Knowledge Base"
 - `{vaultpath}` - Full vault filesystem path (desktop) when available; otherwise falls back to the vault root path. e.g.: "C:/Users/username/Documents/Obsidian/My Knowledge Base"
 

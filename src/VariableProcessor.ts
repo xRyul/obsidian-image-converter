@@ -320,22 +320,22 @@ export class VariableProcessor {
         },
         {
             name: "{parentfolder}",
-            description: "The name of the immediate parent folder of the note.",
+            description: "The name of the folder the note is in, the same as {notefolder}.",
             example: "Project",
         },
-		{
-			name: "{grandparentfolder}",
-			description: "Parent of the parent folder of the note, but not the vault root",
-			example: "ParentOfProject"
-		},
+        {
+            name: "{grandparentfolder}",
+            description: "The name of the folder above the note's folder. For a note one folder below the vault root, the note's own folder.",
+            example: "ParentOfProject",
+        },
         {
             name: "{notefolder}",
-            description: "The name of the immediate parent folder of the note.",
+            description: "The name of the folder the note is in.",
             example: "Project",
         },
         {
             name: "{notepath}",
-            description: "The full path of the current note.",
+            description: "The path of the current note, without .md.",
             example: "Project/MeetingNotes",
         },
 
@@ -565,14 +565,13 @@ export class VariableProcessor {
         const { activeFile } = context;
         const errors: string[] = [];
 
-        // Check for {grandparentfolder} usage
+        // {grandparentfolder} falls back to the note's own folder when the folder above it is the
+        // vault root (#244), so only a note in the vault root has nothing to give it.
         if (template.includes("{grandparentfolder}")) {
             const parentFolder = activeFile.parent;
-            const grandparentFolder = parentFolder?.parent;
-            
-            // If there's no grandparent or the grandparent is the vault root
-            if (!grandparentFolder || grandparentFolder.path === "/") {
-                errors.push("Cannot use {grandparentfolder} - the current note has no grandparent folder. Please modify your template.");
+
+            if (!parentFolder || parentFolder.path === "/") {
+                errors.push("Cannot use {grandparentfolder} - the current note is in the vault root. Please modify your template.");
             }
         }
 
@@ -699,7 +698,9 @@ export class VariableProcessor {
 
         variables["{notename}"] = activeFile.basename;
         variables["{notename_nospaces}"] = activeFile.basename.replace(/\s+/g, "_");
-        variables["{notepath}"] = activeFile.parent ? `${activeFile.parent.path}/${activeFile.basename}` : activeFile.basename;
+        // The vault root's path is "/", which would give "//Note" for a note in the root.
+        const noteFolderPath = activeFile.parent && activeFile.parent.path !== "/" ? activeFile.parent.path : "";
+        variables["{notepath}"] = noteFolderPath ? `${noteFolderPath}/${activeFile.basename}` : activeFile.basename;
         variables["{parentfolder}"] = activeFile.parent?.name || "";
         variables["{grandparentfolder}"] = (activeFile.parent?.parent?.path == "/" ? activeFile.parent?.name : activeFile.parent?.parent?.name) || "";
         variables["{notefolder}"] = activeFile.parent?.name || "";

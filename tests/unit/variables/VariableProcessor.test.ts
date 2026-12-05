@@ -16,7 +16,7 @@ import 'moment/locale/en-gb';
 import { FileSystemAdapter, Platform } from 'obsidian';
 import { VariableProcessor, getPlatformName } from '../../../src/VariableProcessor';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
-import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
+import { fakeApp, fakeTFile, fakeTFolder, fakeVault } from '../../factories/obsidian';
 
 // Suite 1: core variables
 describe('VariableProcessor core variables', () => {
@@ -427,5 +427,47 @@ describe('VariableProcessor.validateTemplate', () => {
     const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
     const res = processor.validateTemplate('{parentfolder}-{grandparentfolder}', { file, activeFile: active as any });
     expect(res.valid).toBe(true);
+  });
+
+  it('2.44 valid=true for {grandparentfolder} when the note is one folder below the vault root, which it falls back to (#244)', () => {
+    const root = fakeTFolder({ path: '/', name: '' });
+    const active = fakeTFile({ path: 'Topic/Note.md', parent: fakeTFolder({ path: 'Topic', parent: root }) });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const res = processor.validateTemplate('{grandparentfolder}/Pictures', { file, activeFile: active as any });
+    expect(res.valid).toBe(true);
+  });
+});
+
+// Suite 5: the folder variables at each depth of note
+describe('VariableProcessor folder variables', () => {
+  const template = '{parentfolder}|{notefolder}|{grandparentfolder}|{notepath}';
+  const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+  const root = fakeTFolder({ path: '/', name: '' });
+  const documents = fakeTFolder({ path: 'Documents', parent: root });
+  const photos = fakeTFolder({ path: 'Documents/Photos', parent: documents });
+  const vacation = fakeTFolder({ path: 'Documents/Photos/Vacation', parent: photos });
+  const topic = fakeTFolder({ path: 'Topic', parent: root });
+  let processor: VariableProcessor;
+
+  beforeEach(() => {
+    processor = new VariableProcessor(fakeApp({ vault: fakeVault() }) as any, { ...DEFAULT_SETTINGS } as any);
+  });
+
+  it('2.55 {parentfolder} and {notefolder} are the note\'s folder, {grandparentfolder} the folder above it', async () => {
+    const note = fakeTFile({ path: 'Documents/Photos/Vacation/MyNote.md', parent: vacation });
+    const out = await processor.processTemplate(template, { file, activeFile: note as any });
+    expect(out).toBe('Vacation|Vacation|Photos|Documents/Photos/Vacation/MyNote');
+  });
+
+  it('2.56 {grandparentfolder} gives the note\'s own folder when the folder above it is the vault root', async () => {
+    const note = fakeTFile({ path: 'Topic/MyNote.md', parent: topic });
+    const out = await processor.processTemplate(template, { file, activeFile: note as any });
+    expect(out).toBe('Topic|Topic|Topic|Topic/MyNote');
+  });
+
+  it('2.57 {notepath} of a note in the vault root is its name, without the root\'s slash', async () => {
+    const note = fakeTFile({ path: 'MyNote.md', parent: root });
+    const out = await processor.processTemplate('{notepath}', { file, activeFile: note as any });
+    expect(out).toBe('MyNote');
   });
 });

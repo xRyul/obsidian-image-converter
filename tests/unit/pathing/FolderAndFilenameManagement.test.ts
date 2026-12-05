@@ -245,6 +245,24 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     warn.mockRestore();
   });
 
+  it('3.10 CUSTOM {grandparentfolder}/Pictures saves every note under a topic to that topic\'s Pictures folder (#244)', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const topic = fakeTFolder({ path: 'Topic 1', parent: root });
+    const subtopic = fakeTFolder({ path: 'Topic 1/Subtopic 1', parent: topic });
+    const inSubtopic = fakeTFile({ path: 'Topic 1/Subtopic 1/Item 1.md', parent: subtopic });
+    const inTopic = fakeTFile({ path: 'Topic 1/Item 3.md', parent: topic });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const folder: FolderPreset = { type: 'CUSTOM', name: 'Pictures', customTemplate: '{grandparentfolder}/Pictures' };
+
+    const fromSubtopic = await ffm.determineDestination(file, inSubtopic as any, conv, fname, folder);
+    const fromTopic = await ffm.determineDestination(file, inTopic as any, conv, fname, folder);
+    expect(fromSubtopic.destinationPath).toBe('Topic 1/Pictures');
+    expect(fromTopic.destinationPath).toBe('Topic 1/Pictures');
+  });
+
   it('3.12 combinePath normalizes and handles root base', () => {
     const { ffm } = makeDepsDest();
     expect(ffm.combinePath('/', 'file.png')).toBe('file.png');
