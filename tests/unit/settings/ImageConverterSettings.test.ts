@@ -103,7 +103,8 @@ function openPresetPage(tab: ImageConverterSettingTab, category: PresetCategoryI
 function presetHeader(containerEl: HTMLElement) {
   return {
     button: containerEl.querySelector('.image-converter-global-preset-picker button') as HTMLButtonElement,
-    status: containerEl.querySelector('.image-converter-global-preset-status')?.textContent,
+    /** What the preset does, or what differs from it: the picker's tooltip, as no line under the header says it. */
+    status: containerEl.querySelector('.image-converter-global-preset-picker')?.getAttribute('aria-label'),
     actions: Array.from(containerEl.querySelectorAll<HTMLButtonElement>('.image-converter-global-preset-actions button')),
     /** Revert shows only while the selection differs from the selected global preset. */
     get modified() {
@@ -1206,6 +1207,11 @@ describe('Declarative settings tab', () => {
     plugin.settings.selectedGlobalPreset = 'WebP 75';
     const clean = renderGlobalPresetRow(tab);
     expect(clean.status).toBe('Sets folder, filename, conversion, link format and resize below. Picking another card leaves "WebP 75" as saved until you update it.');
+    // No line between the header and the categories says it; the picker button keeps its name and
+    // carries the text as its description
+    expect(clean.button.closest('.image-converter-global-preset')?.querySelector('p')).toBeNull();
+    expect(clean.button.getAttribute('aria-label')).toBeNull();
+    expect(clean.button.getAttribute('aria-description')).toBe(clean.status);
     // A preset that matches the selection has nothing to save
     expect(clean.actions).toEqual([]);
 

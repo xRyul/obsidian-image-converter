@@ -142,7 +142,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 /*
  * The global preset header: the picker and, while the selected presets differ from what it saved,
- * Revert, Update and Save as new on the same line. A line under it says what it does. The preset
+ * Revert, Update and Save as new on the same line. The picker's tooltip says what it does. The preset
  * name in the picker and in Update shortens with an ellipsis before the buttons move to a line of
  * their own, which they do only in a narrow panel.
  */
@@ -202,20 +202,12 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 /*
  * The panel follows Obsidian's own type scale, so nothing in it outranks the group's heading or its
- * rows: the Preset label and card names at the size of a setting's name, and the line under the
- * picker, the category control, its description and the card summaries at the size of a setting's
- * description.
+ * rows: the Preset label and card names at the size of a setting's name, and the category control,
+ * its description and the card summaries at the size of a setting's description.
  */
 .image-converter-global-preset-label {
 	font-size: var(--font-ui-small);
 	font-weight: var(--font-semibold);
-}
-
-.image-converter-global-preset-status {
-	margin: 0;
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-	line-height: 1.45;
 }
 
 .image-converter-preset-tabs {

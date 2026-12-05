@@ -1,4 +1,4 @@
-import { App, ButtonComponent, Menu, setIcon } from "obsidian";
+import { App, ButtonComponent, Menu, setIcon, setTooltip } from "obsidian";
 import ImageConverterPlugin from "../../main";
 import { ConfirmDialog } from "../modals/ConfirmDialog";
 import { SaveGlobalPresetModal } from "../modals/SaveGlobalPresetModal";
@@ -26,9 +26,9 @@ function setShrinkingText(button: ButtonComponent, text: string): void {
 }
 
 /**
- * The top of the Drop/paste preset panel: the global preset picker and a line on what it does.
+ * The top of the Drop/paste preset panel: the global preset picker, whose tooltip says what it does.
  * Picking a card never changes the global preset. While the selection differs from what the preset
- * saved, the header offers Revert, Update and Save as new, and the line under it says what differs.
+ * saved, the header offers Revert, Update and Save as new, and the tooltip says what differs.
  * With no preset selected it offers Save as new alone, so the picker's menu only lists presets.
  */
 export class GlobalPresetHeader {
@@ -60,7 +60,14 @@ export class GlobalPresetHeader {
         const picker = bar.createDiv("image-converter-global-preset-picker");
         setIcon(picker.createSpan({ cls: "image-converter-global-preset-icon" }), "layers");
         picker.createSpan({ cls: "image-converter-global-preset-label", text: "Preset" });
-        this.addMenuButton(picker, selected, changed);
+        const menuButton = this.addMenuButton(picker, selected, changed);
+
+        // What the preset does, or what differs from it, is the picker's tooltip and the button's
+        // description rather than a line between the header and the categories. The tabs' change
+        // dots and the Revert and Update buttons already show that something differs.
+        const description = this.describe(selected, changed);
+        setTooltip(picker, description);
+        menuButton.setAttr("aria-description", description);
 
         const modified = selected !== undefined && changed.length > 0;
         // A selected preset that matches the selection has nothing to save
@@ -81,11 +88,6 @@ export class GlobalPresetHeader {
                 .setButtonText("Save as new…")
                 .onClick(() => this.saveAsNewPreset());
         }
-
-        containerEl.createEl("p", {
-            cls: "image-converter-global-preset-status",
-            text: this.describe(selected, changed),
-        });
     }
 
     private describe(selected: GlobalPreset | undefined, changed: PresetCategory[]): string {
@@ -108,7 +110,7 @@ export class GlobalPresetHeader {
      * The picker: a button that looks like a dropdown and opens Obsidian's menu, so the saved
      * presets and what to do with them share one themed list.
      */
-    private addMenuButton(containerEl: HTMLElement, selected: GlobalPreset | undefined, changed: PresetCategory[]): void {
+    private addMenuButton(containerEl: HTMLElement, selected: GlobalPreset | undefined, changed: PresetCategory[]): HTMLButtonElement {
         const button = new ButtonComponent(containerEl);
         // Obsidian closes an open menu on mousedown, before the click, so a click on the button
         // would open it again. Note on pointerdown, which comes first, whether it was open.
@@ -127,6 +129,7 @@ export class GlobalPresetHeader {
                 this.openMenu(button.buttonEl, selected, changed);
             });
         button.buttonEl.setAttr("aria-haspopup", "menu");
+        return button.buttonEl;
     }
 
     /** Lists the saved global presets, with a check on the selected one, then Delete for that one. */
