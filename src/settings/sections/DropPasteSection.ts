@@ -8,6 +8,10 @@ import { PRESET_CATEGORIES, getSelectedPresetName } from "../presets/presetCateg
 import { SettingChangeHandlers, SettingKey, SettingsSection, SettingsTabActions } from "../settingsSection";
 import { GlobalPreset } from "../types";
 
+/** The settings a preset sets, named so the row says it leaves the rest of the tab alone. */
+const PRESET_SCOPE = "folder, filename, conversion, link format and resize";
+const SETS_BELOW = `Sets ${PRESET_SCOPE} below in one go.`;
+
 /** The "Drop/paste" settings: the presets a dropped or pasted image gets, and how a drop or paste behaves. */
 export class DropPasteSection implements SettingsSection {
     readonly onChange: SettingChangeHandlers = {
@@ -30,9 +34,10 @@ export class DropPasteSection implements SettingsSection {
             heading: "Drop/paste",
             items: [
                 {
-                    name: "Global preset",
+                    name: "Preset",
                     // Settings search indexes this; the row itself says what the selection does
-                    desc: "Apply a saved combination of the presets below.",
+                    desc: SETS_BELOW,
+                    aliases: ["Global preset"],
                     render: (setting) => this.renderGlobalPresetRow(setting),
                 },
                 ...PRESET_CATEGORIES.map((category) => ({
@@ -87,11 +92,11 @@ export class DropPasteSection implements SettingsSection {
         const selected = this.getSelectedGlobalPreset();
 
         if (selected) {
-            setting.setDesc(`Picking a preset below also saves it to "${selected.name}".`);
+            setting.setDesc(`Sets ${PRESET_SCOPE} below. Changing one also updates "${selected.name}".`);
         } else if (globalPresets.length > 0) {
-            setting.setDesc("Apply a saved combination of the presets below.");
+            setting.setDesc(SETS_BELOW);
         } else {
-            setting.setDesc("No global presets yet. Open the list on the right to save the presets below as one.");
+            setting.setDesc(`No presets yet. Open the list on the right to save ${PRESET_SCOPE} as one.`);
         }
 
         setting.addButton((button) => {
@@ -204,7 +209,7 @@ export class DropPasteSection implements SettingsSection {
         new ConfirmDialog(
             this.app,
             "Confirm Delete",
-            `Are you sure you want to delete the global preset "${preset.name}"?`,
+            `Are you sure you want to delete the preset "${preset.name}"?`,
             "Delete",
             () => {
                 settings.globalPresets = settings.globalPresets.filter((presetItem) => presetItem.name !== preset.name);

@@ -82,22 +82,22 @@ function openPresetPage(tab: ImageConverterSettingTab, category: PresetCategoryI
   return page;
 }
 
-/** Draws the "Global preset" row as the tab does, into a setting of its own. */
+/** Draws the "Preset" row as the tab does, into a setting of its own. */
 function renderGlobalPresetRow(tab: ImageConverterSettingTab) {
   const setting = new Setting(document.createElement('div'));
-  definitionNamed(tab, 'Global preset').render(setting);
+  definitionNamed(tab, 'Preset').render(setting);
   return {
     button: setting.controlEl.querySelector('button') as HTMLButtonElement,
     desc: setting.descEl.textContent,
   };
 }
 
-/** The menu the "Global preset" button opened last. */
+/** The menu the "Preset" button opened last. */
 function shownMenu(): Menu {
   return (Menu as any).lastShown;
 }
 
-/** Opens the "Global preset" row's menu and returns its items. */
+/** Opens the "Preset" row's menu and returns its items. */
 function openGlobalPresetMenu(tab: ImageConverterSettingTab): MenuItem[] {
   click(renderGlobalPresetRow(tab).button);
   return (shownMenu() as any).items;
@@ -871,10 +871,12 @@ describe('Declarative settings tab', () => {
 
     expect(general.items.map((item: any) => item.control.key)).toEqual(['showSpaceSavedNotification', 'metadataMode']);
     expect(dropPaste.items.map((item: any) => item.name)).toEqual([
-      'Global preset', 'Folder', 'Filename', 'Conversion', 'Link format', 'Resize',
+      'Preset', 'Folder', 'Filename', 'Conversion', 'Link format', 'Resize',
       'Show window', 'Cursor position', 'Never process these filenames',
     ]);
     expect(definitionNamed(tab, 'Cursor position').aliases).toContain('Cursor position after drop/paste');
+    // Searching the name the row had before still finds it
+    expect(definitionNamed(tab, 'Preset').aliases).toContain('Global preset');
   });
 
   it('shows the alignment, resize and caption settings only while their feature is on', () => {
@@ -933,21 +935,21 @@ describe('Declarative settings tab', () => {
     expect(Notice.instances.at(-1)).toMatchObject({ message, timeout: 5000 });
   });
 
-  it('says on the global preset row what the selected global preset does', () => {
+  it('says on the preset row which settings the selected preset sets', () => {
     plugin.settings.selectedGlobalPreset = 'WebP 75';
-    expect(renderGlobalPresetRow(tab).desc).toBe('Picking a preset below also saves it to "WebP 75".');
+    expect(renderGlobalPresetRow(tab).desc).toBe('Sets folder, filename, conversion, link format and resize below. Changing one also updates "WebP 75".');
 
     plugin.settings.selectedGlobalPreset = '';
-    expect(renderGlobalPresetRow(tab).desc).toBe('Apply a saved combination of the presets below.');
+    expect(renderGlobalPresetRow(tab).desc).toBe('Sets folder, filename, conversion, link format and resize below in one go.');
 
     // A selection that names no saved global preset shows as "None"
     plugin.settings.selectedGlobalPreset = 'missing combination';
     const missing = renderGlobalPresetRow(tab);
     expect(missing.button.textContent).toBe('None');
-    expect(missing.desc).toBe('Apply a saved combination of the presets below.');
+    expect(missing.desc).toBe('Sets folder, filename, conversion, link format and resize below in one go.');
 
     plugin.settings.globalPresets = [];
-    expect(renderGlobalPresetRow(tab).desc).toBe('No global presets yet. Open the list on the right to save the presets below as one.');
+    expect(renderGlobalPresetRow(tab).desc).toBe('No presets yet. Open the list on the right to save folder, filename, conversion, link format and resize as one.');
   });
 
   it('lists the global presets in the menu with a check on the selected one, then what can be done with them', () => {

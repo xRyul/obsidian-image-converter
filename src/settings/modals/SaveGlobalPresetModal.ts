@@ -17,7 +17,7 @@ export class SaveGlobalPresetModal extends Modal {
 
     onOpen() {
         const { contentEl } = this;
-        contentEl.createEl("h2", { text: "Save global preset" });
+        contentEl.createEl("h2", { text: "Save preset" });
 
         // Preset Name Input
         new Setting(contentEl)
