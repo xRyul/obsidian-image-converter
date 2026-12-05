@@ -68,8 +68,11 @@ function renderParts(textEl: HTMLElement, parts: PreviewPart[], areFolders: bool
     });
 }
 
-/** Draws a folder card's folder: its pieces and a trailing slash, or "/ Vault root". */
-function renderFolderResult(resultEl: HTMLElement, textEl: HTMLElement, preview: FolderPresetPreview): void {
+/**
+ * Draws a folder card's folder: its pieces and a trailing slash, or "/ Vault root". The tooltip
+ * has the folder whole and the note it is worked out for.
+ */
+function renderFolderResult(resultEl: HTMLElement, textEl: HTMLElement, preview: FolderPresetPreview, notePath: string): void {
     textEl.empty();
     if ("error" in preview) {
         showResultError(resultEl, textEl, preview.error);
@@ -78,16 +81,25 @@ function renderFolderResult(resultEl: HTMLElement, textEl: HTMLElement, preview:
     if (preview.parts.length === 0) {
         addSeparator(textEl);
         textEl.createSpan({ text: "Vault root", cls: "image-converter-card-result-root" });
-        setTooltip(resultEl, "The top level of the vault");
+        setTooltip(resultEl, `The top level of the vault, for ${notePath}`);
         return;
     }
     renderParts(textEl, preview.parts, true);
     addSeparator(textEl);
-    setTooltip(resultEl, `${preview.parts.map(part => part.text).join("/")}/`);
+    setTooltip(resultEl, `${preview.parts.map(part => part.text).join("/")}/, for ${notePath}`);
 }
 
-/** Draws a filename card's name: its pieces, then the extension in a quieter colour. */
-function renderFilenameResult(resultEl: HTMLElement, textEl: HTMLElement, preview: FilenamePresetPreview): void {
+/**
+ * Draws a filename card's name: its pieces, then the extension in a quieter colour. The tooltip has
+ * the name whole and the image and note it is worked out for.
+ */
+function renderFilenameResult(
+    resultEl: HTMLElement,
+    textEl: HTMLElement,
+    preview: FilenamePresetPreview,
+    imageName: string,
+    notePath: string
+): void {
     textEl.empty();
     if ("error" in preview) {
         showResultError(resultEl, textEl, preview.error);
@@ -96,7 +108,10 @@ function renderFilenameResult(resultEl: HTMLElement, textEl: HTMLElement, previe
     renderParts(textEl, preview.parts, false);
     textEl.createSpan({ text: preview.extension, cls: "image-converter-card-result-ext" });
     const filename = `${preview.parts.map(part => part.text).join("")}${preview.extension}`;
-    setTooltip(resultEl, preview.keptOriginal ? `${filename}: the image matches a skip pattern, so keeps its name` : filename);
+    const forImage = `for ${imageName} in ${notePath}`;
+    setTooltip(resultEl, preview.keptOriginal
+        ? `${filename}, ${forImage}: the image matches a skip pattern, so keeps its name`
+        : `${filename}, ${forImage}`);
 }
 
 /** The summaries shown on preset cards. */
@@ -108,7 +123,7 @@ export class PresetSummaries {
 
     /**
      * A folder card's body: a short line on what the preset does, or its template, then the folder
-     * it saves to for the preview note.
+     * it saves to for the preview note, which the folder's tooltip names.
      */
     async generateFolderPresetSummary(containerEl: HTMLElement, preset: FolderPreset): Promise<void> {
         containerEl.empty();
@@ -122,14 +137,16 @@ export class PresetSummaries {
 
         const { resultEl, textEl } = addResultBox(containerEl, "folder");
         let preview: FolderPresetPreview;
+        let notePath = "";
         try {
             const { file, activeFile } = this.previewContext.getPreviewContext();
+            notePath = activeFile.path;
             preview = await this.plugin.folderAndFilenameManagement.previewDestinationDirectory(preset, file, activeFile);
         } catch (error) {
             console.error("Folder preview error:", error);
             preview = { error: "Couldn't work out the folder" };
         }
-        renderFolderResult(resultEl, textEl, preview);
+        renderFolderResult(resultEl, textEl, preview, notePath);
     }
 
     /**
@@ -147,42 +164,24 @@ export class PresetSummaries {
 
         const { resultEl, textEl } = addResultBox(containerEl, "file-image");
         let preview: FilenamePresetPreview;
+        let imageName = "";
+        let notePath = "";
         try {
             const { settings } = this.plugin;
             const conversionPreset = settings.conversionPresets.find(
                 conversion => conversion.name === settings.selectedConversionPreset
             );
             const { file, activeFile } = this.previewContext.getPreviewContext();
+            imageName = file.name;
+            notePath = activeFile.path;
             preview = await this.plugin.folderAndFilenameManagement.previewFilename(preset, file, activeFile, conversionPreset);
         } catch (error) {
             console.error("Filename preview error:", error);
             preview = { error: "Couldn't work out the name" };
         }
-        renderFilenameResult(resultEl, textEl, preview);
+        renderFilenameResult(resultEl, textEl, preview, imageName, notePath);
     }
 
-    /**
-     * The line above the folder or filename cards naming the note, and for names the image, that
-     * their results are worked out for.
-     */
-    renderPreviewContext(containerEl: HTMLElement, kind: "folder" | "filename"): void {
-        let context: ReturnType<SettingsPreviewContext["getPreviewContext"]>;
-        try {
-            context = this.previewContext.getPreviewContext();
-        } catch {
-            return;
-        }
-        const line = containerEl.createDiv("image-converter-preview-note");
-        setIcon(line.createSpan("image-converter-preview-note-icon"), kind === "folder" ? "file-text" : "file-image");
-        if (kind === "folder") {
-            line.createSpan({ text: "Paths shown for" });
-        } else {
-            line.createSpan({ text: "Names shown for" });
-            line.createEl("code", { text: context.file.name });
-            line.createSpan({ text: "in" });
-        }
-        line.createEl("code", { text: context.activeFile.path });
-    }
 
     getLinkFormatPresetSummary(preset: LinkFormatPreset): string {
         return `Link Type: ${preset.linkFormat}, Path Type: ${preset.pathFormat}`;

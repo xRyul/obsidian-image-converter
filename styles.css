@@ -465,39 +465,6 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	border-color: color-mix(in oklch, var(--interactive-accent) 60%, var(--background-modifier-border));
 }
 
-/* The note the folder cards work their folders out for, between the description and the cards */
-.image-converter-preset-tabs-row .image-converter-preset-group-header .setting-item-description:has(+ .image-converter-preview-note) {
-	margin-bottom: var(--size-4-2);
-}
-
-.image-converter-preview-note {
-	display: flex;
-	align-items: center;
-	gap: var(--size-4-1);
-	min-width: 0;
-	margin-bottom: var(--size-4-3);
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-}
-
-.image-converter-preview-note-icon {
-	display: flex;
-	flex: none;
-}
-
-.image-converter-preview-note-icon svg {
-	width: 13px;
-	height: 13px;
-}
-
-.image-converter-preview-note code {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--text-normal);
-}
-
 /*
  * Folder and filename cards: the name, a line or two on what the preset does, then the folder or
  * name it makes, the card's main line. The body grows so those line up along the bottom of a

@@ -1351,7 +1351,7 @@ describe('Declarative settings tab', () => {
     expect(custom.querySelector('.image-converter-preset-card-actions')).toBeTruthy();
   });
 
-  it('shows on each folder card the folder it saves to, for the note named above the cards, without locks', async () => {
+  it('shows on each folder card the folder it saves to, its tooltip naming the note, without locks', async () => {
     const note = { path: 'Notes/Topic/Active.md', basename: 'Active', extension: 'md', parent: { path: 'Notes/Topic' } };
     (app.workspace.getActiveFile as any).mockReturnValue(note);
     (app.vault as any).getFiles = () => [];
@@ -1363,7 +1363,8 @@ describe('Declarative settings tab', () => {
     const row = openPresetPage(tab, 'folder');
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect(row.containerEl.querySelector('.image-converter-preview-note code')?.textContent).toBe('Notes/Topic/Active.md');
+    // No line above the cards names the note; each folder's tooltip does
+    expect(row.containerEl.querySelector('.image-converter-preset-group-header')?.children).toHaveLength(1);
     expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
     const root = findCard(row, 'Root folder');
     expect(root.querySelector('.image-converter-card-hint')?.textContent).toBe('Top level of the vault');
@@ -1371,6 +1372,7 @@ describe('Declarative settings tab', () => {
     const current = findCard(row, 'Same folder as current note');
     expect(current.querySelector('.image-converter-card-result-text')?.textContent).toBe('Notes/Topic/');
     expect(current.querySelector('.image-converter-card-result-var')?.textContent).toBe('Notes/Topic');
+    expect(current.querySelector('.image-converter-card-result')?.getAttribute('aria-label')).toBe('Notes/Topic/, for Notes/Topic/Active.md');
   });
 
   it('shows on each filename card its template, its rule for a taken name, and the name it gives, without locks', async () => {
@@ -1387,13 +1389,15 @@ describe('Declarative settings tab', () => {
     const row = openPresetPage(tab, 'filename');
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect(row.containerEl.querySelector('.image-converter-preview-note')?.textContent)
-      .toBe('Names shown forexample-image.pnginNotes/Topic/Active.md');
+    // No line above the cards names the image and note; each name's tooltip does
+    expect(row.containerEl.querySelector('.image-converter-preset-group-header')?.children).toHaveLength(1);
     expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
     const card = findCard(row, 'Card A');
     expect(Array.from(card.querySelectorAll('.image-converter-card-hint')).map(el => el.textContent))
       .toEqual(['img-{notename}', 'If taken: links the existing file', 'Not renamed: *.gif']);
     expect(card.querySelector('.image-converter-card-result-text')?.textContent).toBe('img-Active.webp');
+    expect(card.querySelector('.image-converter-card-result')?.getAttribute('aria-label'))
+      .toBe('img-Active.webp, for example-image.png in Notes/Topic/Active.md');
     expect(card.querySelector('.image-converter-card-result-var')?.getAttribute('aria-label')).toBe('From {notename}');
     // The extension comes from the selected conversion preset
     expect((previewFilename.mock.calls[0] as any[])[3]?.name).toBe(plugin.settings.selectedConversionPreset);

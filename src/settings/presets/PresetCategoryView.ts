@@ -87,11 +87,6 @@ export class PresetCategoryView {
             "image-converter-preset-group-header"
         );
         headerContainer.createEl("p", { text: this.category.description, cls: "setting-item-description" });
-        if (activePresetSetting === "selectedFolderPreset") {
-            this.context.presetSummaries.renderPreviewContext(headerContainer, "folder");
-        } else if (activePresetSetting === "selectedFilenamePreset") {
-            this.context.presetSummaries.renderPreviewContext(headerContainer, "filename");
-        }
 
         const cardsContainer = groupContainer.createDiv(
             "image-converter-preset-cards"
