@@ -10,6 +10,9 @@
 //                  leaves anything in the plugin that it keeps until it is turned off
 //   popout window  a right-click on an image in a popout window opens the menu there, right-clicking
 //                  again leaves one menu, and one Escape closes it
+//   cut and delete Cut and "Delete image and link" take the image's link out of the note as saved, in
+//                  Live Preview and Reading view, and leave the rest of it: also for an image linked
+//                  alone on two lines, and twice on one line. Delete moves the image to the trash
 //   general        settings put back, no uncaught errors in either window
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
@@ -60,7 +63,7 @@
 	let OPTS = {};
 	let REPORT = null;
 	const rec = (ctx, check, ok, got, want) => {
-		REPORT.checks.push({ suite: ctx.suite, case: ctx.case ?? null, what: ctx.what ?? null, check, ok: ok === null ? null : Boolean(ok), got: got === undefined ? null : got, want: want === undefined ? null : want });
+		REPORT.checks.push({ suite: ctx.suite, mode: ctx.mode ?? null, case: ctx.case ?? null, what: ctx.what ?? null, check, ok: ok === null ? null : Boolean(ok), got: got === undefined ? null : got, want: want === undefined ? null : want });
 	};
 	const setStatus = (text) => {
 		H.status = `running ${text}`;
@@ -440,6 +443,158 @@
 		rec(ctx, "one Escape closes it", !t.error && t.closed, t.error || (t.closed ? `closed in ${t.hideMs}ms` : `${t.left} left open`), "closed");
 	}
 
+	// ---------- suite: cut and delete
+
+	// Each case is a note of its own, read back from its file: in Reading view the view shows the note
+	// from its own copy, and a change made only in its editor is neither shown nor saved. lines: the
+	// note's lines, given the image's file name. want: its lines afterwards.
+	const EDIT_DIR = `${DIR}/edit`;
+	const KEEP = "cm-keep.png";
+	const EDIT_CASES = [
+		{
+			key: "cut",
+			item: "Cut",
+			what: "Cut an image beside text, with another image below",
+			lines: (img) => [`Before ![[${img}|300]] after`, "", `![[${KEEP}|200]]`],
+			want: ["Before after", "", `![[${KEEP}|200]]`],
+			clipboard: (img) => `![[${img}|300]]`,
+		},
+		{
+			key: "delete",
+			item: "Delete image and link",
+			what: "Delete an image alone on its line, with another image below",
+			lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "cut-two-lines",
+			item: "Cut",
+			what: "Cut an image linked alone on two lines, and confirm cutting both",
+			modes: ["lp"],
+			lines: (img) => [`![[${img}|300]]`, "Between", `![[${img}|200]]`, "After the second link", "Last line"],
+			want: ["Between", "After the second link", "Last line"],
+		},
+		{
+			key: "delete-twice-on-a-line",
+			item: "Delete image and link",
+			what: "Delete an image linked twice on one line",
+			modes: ["lp"],
+			lines: (img) => [`Two: ![[${img}|200]] ![[${img}|150]] end`, "Below"],
+			want: ["Two: end", "Below"],
+			trashed: true,
+		},
+	];
+	const MODE_NAME = { lp: "Live Preview", reading: "Reading view" };
+	const fileOfImg = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
+	const imagesOf = (lf, mode, name) => {
+		const root = lf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-preview-view" : ".markdown-source-view");
+		return [...(root?.querySelectorAll("img") || [])].filter((img) => img.isConnected && !img.classList.contains("cm-widgetBuffer") && fileOfImg(img) === name);
+	};
+	async function waitForSaved(path, want, timeoutMs) {
+		const startedAt = performance.now();
+		let text = await app.vault.adapter.read(path);
+		while (text !== want && performance.now() - startedAt < timeoutMs) {
+			await wait(100);
+			text = await app.vault.adapter.read(path);
+		}
+		return text;
+	}
+
+	async function editCase(c, mode) {
+		const ctx = { suite: "cut and delete", mode: MODE_NAME[mode], case: c.key, what: c.what };
+		setStatus(`cut and delete · ${ctx.mode} · ${c.key}`);
+		const name = `cm-${c.key}-${mode}.png`;
+		const imgPath = `${EDIT_DIR}/${name}`;
+		await ensureBinary(imgPath, await drawPng(SIZE[0], SIZE[1]));
+		const path = `${EDIT_DIR}/${c.key}-${mode}.md`;
+		const header = ["# Cut and delete", ""];
+		const trailer = ["", "End of note.", ""];
+		// close the tab first: closing it saves its note, which would undo a write made before
+		try {
+			testLeaf?.detach();
+		} catch (error) {
+			// already closed
+		}
+		testLeaf = null;
+		await wait(300);
+		await ensureFile(path, [...header, ...c.lines(name), ...trailer].join("\n"));
+		await wait(400);
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		if (mode === "lp") testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+		const img = await waitFor(() => imagesOf(testLeaf, mode, name).find((i) => i.complete && i.naturalWidth), 4000);
+		if (!img) return rec(ctx, "image drawn", false, "not drawn", "drawn");
+		img.scrollIntoView({ block: "center" });
+		await frames(2);
+		await wait(200);
+
+		await closeMenus(mainWc, document);
+		const p = freePoint(imagesOf(testLeaf, mode, name)[0]);
+		if (!p) return rec(ctx, "the plugin's menu opens", false, "no point on the image is free of menus", "opens");
+		clipboard.clear();
+		await click(mainWc, p.x, p.y, "right");
+		const menu = await waitFor(() => menusIn(document)[0], 1500, 20);
+		if (!isPluginMenu(menu)) return rec(ctx, "the plugin's menu opens", false, menu ? `Obsidian's own menu (${menuTitles(menu)})` : "no menu", "opens");
+		const item = menuItem(menu, c.item);
+		if (!item) {
+			await closeMenus(mainWc, document);
+			return rec(ctx, `the menu has ${c.item}`, false, "missing", "there");
+		}
+		const r = item.getBoundingClientRect();
+		await click(mainWc, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
+		await mouseMove(mainWc, 2, 2);
+		// more than one link: the plugin asks first, and the case confirms
+		const dialog = await waitFor(() => document.querySelector(".modal-container .modal"), 1000, 30);
+		if (dialog) {
+			const confirm = dialog.querySelector("button.mod-cta");
+			if (confirm) {
+				const b = confirm.getBoundingClientRect();
+				await click(mainWc, Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2), "left");
+			}
+			await wait(200);
+		}
+
+		const want = [...header, ...c.want, ...trailer].join("\n");
+		const saved = await waitForSaved(path, want, 5000);
+		const shown = (text) => text.split("\n").slice(header.length, text.split("\n").length - trailer.length).join(" ⏎ ");
+		rec(ctx, "the note as saved", saved === want, shown(saved), shown(want));
+		if (c.clipboard) rec(ctx, "the link is on the clipboard", clipboard.readText() === c.clipboard(name), clipboard.readText(), c.clipboard(name));
+		if (c.trashed) rec(ctx, "the image is moved to the trash", !app.vault.getAbstractFileByPath(imgPath), app.vault.getAbstractFileByPath(imgPath) ? "still there" : "gone", "gone");
+		const drawn = (await waitFor(() => imagesOf(testLeaf, mode, name).length === 0, 3000, 50)) ? 0 : imagesOf(testLeaf, mode, name).length;
+		rec(ctx, "the note no longer shows the image", drawn === 0, drawn ? `${drawn} shown` : "not shown", "not shown");
+		await closeMenus(mainWc, document);
+	}
+
+	async function editSuite() {
+		await ensureFolder(EDIT_DIR);
+		await ensureBinary(`${EDIT_DIR}/${KEEP}`, await drawPng(400, 300));
+		// Delete moves the image to the vault's own .trash folder for the run, not the system's trash
+		const trashOption = app.vault.getConfig("trashOption");
+		app.vault.setConfig("trashOption", "local");
+		try {
+			for (const c of EDIT_CASES) {
+				for (const mode of c.modes || ["lp", "reading"]) {
+					try {
+						await editCase(c, mode);
+					} catch (error) {
+						rec({ suite: "cut and delete", mode: MODE_NAME[mode], case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+						await closeMenus(mainWc, document).catch(() => {});
+					}
+				}
+			}
+		} finally {
+			app.vault.setConfig("trashOption", trashOption);
+			try {
+				testLeaf?.detach();
+			} catch (error) {
+				// already closed
+			}
+			testLeaf = null;
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -498,6 +653,12 @@
 				await popoutSuite();
 			} catch (error) {
 				rec({ suite: "popout window" }, "no error", false, String(error?.stack || error), "no error");
+			}
+			closePopout();
+			try {
+				await editSuite();
+			} catch (error) {
+				rec({ suite: "cut and delete" }, "no error", false, String(error?.stack || error), "no error");
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

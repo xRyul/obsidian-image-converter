@@ -9,7 +9,7 @@ Five checks have an npm command. Each makes its own test vault, so they work on 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
 npm run test:image-resizer   # the image resizer (about a minute and a half)
-npm run test:context-menu    # the right-click menu (about 15 seconds)
+npm run test:context-menu    # the right-click menu (about 35 seconds)
 npm run test:variables       # the folder variables (about 15 seconds)
 npm run test:captions        # the right-click menu's caption and size fields (about a minute)
 ```
@@ -118,7 +118,7 @@ The handle, drag and cleanup checks use an image the harness adds outside the ed
 
 ## Right-click menu, end to end
 
-`context-menu/run.mjs` checks the plugin's right-click menu in a real Obsidian, in a note in the main window and in a popout window. Leave the test window alone while it runs: it sends real right-clicks, clicks and Escape presses through the DevTools protocol. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`, and adds `--trials <n>`, the number of rounds of 10 right-clicks in the main window (default 5).
+`context-menu/run.mjs` checks the plugin's right-click menu in a real Obsidian, in a note in the main window and in a popout window, and that **Cut** and **Delete image and link** change the note in Live Preview and Reading view. Leave the test window alone while it runs: it sends real right-clicks, clicks and Escape presses through the DevTools protocol. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`, and adds `--trials <n>`, the number of rounds of 10 right-clicks in the main window (default 5).
 
 ```bash
 npm run test:context-menu
@@ -130,9 +130,10 @@ npm run test:context-menu -- --plugin-dir /tmp/ic-1.5.5 --no-fail
 |---|---|
 | `main window` | Each round right-clicks the image 10 times in a row, each time where no menu covers it, then presses Escape once. Every right-click opens the plugin's menu (Obsidian shows its own when the plugin doesn't take one), only one menu is ever open, one Escape closes it, and the 95th percentile of the time it takes stays under 250ms. **Copy image** puts the image on the clipboard at its file's size, and **Copy as Base64 encoded image** an `<img>` whose data is that image. Neither the right-clicks nor the copies leave anything the plugin keeps until it is turned off: the cleanups Obsidian keeps for each event, DOM event and interval registered with the plugin and its components stay the same in number. |
 | `popout window` | A right-click on the image in a note in a popout window opens the plugin's menu in that window and none in the main window, three right-clicks in a row leave one menu, and one Escape closes it. |
+| `cut and delete` | Each case is a note of its own, read back from its file. In Live Preview and in Reading view, **Cut** takes an image's link out of a line of text and puts it on the clipboard, and **Delete image and link** takes out a line that holds only the link and moves the image to the trash. Other images in the note keep their links. In Live Preview, **Cut** of an image linked alone on two lines, confirmed, takes out those two lines and no other, and **Delete image and link** of an image linked twice on one line takes out both links. Afterwards the note no longer shows the image. Delete moves the image to the vault's own `.trash` folder for the run, not the system trash. |
 | `general` | The plugin's settings put back, and no uncaught errors in either window. |
 
-Every feature of the plugin is on for the run, as many people use it, so the other features' listeners take part in each right-click too. The window counts as focused while the checks run, because the copy items write with `navigator.clipboard`, which works only in a focused window. Obsidian's own menus are used instead of the system's (its `nativeMenus` setting is turned off), so the checks can find them in the page. The plugin's settings, that setting, the theme and the clipboard (text, HTML, RTF and image) are put back afterwards. Each run writes `_pi/context-menu/report.json` in the test vault and keeps the one before as `report.previous.json`.
+Every feature of the plugin is on for the run, as many people use it, so the other features' listeners take part in each right-click too. The window counts as focused while the checks run, because the copy items write with `navigator.clipboard`, which works only in a focused window. Obsidian's own menus are used instead of the system's (its `nativeMenus` setting is turned off), so the checks can find them in the page. The plugin's settings, that setting, the trash setting, the theme and the clipboard (text, HTML, RTF and image) are put back afterwards. The `cut and delete` notes are in `_pi/context-menu/edit/`, and each run writes them again. Each run writes `_pi/context-menu/report.json` in the test vault and keeps the one before as `report.previous.json`.
 
 ## Folder variables, end to end
 
