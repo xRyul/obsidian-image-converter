@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { fakeApp, fakeTFile, fakeVault, fakePluginManifest } from '../../factories/obsidian';
-import { FileSystemAdapter, Menu, Platform } from 'obsidian';
+import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
 
 // Record Notice messages so tests can assert on user-facing feedback
 const noticeMessages = vi.hoisted(() => [] as string[]);
@@ -293,7 +293,8 @@ expect(modalSpy).toHaveBeenCalled();
         },
         registerDomEvent(el: HTMLElement, event: string, handler: EventListener) {
           el.addEventListener(event, handler);
-        }
+        },
+        register: vi.fn()
       } as any;
 
       ctx.addRenameAndMoveInputs(menu, document.createElement('img'), fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' }) as any);
@@ -318,7 +319,8 @@ expect(modalSpy).toHaveBeenCalled();
         },
         registerDomEvent(el: HTMLElement, event: string, handler: EventListener) {
           el.addEventListener(event, handler);
-        }
+        },
+        register: vi.fn()
       } as any;
 
       ctx.addRenameAndMoveInputs(menu, document.createElement('img'), fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' }) as any);
@@ -929,7 +931,7 @@ describe('14.18 The caption and size fields change only the right-clicked image\
   }
   const input = (value: string) => Object.assign(document.createElement('input'), { value });
   const confirm = (ctx: any, caption: string | null, width: string, height: string) =>
-    ctx.handleDimensionsAndCaptionUpdate({ hide: vi.fn() }, caption === null ? null : input(caption), input(width), input(height), document.createElement('img'), note, true);
+    ctx.handleDimensionsAndCaptionUpdate({ hide: vi.fn() }, caption === null ? null : input(caption), input(width), input(height), document.createElement('img'));
 
   it('14.18.1 a new caption for the second of two images on one line leaves the first one\'s', async () => {
     const { ctx, editor } = menuFor('b.webp', 'Top\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]');
@@ -1122,5 +1124,193 @@ describe('14.19 Cut and Delete image and link take out the right links, and save
     expect(writeText).toHaveBeenCalledWith('![[pic.png|300]]');
     expect(editor.cm.dispatch).not.toHaveBeenCalled();
     (ctx as any).onunload?.();
+  });
+});
+
+// A menu holding the image tools panel, as Obsidian's is: hide() unloads it, which disposes what was registered on it
+class PanelMenu extends Component {
+  items: Array<{ dom: HTMLElement; setTitle: any }> = [];
+  hide = vi.fn(() => {
+    this.unload();
+    return this;
+  });
+  addItem(cb: (item: any) => void) {
+    const item = { dom: document.createElement('div'), setTitle: vi.fn() };
+    cb(item);
+    this.items.push(item);
+    return this;
+  }
+}
+
+describe('14.20 Keys in the image tools panel (#346) and web images', () => {
+  let app: any;
+  let plugin: any;
+  let contextMenuCls: any;
+  const note = fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' });
+
+  beforeEach(async () => {
+    contextMenuCls = (await import('../../../src/ContextMenu')).ContextMenu;
+    app = fakeApp({ vault: fakeVault({ files: [note] }) });
+    const manifest = fakePluginManifest({ id: 'image-converter', name: 'Image Converter' });
+    plugin = new ImageConverterPlugin(app as any, manifest as any);
+    plugin.manifest = manifest as any;
+    plugin.settings = { enableContextMenu: true, isImageAlignmentEnabled: false, enableImageCaptions: true } as any;
+    plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+    Platform.isMobile = false;
+    noticeMessages.length = 0;
+  });
+
+  // The panel for an image whose src is `src` (and whose vault path is imagePath, or none), in a note holding text
+  async function openPanel(imagePath: string | null, src: string, text: string, { sized = true } = {}) {
+    const ctx = new contextMenuCls(
+      app as any,
+      plugin,
+      { getImagePath: () => imagePath, sanitizeFilename: (name: string) => name } as any,
+      { processTemplate: async (template: string) => template } as any
+    );
+    const editor = makeEditor(text);
+    app.workspace.getActiveViewOfType = () => ({ editor, getMode: () => 'source', file: note });
+    app.workspace.getActiveFile = () => note;
+    const menu = new PanelMenu();
+    const img = document.createElement('img');
+    img.setAttribute('src', src);
+    ctx.addRenameAndMoveInputs(menu, img, note);
+    const panel = menu.items[0].dom;
+    const field = (name: string) => panel.querySelector(`#image-converter-${name}-input`) as HTMLInputElement;
+    const tick = panel.querySelector('.image-converter-contextmenu-confirm') as HTMLElement;
+    // the panel fills its fields from the link a moment after it opens
+    await vi.waitFor(() => expect(field('caption').placeholder).toBe('Enter a custom caption'));
+    if (sized) await vi.waitFor(() => expect(field('width').value).not.toBe(''));
+    return { ctx, editor, menu, field, tick };
+  }
+  // A key pressed while the panel is open, as Obsidian's keymap hands it to the scope on top
+  const press = (key: string, init: KeyboardEventInit = {}) => app.keymap.activeScope?.handle(new KeyboardEvent('keydown', { key, ...init }));
+  const focus = (field: HTMLInputElement) => field.dispatchEvent(new FocusEvent('focus'));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const twoImages = 'Top\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]';
+
+  it('14.20.1 Enter in the caption field applies the panel, as the tick does', async () => {
+    const { editor, menu, field } = await openPanel('b.webp', 'b.webp', twoImages);
+    field('caption').value = 'Flying Spaghetti';
+    focus(field('caption'));
+
+    expect(press('Enter')).toBe(true);
+
+    await vi.waitFor(() => expect(editor.text()).toBe('Top\n![[a.webp|Ship|250x233]] ![[b.webp|Flying Spaghetti|250x233]]'));
+    expect(menu.hide).toHaveBeenCalled();
+    // the menu took its scope away when it hid
+    expect(app.keymap.activeScope).toBeUndefined();
+  });
+
+  it('14.20.2 Enter in a size field applies the new size', async () => {
+    const { editor, field } = await openPanel('b.webp', 'b.webp', twoImages);
+    field('width').value = '300';
+    field('height').value = '225';
+    focus(field('height'));
+
+    press('Enter');
+
+    await vi.waitFor(() => expect(editor.text()).toBe('Top\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|300x225]]'));
+  });
+
+  it('14.20.3 while a field has focus only Enter and Escape are the panel\'s: every other key, the arrows too, is the field\'s', async () => {
+    const { field } = await openPanel('b.webp', 'b.webp', twoImages);
+    expect(app.keymap.activeScope).toBeUndefined();
+
+    focus(field('width'));
+
+    const scope = app.keymap.activeScope;
+    expect(scope.keys.map((entry: any) => entry.key)).toEqual(['Enter', 'Escape']);
+    // its parent is the app's scope, so the app's hotkeys still work, and the menu's arrow keys do not
+    expect(scope.parent).toBe(app.scope);
+
+    field('width').dispatchEvent(new FocusEvent('blur'));
+    expect(app.keymap.activeScope).toBeUndefined();
+  });
+
+  it('14.20.4 Escape closes the menu and leaves the link as it was', async () => {
+    const { editor, menu, field } = await openPanel('b.webp', 'b.webp', twoImages);
+    field('caption').value = 'Not wanted';
+    focus(field('caption'));
+
+    press('Escape');
+    await settle();
+
+    expect(menu.hide).toHaveBeenCalled();
+    expect(editor.text()).toBe(twoImages);
+    expect(app.keymap.activeScope).toBeUndefined();
+  });
+
+  it('14.20.5 the Enter that ends an IME composition is the field\'s, and applies nothing', async () => {
+    const { editor, menu, field } = await openPanel('b.webp', 'b.webp', twoImages);
+    field('caption').value = '字幕';
+    focus(field('caption'));
+
+    press('Enter', { isComposing: true });
+    await settle();
+
+    expect(menu.hide).not.toHaveBeenCalled();
+    expect(editor.text()).toBe(twoImages);
+  });
+
+  it('14.20.6 a second Enter while the first is still at work applies the panel once', async () => {
+    const { ctx, editor, field } = await openPanel('b.webp', 'b.webp', twoImages);
+    const update = vi.spyOn(ctx, 'handleDimensionsAndCaptionUpdate');
+    field('caption').value = 'Once';
+    focus(field('caption'));
+
+    press('Enter');
+    press('Enter');
+
+    await vi.waitFor(() => expect(editor.text()).toBe('Top\n![[a.webp|Ship|250x233]] ![[b.webp|Once|250x233]]'));
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('14.20.7 the tick still applies the panel', async () => {
+    const { editor, field, tick } = await openPanel('b.webp', 'b.webp', twoImages);
+    field('caption').value = 'Ticked';
+
+    tick.click();
+
+    await vi.waitFor(() => expect(editor.text()).toBe('Top\n![[a.webp|Ship|250x233]] ![[b.webp|Ticked|250x233]]'));
+  });
+
+  const twoWebImages = '![A|200](https://example.com/a.png) ![B|300x200](https://example.com/b.png)';
+
+  it('14.20.8 a web image\'s fields show its own link\'s caption and size, not those of the web image beside it', async () => {
+    const { field } = await openPanel(null, 'https://example.com/b.png', twoWebImages);
+
+    expect(field('caption').value).toBe('B');
+    expect(field('width').value).toBe('300');
+    expect(field('height').value).toBe('200');
+  });
+
+  it('14.20.9 the tick changes a web image\'s own link, without asking about the web image beside it', async () => {
+    const { editor, field, tick } = await openPanel(null, 'https://example.com/b.png', twoWebImages);
+    field('caption').value = 'New B';
+
+    tick.click();
+
+    await vi.waitFor(() => expect(editor.text()).toBe('![A|200](https://example.com/a.png) ![New B|300x200](https://example.com/b.png)'));
+    expect(noticeMessages).toContain('Image caption and dimensions updated successfully.');
+  });
+
+  it('14.20.10 a web link is the image\'s when it follows the address with a title, or encodes it differently', async () => {
+    const { ctx } = await openPanel(null, 'https://example.com/b.png', twoWebImages);
+
+    expect(ctx.isSameWebAddress('https://example.com/my%20pic.png "A title"', 'https://example.com/my pic.png')).toBe(true);
+    expect(ctx.isSameWebAddress('https://example.com/other.png', 'https://example.com/my pic.png')).toBe(false);
+  });
+
+  it('14.20.11 a Base64 image\'s fields change no web image\'s link', async () => {
+    const text = '![Web|200](https://example.com/a.png)';
+    const { editor, field, tick } = await openPanel(null, 'data:image/png;base64,iVBORw0KGgo=', text, { sized: false });
+    expect(field('caption').value).toBe('');
+    field('caption').value = 'Not this one';
+
+    tick.click();
+
+    await vi.waitFor(() => expect(noticeMessages).toContain('Failed to find image link in the current note.'));
+    expect(editor.text()).toBe(text);
   });
 });

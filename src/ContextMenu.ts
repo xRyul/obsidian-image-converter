@@ -12,6 +12,7 @@ import {
 	MarkdownView,
 	Editor,
 	FileSystemAdapter,
+	Scope,
 } from "obsidian";
 // Required for path manipulation; Obsidian runs on Electron with Node.js support
 import { joinVaultPath, parseVaultPath, vaultDirname } from "./utils/vaultPath";
@@ -521,20 +522,11 @@ export class ContextMenu extends Component {
 		activeFile: TFile
 	): Promise<string> {
 		try {
-			const imagePath = this.getImagePathSafe(img);
-			if (!imagePath) return "";
-
 			const activeView =
 				this.app.workspace.getActiveViewOfType(MarkdownView);
 			if (!activeView) return "";
 
-			const { editor } = activeView;
-			const isExternal = !imagePath;
-			const matches = await this.findImageMatches(
-				editor,
-				imagePath,
-				isExternal
-			);
+			const matches = await this.findLinksToImage(activeView.editor, img);
 
 			if (matches && matches.length > 0) {
 				const [firstMatch] = matches;
@@ -553,20 +545,11 @@ export class ContextMenu extends Component {
 		activeFile: TFile
 	): Promise<{ width: string; height: string }> {
 		try {
-			const imagePath = this.getImagePathSafe(img);
-			if (!imagePath) return { width: "", height: "" };
-
 			const activeView =
 				this.app.workspace.getActiveViewOfType(MarkdownView);
 			if (!activeView) return { width: "", height: "" };
 
-			const { editor } = activeView;
-			const isExternal = !imagePath;
-			const matches = await this.findImageMatches(
-				editor,
-				imagePath,
-				isExternal
-			);
+			const matches = await this.findLinksToImage(activeView.editor, img);
 
 			if (matches && matches.length > 0) {
 				const [firstMatch] = matches;
@@ -817,12 +800,8 @@ export class ContextMenu extends Component {
 		captionInput: HTMLInputElement | null,
 		widthInput: HTMLInputElement,
 		heightInput: HTMLInputElement,
-		img: HTMLImageElement,
-		activeFile: TFile,
-		isImageResolvable: boolean
+		img: HTMLImageElement
 	) {
-		if (!isImageResolvable) return;
-
 		const newCaption = captionInput ? captionInput.value.trim() : null;
 		const width = widthInput.value.trim();
 		const height = heightInput.value.trim();
@@ -840,13 +819,7 @@ export class ContextMenu extends Component {
 		if (!activeView) return;
 
 		const { editor } = activeView;
-		const imagePath = this.getImagePathSafe(img);
-		const isExternal = !imagePath;
-		const matches = await this.findImageMatches(
-			editor,
-			imagePath,
-			isExternal
-		);
+		const matches = await this.findLinksToImage(editor, img);
 
 		if (matches.length === 0) {
 			new Notice("Failed to find image link in the current note.");
@@ -1096,10 +1069,14 @@ export class ContextMenu extends Component {
 						});
 				}
 
-				// Register the confirm handler on the transient Menu component so it is disposed when the menu hides.
-				menu.registerDomEvent(confirmButton, "click", async () => {
-					if (isImageResolvable) {
-						// First handle rename and move
+				// The tick and Enter apply the panel: rename and move the image when it is a vault file, then
+				// change its link's caption and size, which a web image's link has too. One at a time, so a
+				// second Enter cannot rename the image again while the first is still at work.
+				let applying = false;
+				const applyPanel = async () => {
+					if (applying) return;
+					applying = true;
+					try {
 						await this.handleRenameAndMove(
 							menu,
 							nameInput,
@@ -1112,21 +1089,65 @@ export class ContextMenu extends Component {
 							file,
 							activeFile
 						);
-
-						// Then handle caption and dimensions update together
 						await this.handleDimensionsAndCaptionUpdate(
 							menu,
 							captionInput,
 							widthInput,
 							heightInput,
-							img,
-							activeFile,
-							isImageResolvable
+							img
 						);
+					} finally {
+						applying = false;
 					}
-				});
+				};
+
+				// Registered on the transient Menu component, so they are disposed when the menu hides.
+				menu.registerDomEvent(confirmButton, "click", applyPanel);
+				this.handlePanelKeys(menu, interactiveInputs, applyPanel);
 			});
 		}
+	}
+
+	/**
+	 * Obsidian's menu takes Enter, Escape and the arrow keys before a field in it sees them. Enter ran the
+	 * highlighted item, the panel itself, and closed the menu without applying the panel (#346). The arrow
+	 * keys moved the highlight instead of the cursor, so the up arrow then Enter ran the menu's last item,
+	 * "Delete image and link". While a field of the panel has focus, a scope of its own sits above the
+	 * menu's: Enter applies the panel, Escape closes the menu, and every other key is the field's. Its
+	 * parent is the app's scope, not the menu's, so the app's hotkeys still work.
+	 */
+	private handlePanelKeys(menu: Menu, fields: HTMLInputElement[], apply: () => Promise<void>): void {
+		const scope = new Scope(this.app.scope);
+		scope.register([], "Enter", (evt: KeyboardEvent) => {
+			// This Enter ends an IME composition: it is the field's
+			if (evt.isComposing) return true;
+			apply().catch((error: unknown) => {
+				console.error("Failed to apply the image tools panel:", error);
+			});
+			return false;
+		});
+		scope.register([], "Escape", () => {
+			this.hideMenu(menu);
+			return false;
+		});
+
+		let pushed = false;
+		const push = () => {
+			if (pushed) return;
+			this.app.keymap.pushScope(scope);
+			pushed = true;
+		};
+		const pop = () => {
+			if (!pushed) return;
+			this.app.keymap.popScope(scope);
+			pushed = false;
+		};
+		fields.forEach((field) => {
+			menu.registerDomEvent(field, "focus", push);
+			menu.registerDomEvent(field, "blur", pop);
+		});
+		// The menu takes its fields away when it hides, and a field taken away may not fire blur
+		menu.register(pop);
 	}
 
 	/**
@@ -1491,18 +1512,50 @@ export class ContextMenu extends Component {
 	}
 
 	/**
+	 * The links in the note to the image the caption and size fields change: a vault image's by its
+	 * path, a web image's by its address. None for an image that is neither, such as a Base64 one.
+	 */
+	private async findLinksToImage(editor: Editor, img: HTMLImageElement): Promise<ImageMatch[]> {
+		const imagePath = this.getImagePathSafe(img);
+		if (imagePath) return this.findImageMatches(editor, imagePath, false);
+		const src = img.getAttribute("src") ?? "";
+		if (!/^https?:\/\//i.test(src)) return [];
+		return this.findImageMatches(editor, null, true, src);
+	}
+
+	/**
+	 * Whether a Markdown link's target gives this web address: the link may follow it with a title, or
+	 * encode it differently from the image's src.
+	 */
+	private isSameWebAddress(linkTarget: string, address: string): boolean {
+		const decoded = (value: string) => {
+			try {
+				return decodeURI(value);
+			} catch {
+				return value;
+			}
+		};
+		// A Markdown link's target holds no space: what follows one is the link's title
+		const [target] = linkTarget.trim().split(/\s+/);
+		return decoded(target) === decoded(address.trim());
+	}
+
+	/**
 	 * Finds image links in the editor's content based on the provided criteria.
 	 *
 	 * @param editor - The Obsidian Editor instance.
 	 * @param imagePath - The path of the image (for local images) or null (for external images).
 	 * @param isExternal - A flag indicating whether the image is external.
+	 * @param webAddress - For an external image, the address its links must give. Without it, every web
+	 *          image link matches (Cut and Delete image and link find web images this way).
 	 * @returns An array of objects, each containing the line number, line content, and full match
 	 *          for each matching image link found. Returns an empty array if no matches are found.
 	 */
 	private async findImageMatches(
 		editor: Editor,
 		imagePath: string | null,
-		isExternal: boolean
+		isExternal: boolean,
+		webAddress?: string
 	): Promise<ImageMatch[]> {
 		// Helper function to resolve relative paths
 		const resolveRelativePath = (
@@ -1596,7 +1649,8 @@ export class ContextMenu extends Component {
 				} else if (
 					isExternal &&
 					(linkPath.startsWith("http://") ||
-						linkPath.startsWith("https://"))
+						linkPath.startsWith("https://")) &&
+					(webAddress === undefined || this.isSameWebAddress(linkPath, webAddress))
 				) {
 					addMatch(i, line, fullMatch, match.index);
 				}
