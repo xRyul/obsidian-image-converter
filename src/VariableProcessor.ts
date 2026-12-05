@@ -338,6 +338,11 @@ export class VariableProcessor {
             description: "The path of the current note, without .md.",
             example: "Project/MeetingNotes",
         },
+        {
+            name: "{directory}",
+            description: "The path of the folder the note is in. Empty for a note in the vault root.",
+            example: "Work/Project",
+        },
 
         // Image Metadata
         {
@@ -614,7 +619,7 @@ export class VariableProcessor {
         for (const variable of variables) {
             if (variable.name.startsWith("{date") || ["{YYYY}", "{MM}", "{DD}", "{HH}", "{mm}", "{ss}", "{weekday}", "{month}", "{calendar}", "{today}", "{YYYY-MM-DD}", "{tomorrow}", "{yesterday}", "{startofweek}", "{endofweek}", "{startofmonth}", "{endofmonth}", "{nextweek}", "{lastweek}", "{nextmonth}", "{lastmonth}", "{daysinmonth}", "{weekofyear}", "{quarterofyear}", "{week}", "{w}", "{quarter}", "{Q}", "{dayofyear}", "{DDD}", "{monthname}", "{MMMM}", "{dayname}", "{dddd}", "{dateordinal}", "{Do}", "{relativetime}", "{currentdate}", "{yyyy}", "{time}", "{timestamp}"].includes(variable.name)) {
                 categorized["Date & Time"].push(variable);
-            } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}" ,"{notefolder}", "{notepath}"].includes(variable.name)) {
+            } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}", "{notefolder}", "{notepath}", "{directory}"].includes(variable.name)) {
                 categorized["File & Vault"].push(variable);
             } else if (["{imagename}", "{filetype}", "{sizeb}", "{sizekb}", "{sizemb}", "{notename}", "{notename_nospaces}"].includes(variable.name)) {
                 categorized["Basic"].push(variable);
@@ -701,6 +706,7 @@ export class VariableProcessor {
         // The vault root's path is "/", which would give "//Note" for a note in the root.
         const noteFolderPath = activeFile.parent && activeFile.parent.path !== "/" ? activeFile.parent.path : "";
         variables["{notepath}"] = noteFolderPath ? `${noteFolderPath}/${activeFile.basename}` : activeFile.basename;
+        variables["{directory}"] = noteFolderPath;
         variables["{parentfolder}"] = activeFile.parent?.name || "";
         variables["{grandparentfolder}"] = (activeFile.parent?.parent?.path == "/" ? activeFile.parent?.name : activeFile.parent?.parent?.name) || "";
         variables["{notefolder}"] = activeFile.parent?.name || "";

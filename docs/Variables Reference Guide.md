@@ -24,6 +24,7 @@ This document provides a detailed explanation of all available variables for the
 - `{grandparentfolder}` - Name of the folder above the note's folder e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Photos". For a note one folder below the vault root, such as "Topic/MyNote.md", it gives the note's own folder, "Topic". Can't be used for a note in the vault root.
 - `{notepath}` - Path of the current note without ".md" e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation/MyNote". For a note in the vault root, just its name, "MyNote".
 - `{notefolder}` - Name of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Vacation"
+- `{directory}` - Path of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation". For a note in the vault root it is empty, so "Attachments/{directory}" saves to "Attachments".
 - `{vaultname}` - Obsidian vault name e.g.: "My Knowledge Base"
 - `{vaultpath}` - Full vault filesystem path (desktop) when available; otherwise falls back to the vault root path. e.g.: "C:/Users/username/Documents/Obsidian/My Knowledge Base"
 

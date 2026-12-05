@@ -263,6 +263,21 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     expect(fromTopic.destinationPath).toBe('Topic 1/Pictures');
   });
 
+  it('3.11 CUSTOM Attachments/{directory} mirrors the note\'s folder, and is Attachments for a note in the vault root (#214, #265, #380)', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const vacation = fakeTFolder({ path: 'Documents/Photos/Vacation', parent: fakeTFolder({ path: 'Documents/Photos', parent: fakeTFolder({ path: 'Documents', parent: root }) }) });
+    const deep = fakeTFile({ path: 'Documents/Photos/Vacation/MyNote.md', parent: vacation });
+    const inRoot = fakeTFile({ path: 'MyNote.md', parent: root });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const folder: FolderPreset = { type: 'CUSTOM', name: 'Mirror', customTemplate: 'Attachments/{directory}' };
+
+    expect((await ffm.determineDestination(file, deep as any, conv, fname, folder)).destinationPath).toBe('Attachments/Documents/Photos/Vacation');
+    expect((await ffm.determineDestination(file, inRoot as any, conv, fname, folder)).destinationPath).toBe('Attachments');
+  });
+
   it('3.12 combinePath normalizes and handles root base', () => {
     const { ffm } = makeDepsDest();
     expect(ffm.combinePath('/', 'file.png')).toBe('file.png');
