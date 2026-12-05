@@ -115,7 +115,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	--image-converter-preset-panel: color-mix(in oklch, var(--setting-items-background), var(--text-normal) 5%);
 	flex-direction: column;
 	align-items: stretch;
-	gap: var(--size-4-4);
+	gap: var(--size-4-3);
 	margin-inline: var(--size-4-2);
 	padding: var(--size-4-3);
 	border-radius: var(--radius-m);
@@ -150,7 +150,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	container-type: inline-size;
 	display: flex;
 	flex-direction: column;
-	gap: var(--size-4-2);
+	gap: var(--size-2-3);
 }
 
 .image-converter-global-preset-bar {
@@ -196,18 +196,25 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-global-preset-icon svg {
-	width: 18px;
-	height: 18px;
+	width: 16px;
+	height: 16px;
 }
 
+/*
+ * The panel follows Obsidian's own type scale, so nothing in it outranks the group's heading or its
+ * rows: the Preset label and card names at the size of a setting's name, and the line under the
+ * picker, the category control, its description and the card summaries at the size of a setting's
+ * description.
+ */
 .image-converter-global-preset-label {
+	font-size: var(--font-ui-small);
 	font-weight: var(--font-semibold);
 }
 
 .image-converter-global-preset-status {
 	margin: 0;
 	color: var(--text-muted);
-	font-size: var(--font-ui-small);
+	font-size: var(--font-ui-smaller);
 	line-height: 1.45;
 }
 
@@ -215,7 +222,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	display: grid;
 	grid-template-columns: repeat(5, minmax(0, 1fr));
 	gap: 2px;
-	padding: 3px;
+	padding: 2px;
 	border-radius: calc(var(--radius-m) + 1px);
 	background-color: color-mix(in oklch, var(--image-converter-preset-panel), black 25%);
 	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--image-converter-preset-panel), var(--text-normal) 5%);
@@ -230,15 +237,15 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: var(--size-2-3);
+	gap: var(--size-2-2);
 	min-width: 0;
-	height: calc(var(--input-height) + 4px);
+	height: calc(var(--input-height) - 4px);
 	padding: 0 var(--size-4-2);
 	border-radius: calc(var(--radius-m) - 2px);
 	background-color: transparent;
 	box-shadow: none;
 	color: var(--text-muted);
-	font-size: calc(var(--font-ui-small) + 1px);
+	font-size: var(--font-ui-smaller);
 	cursor: var(--cursor);
 }
 
@@ -265,8 +272,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-tab-icon svg {
-	width: 15px;
-	height: 15px;
+	width: 13px;
+	height: 13px;
 }
 
 .image-converter-preset-tab-label {
@@ -279,10 +286,10 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 .image-converter-preset-tab-changed {
 	display: none;
 	position: absolute;
-	top: 5px;
-	right: 6px;
-	width: 7px;
-	height: 7px;
+	top: 4px;
+	right: 5px;
+	width: 6px;
+	height: 6px;
 	border-radius: 50%;
 	background-color: var(--color-orange);
 }
@@ -296,19 +303,21 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-group-header .setting-item-description {
-	margin: 0 0 var(--size-4-4);
-	font-size: var(--font-ui-small);
+	margin: 0 0 var(--size-4-3);
+	padding: 0;
+	font-size: var(--font-ui-smaller);
 	line-height: 1.45;
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-cards {
-	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-	gap: var(--size-4-3);
+	grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+	gap: var(--size-4-2);
 }
 
 /* Quiet cards: the selected one has an accent border and a tick, not a glow */
 .image-converter-preset-tabs-row .image-converter-preset-card {
-	padding: 14px var(--size-4-4);
+	padding: var(--size-4-2) var(--size-4-3) var(--size-4-3);
+	border-radius: var(--radius-m);
 	background-color: color-mix(in oklch, var(--setting-items-background), var(--background-primary) 50%);
 	box-shadow: none;
 }
@@ -322,20 +331,30 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	background-color: transparent;
 }
 
+/* Narrow cards fit three to a row, so a long name wraps rather than losing its end */
 .image-converter-preset-tabs-row .image-converter-preset-card-header {
-	gap: var(--size-4-2);
-	margin-bottom: var(--size-4-3);
+	align-items: flex-start;
+	gap: var(--size-2-3);
+	margin-bottom: var(--size-2-2);
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-card-title {
 	flex: 1 1 auto;
 	min-width: 0;
+	font-size: var(--font-ui-small);
+	line-height: 1.35;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-header > :not(.image-converter-preset-card-title) {
+	margin-top: 1px;
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-card-body {
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
-	line-height: 1.45;
+	line-height: 1.4;
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-card-body p {
@@ -346,8 +365,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	min-height: 0;
 	height: auto;
 	border-color: color-mix(in oklch, var(--image-converter-preset-panel), var(--text-normal) 18%);
-	margin-top: var(--size-4-3);
-	padding: var(--size-4-2) var(--size-4-4);
+	margin-top: var(--size-4-2);
+	padding: var(--size-2-3) var(--size-4-3);
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-card.image-converter-add-new-preset:hover {
@@ -355,7 +374,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-tabs-row .image-converter-add-new-preset-text {
-	font-size: calc(var(--font-ui-small) + 1px);
+	font-size: var(--font-ui-smaller);
 }
 
 /* Edit and delete stay faint icons until pointed at, so custom cards look as quiet as built-in ones */
@@ -389,8 +408,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-card-lock svg {
-	width: 14px;
-	height: 14px;
+	width: 13px;
+	height: 13px;
 }
 
 .image-converter-preset-card-check {
@@ -398,16 +417,16 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: 18px;
-	height: 18px;
+	width: 16px;
+	height: 16px;
 	border-radius: 50%;
 	background-color: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
 
 .image-converter-preset-card-check svg {
-	width: 12px;
-	height: 12px;
+	width: 11px;
+	height: 11px;
 	stroke-width: 3;
 }
 
@@ -418,7 +437,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 /* The card the global preset saved, shown only while another card in the category is selected */
 .image-converter-preset-card-saved-in {
 	align-self: flex-start;
-	margin-top: var(--size-4-2);
+	margin-top: var(--size-2-3);
 	padding: 1px var(--size-4-2);
 	border-radius: var(--radius-l);
 	background-color: color-mix(in oklch, var(--interactive-accent) 20%, transparent);
