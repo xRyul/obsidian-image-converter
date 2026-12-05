@@ -5,15 +5,15 @@ import { ActivePresetSetting, ConversionPreset, FilenamePreset, FolderPreset, Im
 
 export type AnyPreset = FolderPreset | FilenamePreset | ConversionPreset | LinkFormatPreset | NonDestructiveResizePreset;
 
-/** One kind of preset, with its own page in the settings. */
+/** One kind of preset, with its own segment in the Drop/paste group. */
 export interface PresetCategory {
     setting: ActivePresetSetting;
     uiStateKey: keyof PresetUIState;
-    /** The entry's name in the settings tab, and its page's title. */
+    /** The segment's label. */
     name: string;
-    /** A short line under the entry's name. */
+    /** A short line, shown as the segment's tooltip. */
     summary: string;
-    /** The longer explanation at the top of the page. */
+    /** The explanation above the category's cards. */
     description: string;
 }
 

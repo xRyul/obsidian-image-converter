@@ -3,8 +3,9 @@ import ImageConverterPlugin from "../../main";
 import { DEFAULT_SETTINGS } from "../defaults";
 import { ConfirmDialog } from "../modals/ConfirmDialog";
 import { SaveGlobalPresetModal } from "../modals/SaveGlobalPresetModal";
-import { PresetCategoryPage, PresetPageContext } from "../presets/PresetCategoryPage";
-import { PRESET_CATEGORIES, getSelectedPresetName } from "../presets/presetCategories";
+import { PresetViewContext } from "../presets/PresetCategoryView";
+import { PresetTabs } from "../presets/PresetTabs";
+import { PRESET_CATEGORIES } from "../presets/presetCategories";
 import { SettingChangeHandlers, SettingKey, SettingsSection, SettingsTabActions } from "../settingsSection";
 import { GlobalPreset } from "../types";
 
@@ -20,13 +21,17 @@ export class DropPasteSection implements SettingsSection {
 
     /** The global preset menu while it is open. */
     private globalPresetMenu?: Menu;
+    /** The segmented control over the five categories' cards. */
+    private readonly presetTabs: PresetTabs;
 
     constructor(
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
-        private readonly pageContext: PresetPageContext,
+        presetViewContext: PresetViewContext,
         private readonly tab: SettingsTabActions
-    ) {}
+    ) {
+        this.presetTabs = new PresetTabs(app, plugin, presetViewContext);
+    }
 
     getDefinition(): SettingDefinitionGroup<SettingKey> {
         return {
@@ -40,13 +45,13 @@ export class DropPasteSection implements SettingsSection {
                     aliases: ["Global preset"],
                     render: (setting) => this.renderGlobalPresetRow(setting),
                 },
-                ...PRESET_CATEGORIES.map((category) => ({
-                    type: "page" as const,
-                    name: category.name,
-                    desc: category.summary,
-                    displayValue: () => getSelectedPresetName(this.plugin.settings, category.setting) ?? "",
-                    page: () => new PresetCategoryPage(this.app, this.plugin, category, this.pageContext),
-                })),
+                {
+                    // The row draws its own segmented control and cards; settings search reads these
+                    name: "Folder, filename, conversion, link format and resize",
+                    desc: "Pick the preset for each, or add and edit presets.",
+                    aliases: PRESET_CATEGORIES.map((category) => `${category.name} presets`),
+                    render: (setting) => this.presetTabs.render(setting),
+                },
                 {
                     name: "Show window",
                     desc: "Choose whether to show processing options on each image drop/paste",

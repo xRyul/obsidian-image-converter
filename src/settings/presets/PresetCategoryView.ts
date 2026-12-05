@@ -1,4 +1,4 @@
-import { App, ButtonComponent, Notice, Setting, SettingPage } from "obsidian";
+import { App, ButtonComponent, Notice, Setting, setIcon, setTooltip } from "obsidian";
 import Sortable from "sortablejs";
 import ImageConverterPlugin from "../../main";
 import { LinkFormatPreset } from "../LinkFormatSettings";
@@ -16,8 +16,8 @@ import { ResizePresetForm } from "./ResizePresetForm";
 import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName } from "./presetCategories";
 import { addSkipPatternsSetting } from "./skipPatternsSetting";
 
-/** What every preset page shares with the settings tab: the forms, the card summaries and the edit state. */
-export interface PresetPageContext {
+/** What every preset view shares with the settings tab: the forms, the card summaries and the edit state. */
+export interface PresetViewContext {
     presetUIState: PresetUIState;
     presetSummaries: PresetSummaries;
     folderPresetForm: FolderPresetForm;
@@ -26,24 +26,24 @@ export interface PresetPageContext {
     linkFormatPresetForm: LinkFormatPresetForm;
     resizePresetForm: ResizePresetForm;
     showAvailableVariables: () => void;
-    /** Called when the page closes, so the tab can show what is now selected. */
-    onClose: () => void;
 }
 
-/** The cards of one preset category, with the form that adds or edits a preset. */
-export class PresetCategoryPage extends SettingPage {
+/**
+ * The cards of one preset category, with the form that adds or edits a preset. The preset tabs
+ * draw it under their segmented control, into the element they set as its container.
+ */
+export class PresetCategoryView {
     editingPresetKey: string | null = null;
     formContainer!: HTMLElement;
+    /** Where the view draws. The preset tabs set it each time they draw the row. */
+    containerEl!: HTMLElement;
 
     constructor(
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
         readonly category: PresetCategory,
-        private readonly context: PresetPageContext
-    ) {
-        super();
-        this.title = category.name;
-    }
+        private readonly context: PresetViewContext
+    ) {}
 
     private get uiState(): PresetCategoryUIState<AnyPreset> {
         return this.context.presetUIState[this.category.uiStateKey];
@@ -52,7 +52,6 @@ export class PresetCategoryPage extends SettingPage {
     display(): void {
         const { containerEl } = this;
         containerEl.empty();
-        containerEl.addClass("image-converter-preset-page");
         this.renderPresetGroup(
             getPresets(this.plugin.settings, this.category.setting),
             this.category.setting,
@@ -60,13 +59,11 @@ export class PresetCategoryPage extends SettingPage {
         );
     }
 
-    hide(): void {
-        // A form left open is dropped, as switching preset tabs used to do
+    /** Drops a form left open, as switching to another category does. */
+    closeForm(): void {
         this.uiState.editingPreset = null;
         this.uiState.newPreset = null;
         this.editingPresetKey = null;
-        super.hide();
-        this.context.onClose();
     }
 
     renderPresetGroup<
@@ -162,10 +159,11 @@ export class PresetCategoryPage extends SettingPage {
         // The add and edit form goes below the cards
         this.formContainer = tabContentWrapper.createDiv("image-converter-form-container");
 
-        // "Add New" card and Form Rendering
+        // "Add new" goes under the grid, as a bar the width of the cards, so it is never a card
+        // alone on its row and dragging reorders presets only
         if (!uiState.newPreset) {
             this.addAddNewPresetCard(
-                cardsContainer,
+                groupContainer,
                 activePresetSetting,
                 uiState
             );
@@ -239,6 +237,8 @@ export class PresetCategoryPage extends SettingPage {
             cls: "image-converter-preset-card-title",
             title: preset.name, // Add the full name as a tooltip
         });
+        // The stylesheet shows the tick on the selected card only, so selecting a card needs no redraw
+        setIcon(cardHeader.createSpan({ cls: "image-converter-preset-card-check" }), "check");
 
         if (!this.isDefaultPreset(preset, activePresetSetting)) {
             const actionsContainer = cardHeader.createDiv("image-converter-preset-card-actions");
@@ -310,6 +310,11 @@ export class PresetCategoryPage extends SettingPage {
                         }
                     ).open();
                 });
+        } else {
+            // Built-in presets have no edit or delete; the lock says so where those would be
+            const lock = cardHeader.createSpan({ cls: "image-converter-preset-card-lock" });
+            setIcon(lock, "lock");
+            setTooltip(lock, "Built-in preset: it can't be edited or deleted");
         }
 
         // Card Body (Summary)
@@ -351,7 +356,7 @@ export class PresetCategoryPage extends SettingPage {
                         this.plugin.settings.nonDestructiveResizeSettings.selectedResizePreset = preset.name;
                         break;
                 }
-                // Preserve the grid, previews and edit form instead of rebuilding the page.
+                // Preserve the grid, previews and edit form instead of rebuilding the view.
                 containerEl.querySelectorAll(".image-converter-active-preset").forEach(
                     activeCard => activeCard.removeClass("image-converter-active-preset")
                 );

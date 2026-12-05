@@ -101,10 +101,229 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	opacity: 0 !important;
 }
 /*
- * Each preset page draws its forms with plain Setting rows. Keep them flat inside the form,
- * without the backgrounds Obsidian 1.11+ gives setting items.
+ * Drop/paste: the row that picks the five presets. A segmented control with a segment per
+ * category, then that category's description, preset cards and form. Obsidian lays a setting row
+ * out as a name beside a control, so this row stacks its parts instead.
+ *
+ * The row is a shaded panel inside the card, under the "Preset" row, so everything a preset sets
+ * reads as one block. Mixing toward the text colour lightens it in dark themes and darkens it in
+ * light ones. Its margin and padding add up to the card's own padding, so its content lines up
+ * with the rows around it, and its edges replace the separators above and below it. The selectors
+ * name the settings group, to win over the padding and background Obsidian gives its rows.
  */
-.image-converter-preset-page .setting-item {
+.setting-group .setting-items > .setting-item.image-converter-preset-tabs-row {
+	--image-converter-preset-panel: color-mix(in oklch, var(--setting-items-background), var(--text-normal) 5%);
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--size-4-4);
+	margin-inline: var(--size-4-2);
+	padding: var(--size-4-3);
+	border-radius: var(--radius-m);
+	background-color: var(--image-converter-preset-panel);
+}
+
+.setting-group .setting-items > .setting-item.image-converter-preset-tabs-row::before,
+.setting-group .setting-items > .setting-item.image-converter-preset-tabs-row + .setting-item::before {
+	content: none;
+}
+
+/* Obsidian spaces a row's first part from its control; here the segmented control spans the row */
+.setting-item.image-converter-preset-tabs-row > .image-converter-preset-tabs {
+	margin: 0;
+}
+
+.image-converter-preset-tabs {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 2px;
+	padding: 3px;
+	border-radius: calc(var(--radius-m) + 1px);
+	background-color: color-mix(in oklch, var(--image-converter-preset-panel), black 25%);
+	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--image-converter-preset-panel), var(--text-normal) 5%);
+}
+
+.theme-light .image-converter-preset-tabs {
+	background-color: color-mix(in oklch, var(--image-converter-preset-panel), black 6%);
+}
+
+.image-converter-preset-tabs .image-converter-preset-tab {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--size-2-3);
+	min-width: 0;
+	height: calc(var(--input-height) + 4px);
+	padding: 0 var(--size-4-2);
+	border-radius: calc(var(--radius-m) - 2px);
+	background-color: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: calc(var(--font-ui-small) + 1px);
+	cursor: var(--cursor);
+}
+
+.image-converter-preset-tabs .image-converter-preset-tab:hover {
+	background-color: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+/* The selected segment takes the accent, as the selected card's border and tick do */
+.image-converter-preset-tabs .image-converter-preset-tab.is-active {
+	background-color: color-mix(in oklch, var(--interactive-accent) 30%, var(--image-converter-preset-panel));
+	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--interactive-accent) 60%, transparent), 0 1px 2px rgba(0, 0, 0, 0.4);
+	color: var(--text-normal);
+}
+
+.theme-light .image-converter-preset-tabs .image-converter-preset-tab.is-active {
+	background-color: color-mix(in oklch, var(--interactive-accent) 14%, var(--background-primary));
+	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--interactive-accent) 45%, transparent), 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.image-converter-preset-tab-icon {
+	display: flex;
+	flex: none;
+}
+
+.image-converter-preset-tab-icon svg {
+	width: 15px;
+	height: 15px;
+}
+
+.image-converter-preset-tab-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-group {
+	margin-bottom: 0;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-group-header .setting-item-description {
+	margin: 0 0 var(--size-4-4);
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-cards {
+	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+	gap: var(--size-4-3);
+}
+
+/* Quiet cards: the selected one has an accent border and a tick, not a glow */
+.image-converter-preset-tabs-row .image-converter-preset-card {
+	padding: 14px var(--size-4-4);
+	background-color: color-mix(in oklch, var(--setting-items-background), var(--background-primary) 50%);
+	box-shadow: none;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card.image-converter-active-preset {
+	border-color: var(--interactive-accent);
+	box-shadow: none;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card.image-converter-add-new-preset {
+	background-color: transparent;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-header {
+	gap: var(--size-4-2);
+	margin-bottom: var(--size-4-3);
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-title {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-body {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.45;
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-body p {
+	line-height: inherit;
+}
+
+.image-converter-preset-tabs-row .image-converter-add-new-preset {
+	min-height: 0;
+	height: auto;
+	border-color: color-mix(in oklch, var(--image-converter-preset-panel), var(--text-normal) 18%);
+	margin-top: var(--size-4-3);
+	padding: var(--size-4-2) var(--size-4-4);
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card.image-converter-add-new-preset:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.image-converter-preset-tabs-row .image-converter-add-new-preset-text {
+	font-size: calc(var(--font-ui-small) + 1px);
+}
+
+/* Edit and delete stay faint icons until pointed at, so custom cards look as quiet as built-in ones */
+.image-converter-preset-tabs-row .image-converter-preset-card-actions {
+	gap: 0;
+	margin-right: calc(var(--size-2-2) * -1);
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-actions button {
+	height: auto;
+	margin-block: calc(var(--size-2-2) * -1);
+	padding: var(--size-2-2);
+	background-color: transparent;
+	box-shadow: none;
+	color: var(--text-faint);
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-actions button:hover {
+	background-color: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.image-converter-preset-tabs-row .image-converter-preset-card-actions button.danger:hover {
+	color: var(--text-error);
+}
+
+.image-converter-preset-card-lock {
+	display: flex;
+	flex: none;
+	color: var(--text-faint);
+}
+
+.image-converter-preset-card-lock svg {
+	width: 14px;
+	height: 14px;
+}
+
+.image-converter-preset-card-check {
+	display: none;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.image-converter-preset-card-check svg {
+	width: 12px;
+	height: 12px;
+	stroke-width: 3;
+}
+
+.image-converter-active-preset .image-converter-preset-card-check {
+	display: flex;
+}
+
+/*
+ * The add and edit form draws plain Setting rows. Keep them flat inside the form, without the
+ * padding and backgrounds Obsidian gives the rows of a settings group.
+ */
+.image-converter-preset-tabs-row .image-converter-preset-view .setting-item {
 	background: transparent;
 	margin-bottom: 0;
 	padding: var(--size-4-3);

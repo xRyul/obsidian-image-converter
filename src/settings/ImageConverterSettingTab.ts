@@ -21,7 +21,8 @@ type ChangeHandler = (value: unknown) => void | Promise<void>;
 
 /**
  * The plugin's settings tab, built from Obsidian's declarative setting definitions so its settings
- * show up in Obsidian's settings search. The preset cards and forms are pages of their own.
+ * show up in Obsidian's settings search. The preset cards and forms sit under a segmented control
+ * in the Drop/paste group.
  */
 export class ImageConverterSettingTab extends PluginSettingTab {
     readonly presetUIState: PresetUIState = {
@@ -39,7 +40,6 @@ export class ImageConverterSettingTab extends PluginSettingTab {
     constructor(app: App, private plugin: ImageConverterPlugin) {
         super(app, plugin);
         const previewContext = new SettingsPreviewContext(app);
-        const refresh = () => this.update();
         this.sections = [
             new GeneralSettingsSection(),
             new DropPasteSection(app, plugin, {
@@ -51,7 +51,6 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                 linkFormatPresetForm: new LinkFormatPresetForm(),
                 resizePresetForm: new ResizePresetForm(),
                 showAvailableVariables: () => this.showAvailableVariables(),
-                onClose: refresh,
             }, this),
             new ContextMenuSection(),
             new ImageAlignmentSection(plugin),

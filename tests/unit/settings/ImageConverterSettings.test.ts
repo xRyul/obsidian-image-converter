@@ -9,7 +9,6 @@ import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import type { ConversionPreset, FilenamePreset } from '../../../src/settings/types';
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
 import { App, Menu, MenuItem, Notice, Platform, Setting } from 'obsidian';
-import type { PresetCategoryPage } from '../../../src/settings/presets/PresetCategoryPage';
 import { crossPlatformPathPattern } from '../../helpers/test-setup';
 
 // Mock SortableJS to capture onEnd callbacks for reorder (11.9)
@@ -75,11 +74,39 @@ function isVisible(definition: any): boolean {
   return typeof definition.visible === 'function' ? definition.visible() : definition.visible !== false;
 }
 
-/** Opens a preset category's page, as clicking its entry in the settings does. */
-function openPresetPage(tab: ImageConverterSettingTab, category: PresetCategoryId): PresetCategoryPage {
-  const page = definitionNamed(tab, PRESET_ENTRY_NAMES[category]).page() as PresetCategoryPage;
-  page.display();
-  return page;
+/** The Drop/paste row with the segmented control over the five preset categories. */
+const PRESET_TABS_ROW = 'Folder, filename, conversion, link format and resize';
+
+/** The preset row as the tab draws it, showing one category's cards and form. */
+interface PresetCategoryRow {
+  containerEl: HTMLElement;
+  /** The add and edit form under the cards. */
+  readonly formContainer: HTMLElement;
+  /** Draws the row again, as the tab does when it updates. */
+  display(): void;
+}
+
+function segment(row: PresetCategoryRow, category: PresetCategoryId): HTMLButtonElement {
+  const button = Array.from(row.containerEl.querySelectorAll<HTMLButtonElement>('.image-converter-preset-tab'))
+    .find(item => item.textContent === PRESET_ENTRY_NAMES[category]);
+  if (!button) throw new Error(`No segment for "${category}"`);
+  return button;
+}
+
+/** Draws the preset row and presses a category's segment, as picking it in the settings does. */
+function openPresetPage(tab: ImageConverterSettingTab, category: PresetCategoryId): PresetCategoryRow {
+  const setting = new Setting(document.createElement('div'));
+  const definition = definitionNamed(tab, PRESET_TABS_ROW);
+  definition.render(setting);
+  const row: PresetCategoryRow = {
+    containerEl: setting.settingEl,
+    get formContainer() {
+      return setting.settingEl.querySelector('.image-converter-form-container') as HTMLElement;
+    },
+    display: () => definition.render(setting),
+  };
+  click(segment(row, category));
+  return row;
 }
 
 /** Draws the "Preset" row as the tab does, into a setting of its own. */
@@ -109,14 +136,14 @@ function menuItem(items: MenuItem[], title: string): MenuItem {
   return item;
 }
 
-function findCard(page: PresetCategoryPage, name: string): HTMLElement {
+function findCard(page: PresetCategoryRow, name: string): HTMLElement {
   const card = Array.from(page.containerEl.querySelectorAll<HTMLElement>('.image-converter-preset-card:not(.image-converter-add-new-preset)'))
     .find(item => item.querySelector('.image-converter-preset-card-title')?.textContent === name);
   if (!card) throw new Error(`No preset card named "${name}"`);
   return card;
 }
 
-function activeCardTitle(page: PresetCategoryPage): string | null | undefined {
+function activeCardTitle(page: PresetCategoryRow): string | null | undefined {
   return page.containerEl.querySelector('.image-converter-active-preset .image-converter-preset-card-title')?.textContent;
 }
 
@@ -718,11 +745,11 @@ describe('Settings defaults, global preset application, and field constraints (1
     ['conversion', 'Conversion', 'Control the output format, quality, and resizing options'],
     ['linkformat', 'Link format', 'Determine how image links are inserted into notes.'],
     ['resize', 'Resize', 'Configure non-destructive resizing options'],
-  ] as const)('the %s page is titled "%s" and explains its presets without an HTML heading', (category, title, description) => {
+  ] as const)('the %s segment is labelled "%s" and its cards are explained without an HTML heading', (category, title, description) => {
     const page = openPresetPage(tab, category);
     const header = page.containerEl.querySelector('.image-converter-preset-group-header')!;
 
-    expect(page.title).toBe(title);
+    expect(page.containerEl.querySelector('.image-converter-preset-tab.is-active')?.textContent).toBe(title);
     expect(header.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
     expect(header.textContent).toContain(description);
   });
@@ -871,7 +898,7 @@ describe('Declarative settings tab', () => {
 
     expect(general.items.map((item: any) => item.control.key)).toEqual(['showSpaceSavedNotification', 'metadataMode']);
     expect(dropPaste.items.map((item: any) => item.name)).toEqual([
-      'Preset', 'Folder', 'Filename', 'Conversion', 'Link format', 'Resize',
+      'Preset', PRESET_TABS_ROW,
       'Show window', 'Cursor position', 'Never process these filenames',
     ]);
     expect(definitionNamed(tab, 'Cursor position').aliases).toContain('Cursor position after drop/paste');
@@ -1043,33 +1070,69 @@ describe('Declarative settings tab', () => {
     expect(plugin.settings.selectedConversionPreset).toBe('WEBP (75, no resizing)');
   });
 
-  it('shows the selected preset on each preset entry and refreshes the tab when the global preset changes', async () => {
-    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
-    const update = vi.spyOn(tab, 'update');
-    const conversion = definitionNamed(tab, 'Conversion');
-    const linkFormat = definitionNamed(tab, 'Link format');
+  it('shows one category at a time, under its pressed segment', () => {
+    const row = openPresetPage(tab, 'resize');
 
-    plugin.settings.selectedConversionPreset = 'None';
-    expect(conversion.displayValue()).toBe('None');
-    expect(linkFormat.displayValue()).toBe(plugin.settings.linkFormatSettings.selectedLinkFormatPreset);
-
-    await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
-
-    expect(conversion.displayValue()).toBe('WEBP (75, no resizing)');
-    expect(update).toHaveBeenCalled();
+    const pressed = Array.from(row.containerEl.querySelectorAll('.image-converter-preset-tab'))
+      .filter(button => button.getAttribute('aria-pressed') === 'true')
+      .map(button => button.textContent);
+    expect(pressed).toEqual(['Resize']);
+    expect(row.containerEl.querySelector('.image-converter-preset-group-header')?.textContent).toContain('non-destructive resizing');
+    expect(findCard(row, 'Default (No Resize)')).toBeTruthy();
+    expect(() => findCard(row, 'Root folder')).toThrow();
+    // "Add new" sits under the grid, not among the cards that dragging reorders
+    expect(row.containerEl.querySelector('.image-converter-add-new-preset')).toBeTruthy();
+    expect(row.containerEl.querySelector('.image-converter-preset-cards .image-converter-add-new-preset')).toBeNull();
   });
 
-  it('closing a preset page drops its open form and refreshes the tab', () => {
+  it('marks built-in presets with a lock where custom ones have edit and delete', () => {
+    plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: '{imagename}', skipRenamePatterns: '' });
+    const row = openPresetPage(tab, 'filename');
+    const builtIn = findCard(row, 'Keep original name');
+    const custom = findCard(row, 'Card A');
+
+    expect(builtIn.querySelector('.image-converter-preset-card-lock')).toBeTruthy();
+    expect(builtIn.querySelector('.image-converter-preset-card-actions')).toBeNull();
+    expect(custom.querySelector('.image-converter-preset-card-lock')).toBeNull();
+    expect(custom.querySelector('.image-converter-preset-card-actions')).toBeTruthy();
+  });
+
+  it('ticks the selected card, and shows the new selection once the global preset changes', async () => {
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     const update = vi.spyOn(tab, 'update');
-    const page = openPresetPage(tab, 'filename');
-    click(page.containerEl.querySelector('.image-converter-add-new-preset'));
+    plugin.settings.selectedConversionPreset = 'None';
+    const row = openPresetPage(tab, 'conversion');
+    expect(activeCardTitle(row)).toBe('None');
+    expect(row.containerEl.querySelectorAll('.image-converter-active-preset .image-converter-preset-card-check')).toHaveLength(1);
+
+    await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
+    expect(update).toHaveBeenCalled();
+    row.display();
+
+    expect(activeCardTitle(row)).toBe('WEBP (75, no resizing)');
+  });
+
+  it('drops the open form when another category is picked', () => {
+    const row = openPresetPage(tab, 'filename');
+    click(row.containerEl.querySelector('.image-converter-add-new-preset'));
     expect(tab.presetUIState.filename.newPreset).toBeTruthy();
 
-    page.hide();
+    click(segment(row, 'folder'));
+    click(segment(row, 'filename'));
 
     expect(tab.presetUIState.filename.newPreset).toBeNull();
-    expect(update).toHaveBeenCalled();
-    expect(openPresetPage(tab, 'filename').containerEl.querySelector('.image-converter-form-container.visible')).toBeNull();
+    expect(row.formContainer.classList.contains('visible')).toBe(false);
+  });
+
+  it('keeps the category and its open form when the tab draws the row again', () => {
+    const row = openPresetPage(tab, 'filename');
+    click(row.containerEl.querySelector('.image-converter-add-new-preset'));
+
+    row.display();
+
+    expect(segment(row, 'filename').getAttribute('aria-pressed')).toBe('true');
+    expect(row.formContainer.classList.contains('visible')).toBe(true);
+    expect(row.containerEl.querySelectorAll('.image-converter-preset-form')).toHaveLength(1);
   });
 });
 
