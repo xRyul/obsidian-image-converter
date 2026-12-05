@@ -93,7 +93,7 @@ export class LinkFormatPresetForm {
 
         const appendFormatDescription = (parent: HTMLElement, format: PathFormat) => {
             if (format === "shortest") {
-                parent.append("Uses just the file name without any path:");
+                parent.append("Uses just the file name, or the whole path when another file in the vault has the same name:");
                 const list = parent.createEl("ul");
                 const wikilinkItem = list.createEl("li");
                 wikilinkItem.createEl("b", { text: "Wikilink" });

@@ -89,6 +89,14 @@ describe('LinkFormatter — core behaviors', () => {
     expect(out).toBe('![[photo.png]]');
   });
 
+  it('shortest path uses the whole path when another file has the same name, as Obsidian does', async () => {
+    const { formatter, files } = makeFormatterWithFiles(['gaming/game1/images/cover.png', 'gaming/game2/images/Cover.PNG', 'gaming/game1/images/my map.png']);
+    expect(await formatter.formatLink(files[0].path, 'wikilink', 'shortest', null, null)).toBe('![[gaming/game1/images/cover.png]]');
+    expect(await formatter.formatLink(files[1].path, 'markdown', 'shortest', null, null)).toBe('![](gaming/game2/images/Cover.PNG)');
+    // A name no other file has stays short
+    expect(await formatter.formatLink(files[2].path, 'markdown', 'shortest', null, null)).toBe('![](my%20map.png)');
+  });
+
   it('encodes spaces in markdown (absolute)', async () => {
     const { formatter, files } = makeFormatterWithFiles(['img/My Pic.png']);
     const out = await formatter.formatLink(files[0].path, 'markdown', 'absolute', null, null);
