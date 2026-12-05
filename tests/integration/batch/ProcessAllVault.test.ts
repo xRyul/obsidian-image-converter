@@ -18,10 +18,8 @@ function makePluginStub(overrides: any = {}) {
       ProcessAllVaultResizeModaldesiredLength: 0,
       ProcessAllVaultEnlargeOrReduce: 'Always',
       allowLargerFiles: true,
-      revertToOriginalIfLarger: false,
-      minimumCompressionSavingsInKB: 30,
-      selectedConversionPreset: 'None',
-      conversionPresets: [],
+      ProcessAllVaultRevertToOriginalIfLarger: false,
+      ProcessAllVaultMinimumCompressionSavingsInKB: 30,
       ProcessAllVaultSkipFormats: '',
       ProcessAllVaultskipImagesInTargetFormat: true,
       ...overrides.settings
@@ -255,9 +253,9 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
     expect(secondRun).toEqual(firstRun);
   });
 
-  it('Given revertToOriginalIfLarger enabled, When processed output is larger, Then vault files are left untouched', async () => {
-    plugin.settings.revertToOriginalIfLarger = true;
-    plugin.settings.minimumCompressionSavingsInKB = 0;
+  it('Given "Revert to original if larger" in the vault window, When processed output is larger, Then vault files are left untouched', async () => {
+    plugin.settings.ProcessAllVaultRevertToOriginalIfLarger = true;
+    plugin.settings.ProcessAllVaultMinimumCompressionSavingsInKB = 0;
     imageProcessor.processImage.mockImplementation(async (_blob: Blob, format: string) => makeImageBytesOfSize(format, 2048));
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);

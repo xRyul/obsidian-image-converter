@@ -371,6 +371,54 @@ describe('Settings migration (11.8)', () => {
     expect(plugin.settings.imageAlignmentCacheLocation).toBe('config');
     expect(saveDataSpy).toHaveBeenCalledWith(plugin.settings);
   });
+
+  it('Given settings saved before the batch windows and "Process image" had their own "Revert to original if larger", When loadSettings, Then they start from the selected preset\'s and it is saved', async () => {
+    const plugin = new ImageConverterPlugin(makeAppWithStorage(), { id: 'image-converter' } as any);
+    const saveDataSpy = vi.spyOn(plugin as any, 'saveData').mockResolvedValue(undefined);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue({
+      selectedConversionPreset: 'Mine',
+      conversionPresets: [{ ...DEFAULT_SETTINGS.conversionPresets[0], name: 'Mine', revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 8 }],
+    });
+
+    await plugin.loadSettings();
+
+    expect(plugin.settings).toMatchObject({
+      ProcessCurrentNoteRevertToOriginalIfLarger: true,
+      ProcessCurrentNoteMinimumCompressionSavingsInKB: 8,
+      ProcessAllVaultRevertToOriginalIfLarger: true,
+      ProcessAllVaultMinimumCompressionSavingsInKB: 8,
+      singleImageModalSettings: { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 8 },
+    });
+    expect(saveDataSpy).toHaveBeenCalledWith(plugin.settings);
+  });
+
+  it('Given a pngquant path saved only in a preset by an older version, When loadSettings, Then the plugin keeps it for the "Process image" window and it is saved', async () => {
+    const plugin = new ImageConverterPlugin(makeAppWithStorage(), { id: 'image-converter' } as any);
+    const saveDataSpy = vi.spyOn(plugin as any, 'saveData').mockResolvedValue(undefined);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue({
+      // Saved by a version that already gave each window its revert value
+      ProcessCurrentNoteRevertToOriginalIfLarger: false,
+      conversionPresets: [{ ...DEFAULT_SETTINGS.conversionPresets[0], name: 'pngquant', outputFormat: 'PNGQUANT', pngquantExecutablePath: 'C:/bin/pngquant.exe' }],
+    });
+
+    await plugin.loadSettings();
+
+    expect(plugin.settings.pngquantExecutablePath).toBe('C:/bin/pngquant.exe');
+    expect(saveDataSpy).toHaveBeenCalledWith(plugin.settings);
+  });
+
+  it('Given a fresh install, When loadSettings, Then the windows start with "Revert to original if larger" off and nothing is saved', async () => {
+    const plugin = new ImageConverterPlugin(makeAppWithStorage(), { id: 'image-converter' } as any);
+    const saveDataSpy = vi.spyOn(plugin as any, 'saveData').mockResolvedValue(undefined);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+
+    await plugin.loadSettings();
+
+    expect(plugin.settings.ProcessCurrentNoteRevertToOriginalIfLarger).toBe(false);
+    expect(plugin.settings.ProcessAllVaultRevertToOriginalIfLarger).toBe(false);
+    expect(plugin.settings.singleImageModalSettings).toBeUndefined();
+    expect(saveDataSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe('getPresetByName fallback (part of 11.1/11.4)', () => {
@@ -732,6 +780,27 @@ describe('Settings defaults, global preset application, and field constraints (1
     }
   });
 
+  it('Given a pngquant path typed in a preset, Then the plugin and the "Process image" window get it too', async () => {
+    plugin.settings.conversionPresets.push({
+      ...DEFAULT_SETTINGS.conversionPresets[0],
+      name: 'pngquant preset',
+      outputFormat: 'PNGQUANT',
+      pngquantExecutablePath: '',
+    } as ConversionPreset);
+    plugin.settings.singleImageModalSettings = { pngquantExecutablePath: '' } as any;
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+
+    tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'pngquant preset') ?? null;
+    const page = openPresetPage(tab, 'conversion');
+    const input = page.containerEl.querySelector('.image-converter-pngquant-executable-path input') as HTMLInputElement;
+    input.value = 'C:/tools/pngquant.exe';
+    input.dispatchEvent(new Event('change'));
+
+    expect(plugin.settings.conversionPresets.find(preset => preset.name === 'pngquant preset')?.pngquantExecutablePath).toBe('C:/tools/pngquant.exe');
+    expect(plugin.settings.pngquantExecutablePath).toBe('C:/tools/pngquant.exe');
+    expect(plugin.settings.singleImageModalSettings?.pngquantExecutablePath).toBe('C:/tools/pngquant.exe');
+  });
+
   it('11.12 Auto-detect FFmpeg expands env vars and tilde in candidate paths', async () => {
     const adapter = (app.vault.adapter as any);
     adapter.getBasePath = vi.fn(() => undefined);
@@ -1007,7 +1076,7 @@ describe('Declarative settings tab', () => {
 
     expect(general.items.map((item: any) => item.control.key)).toEqual(['showSpaceSavedNotification', 'metadataMode']);
     expect(dropPaste.items.map((item: any) => item.name)).toEqual([
-      'Preset',
+      'Enable drop/paste', 'Preset',
       'Show window', 'Cursor position', 'Never process these filenames',
     ]);
     expect(definitionNamed(tab, 'Cursor position').aliases).toContain('Cursor position after drop/paste');
@@ -1041,6 +1110,29 @@ describe('Declarative settings tab', () => {
     expect(isVisible(definitionNamed(tab, 'Lock the aspect ratio when dragging'))).toBe(false);
     expect(isVisible(definitionNamed(tab, 'Scroll-wheel modifier key'))).toBe(false);
     expect(isVisible(definitionNamed(tab, 'Font size'))).toBe(true);
+  });
+
+  it('shows the drop/paste presets and options only while drop/paste is on', () => {
+    const dropPasteRows = ['Preset', 'Show window', 'Cursor position', 'Never process these filenames'];
+    expect(definitionNamed(tab, 'Enable drop/paste').control).toMatchObject({ type: 'toggle', key: 'enableDropPaste' });
+    expect(plugin.settings.enableDropPaste).toBe(true);
+    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([true, true, true, true]);
+
+    plugin.settings.enableDropPaste = false;
+
+    expect(isVisible(definitionNamed(tab, 'Enable drop/paste'))).toBe(true);
+    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([false, false, false, false]);
+  });
+
+  it('turns drop/paste off and on without asking for a reload', async () => {
+    const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    Notice.instances.length = 0;
+
+    await tab.setControlValue('enableDropPaste', false);
+
+    expect(plugin.settings.enableDropPaste).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(Notice.instances).toHaveLength(0);
   });
 
   it('restyles captions after a caption style changes, before saving', async () => {
@@ -1440,6 +1532,28 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     const crfSetting = page.containerEl.querySelector('.image-converter-ffmpeg-crf') as HTMLElement;
     expect(crfSetting).toBeTruthy();
     expect(crfSetting.classList.contains('image-converter-encoder-detected')).toBe(true);
+  });
+
+  it('Given the plugin and the "Process image" window use the FFmpeg of a preset, When its encoder is detected there, Then they get the encoder too', async () => {
+    const { ImageProcessor } = await import('../../../src/ImageProcessor');
+    const detect = vi.spyOn(ImageProcessor.prototype, 'detectAvifEncoder').mockResolvedValue('libsvtav1' as any);
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    plugin.settings.conversionPresets.push({
+      ...DEFAULT_SETTINGS.conversionPresets[0], name: 'AVIF detect', outputFormat: 'AVIF', ffmpegExecutablePath: '/usr/bin/ffmpeg',
+    } as ConversionPreset);
+    plugin.settings.ffmpegExecutablePath = '/usr/bin/ffmpeg';
+    plugin.settings.singleImageModalSettings = { ffmpegExecutablePath: '/usr/bin/ffmpeg' };
+
+    tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF detect') ?? null;
+    const page = openPresetPage(tab, 'conversion');
+    const button = Array.from(page.containerEl.querySelectorAll('.image-converter-encoder-detection button'))
+      .find(item => item.textContent === 'Detect encoder') as HTMLButtonElement;
+    button.click();
+
+    await vi.waitFor(() => expect(plugin.settings.detectedEncoder).toBe('libsvtav1'));
+    expect(plugin.settings.singleImageModalSettings?.detectedEncoder).toBe('libsvtav1');
+    expect(plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF detect')?.detectedEncoder).toBe('libsvtav1');
+    detect.mockRestore();
   });
 
   it('11.14 Encoder cache invalidates when FFmpeg path changes', async () => {

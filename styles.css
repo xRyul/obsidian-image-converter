@@ -633,6 +633,7 @@ html[data-theme="dark"] {
 
 .modal-content.process-single-image-modal > .conversion-settings-container,
 .modal-content.process-single-image-modal > .resize-settings-container,
+.modal-content.process-single-image-modal > .revert-settings-container,
 .modal-content.process-single-image-modal
 	> .process-single-image-modal-buttons {
 	padding: 5px;

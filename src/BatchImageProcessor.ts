@@ -9,9 +9,10 @@ import {
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
 import {
     KeepOriginalReason,
+    BatchWindow,
     RevertPolicy,
+    getBatchWindowRevertValues,
     getRevertPolicy,
-    getSelectedConversionPreset,
     reasonToKeepOriginal,
 } from "./utils/keepOriginal";
 
@@ -75,12 +76,11 @@ export class BatchImageProcessor {
     }
 
     /**
-     * Reads when a run keeps the original image. The batch windows have no
-     * preset of their own, so the conversion preset that is selected in the
-     * settings decides.
+     * Reads when a run keeps the original image, from the window that started it:
+     * the note, canvas and folder windows share one value, the vault window has its own.
      */
-    private getRevertPolicy(): RevertPolicy {
-        return getRevertPolicy(this.plugin.settings, getSelectedConversionPreset(this.plugin.settings));
+    private getRevertPolicy(window: BatchWindow): RevertPolicy {
+        return getRevertPolicy(getBatchWindowRevertValues(this.plugin.settings, window));
     }
 
     /** Tells the user how many images a run left unchanged, and why. */
@@ -198,7 +198,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("noteOrFolder");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -388,7 +388,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("noteOrFolder");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -571,7 +571,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("noteOrFolder");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -780,7 +780,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("vault");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();

@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     colorDepth: 1,
 
     pngquantQuality: "65-80",
+    pngquantExecutablePath: "",
 
     ffmpegExecutablePath: "",  // Default for AVIF
     ffmpegCrf: 23,             // Default for AVIF
@@ -117,6 +118,7 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     nonDestructiveResizeSettings: new NonDestructiveResizeSettings(),
     resizeCursorLocation: "none",
     dropPasteCursorLocation: "back",
+    enableDropPaste: true,
     neverProcessFilenames: "",
     modalBehavior: "never",
 
@@ -132,6 +134,8 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     ProcessCurrentNoteEnlargeOrReduce: 'Always',
     ProcessCurrentNoteSkipFormats: 'tif,tiff,heic',
     ProcessCurrentNoteIgnoreFolders: '',
+    ProcessCurrentNoteRevertToOriginalIfLarger: false,
+    ProcessCurrentNoteMinimumCompressionSavingsInKB: 30,
 
     ProcessAllVaultconvertTo: "disabled",
     ProcessAllVaultquality: 0.75,
@@ -142,6 +146,8 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     ProcessAllVaultEnlargeOrReduce: "Always",
     ProcessAllVaultSkipFormats: "",
     ProcessAllVaultskipImagesInTargetFormat: false,
+    ProcessAllVaultRevertToOriginalIfLarger: false,
+    ProcessAllVaultMinimumCompressionSavingsInKB: 30,
 
     annotationPresets: {
         drawing: [

@@ -28,6 +28,7 @@ import { ProcessAllVaultModal } from "./ProcessAllVaultModal"
 import { ImageCaptionManager } from "./ImageCaptionManager"
 import { transferMetadata } from "./metadata/transferMetadata";
 import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migrations";
 import { loadOsAndPath } from "./utils/nodeModules";
 
 // Settings tab and all DEFAULTS
@@ -411,6 +412,11 @@ export default class ImageConverterPlugin extends Plugin {
                 this.settings.linkFormatSettings.selectedLinkFormatPreset = defaultGlobalPreset.linkFormatPreset;
                 this.settings.nonDestructiveResizeSettings.selectedResizePreset = defaultGlobalPreset.resizePreset;
             }
+        } else {
+            // Both steps run: each changes what it finds out of date
+            const revertMigrated = migrateRevertToOriginal(loadedSettings, this.settings);
+            const pathsMigrated = migrateExecutablePaths(loadedSettings, this.settings);
+            if (revertMigrated || pathsMigrated) await this.saveSettings();
         }
 
         // Legacy stored value, kept for migration; this is not used as a path.
@@ -537,7 +543,8 @@ export default class ImageConverterPlugin extends Plugin {
         // Drop event (Obsidian editor - primary handlers)
         this.registerEvent(
             this.app.workspace.on("editor-drop", async (evt: DragEvent, editor: Editor) => {
-                if (evt.defaultPrevented) return;
+                // Read on each drop, so turning drop/paste off or on needs no reload
+                if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
                 if (!evt.dataTransfer) {
                     console.warn("DataTransfer object is null initially. Cannot process drop event.");
@@ -575,7 +582,7 @@ export default class ImageConverterPlugin extends Plugin {
         // --- Paste event handler ---
         this.registerEvent(
             this.app.workspace.on("editor-paste", async (evt: ClipboardEvent, editor: Editor) => {
-                if (evt.defaultPrevented) return;
+                if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
                 if (!evt.clipboardData) {
                     console.warn("ClipboardData object is null. Cannot process paste event.");

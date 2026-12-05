@@ -14,6 +14,7 @@ import {
 import ImageConverterPlugin from './main';
 import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData } from './canvas-types';
+import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 
 enum ImageSource {
     DIRECT = "direct",
@@ -130,6 +131,9 @@ export class ProcessFolderModal extends Modal {
             cls: "skip-container",
         });
         this.createSkipSettings(skipContainer);
+
+        // The note and canvas windows share this value
+        renderBatchRevertToOriginalSettings(settingsContainer.createDiv({ cls: "revert-container" }), this.plugin, "noteOrFolder");
 
         this.createProcessButton(settingsContainer);
 

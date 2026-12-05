@@ -27,13 +27,22 @@ export class DropPasteSection implements SettingsSection {
     }
 
     getDefinition(): SettingDefinitionGroup<SettingKey> {
+        const isEnabled = () => this.plugin.settings.enableDropPaste;
         return {
             type: "group",
             heading: "Drop/paste",
             items: [
                 {
+                    // The handlers read it on each drop or paste, so it needs no reload
+                    name: "Enable drop/paste",
+                    desc: "Convert, rename and file images you drop or paste into a note. When off, Obsidian adds them as usual.",
+                    aliases: ["drag and drop", "paste images"],
+                    control: { type: "toggle", key: "enableDropPaste" },
+                },
+                {
                     // The row draws the global preset, the segmented control and the cards; settings search reads these
                     name: "Preset",
+                    visible: isEnabled,
                     desc: `Sets ${PRESET_SCOPE} in one go. Picking another card changes what new images get; the preset changes only when you update it.`,
                     aliases: [
                         "Global preset",
@@ -45,6 +54,7 @@ export class DropPasteSection implements SettingsSection {
                 {
                     name: "Show window",
                     desc: "Choose whether to show processing options on each image drop/paste",
+                    visible: isEnabled,
                     control: {
                         type: "dropdown",
                         key: "modalBehavior",
@@ -59,6 +69,7 @@ export class DropPasteSection implements SettingsSection {
                     name: "Cursor position",
                     desc: "Where to place the cursor after dropping or pasting the image",
                     aliases: ["Cursor position after drop/paste"],
+                    visible: isEnabled,
                     control: {
                         type: "dropdown",
                         key: "dropPasteCursorLocation",
@@ -70,6 +81,7 @@ export class DropPasteSection implements SettingsSection {
                 },
                 {
                     name: "Never process these filenames",
+                    visible: isEnabled,
                     desc: "A comma-separated list of file names or patterns that the plugin should never process. Supports glob (*) and regex (enclosed in `/` or `r/` or `regex:`). E.g., `old.png, /^_/, r/temp-.*\\.jpg$/` . Or simply skip all cat images e.g.: /cat/ or all gif images *.gif",
                     control: { type: "textarea", key: "neverProcessFilenames" },
                 },

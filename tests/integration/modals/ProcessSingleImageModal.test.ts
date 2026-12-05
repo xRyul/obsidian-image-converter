@@ -520,10 +520,13 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
 
   // Issue #347: the dialog must not rename an image that it did not convert.
   describe('Process action: the original image is kept', () => {
-    /** Runs the Process action on a.png (1,024 bytes) with WEBP as the output format. */
+    /**
+     * Runs the Process action on a.png (1,024 bytes) with WEBP as the output format.
+     * `window` is what the window is set to. `preset` is the drop/paste conversion preset, which the window must not read.
+     */
     async function runProcess(options: {
-      preset?: { revertToOriginalIfLarger?: boolean; minimumCompressionSavingsInKB?: number };
-      pluginWideRevert?: boolean;
+      window?: { revertToOriginalIfLarger?: boolean; minimumCompressionSavingsInKB?: number };
+      preset?: { revertToOriginalIfLarger?: boolean; minimumCompressionSavingsInKB?: number; skipConversionPatterns?: string };
       converted: ArrayBuffer;
     }) {
       const plugin = await makePlugin(app);
@@ -537,14 +540,14 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
         ...options.preset,
       }];
       settings.selectedConversionPreset = 'Selected';
-      settings.revertToOriginalIfLarger = options.pluginWideRevert ?? false;
 
       (plugin as any).imageProcessor = { processImage: vi.fn(async () => options.converted) };
+      // Answers "skip" for every file, so a window that asked would skip
+      const shouldSkipConversion = vi.fn(() => true);
       (plugin as any).folderAndFilenameManagement = {
         combinePath: (dir: string, name: string) => (dir ? `${dir}/${name}` : name),
-        shouldSkipConversion: () => false
+        shouldSkipConversion,
       };
-      (plugin as any).getPresetByName = vi.fn(() => null);
       (plugin as any).showSizeComparisonNotification = vi.fn();
 
       const setValueSpy = vi.fn();
@@ -562,12 +565,17 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
 
       const modal = new ProcessSingleImageModal(app, plugin as any, img);
       await modal.onOpen();
-      (modal as any).modalSettings.outputFormat = 'WEBP';
+      Object.assign((modal as any).modalSettings, {
+        outputFormat: 'WEBP',
+        revertToOriginalIfLarger: false,
+        minimumCompressionSavingsInKB: 0,
+        ...options.window,
+      });
 
       await (modal as any).processImage();
 
       const notices = ((Notice as any).instances as { message: string }[]).map((notice) => notice.message);
-      return { setValueSpy, notices };
+      return { setValueSpy, notices, shouldSkipConversion };
     }
 
     /** The file is not renamed or written, and the link in the note still points to it. */
@@ -578,35 +586,45 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
       expect(setValueSpy).not.toHaveBeenCalled();
     }
 
-    it('Given "Revert to original if larger" in the selected preset and a converted image that is larger, When processing, Then the file and the link in the note stay as they are', async () => {
+    it('Given "Revert to original if larger" in the window and a converted image that is larger, When processing, Then the file and the link in the note stay as they are', async () => {
       const { setValueSpy } = await runProcess({
-        preset: { revertToOriginalIfLarger: true },
+        window: { revertToOriginalIfLarger: true },
         converted: makeImageBytesOfSize('WEBP', 5000),
       });
 
       expectImageLeftAsItIs(setValueSpy);
     });
 
-    it('Given a minimum saving of 30 KB in the selected preset, When the conversion saves less, Then the file and the link in the note stay as they are', async () => {
+    it('Given a minimum saving of 30 KB in the window, When the conversion saves less, Then the file and the link in the note stay as they are', async () => {
       // The converted image is smaller, but only by 1 KB.
       const { setValueSpy } = await runProcess({
-        preset: { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 30 },
+        window: { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 30 },
         converted: makeImageBytesOfSize('WEBP', 12),
       });
 
       expectImageLeftAsItIs(setValueSpy);
     });
 
-    it('Given the selected preset has "Revert to original if larger" off, When the converted image is larger, Then the converted image is written', async () => {
-      // The plugin-wide value is on. The value of the preset is the one that counts.
+    it('Given the window has "Revert to original if larger" off, When the converted image is larger, Then the converted image is written whatever the selected preset says', async () => {
       await runProcess({
-        preset: { revertToOriginalIfLarger: false },
-        pluginWideRevert: true,
+        window: { revertToOriginalIfLarger: false },
+        preset: { revertToOriginalIfLarger: true },
         converted: makeImageBytesOfSize('WEBP', 5000),
       });
 
       expect(img.path).toBe('images/a.webp');
       expect((app as any).vault.modifyBinary).toHaveBeenCalledTimes(1);
+    });
+
+    it('Given the selected preset skips this file name, When processing it from the window, Then it is processed: the user picked it', async () => {
+      const { shouldSkipConversion, notices } = await runProcess({
+        preset: { skipConversionPatterns: '*.png' },
+        converted: makeImageBytesOfSize('WEBP', 8),
+      });
+
+      expect(shouldSkipConversion).not.toHaveBeenCalled();
+      expect(img.path).toBe('images/a.webp');
+      expect(notices.some((message) => /skip pattern/.test(message))).toBe(false);
     });
 
     it('Given a converter that returns the original bytes, When processing, Then the file keeps its name and a notice says that it was not converted', async () => {
@@ -618,6 +636,156 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
         expect.stringMatching(/^"a\.png" could not be converted to WEBP\./),
       ]));
       expect(notices.some((message) => /processed$/.test(message))).toBe(false);
+    });
+  });
+
+  describe('The window keeps its own values, apart from the drop/paste presets', () => {
+    /** A plugin whose selected drop/paste conversion preset is an AVIF one with its own FFmpeg values. */
+    async function makePluginWithAvifPreset() {
+      const plugin = await makePlugin(app);
+      const { settings } = plugin as any;
+      settings.conversionPresets = [{
+        ...settings.conversionPresets[0],
+        name: 'AVIF for paste',
+        outputFormat: 'AVIF',
+        revertToOriginalIfLarger: true,
+        minimumCompressionSavingsInKB: 12,
+        ffmpegExecutablePath: 'C:/old/ffmpeg.exe',
+        ffmpegCrf: 40,
+        ffmpegPreset: 'veryslow',
+      }];
+      settings.selectedConversionPreset = 'AVIF for paste';
+      (plugin as any).imageProcessor = { processImage: vi.fn(async () => new ArrayBuffer(8)) };
+      vi.spyOn(plugin as any, 'saveSettings').mockResolvedValue(undefined);
+      return plugin;
+    }
+
+    function textInputs(container: HTMLElement): HTMLInputElement[] {
+      return Array.from(container.querySelectorAll('.conversion-settings-container input[type="text"]'));
+    }
+
+    function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
+      element.value = value;
+      element.dispatchEvent(new Event('change'));
+    }
+
+    it('Given a drop/paste AVIF preset, When AVIF values are changed in the window, Then the preset and the plugin-wide CRF and FFmpeg preset stay as they were', async () => {
+      const plugin = await makePluginWithAvifPreset();
+      const { settings } = plugin as any;
+      const presetsBefore = JSON.parse(JSON.stringify(settings.conversionPresets));
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+      await modal.onOpen();
+      const container = (modal as any).contentEl as HTMLElement;
+
+      change(container.querySelector('.conversion-settings-container select') as HTMLSelectElement, 'AVIF');
+      await Promise.resolve();
+      const [ffmpegPath, crfInput] = textInputs(container);
+      change(ffmpegPath, 'D:/new/ffmpeg.exe');
+      change(crfInput, '30');
+      change(container.querySelectorAll<HTMLSelectElement>('.conversion-settings-container select')[1], 'slow');
+      change(container.querySelector('.conversion-settings-container select') as HTMLSelectElement, 'PNGQUANT');
+      await Promise.resolve();
+      change(textInputs(container)[0], 'D:/new/pngquant.exe');
+      modal.onClose();
+
+      expect(settings.conversionPresets).toEqual(presetsBefore);
+      expect(settings.ffmpegCrf).toBe(23);
+      expect(settings.ffmpegPreset).toBe('medium');
+      // Where FFmpeg and pngquant are describes this computer, so the plugin keeps those
+      expect(settings.ffmpegExecutablePath).toMatch(crossPlatformPathPattern('D:/new/ffmpeg.exe'));
+      expect(settings.pngquantExecutablePath).toBe('D:/new/pngquant.exe');
+      expect(settings.singleImageModalSettings).toMatchObject({ ffmpegCrf: 30, ffmpegPreset: 'slow', pngquantExecutablePath: 'D:/new/pngquant.exe' });
+    });
+
+    it('Given the window was never opened, When it opens, Then it starts from the plugin-wide values, not from the selected preset', async () => {
+      // The selected preset reverts from 12 KB and has its own FFmpeg values
+      const plugin = await makePluginWithAvifPreset();
+      const { settings } = plugin as any;
+      settings.ffmpegExecutablePath = 'C:/plugin/ffmpeg.exe';
+      settings.pngquantExecutablePath = 'C:/plugin/pngquant.exe';
+
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+
+      expect((modal as any).modalSettings).toMatchObject({
+        ffmpegExecutablePath: 'C:/plugin/ffmpeg.exe',
+        ffmpegCrf: 23,
+        ffmpegPreset: 'medium',
+        pngquantExecutablePath: 'C:/plugin/pngquant.exe',
+        revertToOriginalIfLarger: false,
+        minimumCompressionSavingsInKB: 30,
+      });
+      expect((modal as any).modalSettings).not.toHaveProperty('conversionPresetName');
+    });
+
+    it('Given values saved by an older version, When the window opens, Then the preset name they had is dropped and the rest is kept', async () => {
+      // loadSettings gave the window its revert value when it upgraded the settings
+      const plugin = await makePluginWithAvifPreset();
+      const { settings } = plugin as any;
+      settings.singleImageModalSettings = {
+        conversionPresetName: 'AVIF for paste', outputFormat: 'PNG', quality: 55, revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 12,
+      };
+
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+      await modal.onOpen();
+      modal.onClose();
+
+      expect(settings.singleImageModalSettings).toMatchObject({
+        outputFormat: 'PNG',
+        quality: 55,
+        revertToOriginalIfLarger: true,
+        minimumCompressionSavingsInKB: 12,
+      });
+      expect(settings.singleImageModalSettings).not.toHaveProperty('conversionPresetName');
+    });
+
+    it('shows the minimum savings only while "Revert to original if larger" is on, and keeps both in the window', async () => {
+      const plugin = await makePlugin(app);
+      (plugin as any).imageProcessor = { processImage: vi.fn(async () => new ArrayBuffer(8)) };
+      vi.spyOn(plugin as any, 'saveSettings').mockResolvedValue(undefined);
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+      await modal.onOpen();
+      const revertContainer = ((modal as any).contentEl as HTMLElement).querySelector('.revert-settings-container') as HTMLElement;
+      const savingsInput = () => revertContainer.querySelector<HTMLInputElement>('input[type="text"]');
+
+      expect((modal as any).modalSettings.revertToOriginalIfLarger).toBe(false);
+      expect(savingsInput()).toBeNull();
+
+      const toggle = revertContainer.querySelector('input[type="checkbox"]') as HTMLInputElement;
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change'));
+      await vi.waitFor(() => expect(savingsInput()).toBeTruthy());
+      change(savingsInput() as HTMLInputElement, '50');
+      // Not a size, so the value stays
+      change(savingsInput() as HTMLInputElement, '-5');
+      modal.onClose();
+
+      expect((plugin as any).settings.singleImageModalSettings).toMatchObject({
+        revertToOriginalIfLarger: true,
+        minimumCompressionSavingsInKB: 50,
+      });
+    });
+
+    it('Given the revert option was changed, When the format and quality change and then the minimum savings, Then the window keeps the new format and quality', async () => {
+      const plugin = await makePlugin(app);
+      (plugin as any).imageProcessor = { processImage: vi.fn(async () => new ArrayBuffer(8)) };
+      vi.spyOn(plugin as any, 'saveSettings').mockResolvedValue(undefined);
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+      await modal.onOpen();
+      const container = (modal as any).contentEl as HTMLElement;
+      const revertContainer = container.querySelector('.revert-settings-container') as HTMLElement;
+      const savingsInput = () => revertContainer.querySelector<HTMLInputElement>('input[type="text"]');
+
+      const toggle = revertContainer.querySelector('input[type="checkbox"]') as HTMLInputElement;
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change'));
+      await vi.waitFor(() => expect(savingsInput()).toBeTruthy());
+      change(container.querySelector('.conversion-settings-container select') as HTMLSelectElement, 'JPEG');
+      await vi.waitFor(() => expect((modal as any).modalSettings.outputFormat).toBe('JPEG'));
+      (modal as any).modalSettings.quality = 42;
+      change(savingsInput() as HTMLInputElement, '10');
+      await vi.waitFor(() => expect((modal as any).modalSettings.minimumCompressionSavingsInKB).toBe(10));
+
+      expect((modal as any).modalSettings).toMatchObject({ outputFormat: 'JPEG', quality: 42, revertToOriginalIfLarger: true });
     });
   });
 
@@ -648,7 +816,6 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     const plugin = await makePlugin(app);
     // Seed existing singleImageModalSettings
     (plugin as any).settings.singleImageModalSettings = {
-      conversionPresetName: 'Default',
       outputFormat: 'PNG',
       quality: 55,
       colorDepth: 1,
@@ -679,7 +846,7 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     expect((plugin as any).settings.singleImageModalSettings.quality).toBe(60);
   });
 
-  it('7.11 PNGQUANT path change persists into preset', async () => {
+  it('7.11 PNGQUANT path change persists in the window and the plugin settings', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).imageProcessor = { processImage: vi.fn(async () => new ArrayBuffer(8)) };
 
@@ -692,7 +859,6 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     formatSelect.dispatchEvent(new Event('change'));
     await Promise.resolve();
 
-    // If the preset reference isn’t updated live, modal state should capture the path
     const pathInput = Array.from(container.querySelectorAll('.conversion-settings-container input[type="text"]'))[0] as HTMLInputElement;
     pathInput.value = 'D:/bin/pngquant.exe';
     pathInput.dispatchEvent(new Event('change'));
@@ -700,6 +866,7 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     // Close modal to trigger save of modal settings into plugin.settings
     modal.onClose();
     expect((plugin as any).settings.singleImageModalSettings.pngquantExecutablePath).toBe('D:/bin/pngquant.exe');
+    expect((plugin as any).settings.pngquantExecutablePath).toBe('D:/bin/pngquant.exe');
   });
 
   it('7.13 AVIF ffmpeg fields captured in state', async () => {

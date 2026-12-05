@@ -103,6 +103,8 @@ export interface ImageConverterSettings {
     colorDepth: number;
 
     pngquantQuality: string;
+    /** Where pngquant is on this computer. The pngquant presets and the "Process image" window keep it in step. */
+    pngquantExecutablePath: string;
 
     ffmpegExecutablePath: string;  // For AVIF
     ffmpegCrf: number;             // For AVIF
@@ -126,10 +128,13 @@ export interface ImageConverterSettings {
     resizeCursorLocation: "front" | "back" | "below" |"none";
     dropPasteCursorLocation: "front" | "back";
 
+    /** Whether the plugin processes images dropped or pasted into a note. Off, Obsidian adds them itself. */
+    enableDropPaste: boolean;
     neverProcessFilenames: string;
     modalBehavior: ModalBehavior;
 
-    singleImageModalSettings?: SingleImageModalSettings;
+    /** What the "Process image" window keeps. Settings saved before it had a value fill in what it has no value for. */
+    singleImageModalSettings?: Partial<SingleImageModalSettings>;
 
     ProcessCurrentNoteconvertTo: string;
     ProcessCurrentNotequality: number;
@@ -141,6 +146,9 @@ export interface ImageConverterSettings {
     ProcessCurrentNoteEnlargeOrReduce: 'Always' | 'Reduce' | 'Enlarge';
     ProcessCurrentNoteSkipFormats: string;
     ProcessCurrentNoteIgnoreFolders: string;
+    // The note, canvas and folder windows share these, as they share the values above
+    ProcessCurrentNoteRevertToOriginalIfLarger: boolean;
+    ProcessCurrentNoteMinimumCompressionSavingsInKB: number;
 
     ProcessAllVaultconvertTo: string;
     ProcessAllVaultquality: number;
@@ -151,6 +159,8 @@ export interface ImageConverterSettings {
     ProcessAllVaultEnlargeOrReduce: string;
     ProcessAllVaultSkipFormats: string;
     ProcessAllVaultskipImagesInTargetFormat: boolean;
+    ProcessAllVaultRevertToOriginalIfLarger: boolean;
+    ProcessAllVaultMinimumCompressionSavingsInKB: number;
 
     annotationPresets: {
         drawing: ToolPreset[];
@@ -178,6 +188,10 @@ export interface ImageConverterSettings {
 
     showSpaceSavedNotification: boolean;
     metadataMode: MetadataMode;
+    /**
+     * Not shown anywhere. Conversion presets saved before they had these values use them,
+     * and the "Process image" window starts from them on a fresh install.
+     */
     revertToOriginalIfLarger: boolean;
     minimumCompressionSavingsInKB: number;
 

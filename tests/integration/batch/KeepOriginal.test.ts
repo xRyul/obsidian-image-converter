@@ -8,7 +8,9 @@ import { makeImageBytesOfSize } from '../../factories/image';
 const ORIGINAL_SIZE = 100;
 const NOTE_TEXT = '![a](images/a.png) and ![b](images/b.jpg)';
 
-function makePluginStub(options: { preset?: any; settings?: any } = {}) {
+/** `window` sets "Revert to original if larger" of every batch window. `preset` is the drop/paste one, which they must not read. */
+function makePluginStub(options: { window?: any; preset?: any; settings?: any } = {}) {
+  const window = { revert: false, minimumSavingsKB: 0, ...options.window };
   return {
     settings: {
       // Current note and folder
@@ -32,13 +34,16 @@ function makePluginStub(options: { preset?: any; settings?: any } = {}) {
       ProcessAllVaultSkipFormats: '',
       ProcessAllVaultskipImagesInTargetFormat: true,
       allowLargerFiles: true,
-      // "Revert to original if larger" is a value of the conversion preset.
-      // The plugin-wide value is for presets saved before they had it.
+      // Each batch window keeps its own "Revert to original if larger": note and folder share one
+      ProcessCurrentNoteRevertToOriginalIfLarger: window.revert,
+      ProcessCurrentNoteMinimumCompressionSavingsInKB: window.minimumSavingsKB,
+      ProcessAllVaultRevertToOriginalIfLarger: window.revert,
+      ProcessAllVaultMinimumCompressionSavingsInKB: window.minimumSavingsKB,
+      // Drop/paste values, which the batch commands must not read
       revertToOriginalIfLarger: false,
       minimumCompressionSavingsInKB: 30,
       selectedConversionPreset: 'Selected',
       conversionPresets: [
-        { name: 'Not selected', revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 0 },
         { name: 'Selected', revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 0, ...options.preset },
       ],
       ...options.settings
@@ -68,7 +73,7 @@ describe('BatchImageProcessor — the original image is kept', () => {
   const commandNames = Object.keys(commands) as (keyof typeof commands)[];
 
   /** A vault with a.png and b.jpg of 100 bytes each, and a note that links both. */
-  function setup(options: { preset?: any; settings?: any } = {}) {
+  function setup(options: { window?: any; preset?: any; settings?: any } = {}) {
     const folder = fakeTFolder({ path: 'images', name: 'images' });
     note = fakeTFile({ path: 'images/n.md' });
     const aPng = fakeTFile({ path: 'images/a.png' });
@@ -114,8 +119,8 @@ describe('BatchImageProcessor — the original image is kept', () => {
     ((Notice as any).instances as unknown[]).length = 0;
   });
 
-  it.each(commandNames)('Given "Revert to original if larger" in the selected preset, When "%s" converts an image to a larger file, Then that image is left as it is', async (command) => {
-    setup({ preset: { revertToOriginalIfLarger: true } });
+  it.each(commandNames)('Given "Revert to original if larger" in the window, When "%s" converts an image to a larger file, Then that image is left as it is', async (command) => {
+    setup({ window: { revert: true } });
 
     // a.png becomes larger (200 bytes). b.jpg becomes smaller (20 bytes).
     await run(command, converterGiving({ png: 200, jpg: 20 }));
@@ -130,8 +135,8 @@ describe('BatchImageProcessor — the original image is kept', () => {
     ]));
   });
 
-  it.each(commandNames)('Given a minimum saving of 30 KB in the selected preset, When "%s" saves less on every image, Then no image is changed', async (command) => {
-    setup({ preset: { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 30 } });
+  it.each(commandNames)('Given a minimum saving of 30 KB in the window, When "%s" saves less on every image, Then no image is changed', async (command) => {
+    setup({ window: { revert: true, minimumSavingsKB: 30 } });
 
     await run(command, converterGiving({ png: 20, jpg: 20 }));
 
@@ -143,9 +148,9 @@ describe('BatchImageProcessor — the original image is kept', () => {
     ]));
   });
 
-  it.each(commandNames)('Given the selected preset has "Revert to original if larger" off, When "%s" converts an image to a larger file, Then the larger file is written', async (command) => {
-    // The plugin-wide value is on. The value of the preset is the one that counts.
-    setup({ preset: { revertToOriginalIfLarger: false }, settings: { revertToOriginalIfLarger: true } });
+  it.each(commandNames)('Given the window has "Revert to original if larger" off, When "%s" converts an image to a larger file, Then the larger file is written whatever drop/paste says', async (command) => {
+    // The drop/paste preset and the hidden plugin-wide value are on. The window's value is the one that counts.
+    setup({ window: { revert: false }, preset: { revertToOriginalIfLarger: true }, settings: { revertToOriginalIfLarger: true } });
 
     await run(command, converterGiving({ png: 200, jpg: 20 }));
 

@@ -526,6 +526,7 @@ export class PresetCategoryView {
                     revertToOriginalIfLarger: false,
                     minimumCompressionSavingsInKB: 30,
                     skipConversionPatterns: "",
+                    pngquantExecutablePath: this.plugin.settings.pngquantExecutablePath || "",
                     ffmpegExecutablePath: this.plugin.settings.ffmpegExecutablePath || "",
                     ffmpegCrf: 23,
                     ffmpegPreset: "medium",

@@ -18,6 +18,7 @@ import ImageConverterPlugin from './main';
 
 import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData, CanvasNode } from './canvas-types';
+import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 
 export class ProcessCurrentNote extends Modal {
     private imageCount = 0;
@@ -356,6 +357,12 @@ export class ProcessCurrentNote extends Modal {
 						await this.updateImageCountsAndDisplay(); // Update counts after changing this setting
 					}),
 			);
+
+		renderBatchRevertToOriginalSettings(
+			settingsContainer.createDiv({ cls: "revert-container" }),
+			this.plugin,
+			"noteOrFolder",
+		);
 
 		// Initialize resize inputs
 		this.updateResizeInputVisibility(

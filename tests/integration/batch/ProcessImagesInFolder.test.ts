@@ -15,10 +15,8 @@ function makePluginStub(overrides: any = {}) {
       ProcessCurrentNoteresizeModaldesiredLength: 0,
       ProcessCurrentNoteEnlargeOrReduce: 'Always',
       allowLargerFiles: true,
-      revertToOriginalIfLarger: false,
-      minimumCompressionSavingsInKB: 30,
-      selectedConversionPreset: 'None',
-      conversionPresets: [],
+      ProcessCurrentNoteRevertToOriginalIfLarger: false,
+      ProcessCurrentNoteMinimumCompressionSavingsInKB: 30,
       ProcessCurrentNoteSkipFormats: '',
       ProcessCurrentNoteskipImagesInTargetFormat: true,
       ...overrides.settings
@@ -221,8 +219,8 @@ describe('BatchImageProcessor — revert to original when output is larger', () 
     };
 
     plugin = makePluginStub();
-    plugin.settings.revertToOriginalIfLarger = true;
-    plugin.settings.minimumCompressionSavingsInKB = 0;
+    plugin.settings.ProcessCurrentNoteRevertToOriginalIfLarger = true;
+    plugin.settings.ProcessCurrentNoteMinimumCompressionSavingsInKB = 0;
 
     imageProcessor = {
       // PNG output balloons to 200 bytes; JPG shrinks to 20 bytes
@@ -250,7 +248,7 @@ describe('BatchImageProcessor — revert to original when output is larger', () 
   });
 
   it('Given revert enabled with a minimum savings threshold, When savings are below it, Then the file is skipped', async () => {
-    plugin.settings.minimumCompressionSavingsInKB = 30;
+    plugin.settings.ProcessCurrentNoteMinimumCompressionSavingsInKB = 30;
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
     await bip.processImagesInFolder('images', false);
@@ -263,7 +261,7 @@ describe('BatchImageProcessor — revert to original when output is larger', () 
   });
 
   it('Given revert disabled, When processed output is larger, Then the file is still written', async () => {
-    plugin.settings.revertToOriginalIfLarger = false;
+    plugin.settings.ProcessCurrentNoteRevertToOriginalIfLarger = false;
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
     await bip.processImagesInFolder('images', false);

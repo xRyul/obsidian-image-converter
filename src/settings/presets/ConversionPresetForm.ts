@@ -165,6 +165,11 @@ export class ConversionPresetForm {
                     text.setValue(preset.pngquantExecutablePath || "")
                         .onChange((value) => {
                             preset.pngquantExecutablePath = value;
+                            // Where pngquant is describes this computer, so the "Process image" window gets it too
+                            this.plugin.settings.pngquantExecutablePath = value;
+                            if (this.plugin.settings.singleImageModalSettings) {
+                                this.plugin.settings.singleImageModalSettings.pngquantExecutablePath = value;
+                            }
                             void this.plugin.saveSettings();
                         });
                     text.inputEl.setAttr('spellcheck', 'false'); // Disable spellcheck
@@ -339,6 +344,14 @@ export class ConversionPresetForm {
                                     
                                     // Save detected encoder to preset (persists in data.json)
                                     preset.detectedEncoder = encoder;
+                                    // The encoder goes with its FFmpeg: the plugin and the "Process image" window get it when they use the same one
+                                    const { settings } = this.plugin;
+                                    if (settings.ffmpegExecutablePath === preset.ffmpegExecutablePath) {
+                                        settings.detectedEncoder = encoder;
+                                    }
+                                    if (settings.singleImageModalSettings?.ffmpegExecutablePath === preset.ffmpegExecutablePath) {
+                                        settings.singleImageModalSettings.detectedEncoder = encoder;
+                                    }
                                     void this.plugin.saveSettings();
                                     
                                     encoderDetectionDesc(`${encoder}${platformHint}`, encoderInfo?.crfMin, encoderInfo?.crfMax);
@@ -668,7 +681,7 @@ export class ConversionPresetForm {
         const newSetting = new Setting(containerEl)
             .setName("Revert to original if larger")
             .setClass("image-converter-revert-to-original")
-            .setDesc("If the processed image filesize is larger than the original, use the original image instead. Sometimes compression can increase file size, especially with certain formats or settings, but if you would prefer to always get smaller file sizes, enable this option. The single-image window and the batch commands use this setting of the selected preset.")
+            .setDesc("If the processed image filesize is larger than the original, use the original image instead. Sometimes compression can increase file size, especially with certain formats or settings, but if you would prefer to always get smaller file sizes, enable this option. It applies to dropped and pasted images.")
             .addToggle((toggle) =>
                 toggle
                     .setValue(preset.revertToOriginalIfLarger ?? this.plugin.settings.revertToOriginalIfLarger)

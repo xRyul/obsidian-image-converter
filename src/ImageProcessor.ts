@@ -831,7 +831,9 @@ if (format === 'ORIGINAL') {
                 );
             case 'PNGQUANT': {// Add case for PNGQUANT
                 // Retrieve PNGQUANT settings from preset if available, otherwise from global settings.
-                const pngquantExecutablePath = this.preset?.pngquantExecutablePath || this.settings.singleImageModalSettings?.pngquantExecutablePath;
+                const pngquantExecutablePath = this.preset?.pngquantExecutablePath
+                    || this.settings.pngquantExecutablePath
+                    || this.settings.singleImageModalSettings?.pngquantExecutablePath;
                 const pngquantQuality = this.preset?.pngquantQuality || this.settings.pngquantQuality;
                 // Check if executable path is set
                 if (!pngquantExecutablePath) {
