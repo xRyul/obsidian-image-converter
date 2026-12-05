@@ -26,6 +26,38 @@ export interface VariableInfo {
     example: string;
 }
 
+/** `{directory:N}` and `{folder:N}`, N counted from 1. */
+const FOLDER_LEVEL_PATTERN = /\{(directory|folder):([1-9]\d*)\}/g;
+
+/** A `{…}` in a template, as {@link VariableProcessor.resolveTemplatePieces} finds them. */
+const TOKEN_PATTERN = /\{[^{}]*\}/g;
+
+/**
+ * What follows `MD5:` or `sha256:`: a type such as `filename`, or any text without braces or
+ * colons, such as `my project`, then how many characters of the hash to keep.
+ */
+const HASH_ARGUMENT = String.raw`([^{}:]+?)(?::(\d+))?`;
+
+/** The variables with a value after a colon, each as getAvailableVariables matches it. */
+const VARIABLES_WITH_VALUES = [
+    /^\{randomHex:\d+\}$/,
+    /^\{counter:\d+\}$/,
+    /^\{date:.+\}$/,
+    /^\{size:(MB|KB|B):\d+\}$/,
+    new RegExp(String.raw`^\{MD5:${HASH_ARGUMENT}\}$`),
+    new RegExp(String.raw`^\{sha256:${HASH_ARGUMENT}\}$`),
+    /^\{(directory|folder):[1-9]\d*\}$/,
+];
+
+/** Variables that work but are not in the list the settings show. */
+const UNLISTED_VARIABLES = ["{timezone}", "{locale}", "{platform}"];
+
+/** The folders the note is in, from the vault root down. None for a note in the vault root. */
+function noteFolders(activeFile: TFile): string[] {
+    const folder = activeFile.parent?.path;
+    return !folder || folder === "/" ? [] : folder.split("/").filter(Boolean);
+}
+
 /** The operating system Obsidian runs on, for the {platform} variable. */
 export function getPlatformName(): string {
     // Check the mobile apps first: Platform.isMacOS is also true on iPhone and iPad.
@@ -343,6 +375,16 @@ export class VariableProcessor {
             description: "The path of the folder the note is in. Empty for a note in the vault root.",
             example: "Work/Project",
         },
+        {
+            name: "{directory:N}",
+            description: "The path of the note's first N folders, counted from the vault root, so every note under a folder gets the same path however deep it is. A note fewer than N folders deep gets its own folder's path; a note in the vault root, nothing.",
+            example: "{directory:2} -> Work/Project, for Work/Project/Meetings/Note.md",
+        },
+        {
+            name: "{folder:N}",
+            description: "The name of the note's Nth folder, counted from the vault root. Can't be used for a note fewer than N folders deep.",
+            example: "{folder:2} -> Project, for Work/Project/Meetings/Note.md",
+        },
 
         // Image Metadata
         {
@@ -491,8 +533,8 @@ export class VariableProcessor {
         },
         {
             name: "{MD5:custom text}",
-            description: "The full MD5 hash of a custom text.",
-            example: "{MD5:MyCustomText} -> 5f9e2b8a3c7d1f6a4e8b2c9d",
+            description: "The full MD5 hash of a custom text: any text without braces or colons.",
+            example: "{MD5:my project} -> cc656bea4a978d8320fb9147a52c74b3",
         },
         {
             name: "{size:UNIT:DECIMALS}",
@@ -513,6 +555,11 @@ export class VariableProcessor {
             name: "{sha256:type:X}",
             description: "The first X characters of the SHA-256 hash of the specified type. Supports the same types as {sha256:type}.",
             example: "{sha256:fullpath:10} -> e3b0c44298",
+        },
+        {
+            name: "{sha256:custom text}",
+            description: "The SHA-256 hash of a custom text: any text without braces or colons.",
+            example: "{sha256:my project:8} -> dff9bd4a",
         },
         {
             name: "{uuid}",
@@ -547,7 +594,7 @@ export class VariableProcessor {
         const variables = await this.getAvailableVariables(context, template);
         const pieces: TemplatePiece[] = [];
         let textStart = 0;
-        for (const match of template.matchAll(/\{[^{}]*\}/g)) {
+        for (const match of template.matchAll(TOKEN_PATTERN)) {
             const [token] = match;
             const value = Object.prototype.hasOwnProperty.call(variables, token) ? variables[token] : undefined;
             // An unknown {token} stays as text, as processTemplate leaves it
@@ -590,10 +637,79 @@ export class VariableProcessor {
             }
         }
 
+        // {folder:N} of a note fewer than N folders deep has no folder to give
+        const depth = noteFolders(activeFile).length;
+        const unfilled = new Set([...template.matchAll(FOLDER_LEVEL_PATTERN)]
+            .filter(([, kind, level]) => kind === "folder" && Number(level) > depth)
+            .map(([token]) => token));
+        for (const token of unfilled) {
+            const where = depth === 0 ? "in the vault root" : `only ${depth} folder${depth === 1 ? "" : "s"} deep`;
+            errors.push(`Cannot use ${token} - the current note is ${where}. Please modify your template.`);
+        }
+
+        // Anything else in braces would be kept as it is, and saving would make a folder or a
+        // name with the braces in it
+        for (const token of this.unknownVariables(template)) {
+            errors.push(this.unknownVariableError(token));
+        }
+
+        // A brace outside a {…}, such as in {notename/images with its "}" left out, would be kept
+        // in the folder or file name too
+        const outsideVariables = template.replace(TOKEN_PATTERN, "");
+        if (outsideVariables.includes("{")) {
+            errors.push(`Cannot use "{" without a "}" after it. Please modify your template.`);
+        }
+        if (outsideVariables.includes("}")) {
+            errors.push(`Cannot use "}" without a "{" before it. Please modify your template.`);
+        }
+
         return {
             valid: errors.length === 0,
             errors,
         };
+    }
+
+    /**
+     * The list's entry for a token that is one of its placeholders as written, such as
+     * `{folder:N}`, with the list's example of it filled in, such as `{folder:2}`. Some of them
+     * match a variable's pattern and give every image the same value: `{MD5:type}` hashes the
+     * word "type", and `{date:FORMAT}` is a nonsense date. `{MD5:image}` is listed as it is used,
+     * so it is not one of them.
+     */
+    private listedPlaceholder(token: string): { name: string; example: string } | undefined {
+        const lowerToken = token.toLowerCase();
+        for (const variable of this.allVariables) {
+            if (!variable.name.includes(":") || variable.name.toLowerCase() !== lowerToken) continue;
+            const example = variable.example.match(/^\{[^{}]*\}/)?.[0];
+            if (example && example !== variable.name) return { name: variable.name, example };
+        }
+        return undefined;
+    }
+
+    /**
+     * Why a `{…}` no variable fills is refused. One copied from the list of variables as it is,
+     * such as `{folder:N}`, gets what to put in place of its placeholder, from the list's example.
+     */
+    private unknownVariableError(token: string): string {
+        const listed = this.listedPlaceholder(token);
+        if (!listed) return `Cannot use ${token} - it is not a variable. Please modify your template.`;
+        let shared = 0;
+        while (shared < listed.name.length && listed.name[shared] === listed.example[shared]) shared++;
+        const placeholder = listed.name.slice(shared, -1);
+        return `Cannot use ${token} as it is - replace ${placeholder} with a value, as in ${listed.example}. Please modify your template.`;
+    }
+
+    /** The `{…}` in a template that no variable fills, or that is a placeholder from the list, each once. */
+    unknownVariables(template: string): string[] {
+        const known = new Set([
+            ...this.allVariables.map(variable => variable.name).filter(name => !name.includes(":")),
+            ...UNLISTED_VARIABLES,
+        ]);
+        const unknown = [...template.matchAll(TOKEN_PATTERN)]
+            .map(([token]) => token)
+            .filter(token => this.listedPlaceholder(token)
+                || (!known.has(token) && !VARIABLES_WITH_VALUES.some(pattern => pattern.test(token))));
+        return [...new Set(unknown)];
     }
 
     // Expose allVariables publicly
@@ -619,7 +735,7 @@ export class VariableProcessor {
         for (const variable of variables) {
             if (variable.name.startsWith("{date") || ["{YYYY}", "{MM}", "{DD}", "{HH}", "{mm}", "{ss}", "{weekday}", "{month}", "{calendar}", "{today}", "{YYYY-MM-DD}", "{tomorrow}", "{yesterday}", "{startofweek}", "{endofweek}", "{startofmonth}", "{endofmonth}", "{nextweek}", "{lastweek}", "{nextmonth}", "{lastmonth}", "{daysinmonth}", "{weekofyear}", "{quarterofyear}", "{week}", "{w}", "{quarter}", "{Q}", "{dayofyear}", "{DDD}", "{monthname}", "{MMMM}", "{dayname}", "{dddd}", "{dateordinal}", "{Do}", "{relativetime}", "{currentdate}", "{yyyy}", "{time}", "{timestamp}"].includes(variable.name)) {
                 categorized["Date & Time"].push(variable);
-            } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}", "{notefolder}", "{notepath}", "{directory}"].includes(variable.name)) {
+            } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}", "{notefolder}", "{notepath}", "{directory}", "{directory:N}", "{folder:N}"].includes(variable.name)) {
                 categorized["File & Vault"].push(variable);
             } else if (["{imagename}", "{filetype}", "{sizeb}", "{sizekb}", "{sizemb}", "{notename}", "{notename_nospaces}"].includes(variable.name)) {
                 categorized["Basic"].push(variable);
@@ -707,6 +823,13 @@ export class VariableProcessor {
         const noteFolderPath = activeFile.parent && activeFile.parent.path !== "/" ? activeFile.parent.path : "";
         variables["{notepath}"] = noteFolderPath ? `${noteFolderPath}/${activeFile.basename}` : activeFile.basename;
         variables["{directory}"] = noteFolderPath;
+        // Counted down from the vault root, so every note under a project's folder gets the same
+        // value however deep it is (#310)
+        const folders = noteFolders(activeFile);
+        for (const [token, kind, level] of template.matchAll(FOLDER_LEVEL_PATTERN)) {
+            const count = Number(level);
+            variables[token] = kind === "directory" ? folders.slice(0, count).join("/") : (folders[count - 1] ?? "");
+        }
         variables["{parentfolder}"] = activeFile.parent?.name || "";
         variables["{grandparentfolder}"] = (activeFile.parent?.parent?.path == "/" ? activeFile.parent?.name : activeFile.parent?.parent?.name) || "";
         variables["{notefolder}"] = activeFile.parent?.name || "";
@@ -862,11 +985,13 @@ export class VariableProcessor {
         // {MD5:notefolder} -> hash of current note's folder
         // {MD5:notepath} -> hash of current note's full path
         // {MD5:custom text} -> hash of custom text
-        const md5Pattern = /{MD5:([\w\-./]+?)(?::(\d+))?}/g;
+        const md5Pattern = new RegExp(String.raw`\{MD5:${HASH_ARGUMENT}\}`, "g");
         let md5Match;
         while ((md5Match = md5Pattern.exec(template)) !== null) {
             const [fullToken, rawType, lengthStr] = md5Match;
-            const hashType = rawType.toLowerCase();
+            // A type with spaces around it, such as {MD5: image}, is still that type: otherwise
+            // it would be hashed as text, and every image would get the same name
+            const hashType = rawType.trim().toLowerCase();
             const length = lengthStr ? parseInt(lengthStr, 10) : undefined;
             let md5Hash: string;
 
@@ -928,11 +1053,13 @@ export class VariableProcessor {
         }
 
         // Handle SHA-256 hashes
-        const sha256Pattern = /{sha256:([\w\-./]+?)(?::(\d+))?}/g;
+        const sha256Pattern = new RegExp(String.raw`\{sha256:${HASH_ARGUMENT}\}`, "g");
         let sha256Match;
         while ((sha256Match = sha256Pattern.exec(template)) !== null) {
             const [fullToken, rawType, lengthStr] = sha256Match;
-            const hashType = rawType.toLowerCase();
+            // A type with spaces around it, such as {MD5: image}, is still that type: otherwise
+            // it would be hashed as text, and every image would get the same name
+            const hashType = rawType.trim().toLowerCase();
             const length = lengthStr ? parseInt(lengthStr, 10) : undefined;
             let sha256Hash: string;
 

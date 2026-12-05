@@ -10,6 +10,7 @@ import { AvailableVariablesModal } from "./settings/modals/AvailableVariablesMod
 import { LinkFormatPreset } from "./settings/LinkFormatSettings";
 import { NonDestructiveResizePreset } from "./settings/NonDestructiveResizeSettings";
 import { VariableProcessor } from "./VariableProcessor";
+import { validateFolderTemplate } from "./FolderAndFilenameManagement";
 import ImageConverterPlugin from "./main";
 
 export class PresetSelectionModal extends Modal {
@@ -642,6 +643,14 @@ export class PresetSelectionModal extends Modal {
             void (async () => {
             if (!this.previewContainer) return;
 
+            // Use session overrides instead of text component values for preview
+            const folderTemplate = this.temporaryCustomFolderOverride || "";
+            const filenameTemplate = this.temporaryCustomFilenameOverride || "";
+            // A later update may have run while this one waited on a slow template, such as
+            // {MD5:image} of a large image: it shows the templates as they are now
+            const stillCurrent = () => folderTemplate === (this.temporaryCustomFolderOverride || "")
+                && filenameTemplate === (this.temporaryCustomFilenameOverride || "");
+
             try {
                 const activeFile = this.app.workspace.getActiveFile();
                 const firstImage = this.app.vault
@@ -650,24 +659,37 @@ export class PresetSelectionModal extends Modal {
 
                 const fileToUse = activeFile?.extension.match(/^(jpg|jpeg|png|gif|webp)$/i) ? activeFile : firstImage;
 
-                // Use session overrides instead of text component values for preview
-                const folderTemplate = this.temporaryCustomFolderOverride || "";
-                const filenameTemplate = this.temporaryCustomFilenameOverride || "";
-
                 const newContent = createDiv();
 
-                if (folderTemplate || filenameTemplate) {
+                const context = { file: fileToUse || this.app.vault.getFiles()[0], activeFile: activeFile || this.app.vault.getFiles()[0] };
+                // What saving would refuse. Apply saves the one-off folder as a custom folder.
+                const errors = [
+                    ...(folderTemplate ? validateFolderTemplate(this.variableProcessor, folderTemplate, context, "vault").errors : []),
+                    ...(filenameTemplate ? this.variableProcessor.validateTemplate(filenameTemplate, context).errors : []),
+                ];
+
+                if (errors.length) {
+                    newContent.createDiv({
+                        text: errors.join(" "),
+                        cls: "image-converter-preview-error-compact"
+                    });
+                } else if (folderTemplate || filenameTemplate) {
+                    // An error shown for the templates before would stay on screen while these load
+                    if (this.previewContainer.querySelector(".image-converter-preview-error-compact")) {
+                        this.previewContainer.empty();
+                        this.previewContainer.createDiv({ text: "…", cls: "image-converter-preview-path-compact" });
+                    }
                     const folderPath = folderTemplate
                         ? await this.variableProcessor.processTemplate(
                             folderTemplate,
-                            { file: fileToUse || this.app.vault.getFiles()[0], activeFile: activeFile || this.app.vault.getFiles()[0] }
+                            context
                         )
                         : "";
 
                     const filename = filenameTemplate
                         ? await this.variableProcessor.processTemplate(
                             filenameTemplate,
-                            { file: fileToUse || this.app.vault.getFiles()[0], activeFile: activeFile || this.app.vault.getFiles()[0] }
+                            context
                         )
                         : "";
 
@@ -684,13 +706,15 @@ export class PresetSelectionModal extends Modal {
                     });
                 }
 
-                if (this.previewContainer) {
+                if (this.previewContainer && stillCurrent()) {
                     this.previewContainer.empty();
                     this.previewContainer.append(newContent);
                 }
 
             } catch (error) {
                 console.error("Preview generation error:", error);
+                // Logged even when a later update has replaced this one, which then shows nothing of it
+                if (!stillCurrent()) return;
                 if (this.previewContainer) {
                     this.previewContainer.empty();
                     this.previewContainer.createDiv({

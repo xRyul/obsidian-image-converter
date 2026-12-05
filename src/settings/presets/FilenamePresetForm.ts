@@ -56,16 +56,35 @@ export class FilenamePresetForm {
 
             const templateValue = customTemplateText.getValue();
             if (!templateValue) {
+                previewEl.removeClass("is-error");
                 previewEl.empty();
                 return;
             }
 
             try {
                 const ctx = this.previewContext.getPreviewContext();
+                // What saving would refuse, such as a misspelt variable
+                const validation = this.plugin.variableProcessor.validateTemplate(templateValue, ctx);
+                if (!validation.valid) {
+                    previewEl.addClass("is-error");
+                    previewEl.setText(validation.errors.join(" "));
+                    return;
+                }
+                // An error shown for the template before would stay on screen while this one loads
+                if (previewEl.hasClass("is-error")) {
+                    previewEl.removeClass("is-error");
+                    previewEl.setText("…");
+                }
                 const processedPath = await this.plugin.variableProcessor.processTemplate(templateValue, ctx);
+                // A later update may have run while this one waited: it shows the template as it is now
+                if (customTemplateText.getValue() !== templateValue) return;
+                previewEl.removeClass("is-error");
                 previewEl.setText(processedPath);
             } catch (error) {
                 console.error('Preview generation error:', error);
+                // Logged even when a later update has replaced this one, which then shows nothing of it
+                if (customTemplateText.getValue() !== templateValue) return;
+                previewEl.removeClass("is-error");
                 previewEl.setText('Error generating preview');
             }
         };

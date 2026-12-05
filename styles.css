@@ -1187,6 +1187,13 @@ button.image-converter-encoder-detected:hover,
 	margin-top: 0px;
 }
 
+/* What saving would refuse, in the form's preview */
+.image-converter-preview-path.is-error {
+	font-style: normal;
+	font-family: var(--font-interface);
+	color: var(--text-error);
+}
+
 /* --- Input Field and Preview Wrapper --- */
 .image-converter-custom-template-setting-wrapper,
 .image-converter-subfolder-name-setting-wrapper {
@@ -3879,6 +3886,11 @@ button.image-converter-encoder-detected:hover,
 	/* border-radius: 6px; */
 	/* border: 1px solid var(--background-modifier-border); */
 	color: var(--text-muted);
+}
+
+/* What saving would refuse, or a preview that failed */
+.image-converter-preview-error-compact {
+	color: var(--text-error);
 }
 
 .image-converter-compact-actions {

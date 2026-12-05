@@ -278,6 +278,68 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     expect((await ffm.determineDestination(file, inRoot as any, conv, fname, folder)).destinationPath).toBe('Attachments');
   });
 
+  it('3.11a CUSTOM {directory:2}/images and _images/{folder:2} save every note in a project to one folder, however deep (#310)', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const gaming = fakeTFolder({ path: 'gaming', parent: root });
+    const game1 = fakeTFolder({ path: 'gaming/game1', parent: gaming });
+    const rooms = fakeTFolder({ path: 'gaming/game1/rooms', parent: game1 });
+    const secret = fakeTFolder({ path: 'gaming/game1/rooms/secret', parent: rooms });
+    const notes = [
+      fakeTFile({ path: 'gaming/game1/Overview.md', parent: game1 }),
+      fakeTFile({ path: 'gaming/game1/rooms/Room.md', parent: rooms }),
+      fakeTFile({ path: 'gaming/game1/rooms/secret/Secret.md', parent: secret }),
+    ];
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const inProject: FolderPreset = { type: 'CUSTOM', name: 'In project', customTemplate: '{directory:2}/images' };
+    const byProject: FolderPreset = { type: 'CUSTOM', name: 'By project', customTemplate: '_images/{folder:2}' };
+
+    for (const note of notes) {
+      expect((await ffm.determineDestination(file, note as any, conv, fname, inProject)).destinationPath).toBe('gaming/game1/images');
+      expect((await ffm.determineDestination(file, note as any, conv, fname, byProject)).destinationPath).toBe('_images/game1');
+    }
+    // A note in the vault root has no folders, so its images go to the vault root's images folder
+    const inRoot = fakeTFile({ path: 'Home.md', parent: root });
+    expect((await ffm.determineDestination(file, inRoot as any, conv, fname, inProject)).destinationPath).toBe('images');
+    await expect(ffm.determineDestination(file, inRoot as any, conv, fname, byProject)).rejects.toThrow('{folder:2}');
+  });
+
+  it('3.11b a "." or ".." folder in a folder template is refused, not cleaned out of the path', async () => {
+    const { ffm, settings } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const rooms = fakeTFolder({ path: 'gaming/game1/rooms', parent: fakeTFolder({ path: 'gaming/game1', parent: fakeTFolder({ path: 'gaming', parent: root }) }) });
+    const note = fakeTFile({ path: 'gaming/game1/rooms/Room.md', parent: rooms });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const custom = (customTemplate: string): FolderPreset => ({ type: 'CUSTOM', name: 'Custom', customTemplate });
+
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('../images'))).rejects.toThrow('Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.');
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('./images'))).rejects.toThrow('Cannot use "." in a folder template - it starts at the vault root. For the note\'s folder, use {directory}.');
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('a/ .. /b'))).rejects.toThrow('".."');
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('{notname}/images'))).rejects.toThrow('Cannot use {notname} - it is not a variable.');
+    // A brace left open would otherwise make a folder named "{notename", and hide a ".." after it
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('{notename/../images'))).rejects.toThrow('Cannot use "{" without a "}" after it.');
+
+    (settings as any).subfolderTemplate = '../images';
+    const subfolder: FolderPreset = { type: 'SUBFOLDER', name: 'Sub' };
+    await expect(ffm.determineDestination(file, note as any, conv, fname, subfolder)).rejects.toThrow('Cannot use ".." in a subfolder template. For a folder above the note, use a custom folder with {directory:N}.');
+
+    // Dots inside a name, or inside a variable, are not folders of their own
+    expect((await ffm.determineDestination(file, note as any, conv, fname, custom('v1.2/{date:YYYY.MM}'))).destinationPath).toMatch(/^v1\.2\/\d{4}\.\d{2}$/);
+  });
+
+  it('3.11c the folder card shows why a template is refused', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const note = fakeTFile({ path: 'gaming/Ideas.md', parent: fakeTFolder({ path: 'gaming', parent: root }) });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const preview = await ffm.previewDestinationDirectory({ type: 'CUSTOM', name: 'Up', customTemplate: '../images' }, file, note as any);
+    expect(preview).toEqual({ error: 'Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.' });
+  });
+
   it('3.12 combinePath normalizes and handles root base', () => {
     const { ffm } = makeDepsDest();
     expect(ffm.combinePath('/', 'file.png')).toBe('file.png');

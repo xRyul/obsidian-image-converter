@@ -34,6 +34,43 @@ export type FilenamePresetPreview =
 
 const NOTE_FOLDER_SOURCE = "the note's folder";
 
+/** Where a folder template starts: the vault root (a custom folder) or the note's folder (a subfolder). */
+export type FolderTemplateBase = "vault" | "note";
+
+/**
+ * Why a "." or ".." folder in a folder template is refused: saving cleans them out of the path
+ * instead of following them, so "../images" would save to "images" in the vault root.
+ */
+function dotFolderErrors(template: string, base: FolderTemplateBase): string[] {
+    const dots = new Set(splitTemplatePath(template)
+        .map(segment => segment.trim())
+        .filter(segment => segment === "." || segment === ".."));
+    return [...dots].map(dot => {
+        if (base === "note") {
+            return dot === ".."
+                ? `Cannot use ".." in a subfolder template. For a folder above the note, use a custom folder with {directory:N}.`
+                : `Cannot use "." in a subfolder template - it starts at the note's folder already.`;
+        }
+        return dot === ".."
+            ? `Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.`
+            : `Cannot use "." in a folder template - it starts at the vault root. For the note's folder, use {directory}.`;
+    });
+}
+
+/** A folder template's errors: those of its variables, and any "." or ".." folder in it. */
+export function validateFolderTemplate(
+    variableProcessor: VariableProcessor,
+    template: string,
+    context: VariableContext,
+    base: FolderTemplateBase
+): { valid: boolean; errors: string[] } {
+    const errors = [
+        ...variableProcessor.validateTemplate(template, context).errors,
+        ...dotFolderErrors(template, base),
+    ];
+    return { valid: errors.length === 0, errors };
+}
+
 /** Splits a folder template at its slashes, except those inside a variable such as `{date:YYYY/MM}`. */
 function splitTemplatePath(template: string): string[] {
     const segments: string[] = [];
@@ -85,7 +122,7 @@ export class FolderAndFilenameManagement {
         
         // Validate folder template if it's a custom template
         if (selectedFolderPreset?.type === "CUSTOM" && selectedFolderPreset.customTemplate) {
-            const folderValidation = this.variableProcessor.validateTemplate(selectedFolderPreset.customTemplate, context);
+            const folderValidation = this.validateFolderTemplate(selectedFolderPreset.customTemplate, context, "vault");
             if (!folderValidation.valid) {
                 new Notice(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
                 throw new Error(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
@@ -94,7 +131,7 @@ export class FolderAndFilenameManagement {
 
         // Validate subfolder template if using SUBFOLDER type
         if (selectedFolderPreset?.type === "SUBFOLDER" && this.settings.subfolderTemplate) {
-            const subfolderValidation = this.variableProcessor.validateTemplate(this.settings.subfolderTemplate, context);
+            const subfolderValidation = this.validateFolderTemplate(this.settings.subfolderTemplate, context, "note");
             if (!subfolderValidation.valid) {
                 new Notice(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
                 throw new Error(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
@@ -109,6 +146,15 @@ export class FolderAndFilenameManagement {
                 throw new Error(`Filename template validation failed: ${filenameValidation.errors.join(', ')}`);
             }
         }
+    }
+
+    /** A folder template's errors: those of its variables, and any "." or ".." folder in it. */
+    validateFolderTemplate(
+        template: string,
+        context: VariableContext,
+        base: FolderTemplateBase
+    ): { valid: boolean; errors: string[] } {
+        return validateFolderTemplate(this.variableProcessor, template, context, base);
     }
 
     async determineDestination(
@@ -256,12 +302,12 @@ export class FolderAndFilenameManagement {
                 if (!template) {
                     return { parts: [...noteFolder, { text: activeFile.basename, source: "{notename}" }] };
                 }
-                const subfolder = await this.previewTemplate(template, file, activeFile);
+                const subfolder = await this.previewTemplate(template, file, activeFile, "note");
                 return "error" in subfolder ? subfolder : { parts: [...noteFolder, ...subfolder.parts] };
             }
             case "CUSTOM":
                 if (!preset.customTemplate) return { error: "No folder template" };
-                return this.previewTemplate(preset.customTemplate, file, activeFile);
+                return this.previewTemplate(preset.customTemplate, file, activeFile, "vault");
             default:
                 return { error: "Unknown location" };
         }
@@ -277,9 +323,10 @@ export class FolderAndFilenameManagement {
     private async previewTemplate(
         template: string,
         file: File | TFile,
-        activeFile: TFile
+        activeFile: TFile,
+        base: FolderTemplateBase
     ): Promise<FolderPresetPreview> {
-        const validation = this.variableProcessor.validateTemplate(template, { file, activeFile });
+        const validation = this.validateFolderTemplate(template, { file, activeFile }, base);
         if (!validation.valid) return { error: validation.errors.join(" ") };
 
         const parts: PreviewPart[] = [];

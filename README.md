@@ -26,7 +26,7 @@ Supported image formats: WEBP, JPG, PNG, HEIC, TIF
 - ◱ **Perspective correction (deskew)** — rectify slides, documents and whiteboards photographed at an angle: mark the four corners and the trapezoid is warped back into a rectangle.  </br>
 
 - 📁 **Custom File Management and Renaming**:
-	- **Rename**: Use variables (e.g., `{noteName}`, `{fileName}`) to auto-rename images [List of Supported Variables](<docs/Variables Reference Guide.md>)
+	- **Rename**: Use variables (e.g., `{notename}`, `{imagename}`) to auto-rename images [List of Supported Variables](<docs/Variables Reference Guide.md>)
 	- **Output**: Organize images into custom output folders with variables.[List of Supported Variables](<docs/Variables Reference Guide.md>)
 - 🌍 **Pure JavaScript implementation** that works completely **offline**. No external APIs or binary dependencies (such as ImageMagick, Cloudinary, FFmpeg, sharp, etc.) required - keeping it lightweight, portable and secure.
 

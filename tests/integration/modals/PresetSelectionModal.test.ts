@@ -109,6 +109,7 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
     // Stub variableProcessor to avoid cross-module path dependencies in preview
     (modal as any).variableProcessor = {
+      validateTemplate: vi.fn(() => ({ valid: true, errors: [] })),
       processTemplate: vi.fn(async (template: string) => {
         return template
           .replace('{YYYY}', '2025')
@@ -140,6 +141,95 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
     const previewContent = container.querySelector('.image-converter-preview-content-compact');
     expect(previewContent?.textContent || '').toMatch(/assets\/.+/);
+  });
+
+  it('Given a one-off folder saving would refuse, When paused 150ms, Then preview says why instead of showing a path', async () => {
+    const app = makeAppWithVault(['photo.webp']);
+    const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    const variableProcessor = new VariableProcessor(app, plugin.settings);
+    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, variableProcessor);
+    const processTemplate = vi.spyOn(variableProcessor, 'processTemplate');
+
+    modal.onOpen();
+    const container = (modal as any).contentEl as HTMLElement;
+    const [folderInput, fileInput] = Array.from(container.querySelectorAll('.image-converter-text-setting input')) as HTMLInputElement[];
+    folderInput.value = '../images';
+    folderInput.dispatchEvent(new Event('change'));
+    fileInput.value = '{notname}';
+    fileInput.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+
+    const error = container.querySelector('.image-converter-preview-content-compact .image-converter-preview-error-compact');
+    expect(error?.textContent).toContain('Cannot use ".." in a folder template');
+    expect(error?.textContent).toContain('Cannot use {notname} - it is not a variable');
+    expect(processTemplate).not.toHaveBeenCalled();
+  });
+
+  it('Given a slow preview for a valid folder, When the folder is changed to one saving would refuse, Then the late preview does not cover the error', async () => {
+    const app = makeAppWithVault(['photo.webp']);
+    const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    const variableProcessor = new VariableProcessor(app, plugin.settings);
+    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, variableProcessor);
+    // The first preview waits on a slow template, such as {MD5:image} of a large image
+    let finishSlowPreview!: (path: string) => void;
+    const slowPreview = new Promise<string>((resolve) => { finishSlowPreview = resolve; });
+    vi.spyOn(variableProcessor, 'processTemplate').mockReturnValue(slowPreview);
+
+    modal.onOpen();
+    const container = (modal as any).contentEl as HTMLElement;
+    const [folderInput] = Array.from(container.querySelectorAll('.image-converter-text-setting input')) as HTMLInputElement[];
+    folderInput.value = 'assets';
+    folderInput.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+
+    folderInput.value = '../images';
+    folderInput.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const preview = container.querySelector('.image-converter-preview-content-compact') as HTMLElement;
+    expect(preview.textContent).toContain('Cannot use ".."');
+
+    finishSlowPreview('assets');
+    await slowPreview;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(preview.textContent).toContain('Cannot use ".."');
+    expect(preview.querySelector('.image-converter-preview-error-compact')).toBeTruthy();
+  });
+
+  it('Given an error in the preview, When the folder is fixed and its preview is slow, Then a placeholder shows instead of the old error', async () => {
+    const app = makeAppWithVault(['photo.webp']);
+    const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    const variableProcessor = new VariableProcessor(app, plugin.settings);
+    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, variableProcessor);
+    let finishSlowPreview!: (path: string) => void;
+    const slowPreview = new Promise<string>((resolve) => { finishSlowPreview = resolve; });
+    // The folder's preview is slow; the filename's is not
+    vi.spyOn(variableProcessor, 'processTemplate').mockImplementation(async (template: string) => (template === 'images' ? slowPreview : 'photo'));
+
+    modal.onOpen();
+    const container = (modal as any).contentEl as HTMLElement;
+    const [folderInput] = Array.from(container.querySelectorAll('.image-converter-text-setting input')) as HTMLInputElement[];
+    folderInput.value = '../images';
+    folderInput.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const preview = container.querySelector('.image-converter-preview-content-compact') as HTMLElement;
+    expect(preview.textContent).toContain('Cannot use ".."');
+
+    folderInput.value = 'images';
+    folderInput.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(preview.textContent).toBe('…');
+    expect(preview.querySelector('.image-converter-preview-error-compact')).toBeNull();
+
+    finishSlowPreview('images');
+    await slowPreview;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(preview.textContent).toBe('images/photo');
   });
 });
 

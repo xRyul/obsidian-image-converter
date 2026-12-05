@@ -12,6 +12,8 @@ This document provides a detailed explanation of all available variables for the
 - [System Information](#system-information)
 - [Examples and Use Cases](#examples-and-use-cases)
 
+A template is checked before an image is saved. If it has a `{…}` that is not one of the variables below, such as a misspelt `{notname}`, the image is not saved, and a notice says which one. The same goes for a folder template with a `.` or `..` folder, such as `../images`: a custom folder starts at the vault root, so use `{directory}` for the note's folder, or `{directory:N}` for a folder above it. The preset's card in the settings, and the preview under the template as you type it, show the same message.
+
 ## Basic File Information
 
 ### File and Note Variables
@@ -25,6 +27,8 @@ This document provides a detailed explanation of all available variables for the
 - `{notepath}` - Path of the current note without ".md" e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation/MyNote". For a note in the vault root, just its name, "MyNote".
 - `{notefolder}` - Name of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Vacation"
 - `{directory}` - Path of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation". For a note in the vault root it is empty, so "Attachments/{directory}" saves to "Attachments".
+- `{directory:N}` - Path of the note's first N folders, counted from the vault root e.g.: For "Documents/Photos/Vacation/MyNote.md", `{directory:2}` → "Documents/Photos". Every note under "Documents/Photos", however deep, gets the same path, so "{directory:2}/images" keeps each project's images in one folder. A note fewer than N folders deep gets its own folder's path: for "Documents/MyNote.md", `{directory:2}` → "Documents". For a note in the vault root it is empty.
+- `{folder:N}` - Name of the note's Nth folder, counted from the vault root e.g.: For "Documents/Photos/Vacation/MyNote.md", `{folder:1}` → "Documents" and `{folder:2}` → "Photos". So "_images/{folder:2}" saves the images of every note under "Documents/Photos" to "_images/Photos". Can't be used for a note fewer than N folders deep.
 - `{vaultname}` - Obsidian vault name e.g.: "My Knowledge Base"
 - `{vaultpath}` - Full vault filesystem path (desktop) when available; otherwise falls back to the vault root path. e.g.: "C:/Users/username/Documents/Obsidian/My Knowledge Base"
 
@@ -163,7 +167,7 @@ MD5 supports the special `image` type (hashes the image file content). All MD5 h
 - `{MD5:notename}` - Hash of current note
 - `{MD5:notefolder}` - Hash of note's folder
 - `{MD5:notepath}` - Hash of note's path
-- `{MD5:custom text}` - Hash of custom text
+- `{MD5:custom text}` - Hash of custom text: any text without `{`, `}` or `:`, such as `{MD5:my project}`
 
 ### SHA-256 Hashing Options
 
@@ -180,7 +184,7 @@ SHA-256 supports the special `image` type (hashes the image file content). The t
 - `{sha256:notename}` - Hash of current note
 - `{sha256:notefolder}` - Hash of note's folder
 - `{sha256:notepath}` - Hash of note's path
-- `{sha256:custom-text}` - Hash of custom text
+- `{sha256:custom text}` - Hash of custom text: any text without `{`, `}` or `:`, such as `{sha256:my project}`
 
 ### Random Identifiers
 
