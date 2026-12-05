@@ -1214,11 +1214,14 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* --------------- IMAGE CAPTION STYLING ------------------------------ */
+/* An embed whose caption is hidden keeps its alt, the image's alt text, and has
+   .image-converter-no-caption instead (#230). Each rule leaves it out with :where(), which adds
+   nothing to a selector's specificity, so the figures below are unchanged */
 /* Container styling for captioned images. Specific enough (0,7,0) to win over a theme's
    display: block on image embeds (0,5,1), and in a note tab (0,9,0) over the alignment rules
    (0,8,0 in Live Preview, 0,6,0 in Reading view) */
-.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt],
-.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt] {
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:where(:not(.image-converter-no-caption)),
+.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:where(:not(.image-converter-no-caption)) {
 	display: flex;
 	flex-direction: column;
 	align-items: var(--image-converter-caption-align-items);
@@ -1229,13 +1232,13 @@ button.image-converter-encoder-detected:hover,
 /* Two captioned images on one line sit side by side, as they do without captions (#283). An
    unaligned captioned embed is an inline flex box: (0,8,0), and (0,10,0) in a note tab, over the
    rule above. An aligned one stays a block box, which the alignment rules place, or floats */
-.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap),
-.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap) {
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap):where(:not(.image-converter-no-caption)),
+.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap):where(:not(.image-converter-no-caption)) {
 	display: inline-flex;
 }
 
 /* Caption styling via ::after pseudo-element */
-.image-captions-enabled .image-embed[alt]:after {
+.image-captions-enabled .image-embed[alt]:where(:not(.image-converter-no-caption)):after {
 	display: block;
 	width: var(--img-width);
 	font-family: var(--font-interface);
@@ -1258,7 +1261,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Image styling within captioned embeds */
-.image-captions-enabled .image-embed[alt] img {
+.image-captions-enabled .image-embed[alt]:where(:not(.image-converter-no-caption)) img {
 	display: block;
 	max-width: 100%;
 	height: auto;

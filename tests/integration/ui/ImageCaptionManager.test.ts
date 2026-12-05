@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unused-vars */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
-import { ImageCaptionManager } from '../../../src/ImageCaptionManager';
+import { ImageCaptionManager, NO_CAPTION_CLASS } from '../../../src/ImageCaptionManager';
 import { fakeApp, fakePluginManifest } from '../../factories/obsidian';
 
 function setupEmbed(alt: string, src: string, inCallout = false, presetEmbedAlt = !inCallout) {
@@ -161,7 +161,7 @@ describe('ImageCaptionManager (integration)', () => {
     }
   });
 
-  it('15.7 Skip extensions: given skipCaptionExtensions includes jpg, when refreshed, then jpg captions are removed', () => {
+  it('15.7 Skip extensions: given skipCaptionExtensions includes jpg, when refreshed, then jpg captions are hidden and the alt text kept', () => {
     // Arrange
     plugin.settings.skipCaptionExtensions = 'jpg';
     const { embed, img } = setupEmbed('Skip me', 'imgs/pic.jpg');
@@ -171,14 +171,43 @@ describe('ImageCaptionManager (integration)', () => {
     // Act
     manager.refresh();
 
-    // Assert
-    expect(embed.getAttribute('alt')).toBeFalsy();
-    expect(img.getAttribute('alt')).toBeFalsy();
+    // Assert: hidden by a class. The alt is the image's alt text, which screen readers read and
+    // CSS snippets select on, such as a banner snippet's img[alt="banner"] (#230)
+    expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+    expect(embed.getAttribute('alt')).toBe('Skip me');
+    expect(img.getAttribute('alt')).toBe('Skip me');
 
-    // Other formats not in the skip list keep embed[alt]
+    // Other formats not in the skip list show their caption
     const { embed: e2 } = setupEmbed('Yes', 'imgs/pic.png');
     manager.refresh();
     expect(e2.getAttribute('alt')).toBe('Yes');
+    expect(e2.classList.contains(NO_CAPTION_CLASS)).toBe(false);
+  });
+
+  it('15.7b Skip extensions: given a hidden caption, when its extension leaves the list, then the caption shows again', () => {
+    plugin.settings.skipCaptionExtensions = 'jpg';
+    const { embed } = setupEmbed('Back again', 'imgs/pic.jpg');
+    const manager = new ImageCaptionManager(plugin);
+    manager.refresh();
+    expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+
+    plugin.settings.skipCaptionExtensions = 'icns';
+    manager.refresh();
+
+    expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(false);
+    expect(embed.getAttribute('alt')).toBe('Back again');
+  });
+
+  it('15.7c Cleanup: given hidden captions, when the manager is cleaned up, then no embed keeps the class', () => {
+    plugin.settings.skipCaptionExtensions = 'jpg';
+    const { embed, img } = setupEmbed('Skip me', 'imgs/pic.jpg');
+    const manager = new ImageCaptionManager(plugin);
+    manager.refresh();
+
+    manager.cleanup();
+
+    expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(false);
+    expect(img.getAttribute('alt')).toBe('Skip me');
   });
 
   it('15.8 Mode coverage: given reading and live preview simulated, when refreshed twice, then captions shown in both modes', () => {
@@ -323,7 +352,7 @@ describe('ImageCaptionManager (integration)', () => {
       manager = new ImageCaptionManager(plugin);
     });
 
-    it('drops the file path from a Reading view embed (a span), so it shows no caption', async () => {
+    it('hides the file path of a Reading view embed (a span), so it shows no caption', async () => {
       const section = document.createElement('div');
       const paragraph = section.appendChild(document.createElement('p'));
       const { embed, img } = drawEmbed('span', 'imgs/pic.png', 'imgs/pic.png');
@@ -331,8 +360,9 @@ describe('ImageCaptionManager (integration)', () => {
       view.appendChild(section);
       await mutationsDelivered();
 
-      expect(embed.hasAttribute('alt')).toBe(false);
-      expect(img.hasAttribute('alt')).toBe(false);
+      expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+      // the image keeps the alt text Obsidian gave it
+      expect(img.getAttribute('alt')).toBe('imgs/pic.png');
       manager.cleanup();
     });
 
@@ -354,7 +384,7 @@ describe('ImageCaptionManager (integration)', () => {
       embed.appendChild(img);
       await mutationsDelivered();
 
-      expect(embed.hasAttribute('alt')).toBe(false);
+      expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
       manager.cleanup();
     });
 
@@ -366,8 +396,8 @@ describe('ImageCaptionManager (integration)', () => {
       view.appendChild(second.embed);
       await mutationsDelivered();
 
-      expect(first.embed.hasAttribute('alt')).toBe(false);
-      expect(second.embed.hasAttribute('alt')).toBe(false);
+      expect(first.embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+      expect(second.embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
       manager.cleanup();
     });
 

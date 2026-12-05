@@ -1175,7 +1175,8 @@ describe('Declarative settings tab', () => {
 
   it('restyles captions after a caption style changes, before saving', async () => {
     const applyCaptionStyles = vi.fn();
-    plugin.captionManager = { applyCaptionStyles } as any;
+    const refresh = vi.fn();
+    plugin.captionManager = { applyCaptionStyles, refresh } as any;
     const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
     await tab.setControlValue('captionColor', 'red');
@@ -1184,8 +1185,13 @@ describe('Declarative settings tab', () => {
     expect(applyCaptionStyles).toHaveBeenCalledTimes(1);
     expect(applyCaptionStyles.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0]);
 
+    expect(refresh).not.toHaveBeenCalled();
+
+    // The skip list changes which captions show, not how they look
     await tab.setControlValue('skipCaptionExtensions', 'png');
     expect(applyCaptionStyles).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[1]);
   });
 
   it.each([

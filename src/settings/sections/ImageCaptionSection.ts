@@ -21,6 +21,8 @@ const CAPTION_STYLE_KEYS = [
 export class ImageCaptionSection implements SettingsSection {
     readonly onChange: SettingChangeHandlers = {
         enableImageCaptions: (enabled) => showReloadNotice("Image captions", enabled),
+        // Hides or shows the captions on screen as the list changes, both ways
+        skipCaptionExtensions: () => this.plugin.captionManager?.refresh(),
         ...Object.fromEntries(CAPTION_STYLE_KEYS.map((key) => [key, () => this.plugin.captionManager?.applyCaptionStyles()])),
     };
 

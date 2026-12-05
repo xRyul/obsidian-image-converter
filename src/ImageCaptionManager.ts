@@ -1,6 +1,13 @@
 import { MarkdownView } from "obsidian"
 import ImageConverterPlugin from "./main";
 
+/**
+ * Marks an image embed whose caption is hidden: one whose type is in "Skip caption extensions", or
+ * whose alt is only its file path. The caption styles leave such an embed out. Its alt stays: it is
+ * the image's alt text, which screen readers read and themes and CSS snippets select on (#230).
+ */
+export const NO_CAPTION_CLASS = 'image-converter-no-caption';
+
 export class ImageCaptionManager {
     private observer: MutationObserver | null = null;
 
@@ -130,10 +137,9 @@ export class ImageCaptionManager {
         const isFilename = altText.trim().toLowerCase() === embedSrc.trim().toLowerCase();
         const shouldHideCaption = excludedExtensions.includes(extension) || isFilename;
 
-        if (shouldHideCaption) {
-            embed.removeAttribute('alt');
-            img.removeAttribute('alt');
-        } else if (isInCallout) {
+        // Both ways: an extension taken off the skip list brings its captions back
+        embed.classList.toggle(NO_CAPTION_CLASS, shouldHideCaption);
+        if (!shouldHideCaption && isInCallout) {
             // Special handling for callout images
             embed.setAttribute('data-in-callout', 'true');
             if (altText) {
@@ -167,10 +173,7 @@ export class ImageCaptionManager {
                     const isFilename = altText.trim().toLowerCase() === embedSrc.trim().toLowerCase();
                     const shouldHideCaption = excludedExtensions.includes(extension) || isFilename;
 
-                    if (shouldHideCaption) {
-                        embed.removeAttribute('alt');
-                        img.removeAttribute('alt');
-                    }
+                    embed.classList.toggle(NO_CAPTION_CLASS, shouldHideCaption);
                 }
             });
         } else {
@@ -241,6 +244,8 @@ export class ImageCaptionManager {
             this.observer.disconnect();
             this.observer = null;
         }
+
+        document.querySelectorAll(`.${NO_CAPTION_CLASS}`).forEach((embed) => embed.classList.remove(NO_CAPTION_CLASS));
 
         // Remove CSS custom properties
         document.body.style.removeProperty('--image-converter-caption-align-items');
