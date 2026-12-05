@@ -202,8 +202,9 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 /*
  * The panel follows Obsidian's own type scale, so nothing in it outranks the group's heading or its
- * rows: the Preset label and card names at the size of a setting's name, and the category control,
- * its description and the card summaries at the size of a setting's description.
+ * rows: the Preset label at the size of a setting's name, the category control and its description
+ * at the size of a setting's description, and the cards smaller still: names a pixel below that,
+ * their text two.
  */
 .image-converter-global-preset-label {
 	font-size: var(--font-ui-small);
@@ -308,7 +309,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 /* Quiet cards: the selected one has an accent border and a tick, not a glow */
 .image-converter-preset-tabs-row .image-converter-preset-card {
-	padding: var(--size-4-2) var(--size-4-3) var(--size-4-3);
+	padding: var(--size-4-2) 10px 10px;
 	border-radius: var(--radius-m);
 	background-color: color-mix(in oklch, var(--setting-items-background), var(--background-primary) 50%);
 	box-shadow: none;
@@ -333,7 +334,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 .image-converter-preset-tabs-row .image-converter-preset-card-title {
 	flex: 1 1 auto;
 	min-width: 0;
-	font-size: var(--font-ui-small);
+	font-size: calc(var(--font-ui-smaller) - 1px);
 	line-height: 1.35;
 	white-space: normal;
 	overflow-wrap: anywhere;
@@ -345,7 +346,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 .image-converter-preset-tabs-row .image-converter-preset-card-body {
 	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
+	font-size: calc(var(--font-ui-smaller) - 2px);
 	line-height: 1.4;
 }
 
@@ -384,6 +385,11 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	color: var(--text-faint);
 }
 
+.image-converter-preset-tabs-row .image-converter-preset-card-actions button svg {
+	width: 12px;
+	height: 12px;
+}
+
 .image-converter-preset-tabs-row .image-converter-preset-card-actions button:hover {
 	background-color: var(--background-modifier-hover);
 	color: var(--text-normal);
@@ -400,8 +406,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 .image-converter-preset-card-marker {
 	display: grid;
 	flex: none;
-	width: 16px;
-	height: 16px;
+	width: 12px;
+	height: 12px;
 }
 
 .image-converter-preset-card-marker > * {
@@ -419,9 +425,9 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-card-check svg {
-	width: 11px;
-	height: 11px;
-	stroke-width: 3;
+	width: 8px;
+	height: 8px;
+	stroke-width: 3.5;
 }
 
 .image-converter-active-preset .image-converter-preset-card-check {
@@ -441,8 +447,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-card-saved-in svg {
-	width: 13px;
-	height: 13px;
+	width: 10px;
+	height: 10px;
 }
 
 .image-converter-saved-preset:not(.image-converter-active-preset) .image-converter-preset-card-saved-in {
@@ -481,7 +487,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	align-items: center;
 	gap: var(--size-2-3);
 	margin-top: auto;
-	padding: var(--size-2-2) var(--size-4-2);
+	padding: 3px 6px;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--radius-s);
 	background-color: var(--background-primary);
@@ -501,8 +507,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-card-result-icon svg {
-	width: 13px;
-	height: 13px;
+	width: 10px;
+	height: 10px;
 }
 
 .image-converter-card-result-text {
