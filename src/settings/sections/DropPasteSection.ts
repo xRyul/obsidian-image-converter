@@ -14,6 +14,9 @@ export class DropPasteSection implements SettingsSection {
         selectedGlobalPreset: (name) => this.applyGlobalPreset(name),
     };
 
+    /** The global preset menu while it is open. */
+    private globalPresetMenu?: Menu;
+
     constructor(
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
@@ -75,8 +78,9 @@ export class DropPasteSection implements SettingsSection {
     }
 
     /**
-     * The global preset dropdown and its menu, and what selecting a preset does.
-     * The tab draws the row again on every update, so it always shows the saved presets.
+     * The global preset picker: a button that looks like a dropdown and opens Obsidian's menu, so the
+     * saved presets and what to do with them share one themed list. The tab draws the row again on
+     * every update, so it always shows the saved presets.
      */
     private renderGlobalPresetRow(setting: Setting): void {
         const { globalPresets } = this.plugin.settings;
@@ -87,42 +91,63 @@ export class DropPasteSection implements SettingsSection {
         } else if (globalPresets.length > 0) {
             setting.setDesc("Apply a saved combination of the presets below.");
         } else {
-            setting.setDesc("No global presets yet. Save the presets below as one from the menu on the right.");
+            setting.setDesc("No global presets yet. Open the list on the right to save the presets below as one.");
         }
 
-        setting
-            .addDropdown((dropdown) => {
-                dropdown.addOption("", "None");
-                for (const preset of globalPresets) {
-                    dropdown.addOption(preset.name, preset.name);
-                }
-                dropdown
-                    .setValue(selected?.name ?? "")
-                    .onChange((name) => {
-                        void this.tab.setControlValue("selectedGlobalPreset", name);
-                    });
-            })
-            .addExtraButton((button) => button
-                .setIcon("more-horizontal")
-                .setTooltip("More options")
-                .onClick(() => this.openGlobalPresetMenu(button.extraSettingsEl)));
+        setting.addButton((button) => {
+            // Obsidian closes an open menu on mousedown, before the click, so a click on the button
+            // would open it again. Note on pointerdown, which comes first, whether it was open.
+            let menuWasOpen = false;
+            button.buttonEl.addEventListener("pointerdown", () => {
+                menuWasOpen = this.globalPresetMenu !== undefined;
+            });
+            button
+                .setButtonText(selected?.name ?? "None")
+                .setClass("dropdown")
+                .onClick(() => {
+                    if (menuWasOpen) {
+                        menuWasOpen = false;
+                        return;
+                    }
+                    this.openGlobalPresetMenu(button.buttonEl);
+                });
+            button.buttonEl.setAttr("aria-haspopup", "menu");
+        });
     }
 
+    /** Lists the saved global presets, with a check on the selected one, then what can be done with them. */
     private openGlobalPresetMenu(buttonEl: HTMLElement): void {
         const selected = this.getSelectedGlobalPreset();
+        const selectedValue = selected?.name ?? "";
         const menu = new Menu();
+        const choices = [{ value: "", label: "None" }, ...this.plugin.settings.globalPresets.map(
+            (preset) => ({ value: preset.name, label: preset.name })
+        )];
+        for (const { value, label } of choices) {
+            menu.addItem((item) => item
+                .setTitle(label)
+                .setChecked(value === selectedValue)
+                .onClick(() => {
+                    if (value !== selectedValue) void this.tab.setControlValue("selectedGlobalPreset", value);
+                }));
+        }
+        menu.addSeparator();
         menu.addItem((item) => item
             .setTitle("Save current choices as new preset…")
             .setIcon("plus")
             .onClick(() => this.saveGlobalPreset()));
         if (selected) {
-            menu.addSeparator();
             menu.addItem((item) => item
                 .setTitle(`Delete "${selected.name}"`)
                 .setIcon("trash")
                 .setWarning(true)
                 .onClick(() => this.deleteGlobalPreset(selected)));
         }
+        menu.onHide(() => {
+            if (this.globalPresetMenu === menu) this.globalPresetMenu = undefined;
+        });
+        this.globalPresetMenu = menu;
+        // Under the button, lined up with its right edge
         const rect = buttonEl.getBoundingClientRect();
         menu.showAtPosition({ x: rect.right, y: rect.bottom, left: true }, buttonEl.doc);
     }

@@ -87,22 +87,26 @@ function renderGlobalPresetRow(tab: ImageConverterSettingTab) {
   const setting = new Setting(document.createElement('div'));
   definitionNamed(tab, 'Global preset').render(setting);
   return {
-    select: setting.controlEl.querySelector('select') as HTMLSelectElement,
-    menuButton: setting.controlEl.querySelector('button') as HTMLButtonElement,
+    button: setting.controlEl.querySelector('button') as HTMLButtonElement,
     desc: setting.descEl.textContent,
   };
 }
 
-/** Opens the "Global preset" row's menu and returns its items. */
-function openGlobalPresetMenu(tab: ImageConverterSettingTab): MenuItem[] {
-  click(renderGlobalPresetRow(tab).menuButton);
-  return (Menu as any).lastShown.items;
+/** The menu the "Global preset" button opened last. */
+function shownMenu(): Menu {
+  return (Menu as any).lastShown;
 }
 
-/** Picks an option, as the user does: the dropdown then stores it through the tab. */
-function chooseOption(select: HTMLSelectElement, value: string) {
-  select.value = value;
-  select.dispatchEvent(new Event('change'));
+/** Opens the "Global preset" row's menu and returns its items. */
+function openGlobalPresetMenu(tab: ImageConverterSettingTab): MenuItem[] {
+  click(renderGlobalPresetRow(tab).button);
+  return (shownMenu() as any).items;
+}
+
+function menuItem(items: MenuItem[], title: string): MenuItem {
+  const item = items.find(menuEntry => menuEntry.title === title);
+  if (!item) throw new Error(`No menu item "${title}"`);
+  return item;
 }
 
 function findCard(page: PresetCategoryPage, name: string): HTMLElement {
@@ -679,13 +683,14 @@ describe('Settings defaults, global preset application, and field constraints (1
     }
   });
 
-  it('11.7 Global preset application: selecting and resetting via dropdown updates selected presets', async () => {
+  it('11.7 Global preset application: selecting and resetting from the global preset menu updates selected presets', async () => {
     const setControlValue = vi.spyOn(tab, 'setControlValue');
-    const { select } = renderGlobalPresetRow(tab);
-    expect(Array.from(select.options, option => option.value)).toEqual(['', 'WebP 75']);
+    plugin.settings.selectedGlobalPreset = '';
+    let items = openGlobalPresetMenu(tab);
+    expect(items.slice(0, 2).map(item => item.title)).toEqual(['None', 'WebP 75']);
 
     // Apply built-in global preset "WebP 75"
-    chooseOption(select, 'WebP 75');
+    menuItem(items, 'WebP 75').trigger();
     expect(setControlValue).toHaveBeenLastCalledWith('selectedGlobalPreset', 'WebP 75');
     await setControlValue.mock.results.at(-1)?.value;
 
@@ -696,7 +701,8 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(plugin.settings.nonDestructiveResizeSettings.selectedResizePreset).toBe(DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset);
 
     // Reset to None
-    chooseOption(select, '');
+    items = openGlobalPresetMenu(tab);
+    menuItem(items, 'None').trigger();
     await setControlValue.mock.results.at(-1)?.value;
     expect(plugin.settings.selectedGlobalPreset).toBe('');
     expect(plugin.settings.selectedFolderPreset).toBe(DEFAULT_SETTINGS.selectedFolderPreset);
@@ -937,22 +943,56 @@ describe('Declarative settings tab', () => {
     // A selection that names no saved global preset shows as "None"
     plugin.settings.selectedGlobalPreset = 'missing combination';
     const missing = renderGlobalPresetRow(tab);
-    expect(missing.select.value).toBe('');
+    expect(missing.button.textContent).toBe('None');
     expect(missing.desc).toBe('Apply a saved combination of the presets below.');
 
     plugin.settings.globalPresets = [];
-    expect(renderGlobalPresetRow(tab).desc).toBe('No global presets yet. Save the presets below as one from the menu on the right.');
+    expect(renderGlobalPresetRow(tab).desc).toBe('No global presets yet. Open the list on the right to save the presets below as one.');
   });
 
-  it('offers to delete a global preset in the row menu only while one is selected', () => {
+  it('lists the global presets in the menu with a check on the selected one, then what can be done with them', () => {
     plugin.settings.selectedGlobalPreset = '';
-    expect(openGlobalPresetMenu(tab).map(item => item.title)).toEqual(['Save current choices as new preset…']);
+    expect(renderGlobalPresetRow(tab).button.textContent).toBe('None');
+    expect(openGlobalPresetMenu(tab).map(item => [item.title, item.checked])).toEqual([
+      ['None', true],
+      ['WebP 75', false],
+      ['Save current choices as new preset…', null],
+    ]);
 
     plugin.settings.selectedGlobalPreset = 'WebP 75';
-    expect(openGlobalPresetMenu(tab).map(item => [item.title, item.warning])).toEqual([
-      ['Save current choices as new preset…', false],
-      ['Delete "WebP 75"', true],
+    expect(renderGlobalPresetRow(tab).button.textContent).toBe('WebP 75');
+    expect(openGlobalPresetMenu(tab).map(item => [item.title, item.checked, item.warning])).toEqual([
+      ['None', false, false],
+      ['WebP 75', true, false],
+      ['Save current choices as new preset…', null, false],
+      ['Delete "WebP 75"', null, true],
     ]);
+  });
+
+  it('leaves the settings alone when the selected global preset is picked again', () => {
+    const setControlValue = vi.spyOn(tab, 'setControlValue');
+    plugin.settings.selectedGlobalPreset = 'WebP 75';
+
+    menuItem(openGlobalPresetMenu(tab), 'WebP 75').trigger();
+
+    expect(setControlValue).not.toHaveBeenCalled();
+  });
+
+  it('closes the global preset menu when its button is pressed again, instead of opening it again', () => {
+    const { button } = renderGlobalPresetRow(tab);
+    click(button);
+    const menu = shownMenu();
+
+    // Obsidian closes an open menu on mousedown, after pointerdown and before the click
+    button.dispatchEvent(new Event('pointerdown'));
+    menu.hide();
+    click(button);
+    expect(shownMenu()).toBe(menu);
+
+    // With the menu closed, the next press opens it
+    button.dispatchEvent(new Event('pointerdown'));
+    click(button);
+    expect(shownMenu()).not.toBe(menu);
   });
 
   it('saves the selected presets as a new global preset from the row menu, and selects it', async () => {
@@ -964,7 +1004,7 @@ describe('Declarative settings tab', () => {
       this.callback('My combination');
     });
 
-    openGlobalPresetMenu(tab)[0].trigger();
+    menuItem(openGlobalPresetMenu(tab), 'Save current choices as new preset…').trigger();
     await vi.waitFor(() => expect(save).toHaveBeenCalled());
 
     expect(plugin.settings.globalPresets.at(-1)).toEqual({
@@ -978,7 +1018,7 @@ describe('Declarative settings tab', () => {
     expect(plugin.settings.selectedGlobalPreset).toBe('My combination');
     expect(plugin.settings.selectedFolderPreset).toBe('Root folder');
     expect(update).toHaveBeenCalled();
-    expect(renderGlobalPresetRow(tab).select.value).toBe('My combination');
+    expect(renderGlobalPresetRow(tab).button.textContent).toBe('My combination');
   });
 
   it('deletes the selected global preset from the row menu and keeps the presets it selected', async () => {
@@ -991,7 +1031,7 @@ describe('Declarative settings tab', () => {
       this.callback();
     });
 
-    openGlobalPresetMenu(tab)[1].trigger();
+    menuItem(openGlobalPresetMenu(tab), 'Delete "WebP 75"').trigger();
     await vi.waitFor(() => expect(update).toHaveBeenCalled());
 
     expect(save).toHaveBeenCalledTimes(1);

@@ -554,10 +554,12 @@ export class MenuItem {
   title = '';
   icon = '';
   warning = false;
+  checked: boolean | null = null;
   private click: (() => void) | null = null;
   setTitle(title: string) { this.title = title; return this; }
   setIcon(iconName: string) { this.icon = iconName; return this; }
   setWarning(isWarning: boolean) { this.warning = isWarning; return this; }
+  setChecked(checked: boolean | null) { this.checked = checked; return this; }
   onClick(cb: () => void) { this.click = cb; return this; }
   trigger() { this.click?.(); }
 }
