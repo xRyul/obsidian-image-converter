@@ -227,40 +227,15 @@ export class PresetCategoryView {
                         `Are you sure you want to delete the preset "${preset.name}"?`,
                         "Delete",
                         () => {
-                            if (activePresetSetting === "selectedFolderPreset") {
-                                this.plugin.settings.folderPresets = this.plugin.settings.folderPresets.filter(
-                                    (presetItem) => presetItem.name !== preset.name
-                                );
-                                this.plugin.settings.selectedFolderPreset = DEFAULT_SETTINGS.selectedFolderPreset;
-                            } else if (activePresetSetting === "selectedFilenamePreset") {
-                                this.plugin.settings.filenamePresets = this.plugin.settings.filenamePresets.filter(
-                                    (presetItem) => presetItem.name !== preset.name
-                                );
-                                this.plugin.settings.selectedFilenamePreset = DEFAULT_SETTINGS.selectedFilenamePreset;
-                            } else if (activePresetSetting === "selectedConversionPreset") {
-                                this.plugin.settings.conversionPresets = this.plugin.settings.conversionPresets.filter(
-                                    (presetItem) => presetItem.name !== preset.name
-                                );
-                                this.plugin.settings.selectedConversionPreset = DEFAULT_SETTINGS.selectedConversionPreset;
-                            } else if (activePresetSetting === "selectedLinkFormatPreset") {
-                                    this.plugin.settings.linkFormatSettings.linkFormatPresets =
-                                        this.plugin.settings.linkFormatSettings.linkFormatPresets.filter(
-                                            (presetItem) => presetItem.name !== preset.name
-                                        );
-                                if (this.plugin.settings.linkFormatSettings.selectedLinkFormatPreset === preset.name) {
-                                    this.plugin.settings.linkFormatSettings.selectedLinkFormatPreset =
-                                        DEFAULT_SETTINGS.linkFormatSettings.selectedLinkFormatPreset;
-                                }
-                            } else if (activePresetSetting === "selectedResizePreset") { // Add this case
-                                this.plugin.settings.nonDestructiveResizeSettings.resizePresets =
-                                    this.plugin.settings.nonDestructiveResizeSettings.resizePresets.filter(
-                                        (presetItem) => presetItem.name !== preset.name
-                                    );
-                                // Reset to default if the deleted preset was the active one
-                                if (this.plugin.settings.nonDestructiveResizeSettings.selectedResizePreset === preset.name) {
-                                    this.plugin.settings.nonDestructiveResizeSettings.selectedResizePreset =
-                                        DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset;
-                                }
+                            const { settings } = this.plugin;
+                            const presets = getPresets(settings, activePresetSetting);
+                            const index = presets.findIndex(presetItem => presetItem.name === preset.name);
+                            if (index !== -1) presets.splice(index, 1);
+                            // Only the selected preset's deletion changes the selection: to the
+                            // category's built-in default, which can't be deleted
+                            if (getSelectedPresetName(settings, activePresetSetting) === preset.name) {
+                                const defaultName = getSelectedPresetName(DEFAULT_SETTINGS, activePresetSetting);
+                                if (defaultName !== undefined) setSelectedPresetName(settings, activePresetSetting, defaultName);
                             }
 
                             this.onSelectionChange();

@@ -6,6 +6,7 @@ import { AvailableVariablesModal } from '../../../src/settings/modals/AvailableV
 import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
 import { SaveGlobalPresetModal } from '../../../src/settings/modals/SaveGlobalPresetModal';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import { getPresets, getSelectedPresetName, setSelectedPresetName } from '../../../src/settings/presets/presetCategories';
 import type { ConversionPreset, FilenamePreset } from '../../../src/settings/types';
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
 import { App, Menu, MenuItem, Notice, Platform, Setting } from 'obsidian';
@@ -694,6 +695,40 @@ describe('Settings defaults, global preset application, and field constraints (1
 
     expect(plugin.settings.selectedFilenamePreset).toBe(selected);
     expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['folder', 'selectedFolderPreset'],
+    ['filename', 'selectedFilenamePreset'],
+    ['conversion', 'selectedConversionPreset'],
+    ['linkformat', 'selectedLinkFormatPreset'],
+    ['resize', 'selectedResizePreset'],
+  ] as const)('deleting an unselected %s preset keeps the selection, and deleting the selected one selects the default', async (category, setting) => {
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    const presets = getPresets(plugin.settings, setting);
+    presets.push({ ...presets[0], name: 'Custom A' } as any, { ...presets[0], name: 'Custom B' } as any);
+    setSelectedPresetName(plugin.settings, setting, 'Custom A');
+    let dialog: ConfirmDialog | undefined;
+    vi.spyOn(ConfirmDialog.prototype, 'open').mockImplementation(function (this: ConfirmDialog) {
+      dialog = this;
+    });
+    const page = openPresetPage(tab, category);
+
+    click(findCard(page, 'Custom B').querySelector('.image-converter-preset-card-actions button.danger'));
+    dialog!.callback();
+    await vi.waitFor(() => expect(() => findCard(page, 'Custom B')).toThrow());
+
+    expect(presets.map(preset => preset.name)).not.toContain('Custom B');
+    expect(getSelectedPresetName(plugin.settings, setting)).toBe('Custom A');
+    expect(activeCardTitle(page)).toBe('Custom A');
+
+    click(findCard(page, 'Custom A').querySelector('.image-converter-preset-card-actions button.danger'));
+    dialog!.callback();
+    await vi.waitFor(() => expect(() => findCard(page, 'Custom A')).toThrow());
+
+    const defaultName = getSelectedPresetName(DEFAULT_SETTINGS, setting);
+    expect(getSelectedPresetName(plugin.settings, setting)).toBe(defaultName);
+    expect(activeCardTitle(page)).toBe(defaultName);
   });
 
   it('switching from adding to editing keeps a single edit form after a redraw', () => {
