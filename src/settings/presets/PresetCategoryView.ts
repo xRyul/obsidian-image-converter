@@ -6,14 +6,15 @@ import { NonDestructiveResizePreset } from "../NonDestructiveResizeSettings";
 import { DEFAULT_SETTINGS } from "../defaults";
 import { ConfirmDialog } from "../modals/ConfirmDialog";
 import { PresetCategoryUIState, PresetUIState } from "../presetUIState";
-import { ActivePresetSetting, ConversionPreset, FilenamePreset, FolderPreset, GlobalPreset } from "../types";
+import { ActivePresetSetting, ConversionPreset, FilenamePreset, FolderPreset } from "../types";
 import { ConversionPresetForm } from "./ConversionPresetForm";
 import { FilenamePresetForm } from "./FilenamePresetForm";
 import { FolderPresetForm } from "./FolderPresetForm";
 import { LinkFormatPresetForm } from "./LinkFormatPresetForm";
 import { PresetSummaries } from "./PresetSummaries";
 import { ResizePresetForm } from "./ResizePresetForm";
-import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName } from "./presetCategories";
+import { getGlobalPresetChoice, getSelectedGlobalPreset } from "./globalPresets";
+import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
 import { addSkipPatternsSetting } from "./skipPatternsSetting";
 
 /** What every preset view shares with the settings tab: the forms, the card summaries and the edit state. */
@@ -42,7 +43,9 @@ export class PresetCategoryView {
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
         readonly category: PresetCategory,
-        private readonly context: PresetViewContext
+        private readonly context: PresetViewContext,
+        /** Called once a card click or a delete has changed the selected preset. */
+        private readonly onSelectionChange: () => void = () => {}
     ) {}
 
     private get uiState(): PresetCategoryUIState<AnyPreset> {
@@ -306,6 +309,7 @@ export class PresetCategoryView {
                                 }
                             }
 
+                            this.onSelectionChange();
                             void this.plugin.saveSettings().then(() => this.display());
                         }
                     ).open();
@@ -335,34 +339,25 @@ export class PresetCategoryView {
             );
         }
 
-        // Activate Preset on Click
+        // The card of the preset the selected global preset saved says so. The stylesheet hides the
+        // tag while that card is also the selected one, so it shows exactly when the two differ.
+        const globalPreset = getSelectedGlobalPreset(this.plugin.settings);
+        if (globalPreset && getGlobalPresetChoice(globalPreset, activePresetSetting) === preset.name) {
+            card.createDiv({ cls: "image-converter-preset-card-saved-in", text: `Saved in "${globalPreset.name}"` });
+        }
+
+        // Selecting a card changes what new images get, never the global preset: that changes only
+        // when the user updates it from the panel's header.
         card.onClickEvent(async () => {
-            const globalPresetChanged = this.updateSelectedGlobalPreset(activePresetSetting, preset.name);
-            if (preset.name !== getSelectedPresetName(this.plugin.settings, activePresetSetting) || globalPresetChanged) {
-                switch (activePresetSetting) {
-                    case "selectedFolderPreset":
-                        this.plugin.settings.selectedFolderPreset = preset.name;
-                        break;
-                    case "selectedFilenamePreset":
-                        this.plugin.settings.selectedFilenamePreset = preset.name;
-                        break;
-                    case "selectedConversionPreset":
-                        this.plugin.settings.selectedConversionPreset = preset.name;
-                        break;
-                    case "selectedLinkFormatPreset":
-                        this.plugin.settings.linkFormatSettings.selectedLinkFormatPreset = preset.name;
-                        break;
-                    case "selectedResizePreset":
-                        this.plugin.settings.nonDestructiveResizeSettings.selectedResizePreset = preset.name;
-                        break;
-                }
-                // Preserve the grid, previews and edit form instead of rebuilding the view.
-                containerEl.querySelectorAll(".image-converter-active-preset").forEach(
-                    activeCard => activeCard.removeClass("image-converter-active-preset")
-                );
-                card.addClass("image-converter-active-preset");
-                await this.plugin.saveSettings();
-            }
+            if (preset.name === getSelectedPresetName(this.plugin.settings, activePresetSetting)) return;
+            setSelectedPresetName(this.plugin.settings, activePresetSetting, preset.name);
+            // Preserve the grid, previews and edit form instead of rebuilding the view.
+            containerEl.querySelectorAll(".image-converter-active-preset").forEach(
+                activeCard => activeCard.removeClass("image-converter-active-preset")
+            );
+            card.addClass("image-converter-active-preset");
+            this.onSelectionChange();
+            await this.plugin.saveSettings();
         });
     }
 
@@ -551,25 +546,6 @@ export class PresetCategoryView {
                 console.error("Error: newPreset is null.");
             }
         });
-    }
-
-    /** Update only the clicked category in the selected global preset, leaving other combinations unchanged. */
-    private updateSelectedGlobalPreset(activePresetSetting: ActivePresetSetting, presetName: string): boolean {
-        const { settings } = this.plugin;
-        const globalPreset = settings.globalPresets.find(preset => preset.name === settings.selectedGlobalPreset);
-        if (!settings.selectedGlobalPreset || !globalPreset) return false;
-
-        const globalPresetKeys: Record<ActivePresetSetting, keyof Omit<GlobalPreset, "name">> = {
-            selectedFolderPreset: "folderPreset",
-            selectedFilenamePreset: "filenamePreset",
-            selectedConversionPreset: "conversionPreset",
-            selectedLinkFormatPreset: "linkFormatPreset",
-            selectedResizePreset: "resizePreset",
-        };
-        const key = globalPresetKeys[activePresetSetting];
-        if (globalPreset[key] === presetName) return false;
-        globalPreset[key] = presetName;
-        return true;
     }
 
     private addSaveButton<

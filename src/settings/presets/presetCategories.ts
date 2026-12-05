@@ -87,3 +87,24 @@ export function getSelectedPresetName(settings: ImageConverterSettings, activePr
             return undefined;
     }
 }
+
+/** Selects the named preset of one category. */
+export function setSelectedPresetName(settings: ImageConverterSettings, activePresetSetting: ActivePresetSetting, name: string): void {
+    switch (activePresetSetting) {
+        case "selectedFolderPreset":
+            settings.selectedFolderPreset = name;
+            break;
+        case "selectedFilenamePreset":
+            settings.selectedFilenamePreset = name;
+            break;
+        case "selectedConversionPreset":
+            settings.selectedConversionPreset = name;
+            break;
+        case "selectedLinkFormatPreset":
+            settings.linkFormatSettings.selectedLinkFormatPreset = name;
+            break;
+        case "selectedResizePreset":
+            settings.nonDestructiveResizeSettings.selectedResizePreset = name;
+            break;
+    }
+}

@@ -1,0 +1,221 @@
+import { App, ButtonComponent, Menu, setIcon } from "obsidian";
+import ImageConverterPlugin from "../../main";
+import { ConfirmDialog } from "../modals/ConfirmDialog";
+import { SaveGlobalPresetModal } from "../modals/SaveGlobalPresetModal";
+import { SettingsTabActions } from "../settingsSection";
+import { GlobalPreset } from "../types";
+import {
+    getChangedCategories,
+    getSelectedGlobalPreset,
+    listCategories,
+    saveSelectionInGlobalPreset,
+} from "./globalPresets";
+import { PresetCategory } from "./presetCategories";
+
+/** The settings a preset sets, named so the panel says it leaves the rest of the tab alone. */
+export const PRESET_SCOPE = "folder, filename, conversion, link format and resize";
+
+/**
+ * Puts a button's text in a span that can end in an ellipsis, so a long preset name shortens the
+ * button instead of pushing the header's buttons onto a line of their own.
+ */
+function setShrinkingText(button: ButtonComponent, text: string): void {
+    button.buttonEl.empty();
+    button.buttonEl.addClass("image-converter-global-preset-shrink");
+    button.buttonEl.createSpan({ cls: "image-converter-global-preset-button-text", text });
+}
+
+/**
+ * The top of the Drop/paste preset panel: the global preset picker and a line on what it does.
+ * Picking a card never changes the global preset. While the selection differs from what the preset
+ * saved, the header offers Revert, Update and Save as new, and the line under it says what differs.
+ * With no preset selected it offers Save as new alone, so the picker's menu only lists presets.
+ */
+export class GlobalPresetHeader {
+    private containerEl?: HTMLElement;
+    /** The global preset menu while it is open. */
+    private menu?: Menu;
+
+    constructor(
+        private readonly app: App,
+        private readonly plugin: ImageConverterPlugin,
+        private readonly tab: SettingsTabActions
+    ) {}
+
+    render(containerEl: HTMLElement): void {
+        this.containerEl = containerEl;
+        this.refresh();
+    }
+
+    /** Draws the header again from the settings, as picking a card needs. */
+    refresh(): void {
+        const { containerEl } = this;
+        if (!containerEl) return;
+        containerEl.empty();
+
+        const selected = getSelectedGlobalPreset(this.plugin.settings);
+        const changed = selected ? getChangedCategories(this.plugin.settings, selected) : [];
+
+        const bar = containerEl.createDiv("image-converter-global-preset-bar");
+        const picker = bar.createDiv("image-converter-global-preset-picker");
+        setIcon(picker.createSpan({ cls: "image-converter-global-preset-icon" }), "layers");
+        picker.createSpan({ cls: "image-converter-global-preset-label", text: "Preset" });
+        this.addMenuButton(picker, selected, changed);
+
+        const modified = selected !== undefined && changed.length > 0;
+        // A selected preset that matches the selection has nothing to save
+        if (!selected || modified) {
+            const actions = bar.createDiv("image-converter-global-preset-actions");
+            if (modified) {
+                new ButtonComponent(actions)
+                    .setButtonText("Revert")
+                    .setTooltip(`Select what "${selected.name}" saved again`)
+                    .onClick(() => void this.tab.setControlValue("selectedGlobalPreset", selected.name));
+                const update = new ButtonComponent(actions)
+                    .setCta()
+                    .setTooltip(`Save the picks below in "${selected.name}"`)
+                    .onClick(() => void this.updatePreset(selected));
+                setShrinkingText(update, `Update "${selected.name}"`);
+            }
+            new ButtonComponent(actions)
+                .setButtonText("Save as new…")
+                .onClick(() => this.saveAsNewPreset());
+        }
+
+        containerEl.createEl("p", {
+            cls: "image-converter-global-preset-status",
+            text: this.describe(selected, changed),
+        });
+    }
+
+    private describe(selected: GlobalPreset | undefined, changed: PresetCategory[]): string {
+        if (selected && changed.length > 0) {
+            const list = listCategories(changed);
+            const verb = changed.length === 1 ? "differs" : "differ";
+            return `${list.charAt(0).toUpperCase()}${list.slice(1)} ${verb} from "${selected.name}". `
+                + `New images get what you picked below; "${selected.name}" stays as saved until you update it.`;
+        }
+        if (selected) {
+            return `Sets ${PRESET_SCOPE} below. Picking another card leaves "${selected.name}" as saved until you update it.`;
+        }
+        if (this.plugin.settings.globalPresets.length > 0) {
+            return `Pick a preset to set ${PRESET_SCOPE} below in one go.`;
+        }
+        return `No presets yet. Save as new keeps the ${PRESET_SCOPE} below as one.`;
+    }
+
+    /**
+     * The picker: a button that looks like a dropdown and opens Obsidian's menu, so the saved
+     * presets and what to do with them share one themed list.
+     */
+    private addMenuButton(containerEl: HTMLElement, selected: GlobalPreset | undefined, changed: PresetCategory[]): void {
+        const button = new ButtonComponent(containerEl);
+        // Obsidian closes an open menu on mousedown, before the click, so a click on the button
+        // would open it again. Note on pointerdown, which comes first, whether it was open.
+        let menuWasOpen = false;
+        button.buttonEl.addEventListener("pointerdown", () => {
+            menuWasOpen = this.menu !== undefined;
+        });
+        setShrinkingText(button, selected?.name ?? "None");
+        button
+            .setClass("dropdown")
+            .onClick(() => {
+                if (menuWasOpen) {
+                    menuWasOpen = false;
+                    return;
+                }
+                this.openMenu(button.buttonEl, selected, changed);
+            });
+        button.buttonEl.setAttr("aria-haspopup", "menu");
+    }
+
+    /** Lists the saved global presets, with a check on the selected one, then Delete for that one. */
+    private openMenu(buttonEl: HTMLElement, selected: GlobalPreset | undefined, changed: PresetCategory[]): void {
+        const selectedValue = selected?.name ?? "";
+        const menu = new Menu();
+        const choices = [{ value: "", label: "None" }, ...this.plugin.settings.globalPresets.map(
+            (preset) => ({ value: preset.name, label: preset.name })
+        )];
+        for (const { value, label } of choices) {
+            menu.addItem((item) => item
+                .setTitle(label)
+                .setChecked(value === selectedValue)
+                .onClick(() => {
+                    if (value === selectedValue) return;
+                    const select = () => void this.tab.setControlValue("selectedGlobalPreset", value);
+                    if (selected && changed.length > 0) {
+                        this.confirmSwitch(selected, changed, value ? `"${label}"` : "None", select);
+                    } else {
+                        select();
+                    }
+                }));
+        }
+        if (selected) {
+            menu.addSeparator();
+            menu.addItem((item) => item
+                .setTitle(`Delete "${selected.name}"`)
+                .setIcon("trash")
+                .setWarning(true)
+                .onClick(() => this.deletePreset(selected)));
+        }
+        menu.onHide(() => {
+            if (this.menu === menu) this.menu = undefined;
+        });
+        this.menu = menu;
+        // Under the button, lined up with its left edge
+        const rect = buttonEl.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom }, buttonEl.doc);
+    }
+
+    /** Selecting another preset replaces picks the selected one never saved, so ask first. */
+    private confirmSwitch(selected: GlobalPreset, changed: PresetCategory[], target: string, select: () => void): void {
+        new ConfirmDialog(
+            this.app,
+            "Switch preset",
+            `Your ${listCategories(changed)} choice${changed.length === 1 ? " isn't" : "s aren't"} saved in "${selected.name}". `
+                + `Switching to ${target} replaces ${changed.length === 1 ? "it" : "them"}.`,
+            "Switch",
+            select
+        ).open();
+    }
+
+    /** Saves the five selected presets in the selected global preset. */
+    private async updatePreset(preset: GlobalPreset): Promise<void> {
+        saveSelectionInGlobalPreset(this.plugin.settings, preset);
+        await this.plugin.saveSettings();
+        this.tab.update();
+    }
+
+    private saveAsNewPreset(): void {
+        new SaveGlobalPresetModal(this.app, this.plugin, (presetName) => {
+            const newPreset: GlobalPreset = {
+                name: presetName,
+                folderPreset: "",
+                filenamePreset: "",
+                conversionPreset: "",
+                linkFormatPreset: "",
+                resizePreset: "",
+            };
+            saveSelectionInGlobalPreset(this.plugin.settings, newPreset);
+            this.plugin.settings.globalPresets.push(newPreset);
+            // Selecting it changes none of the five presets: it holds the ones already selected
+            void this.tab.setControlValue("selectedGlobalPreset", presetName);
+        }).open();
+    }
+
+    /** Deletes the global preset and selects "None", keeping the five presets as they are. */
+    private deletePreset(preset: GlobalPreset): void {
+        const { settings } = this.plugin;
+        new ConfirmDialog(
+            this.app,
+            "Confirm Delete",
+            `Are you sure you want to delete the preset "${preset.name}"?`,
+            "Delete",
+            () => {
+                settings.globalPresets = settings.globalPresets.filter((presetItem) => presetItem.name !== preset.name);
+                settings.selectedGlobalPreset = "";
+                void this.plugin.saveSettings().then(() => this.tab.update());
+            }
+        ).open();
+    }
+}

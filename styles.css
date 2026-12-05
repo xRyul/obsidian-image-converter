@@ -105,8 +105,8 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
  * category, then that category's description, preset cards and form. Obsidian lays a setting row
  * out as a name beside a control, so this row stacks its parts instead.
  *
- * The row is a shaded panel inside the card, under the "Preset" row, so everything a preset sets
- * reads as one block. Mixing toward the text colour lightens it in dark themes and darkens it in
+ * The row is a shaded panel inside the card, headed by the global preset picker, so the preset
+ * and everything it sets read as one block. Mixing toward the text colour lightens it in dark themes and darkens it in
  * light ones. Its margin and padding add up to the card's own padding, so its content lines up
  * with the rows around it, and its edges replace the separators above and below it. The selectors
  * name the settings group, to win over the padding and background Obsidian gives its rows.
@@ -122,14 +122,93 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	background-color: var(--image-converter-preset-panel);
 }
 
+/*
+ * The panel is the group's first row, so space it from the card's top edge as its margins do at the
+ * sides. The card pads instead of the panel, because a top margin would collapse through the card.
+ */
+.setting-group .setting-items:has(> .setting-item.image-converter-preset-tabs-row:first-child) {
+	padding-top: var(--size-4-2);
+}
+
 .setting-group .setting-items > .setting-item.image-converter-preset-tabs-row::before,
 .setting-group .setting-items > .setting-item.image-converter-preset-tabs-row + .setting-item::before {
 	content: none;
 }
 
-/* Obsidian spaces a row's first part from its control; here the segmented control spans the row */
-.setting-item.image-converter-preset-tabs-row > .image-converter-preset-tabs {
+/* Obsidian spaces a row's first part from its control; here each part spans the row */
+.setting-item.image-converter-preset-tabs-row > * {
 	margin: 0;
+}
+
+/*
+ * The global preset header: the picker and, while the selected presets differ from what it saved,
+ * Revert, Update and Save as new on the same line. A line under it says what it does. The preset
+ * name in the picker and in Update shortens with an ellipsis before the buttons move to a line of
+ * their own, which they do only in a narrow panel.
+ */
+.image-converter-global-preset {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+}
+
+.image-converter-global-preset-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-2) var(--size-4-3);
+}
+
+.image-converter-global-preset-picker,
+.image-converter-global-preset-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-width: 0;
+}
+
+.image-converter-global-preset-picker > *,
+.image-converter-global-preset-actions > * {
+	flex: none;
+}
+
+.image-converter-global-preset-bar .image-converter-global-preset-shrink {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+.image-converter-global-preset-button-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@container (max-width: 420px) {
+	.image-converter-global-preset-bar {
+		flex-wrap: wrap;
+	}
+}
+
+.image-converter-global-preset-icon {
+	display: flex;
+	color: var(--text-accent);
+}
+
+.image-converter-global-preset-icon svg {
+	width: 18px;
+	height: 18px;
+}
+
+.image-converter-global-preset-label {
+	font-weight: var(--font-semibold);
+}
+
+.image-converter-global-preset-status {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
 }
 
 .image-converter-preset-tabs {
@@ -147,6 +226,7 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-preset-tabs .image-converter-preset-tab {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -193,6 +273,22 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* A dot on the segment whose selected preset is not the one the global preset saved */
+.image-converter-preset-tab-changed {
+	display: none;
+	position: absolute;
+	top: 5px;
+	right: 6px;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background-color: var(--color-orange);
+}
+
+.image-converter-preset-tab.is-changed .image-converter-preset-tab-changed {
+	display: block;
 }
 
 .image-converter-preset-tabs-row .image-converter-preset-group {
@@ -317,6 +413,21 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 
 .image-converter-active-preset .image-converter-preset-card-check {
 	display: flex;
+}
+
+/* The card the global preset saved, shown only while another card in the category is selected */
+.image-converter-preset-card-saved-in {
+	align-self: flex-start;
+	margin-top: var(--size-4-2);
+	padding: 1px var(--size-4-2);
+	border-radius: var(--radius-l);
+	background-color: color-mix(in oklch, var(--interactive-accent) 20%, transparent);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+}
+
+.image-converter-active-preset .image-converter-preset-card-saved-in {
+	display: none;
 }
 
 /*
