@@ -250,6 +250,71 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     expect(ffm.combinePath('/', 'file.png')).toBe('file.png');
     expect(ffm.combinePath('Folder', 'file.png')).toBe('Folder/file.png');
   });
+
+  describe('previewDestinationDirectory, for the folder cards', () => {
+    const image = () => new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const noteFolder = { text: 'Notes/Topic', source: "the note's folder" };
+
+    it('3.13 DEFAULT reads the attachment setting and never asks Obsidian, which would create the folder', async () => {
+      const { app, ffm } = makeDepsDest({ attachmentFolderPath: './assets' });
+      app.fileManager.getAvailablePathForAttachment = vi.fn();
+      const preview = await ffm.previewDestinationDirectory({ type: 'DEFAULT', name: 'Default' }, image(), active);
+      expect(preview).toEqual({ parts: [noteFolder, { text: 'assets' }] });
+      expect(app.fileManager.getAvailablePathForAttachment).not.toHaveBeenCalled();
+    });
+
+    it('3.14 DEFAULT with a fixed attachment folder shows it as it is', async () => {
+      const { ffm } = makeDepsDest({ attachmentFolderPath: 'Attachments/Images' });
+      const preview = await ffm.previewDestinationDirectory({ type: 'DEFAULT', name: 'Default' }, image(), active);
+      expect(preview).toEqual({ parts: [{ text: 'Attachments/Images' }] });
+    });
+
+    it('3.15 ROOT has no pieces, and CURRENT is the note\'s folder, not a folder named after the note', async () => {
+      const { ffm } = makeDepsDest();
+      expect(await ffm.previewDestinationDirectory({ type: 'ROOT', name: 'Root' }, image(), active)).toEqual({ parts: [] });
+      expect(await ffm.previewDestinationDirectory({ type: 'CURRENT', name: 'Current' }, image(), active)).toEqual({ parts: [noteFolder] });
+    });
+
+    it('3.16 CUSTOM marks the pieces that come from variables', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewDestinationDirectory(
+        { type: 'CUSTOM', name: 'Per note', customTemplate: 'Attachments/{notename}' }, image(), active
+      );
+      expect(preview).toEqual({ parts: [{ text: 'Attachments' }, { text: 'Active', source: '{notename}' }] });
+    });
+
+    it('3.17 CUSTOM keeps a slash inside a variable in one piece', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewDestinationDirectory(
+        { type: 'CUSTOM', name: 'Dated', customTemplate: 'Archive/{date:YYYY/MM}' }, image(), active
+      ) as any;
+      expect(preview.parts).toHaveLength(2);
+      expect(preview.parts[1].source).toBe('{date:YYYY/MM}');
+    });
+
+    it.each([
+      ['CUSTOM', { type: 'CUSTOM', name: 'Custom', customTemplate: '{notename}/pics:*?' }],
+      ['SUBFOLDER', { type: 'SUBFOLDER', name: 'Sub' }],
+    ] as const)('3.18 %s pieces add up to the folder that saving uses', async (_type, preset) => {
+      const { ffm, settings } = makeDepsDest();
+      settings.subfolderTemplate = '{notename}/pics:*?';
+      const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+      const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+      const saved = await ffm.determineDestination(image(), active, conv, fname, preset as FolderPreset);
+      const preview = await ffm.previewDestinationDirectory(preset as FolderPreset, image(), active) as any;
+      expect(preview.parts.map((part: any) => part.text).join('/')).toBe(saved.destinationPath);
+    });
+
+    it('3.19 a template that saving would refuse shows why, and an empty one says it is missing', async () => {
+      const { ffm } = makeDepsDest();
+      const rootNote = fakeTFile({ path: 'Root.md', name: 'Root.md', basename: 'Root', parent: { path: '/', name: '/', parent: null, children: [] } as any });
+      const refused = await ffm.previewDestinationDirectory(
+        { type: 'CUSTOM', name: 'Parent', customTemplate: '{parentfolder}/img' }, image(), rootNote
+      );
+      expect((refused as any).error).toContain('{parentfolder}');
+      expect(await ffm.previewDestinationDirectory({ type: 'CUSTOM', name: 'Empty' }, image(), active)).toEqual({ error: 'No folder template' });
+    });
+  });
 });
 
 // -----------------------------------------------------------------------------

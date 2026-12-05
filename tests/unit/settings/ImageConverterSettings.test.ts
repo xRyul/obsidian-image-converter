@@ -500,8 +500,12 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(header.status).toBe(`${name} differs from "Custom combination". New images get what you picked below; "Custom combination" stays as saved until you update it.`);
     expect(header.actions.map(button => button.textContent)).toEqual(['Revert', 'Update "Custom combination"', 'Save as new…']);
     expect(segment(page, category).classList.contains('is-changed')).toBe(true);
-    // The card the preset saved says so; the stylesheet shows the tag while that card isn't selected
-    expect(savedCard.querySelector('.image-converter-preset-card-saved-in')?.textContent).toBe('Saved in "Custom combination"');
+    // The card the preset saved says so, in the header's marker slot beside the tick so no card
+    // changes size; the stylesheet shows the mark while that card isn't selected
+    expect(savedCard.classList.contains('image-converter-saved-preset')).toBe(true);
+    const savedMark = savedCard.querySelector('.image-converter-preset-card-header .image-converter-preset-card-marker .image-converter-preset-card-saved-in');
+    expect(savedMark?.getAttribute('aria-label')).toBe('Saved in "Custom combination"');
+    expect(card.classList.contains('image-converter-saved-preset')).toBe(false);
     expect(card.querySelector('.image-converter-preset-card-saved-in')).toBeNull();
 
     click(savedCard);
@@ -1337,6 +1341,28 @@ describe('Declarative settings tab', () => {
     expect(builtIn.querySelector('.image-converter-preset-card-actions')).toBeNull();
     expect(custom.querySelector('.image-converter-preset-card-lock')).toBeNull();
     expect(custom.querySelector('.image-converter-preset-card-actions')).toBeTruthy();
+  });
+
+  it('shows on each folder card the folder it saves to, for the note named above the cards, without locks', async () => {
+    const note = { path: 'Notes/Topic/Active.md', basename: 'Active', extension: 'md', parent: { path: 'Notes/Topic' } };
+    (app.workspace.getActiveFile as any).mockReturnValue(note);
+    (app.vault as any).getFiles = () => [];
+    const previewDestinationDirectory = vi.fn(async (preset: any) => (preset.type === 'ROOT'
+      ? { parts: [] }
+      : { parts: [{ text: 'Notes/Topic', source: "the note's folder" }] }));
+    plugin.folderAndFilenameManagement = { previewDestinationDirectory } as any;
+
+    const row = openPresetPage(tab, 'folder');
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(row.containerEl.querySelector('.image-converter-preview-note code')?.textContent).toBe('Notes/Topic/Active.md');
+    expect(row.containerEl.querySelector('.image-converter-preset-card-lock')).toBeNull();
+    const root = findCard(row, 'Root folder');
+    expect(root.querySelector('.image-converter-folder-card-hint')?.textContent).toBe('Top level of the vault');
+    expect(root.querySelector('.image-converter-folder-card-path-text')?.textContent).toBe('/Vault root');
+    const current = findCard(row, 'Same folder as current note');
+    expect(current.querySelector('.image-converter-folder-card-path-text')?.textContent).toBe('Notes/Topic/');
+    expect(current.querySelector('.image-converter-folder-card-path-var')?.textContent).toBe('Notes/Topic');
   });
 
   it('ticks the selected card, and shows the new selection once the global preset changes', async () => {

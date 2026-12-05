@@ -412,13 +412,26 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	height: 13px;
 }
 
-.image-converter-preset-card-check {
-	display: none;
+/*
+ * The header's marker slot takes the same room on every card, shown or not, so a tick or saved mark
+ * appearing never rewraps a title or changes a card's size. Its marks sit on top of each other.
+ */
+.image-converter-preset-card-marker {
+	display: grid;
 	flex: none;
-	align-items: center;
-	justify-content: center;
 	width: 16px;
 	height: 16px;
+}
+
+.image-converter-preset-card-marker > * {
+	grid-area: 1 / 1;
+}
+
+.image-converter-preset-card-check {
+	display: flex;
+	visibility: hidden;
+	align-items: center;
+	justify-content: center;
 	border-radius: 50%;
 	background-color: var(--interactive-accent);
 	color: var(--text-on-accent);
@@ -431,22 +444,144 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 }
 
 .image-converter-active-preset .image-converter-preset-card-check {
-	display: flex;
+	visibility: visible;
 }
 
-/* The card the global preset saved, shown only while another card in the category is selected */
+/*
+ * The card the selected global preset saved, while another card is selected: the global preset's
+ * layers icon, its tooltip naming the preset, and a dashed accent border.
+ */
 .image-converter-preset-card-saved-in {
-	align-self: flex-start;
-	margin-top: var(--size-2-3);
-	padding: 1px var(--size-4-2);
-	border-radius: var(--radius-l);
-	background-color: color-mix(in oklch, var(--interactive-accent) 20%, transparent);
-	color: var(--text-normal);
+	display: flex;
+	visibility: hidden;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-accent);
+}
+
+.image-converter-preset-card-saved-in svg {
+	width: 13px;
+	height: 13px;
+}
+
+.image-converter-saved-preset:not(.image-converter-active-preset) .image-converter-preset-card-saved-in {
+	visibility: visible;
+}
+
+.image-converter-preset-card.image-converter-saved-preset:not(.image-converter-active-preset) {
+	border-style: dashed;
+	border-color: color-mix(in oklch, var(--interactive-accent) 60%, var(--background-modifier-border));
+}
+
+/* The note the folder cards work their folders out for, between the description and the cards */
+.image-converter-preset-tabs-row .image-converter-preset-group-header .setting-item-description:has(+ .image-converter-preview-note) {
+	margin-bottom: var(--size-4-2);
+}
+
+.image-converter-preview-note {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	min-width: 0;
+	margin-bottom: var(--size-4-3);
+	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
 
-.image-converter-active-preset .image-converter-preset-card-saved-in {
-	display: none;
+.image-converter-preview-note-icon {
+	display: flex;
+	flex: none;
+}
+
+.image-converter-preview-note-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.image-converter-preview-note code {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-normal);
+}
+
+/*
+ * Folder cards: the name, one line on what the preset does, then the folder it saves to, the
+ * card's main line. The body grows so the folders line up along the bottom of a row, however
+ * many lines a name wraps to.
+ */
+.image-converter-folder-preset-card .image-converter-preset-card-body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: var(--size-4-2);
+}
+
+.image-converter-folder-card-hint {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.image-converter-folder-card-template {
+	font-family: var(--font-monospace);
+}
+
+.image-converter-folder-card-path {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-3);
+	margin-top: auto;
+	padding: var(--size-2-2) var(--size-4-2);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background-color: var(--background-primary);
+	color: var(--text-normal);
+	font-family: var(--font-monospace);
+	white-space: nowrap;
+}
+
+.image-converter-active-preset .image-converter-folder-card-path {
+	border-color: color-mix(in oklch, var(--interactive-accent) 45%, var(--background-modifier-border));
+}
+
+.image-converter-folder-card-path-icon {
+	display: flex;
+	flex: none;
+	color: var(--text-muted);
+}
+
+.image-converter-folder-card-path-icon svg {
+	width: 13px;
+	height: 13px;
+}
+
+.image-converter-folder-card-path-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.image-converter-folder-card-path-sep {
+	color: var(--text-faint);
+}
+
+/* A piece that changes from note to note; its tooltip says what it came from */
+.image-converter-folder-card-path-var {
+	color: var(--text-accent);
+	text-decoration: underline dotted;
+	text-underline-offset: 3px;
+}
+
+.image-converter-folder-card-path-root {
+	margin-left: var(--size-2-2);
+	color: var(--text-muted);
+	font-family: var(--font-interface);
+}
+
+.image-converter-folder-card-path.is-error {
+	color: var(--text-error);
+	font-family: var(--font-interface);
 }
 
 /*

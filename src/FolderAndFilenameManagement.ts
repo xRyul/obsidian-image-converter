@@ -14,6 +14,43 @@ import { getVaultConfigString } from "./utils/vaultConfig";
 
 const WINDOWS_MAX_PATH = 260;
 
+/** A piece of a folder path, as a folder preset's card shows it. */
+export interface FolderPathPart {
+    text: string;
+    /** What the piece came from, such as `{notename}`, when it changes from note to note. */
+    source?: string;
+}
+
+/** The folder a folder preset saves to, in pieces (none for the vault root), or why it has none. */
+export type FolderPresetPreview = { parts: FolderPathPart[] } | { error: string };
+
+const NOTE_FOLDER_SOURCE = "the note's folder";
+
+/** Splits a folder template at its slashes, except those inside a variable such as `{date:YYYY/MM}`. */
+function splitTemplatePath(template: string): string[] {
+    const segments: string[] = [];
+    let depth = 0;
+    let current = "";
+    for (const char of template) {
+        if (char === "{") depth++;
+        else if (char === "}" && depth > 0) depth--;
+        if (char === "/" && depth === 0) {
+            segments.push(current);
+            current = "";
+        } else {
+            current += char;
+        }
+    }
+    segments.push(current);
+    return segments.filter(segment => segment.trim() !== "");
+}
+
+/** A folder path as one plain piece, or no pieces for the vault root. */
+function plainParts(folder: string): FolderPathPart[] {
+    const normalized = normalizePath(folder);
+    return normalized === "" || normalized === "/" ? [] : [{ text: normalized }];
+}
+
 export class FolderAndFilenameManagement {
     constructor(
         private app: App,
@@ -179,6 +216,76 @@ export class FolderAndFilenameManagement {
                 );
         }
         return destinationDir;
+    }
+
+    /**
+     * The folder a folder preset saves an image to, for the preset's card in the settings. It
+     * follows {@link getDestinationDirectory}, in pieces that say which came from the note or a
+     * variable, and changes nothing in the vault: for the Obsidian default it reads the attachment
+     * folder setting, because `getAvailablePathForAttachment` creates the folder it returns.
+     */
+    async previewDestinationDirectory(
+        preset: FolderPreset,
+        file: File | TFile,
+        activeFile: TFile
+    ): Promise<FolderPresetPreview> {
+        const noteFolder = this.noteFolderParts(activeFile);
+
+        switch (preset.type) {
+            case "DEFAULT": {
+                const attachmentPath = getVaultConfigString(this.app, "attachmentFolderPath");
+                if (attachmentPath.startsWith("./")) {
+                    return { parts: [...noteFolder, ...plainParts(attachmentPath.substring(2))] };
+                }
+                return { parts: plainParts(attachmentPath) };
+            }
+            case "ROOT":
+                return { parts: [] };
+            case "CURRENT":
+                return { parts: noteFolder };
+            case "SUBFOLDER": {
+                const template = this.settings.subfolderTemplate;
+                if (!template) {
+                    return { parts: [...noteFolder, { text: activeFile.basename, source: "{notename}" }] };
+                }
+                const subfolder = await this.previewTemplate(template, file, activeFile);
+                return "error" in subfolder ? subfolder : { parts: [...noteFolder, ...subfolder.parts] };
+            }
+            case "CUSTOM":
+                if (!preset.customTemplate) return { error: "No folder template" };
+                return this.previewTemplate(preset.customTemplate, file, activeFile);
+            default:
+                return { error: "Unknown location" };
+        }
+    }
+
+    /** The folder the note is in, as one piece, or no pieces when the note is in the vault root. */
+    private noteFolderParts(activeFile: TFile): FolderPathPart[] {
+        const folder = activeFile.parent?.path;
+        return !folder || folder === "/" ? [] : [{ text: folder, source: NOTE_FOLDER_SOURCE }];
+    }
+
+    /** A folder template's folder, a piece for each segment between its slashes. */
+    private async previewTemplate(
+        template: string,
+        file: File | TFile,
+        activeFile: TFile
+    ): Promise<FolderPresetPreview> {
+        const validation = this.variableProcessor.validateTemplate(template, { file, activeFile });
+        if (!validation.valid) return { error: validation.errors.join(" ") };
+
+        const parts: FolderPathPart[] = [];
+        for (const segment of splitTemplatePath(template)) {
+            const text = await this.processSubfolderVariables(segment, file, activeFile);
+            if (text === "" || text === "/") continue;
+            parts.push(segment.includes("{") ? { text, source: segment } : { text });
+        }
+
+        // The pieces must add up to the folder that saving uses. Where they don't, such as a
+        // variable that resolves differently on a second call, the card shows that folder whole.
+        const whole = await this.processSubfolderVariables(template, file, activeFile);
+        if (parts.map(part => part.text).join("/") !== whole) return { parts: plainParts(whole) };
+        return { parts };
     }
 
     /**
@@ -740,7 +847,7 @@ export class FolderAndFilenameManagement {
 
     async processSubfolderVariables(
         template: string,
-        file: File,
+        file: File | TFile,
         activeFile: TFile
     ): Promise<string> {
         const context: VariableContext = {

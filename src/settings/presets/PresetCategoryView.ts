@@ -87,6 +87,9 @@ export class PresetCategoryView {
             "image-converter-preset-group-header"
         );
         headerContainer.createEl("p", { text: this.category.description, cls: "setting-item-description" });
+        if (activePresetSetting === "selectedFolderPreset") {
+            this.context.presetSummaries.renderPreviewNote(headerContainer);
+        }
 
         const cardsContainer = groupContainer.createDiv(
             "image-converter-preset-cards"
@@ -180,11 +183,12 @@ export class PresetCategoryView {
         uiState: PresetCategoryUIState<T>
     ): void {
 
+        const isFolderCard = activePresetSetting === "selectedFolderPreset";
         const card = containerEl.createDiv({
             cls: `image-converter-preset-card ${this.isDefaultPreset(preset, activePresetSetting)
                 ? "image-converter-default-preset"
                 : ""
-                } ${isActive ? "image-converter-active-preset" : ""}`,
+                } ${isActive ? "image-converter-active-preset" : ""} ${isFolderCard ? "image-converter-folder-preset-card" : ""}`,
         });
 
         // Preset Name and Summary
@@ -194,8 +198,19 @@ export class PresetCategoryView {
             cls: "image-converter-preset-card-title",
             title: preset.name, // Add the full name as a tooltip
         });
-        // The stylesheet shows the tick on the selected card only, so selecting a card needs no redraw
-        setIcon(cardHeader.createSpan({ cls: "image-converter-preset-card-check" }), "check");
+        // One slot, the same size on every card, holds the tick of the selected card and the mark of the
+        // card the selected global preset saved. The stylesheet shows the tick on the selected card and
+        // the mark while another card is selected, so selecting a card needs no redraw and never
+        // changes the size of a card.
+        const markerSlot = cardHeader.createSpan({ cls: "image-converter-preset-card-marker" });
+        setIcon(markerSlot.createSpan({ cls: "image-converter-preset-card-check" }), "check");
+        const globalPreset = getSelectedGlobalPreset(this.plugin.settings);
+        if (globalPreset && getGlobalPresetChoice(globalPreset, activePresetSetting) === preset.name) {
+            card.addClass("image-converter-saved-preset");
+            const savedMark = markerSlot.createSpan({ cls: "image-converter-preset-card-saved-in" });
+            setIcon(savedMark, "layers");
+            setTooltip(savedMark, `Saved in "${globalPreset.name}"`);
+        }
 
         if (!this.isDefaultPreset(preset, activePresetSetting)) {
             const actionsContainer = cardHeader.createDiv("image-converter-preset-card-actions");
@@ -243,8 +258,9 @@ export class PresetCategoryView {
                         }
                     ).open();
                 });
-        } else {
-            // Built-in presets have no edit or delete; the lock says so where those would be
+        } else if (!isFolderCard) {
+            // Built-in presets have no edit or delete; the lock says so where those would be. Folder
+            // cards go without: most of them are built in, so a lock on each says nothing.
             const lock = cardHeader.createSpan({ cls: "image-converter-preset-card-lock" });
             setIcon(lock, "lock");
             setTooltip(lock, "Built-in preset: it can't be edited or deleted");
@@ -266,13 +282,6 @@ export class PresetCategoryView {
             cardBody.appendChild(
                 this.context.presetSummaries.getConversionPresetSummary(preset as ConversionPreset)
             );
-        }
-
-        // The card of the preset the selected global preset saved says so. The stylesheet hides the
-        // tag while that card is also the selected one, so it shows exactly when the two differ.
-        const globalPreset = getSelectedGlobalPreset(this.plugin.settings);
-        if (globalPreset && getGlobalPresetChoice(globalPreset, activePresetSetting) === preset.name) {
-            card.createDiv({ cls: "image-converter-preset-card-saved-in", text: `Saved in "${globalPreset.name}"` });
         }
 
         // Selecting a card changes what new images get, never the global preset: that changes only
