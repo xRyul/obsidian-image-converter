@@ -9,7 +9,8 @@
 //                  it, quickly. "Copy image" and "Copy as Base64 encoded image" copy the image. Neither
 //                  leaves anything in the plugin that it keeps until it is turned off
 //   popout window  a right-click on an image in a popout window opens the menu there, right-clicking
-//                  again leaves one menu, and one Escape closes it
+//                  again leaves one menu, and one Escape closes it. Enter in the menu's width field
+//                  changes the link there too (#346)
 //   cut and delete Cut and "Delete image and link" take the image's link out of the note as saved, in
 //                  Live Preview and Reading view, and leave the rest of it: also for an image linked
 //                  alone on two lines, and twice on one line. Delete moves the image to the trash
@@ -26,6 +27,7 @@
 	// the image's file, and the width its link gives it
 	const SIZE = [800, 600];
 	const LINK_WIDTH = 500;
+	const noteText = (width) => ["# Right-click menu", "", "The image below is right-clicked again and again.", "", `![[${IMG}/${KEY}.png|${width}]]`, "", "Text after the image.", ""].join("\n");
 	const H = (window.__icContextMenuE2E = window.__icContextMenuE2E || {});
 	// A run in progress keeps its own closure: loading this file again must not replace it
 	const running = () => Boolean(H.status && H.status.startsWith("running"));
@@ -441,6 +443,34 @@
 		REPORT.popoutTrial = t;
 		rec(ctx, "each right-click leaves one menu", !t.error && t.counts.every((n) => n === 1), t.error || countsText(t.counts), "1 after each of 3");
 		rec(ctx, "one Escape closes it", !t.error && t.closed, t.error || (t.closed ? `closed in ${t.hideMs}ms` : `${t.left} left open`), "closed");
+
+		// Each window has its own stack of key scopes: Enter in a field of the menu applies the panel in a
+		// popout window too (#346)
+		const enter = { suite: "popout window", case: "Enter in the width field" };
+		setStatus("popout window · Enter in the width field");
+		const openedAgain = await openMenu(p.wc, p.leaf);
+		const menu = menusIn(popoutDoc).pop();
+		const width = menu?.querySelector("#image-converter-width-input");
+		if (openedAgain !== true || !width) {
+			rec(enter, "the menu has the width field", false, openedAgain === true ? "no width field" : openedAgain, "there");
+			return;
+		}
+		// the menu fills the field from the link a moment after it opens
+		await waitFor(() => width.value !== "", 2000);
+		const r = width.getBoundingClientRect();
+		await click(p.wc, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
+		await wait(80);
+		width.focus();
+		width.select();
+		await cdp(p.wc, "Input.insertText", { text: "420" });
+		await cdp(p.wc, "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" });
+		await cdp(p.wc, "Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+		const closed = await waitFor(() => !menu.isConnected, 2000);
+		rec(enter, "Enter closes the menu", Boolean(closed), closed ? "closed" : "open", "closed");
+		const want = noteText(420);
+		const saved = await waitForSaved(NOTE, want, 5000);
+		const linkOf = (text) => text.split("\n")[4];
+		rec(enter, "Enter changes the link, and saves it", saved === want, linkOf(saved), linkOf(want));
 	}
 
 	// ---------- suite: cut and delete
@@ -640,7 +670,7 @@
 			app.customCss.setTheme("");
 			await ensureFolder(IMG);
 			await ensureBinary(`${IMG}/${KEY}.png`, await drawPng(SIZE[0], SIZE[1]));
-			await ensureFile(NOTE, ["# Right-click menu", "", "The image below is right-clicked again and again.", "", `![[${IMG}/${KEY}.png|${LINK_WIDTH}]]`, "", "Text after the image.", ""].join("\n"));
+			await ensureFile(NOTE, noteText(LINK_WIDTH));
 			await useSettings(SETTINGS);
 			savedClipboard = saveClipboard();
 

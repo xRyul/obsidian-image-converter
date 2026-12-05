@@ -8,8 +8,12 @@
 //   menu      the caption and size fields of the right-click menu change the link of the image that was
 //             right-clicked and no other: not another image on its line (#284), whichever link style
 //             either uses, not an image whose file name ends the clicked one's name. The same image twice
-//             on one line is asked about, then both links change. Live Preview and Reading view, and the
-//             size field with captions turned off
+//             on one line is asked about, then both links change. A web image's link changes, and not
+//             the web image's beside it. Live Preview and Reading view, and the size field with captions
+//             turned off
+//   keys      Enter in the caption or a size field applies them (#346). The arrow keys move the cursor
+//             and step a number, and leave the menu's highlight where it was: the up arrow then Enter
+//             once ran "Delete image and link". Escape closes the menu and changes nothing
 //   general   settings put back, no uncaught errors
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
@@ -161,6 +165,18 @@
 		await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
 		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
 	}
+	// A key pressed on the keyboard, sent to the field that has focus. Keys that type nothing go as
+	// rawKeyDown, as Chromium sends them, so the field does what it does for them (moves the cursor,
+	// steps a number) unless a listener prevents it.
+	const KEYS = { Enter: [13, "\r"], ArrowLeft: [37], ArrowUp: [38], ArrowRight: [39], ArrowDown: [40] };
+	async function pressKey(key) {
+		const [keyCode, text] = KEYS[key];
+		const down = { type: text ? "keyDown" : "rawKeyDown", key, code: key, windowsVirtualKeyCode: keyCode };
+		if (text) Object.assign(down, { text, unmodifiedText: text });
+		await cdp("Input.dispatchKeyEvent", down);
+		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: keyCode });
+		await wait(80);
+	}
 	// Clicks into a field, selects what it holds and types over it, as a person would
 	async function typeInto(input, text) {
 		await clickEl(input);
@@ -255,6 +271,33 @@
 		return text;
 	}
 	const lineOf = (text, n) => text.split("\n")[n];
+
+	// ---------- web images, served from this window
+	const webImages = {};
+	let server = null;
+	let port = 0;
+	async function startWebServer() {
+		if (server) return;
+		const http = require("http");
+		server = http.createServer((req, res) => {
+			const match = /^\/([\w.-]+\.png)/.exec(req.url || "");
+			const data = match && webImages[match[1]];
+			if (!data) {
+				res.writeHead(404);
+				res.end();
+				return;
+			}
+			res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+			res.end(Buffer.from(data));
+		});
+		await new Promise((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", resolve);
+		});
+		port = server.address().port;
+	}
+	// A case's lines name a web image's address as {web}
+	const withWeb = (line) => line.replaceAll("{web}", `http://127.0.0.1:${port}`);
 
 	// ---------- the cases
 
@@ -367,6 +410,37 @@
 			shown: ["antipasta.png: Starter", "pasta.png: Pasta"],
 		},
 		{
+			key: "web-image",
+			what: "a web image beside another web image: change its caption",
+			web: ["cap-web-a.png", "cap-web-b.png"],
+			lines: ["![Web A|200]({web}/cap-web-a.png) ![Web B|200]({web}/cap-web-b.png)"],
+			click: { file: "cap-web-b.png" },
+			captionBefore: "Web B",
+			caption: "New web B",
+			want: ["![Web A|200]({web}/cap-web-a.png) ![New web B|200]({web}/cap-web-b.png)"],
+		},
+		{
+			key: "web-image",
+			mode: "reading",
+			what: "a web image beside another web image: change its caption",
+			web: ["cap-web-a.png", "cap-web-b.png"],
+			lines: ["![Web A|200]({web}/cap-web-a.png) ![Web B|200]({web}/cap-web-b.png)"],
+			click: { file: "cap-web-b.png" },
+			captionBefore: "Web B",
+			caption: "New web B",
+			want: ["![Web A|200]({web}/cap-web-a.png) ![New web B|200]({web}/cap-web-b.png)"],
+		},
+		{
+			key: "web-image-size",
+			what: "a web image: change its size",
+			web: ["cap-web-size.png"],
+			lines: ["![Web size|200]({web}/cap-web-size.png)"],
+			click: { file: "cap-web-size.png" },
+			captionBefore: "Web size",
+			size: ["300", "225"],
+			want: ["![Web size|300x225]({web}/cap-web-size.png)"],
+		},
+		{
 			key: "size-captions-off",
 			what: "two images on one line, captions turned off: change the second's size",
 			settings: { enableImageCaptions: false },
@@ -378,24 +452,28 @@
 		},
 	];
 
-	async function runCase(c) {
+	// Draws the case's images, opens its note and right-clicks the image. Gives the menu and its fields,
+	// or null once it has recorded why not.
+	async function openMenu(c, ctx) {
 		const mode = c.mode || "lp";
-		const ctx = { suite: "menu", mode: mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what };
-		setStatus(`menu · ${ctx.mode} · ${c.key}`);
 		let hue = 20;
-		for (const f of c.files) {
+		for (const f of c.files || []) {
 			await ensureBinary(`${IMG}/${f}`, await drawPng(800, 600, hue));
+			hue += 140;
+		}
+		if (c.web) await startWebServer();
+		for (const f of c.web || []) {
+			webImages[f] = await drawPng(800, 600, hue);
 			hue += 140;
 		}
 		const path = `${DIR}/${c.key}.md`;
 		const header = ["# Captions", "", `${c.what}.`, ""];
-		await openNote(path, [...header, ...c.lines, "", "Text after the images.", ""].join("\n"), mode);
-		const first = header.length;
+		await openNote(path, [...header, ...c.lines.map(withWeb), "", "Text after the images.", ""].join("\n"), mode);
 
 		const img = await imageReady(mode, c.click.file, c.click.nth || 0);
 		if (!img) {
 			rec(ctx, "image drawn", false, `not drawn (images: ${imagesIn(mode).map(fileOf).join(", ") || "none"})`, "drawn");
-			return;
+			return null;
 		}
 		img.scrollIntoView({ block: "center" });
 		await frames(2);
@@ -404,14 +482,14 @@
 		const p = target && freePoint(target);
 		if (!p) {
 			rec(ctx, "the menu opens", false, "no point on the image is free", "menu");
-			return;
+			return null;
 		}
 		await closeAll();
 		await clickAt(p.x, p.y, "right");
 		const menu = await waitFor(() => menusIn()[0], 1500, 20);
 		if (!menu) {
 			rec(ctx, "the menu opens", false, "no menu", "menu");
-			return;
+			return null;
 		}
 		const captionField = menu.querySelector("#image-converter-caption-input");
 		const widthField = menu.querySelector("#image-converter-width-input");
@@ -421,13 +499,23 @@
 		if ((wantsCaption && !captionField) || !widthField || !heightField || !confirm) {
 			rec(ctx, "the menu has the caption and size fields", false, "missing", "there");
 			await closeAll();
-			return;
+			return null;
 		}
 		if (!wantsCaption) rec(ctx, "the menu has no caption field", !captionField, captionField ? "has one" : "none", "none");
 		// the menu fills the fields from the link a moment after it opens
 		await waitFor(() => widthField.value !== "" && (!captionField || captionField.placeholder !== "Loading caption..."), 2000);
 		await wait(100);
 		if (wantsCaption) rec(ctx, "the caption field shows its caption", captionField.value === c.captionBefore, captionField.value, c.captionBefore);
+		return { mode, path, header, first: header.length, menu, captionField, widthField, heightField, confirm };
+	}
+
+	async function runCase(c) {
+		const mode = c.mode || "lp";
+		const ctx = { suite: "menu", mode: mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what };
+		setStatus(`menu · ${ctx.mode} · ${c.key}`);
+		const opened = await openMenu(c, ctx);
+		if (!opened) return;
+		const { path, header, first, captionField, widthField, heightField, confirm } = opened;
 
 		if (c.caption !== undefined) {
 			const typed = await typeInto(captionField, c.caption);
@@ -452,7 +540,7 @@
 		}
 		await mouseMove(2, 2);
 
-		const want = c.want.join("\n");
+		const want = c.want.map(withWeb).join("\n");
 		const linksIn = (text) => text.split("\n").slice(first, first + c.want.length).join("\n");
 		const saved = await waitForSaved(path, (text) => linksIn(text) === want, 5000);
 		rec(ctx, "changes only the image's own link, and saves it", linksIn(saved) === want, linksIn(saved), want);
@@ -484,6 +572,164 @@
 				await runCase(c);
 			} catch (error) {
 				rec({ suite: "menu", mode: c.mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+				await closeAll().catch(() => {});
+			}
+		}
+	}
+
+	// ---------- keys pressed in the menu's fields
+
+	// The menu items Obsidian shows as highlighted: the one Enter would run
+	const PANEL = "the image tools panel";
+	const highlighted = (menu) =>
+		[...menu.querySelectorAll(".menu-item.selected")].map((el) =>
+			el.querySelector("#image-converter-width-input") ? PANEL : (el.querySelector(".menu-item-title")?.textContent || el.textContent || "").trim().slice(0, 40)
+		);
+	const onlyPanel = (list) => list.every((title) => title === PANEL);
+	const shownList = (list) => (list.length ? list.join(", ") : "none");
+
+	// Each case types into the menu of the image in `click`, then presses keys. `run` says which keys.
+	const KEY_CASES = [
+		{
+			key: "enter-caption",
+			run: "enter",
+			what: "type a caption, then press Enter (#346)",
+			files: ["key-enter.png"],
+			lines: ["![[key-enter.png|Old caption|200x150]]"],
+			click: { file: "key-enter.png" },
+			captionBefore: "Old caption",
+			caption: "New caption",
+			want: ["![[key-enter.png|New caption|200x150]]"],
+		},
+		{
+			key: "enter-caption",
+			mode: "reading",
+			run: "enter",
+			what: "type a caption, then press Enter (#346)",
+			files: ["key-enter.png"],
+			lines: ["![[key-enter.png|Old caption|200x150]]"],
+			click: { file: "key-enter.png" },
+			captionBefore: "Old caption",
+			caption: "New caption",
+			want: ["![[key-enter.png|New caption|200x150]]"],
+		},
+		{
+			key: "enter-size",
+			run: "enter",
+			what: "type a size, then press Enter in the height field",
+			files: ["key-size.png"],
+			lines: ["![[key-size.png|Kept|200x150]]"],
+			click: { file: "key-size.png" },
+			captionBefore: "Kept",
+			size: ["300", "225"],
+			want: ["![[key-size.png|Kept|300x225]]"],
+		},
+		{
+			key: "arrows-caption",
+			run: "arrows",
+			what: "move the cursor in the caption field with the arrow keys, then press Escape",
+			files: ["key-arrows.png"],
+			lines: ["![[key-arrows.png|Pastafarian|200x150]]"],
+			click: { file: "key-arrows.png" },
+			captionBefore: "Pastafarian",
+			want: ["![[key-arrows.png|Pastafarian|200x150]]"],
+		},
+		{
+			key: "arrow-up-width",
+			run: "arrow-up",
+			what: "press the up arrow in the width field, then Enter",
+			files: ["key-up.png"],
+			lines: ["![[key-up.png|Cap|200x150]]"],
+			click: { file: "key-up.png" },
+			captionBefore: "Cap",
+			want: ["![[key-up.png|Cap|201x150]]"],
+		},
+	];
+
+	async function runKeyCase(c) {
+		const ctx = { suite: "keys", mode: c.mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what };
+		setStatus(`keys · ${ctx.mode} · ${c.key}`);
+		const opened = await openMenu(c, ctx);
+		if (!opened) return;
+		const { path, first, menu, captionField, widthField, heightField } = opened;
+		const want = c.want.map(withWeb).join("\n");
+		const linksIn = (text) => text.split("\n").slice(first, first + c.want.length).join("\n");
+		const imageKept = async () => {
+			const exists = await app.vault.adapter.exists(`${IMG}/${c.click.file}`);
+			rec(ctx, "the image file is still there", exists, exists ? "there" : "deleted", "there");
+		};
+
+		if (c.run === "enter") {
+			if (c.caption !== undefined) {
+				const typed = await typeInto(captionField, c.caption);
+				if (typed !== true) rec(ctx, "type the caption", false, typed, "typed");
+			}
+			if (c.size) {
+				const typedW = await typeInto(widthField, c.size[0]);
+				const typedH = await typeInto(heightField, c.size[1]);
+				if (typedW !== true || typedH !== true) rec(ctx, "type the size", false, typedW !== true ? typedW : typedH, "typed");
+			}
+			await pressKey("Enter");
+			const closed = await waitFor(() => !menu.isConnected, 2000);
+			rec(ctx, "Enter closes the menu", closed, closed ? "closed" : "open", "closed");
+			const saved = await waitForSaved(path, (text) => linksIn(text) === want, 5000);
+			rec(ctx, "Enter changes the link, and saves it", linksIn(saved) === want, linksIn(saved), want);
+			await imageKept();
+		}
+
+		if (c.run === "arrows") {
+			// typing over the field leaves the cursor at its end
+			const typed = await typeInto(captionField, c.captionBefore);
+			if (typed !== true) rec(ctx, "type the caption", false, typed, "typed");
+			const end = captionField.value.length;
+			for (let i = 0; i < 3; i++) await pressKey("ArrowLeft");
+			rec(ctx, "the left arrow moves the cursor", captionField.selectionStart === end - 3, `at ${captionField.selectionStart}`, `at ${end - 3}`);
+			await pressKey("ArrowRight");
+			rec(ctx, "the right arrow moves the cursor", captionField.selectionStart === end - 2, `at ${captionField.selectionStart}`, `at ${end - 2}`);
+			await pressKey("ArrowDown");
+			const afterDown = highlighted(menu);
+			rec(ctx, "the down arrow leaves the menu's highlight on the panel", onlyPanel(afterDown), shownList(afterDown), PANEL);
+			await pressKey("ArrowUp");
+			const afterUp = highlighted(menu);
+			rec(ctx, "the up arrow leaves the menu's highlight on the panel", onlyPanel(afterUp), shownList(afterUp), PANEL);
+			rec(ctx, "the menu stays open", menu.isConnected, menu.isConnected ? "open" : "closed", "open");
+			await pressEscape();
+			const closed = await waitFor(() => !menu.isConnected, 2000);
+			rec(ctx, "Escape closes the menu", closed, closed ? "closed" : "open", "closed");
+			// Live Preview saves two seconds after a change: wait longer than that before reading the note
+			await wait(2500);
+			const saved = await savedText(path);
+			rec(ctx, "Escape leaves the link as it was", linksIn(saved) === want, linksIn(saved), want);
+			await imageKept();
+		}
+
+		if (c.run === "arrow-up") {
+			await clickEl(widthField);
+			await wait(80);
+			const before = widthField.value;
+			await pressKey("ArrowUp");
+			const stepped = String(Number(before) + 1);
+			rec(ctx, "the up arrow steps the width", widthField.value === stepped, widthField.value, stepped);
+			const afterUp = highlighted(menu);
+			rec(ctx, "the up arrow leaves the menu's highlight on the panel", onlyPanel(afterUp), shownList(afterUp), PANEL);
+			await pressKey("Enter");
+			await waitFor(() => !menu.isConnected, 2000);
+			await mouseMove(2, 2);
+			const saved = await waitForSaved(path, (text) => linksIn(text) === want, 5000);
+			rec(ctx, "Enter then changes the size, and saves it", linksIn(saved) === want, linksIn(saved), want);
+			await imageKept();
+		}
+		await closeAll();
+	}
+
+	async function keysSuite() {
+		await ensureFolder(IMG);
+		await useSettings(SETTINGS);
+		for (const c of KEY_CASES) {
+			try {
+				await runKeyCase(c);
+			} catch (error) {
+				rec({ suite: "keys", mode: c.mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
 				await closeAll().catch(() => {});
 			}
 		}
@@ -533,6 +779,7 @@
 			app.customCss.setTheme("");
 			await useSettings(SETTINGS);
 			await menuSuite();
+			await keysSuite();
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {
@@ -543,6 +790,10 @@
 				REPORT.notes.push(`close menus: ${error}`);
 			}
 			detach();
+			if (server) {
+				server.close();
+				server = null;
+			}
 			try {
 				testLeaf?.detach();
 			} catch (error) {

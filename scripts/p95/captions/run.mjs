@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Caption end-to-end checks in a real Obsidian, through the Obsidian CLI: the right-click menu's caption
-// and size fields change the link of the image that was right-clicked, and no other.
+// and size fields change the link of the image that was right-clicked, and no other, and Enter, Escape and
+// the arrow keys work in those fields.
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
-// what failed and what changed since the previous run. It takes about half a minute.
+// what failed and what changed since the previous run. It takes about a minute and a half.
 //
 //   npm run test:captions
 //   npm run test:captions -- --skip-build
