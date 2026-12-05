@@ -35,7 +35,7 @@ export class DropPasteSection implements SettingsSection {
                 {
                     // The handlers read it on each drop or paste, so it needs no reload
                     name: "Enable drop/paste",
-                    desc: "Convert, rename and file images you drop or paste into a note. When off, Obsidian adds them as usual.",
+                    desc: "Convert, compress, rename and save images you drop or paste into a note.",
                     aliases: ["drag and drop", "paste images"],
                     control: { type: "toggle", key: "enableDropPaste" },
                 },
