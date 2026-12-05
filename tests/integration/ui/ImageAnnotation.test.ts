@@ -25,7 +25,7 @@ vi.mock('fabric', () => {
   }
 
   class MockCanvas {
-    width: number; height: number; isDrawingMode = false; preserveObjectStacking = true;
+    width: number; height: number; isDrawingMode = false; preserveObjectStacking = true; selection = true; skipTargetFind = false;
     freeDrawingBrush: any; _objects: any[] = []; _handlers: Record<string, Function[]> = {};
     constructor(_el: HTMLCanvasElement, opts: any) { this.width = opts?.width ?? 300; this.height = opts?.height ?? 200; }
     add(obj: any) {
@@ -615,6 +615,87 @@ describe('ImageAnnotation — 16.2–16.11 Behaviors (integration-lite)', () => 
       await modal.savePreset(0);
       expect(plugin.settings.annotationPresets.mosaic).toBeUndefined();
       expect(plugin.settings.annotationPresets.drawing[0]).toEqual({});
+    });
+  });
+
+  // Issue #179. When the modal opens, Obsidian puts focus on the Draw button, and a toolbar click puts
+  // it on that button. Space pressed there must still pan, and a pan must not draw a selection box.
+  describe('Space to pan', () => {
+    const openModal = async () => {
+      const modal = new ImageAnnotationModal(app, plugin, imageFile) as any;
+      await modal.onOpen();
+      await waitForCanvas();
+      // As in Obsidian: the content sits inside the modal, and the modal is in the document
+      modal.modalEl.appendChild(modal.contentEl);
+      document.body.appendChild(modal.modalEl);
+      onTestFinished(() => modal.modalEl.remove());
+      return modal;
+    };
+    const drawButton = (modal: any): HTMLButtonElement =>
+      modal.contentEl.querySelector('.image-converter-annotation-tool-drawing-tools-column button');
+    const space = (type: 'keydown' | 'keyup') => new KeyboardEvent(type, { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+    const pressCanvas = (modal: any) => modal.canvas.fire('mouse:down', { e: new MouseEvent('mousedown', { clientX: 10, clientY: 10 }) });
+
+    it('Given focus on a toolbar button, When Space is held and the canvas is pressed, Then the view pans', async () => {
+      const modal = await openModal();
+
+      drawButton(modal).dispatchEvent(space('keydown'));
+      pressCanvas(modal);
+
+      expect(modal.viewportManager.isSpacebarPressed()).toBe(true);
+      expect(modal.viewportManager.isCurrentlyPanning()).toBe(true);
+    });
+
+    it('Given Space is held, Then Fabric draws no selection box and picks up no annotation, and letting go puts both back', async () => {
+      const modal = await openModal();
+      const { canvas } = modal;
+      expect(canvas.selection).toBe(true);
+
+      drawButton(modal).dispatchEvent(space('keydown'));
+      expect(canvas.selection).toBe(false);
+      expect(canvas.skipTargetFind).toBe(true);
+
+      drawButton(modal).dispatchEvent(space('keyup'));
+      expect(modal.viewportManager.isSpacebarPressed()).toBe(false);
+      expect(canvas.selection).toBe(true);
+      expect(canvas.skipTargetFind).toBe(false);
+    });
+
+    it('Given the drawing tool is on, When Space is held and let go, Then drawing comes back on without a selection box', async () => {
+      const modal = await openModal();
+      const { canvas } = modal;
+      drawButton(modal).click();
+      expect(canvas.isDrawingMode).toBe(true);
+      expect(canvas.selection).toBe(false);
+
+      drawButton(modal).dispatchEvent(space('keydown'));
+      expect(canvas.isDrawingMode).toBe(false);
+
+      drawButton(modal).dispatchEvent(space('keyup'));
+      expect(canvas.isDrawingMode).toBe(true);
+      expect(canvas.selection).toBe(false);
+    });
+
+    it('Given a text box is being edited, When Space is pressed, Then it types and does not pan', async () => {
+      const modal = await openModal();
+      const text = new IText('hello') as any;
+      modal.canvas.add(text);
+      modal.canvas.setActiveObject(text);
+      text.enterEditing();
+
+      modal.canvas.upperCanvasEl?.dispatchEvent(space('keydown'));
+      document.body.dispatchEvent(space('keydown'));
+
+      expect(modal.viewportManager.isSpacebarPressed()).toBe(false);
+    });
+
+    it('Given focus on a toolbar button, When Ctrl+Z is pressed, Then the document listener leaves it to the modal shortcut', async () => {
+      const modal = await openModal();
+      const undo = vi.spyOn(modal.historyManager, 'undo');
+
+      drawButton(modal).dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+
+      expect(undo).not.toHaveBeenCalled();
     });
   });
 });

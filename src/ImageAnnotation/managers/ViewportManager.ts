@@ -16,6 +16,7 @@ export class ViewportManager {
     private lastPanPoint: { x: number; y: number } | null = null;
     private resizeHandle: HTMLDivElement | null = null;
     private previousDrawingMode = false;
+    private previousSelection = true;
 
     private readonly config: ViewportConfig = {
         minWidth: 400,
@@ -111,6 +112,10 @@ export class ViewportManager {
                 const canvas = this.getCanvas();
                 if (canvas) {
                     canvas.defaultCursor = 'grab';
+                    // A drag pans: Fabric must not also draw a selection box or pick up an annotation
+                    this.previousSelection = canvas.selection;
+                    canvas.selection = false;
+                    canvas.skipTargetFind = true;
                 }
 
                 this.previousDrawingMode = this.getDrawingMode();
@@ -128,6 +133,7 @@ export class ViewportManager {
     handleKeyUp(e: KeyboardEvent): boolean {
         if (e.code === 'Space') {
             e.preventDefault();
+            if (!this.isSpacebarDown) return true;
             this.isSpacebarDown = false;
             this.isPanning = false;
             this.lastPanPoint = null;
@@ -135,6 +141,8 @@ export class ViewportManager {
             const canvas = this.getCanvas();
             if (canvas) {
                 canvas.defaultCursor = this.getIdleCursor();
+                canvas.selection = this.previousSelection;
+                canvas.skipTargetFind = false;
 
                 if (this.previousDrawingMode) {
                     canvas.isDrawingMode = true;

@@ -65,7 +65,8 @@ export class ImageAnnotationModal extends Modal {
 
     // Event handlers
     private boundKeyDownHandler!: (e: KeyboardEvent) => void;
-    private boundKeyUpHandler!: (e: KeyboardEvent) => void;
+    private boundPanKeyDownHandler!: (e: KeyboardEvent) => void;
+    private boundPanKeyUpHandler!: (e: KeyboardEvent) => void;
 
     constructor(
         app: App,
@@ -85,7 +86,8 @@ export class ImageAnnotationModal extends Modal {
 
     private setupEventHandlers(): void {
         this.boundKeyDownHandler = (e: KeyboardEvent): void => { this.handleKeyDown(e); };
-        this.boundKeyUpHandler = (e: KeyboardEvent): void => { this.handleKeyUp(e); };
+        this.boundPanKeyDownHandler = (e: KeyboardEvent): void => { this.handlePanKeyDown(e); };
+        this.boundPanKeyUpHandler = (e: KeyboardEvent): void => { this.handlePanKeyUp(e); };
         this.scope = new Scope();
         this.registerShortcuts();
         this.preventDefaultHandlers();
@@ -528,13 +530,6 @@ export class ImageAnnotationModal extends Modal {
     }
 
     private handleKeyDown(e: KeyboardEvent): void {
-        const activeObject = this.canvas?.getActiveObject();
-        if (activeObject instanceof IText && activeObject.isEditing) {
-            if (e.code === 'Space') return;
-        }
-
-        if (this.viewportManager.handleKeyDown(e)) return;
-
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
             e.preventDefault();
             e.stopPropagation();
@@ -546,12 +541,14 @@ export class ImageAnnotationModal extends Modal {
         }
     }
 
-    private handleKeyUp(e: KeyboardEvent): void {
-        const activeObject = this.canvas?.getActiveObject();
-        if (activeObject instanceof IText && activeObject.isEditing) {
-            if (e.code === 'Space') return;
-        }
+    // Space pans while held, except while a text box is being edited, where it types a space
+    private handlePanKeyDown(e: KeyboardEvent): void {
+        if (this.isTextEditing()) return;
+        this.viewportManager.handleKeyDown(e);
+    }
 
+    private handlePanKeyUp(e: KeyboardEvent): void {
+        if (this.isTextEditing()) return;
         this.viewportManager.handleKeyUp(e);
     }
 
@@ -710,8 +707,12 @@ export class ImageAnnotationModal extends Modal {
 
         // Keyboard handlers
         const modalDocument = this.modalEl.doc ?? this.modalEl.ownerDocument;
+        // Space is caught on its way down to the focused element. The modal stops key events from its
+        // own controls, so Space would never bubble up to the document while one of them has focus, as
+        // the Draw button does when the modal opens.
+        this.componentContainer.registerDomEvent(modalDocument, 'keydown', this.boundPanKeyDownHandler, true);
+        this.componentContainer.registerDomEvent(modalDocument, 'keyup', this.boundPanKeyUpHandler, true);
         this.componentContainer.registerDomEvent(modalDocument, 'keydown', this.boundKeyDownHandler);
-        this.componentContainer.registerDomEvent(modalDocument, 'keyup', this.boundKeyUpHandler);
 
         // Periodic state check
         const textEditingInterval = window.setInterval(() => {
