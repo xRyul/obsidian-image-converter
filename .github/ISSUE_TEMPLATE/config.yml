@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature request
+    url: https://github.com/xRyul/obsidian-image-converter/discussions/categories/feature-requests
+    about: Suggest an idea, or vote for someone else's
+  - name: Question or help
+    url: https://github.com/xRyul/obsidian-image-converter/discussions/categories/general
+    about: Ask how something works, or whether something is a bug
