@@ -1074,11 +1074,14 @@ describe('Declarative settings tab', () => {
   it('keeps the settings for every processed image apart from those only drop and paste use', () => {
     const [general, dropPaste] = tab.getSettingDefinitions() as any[];
 
-    expect(general.items.map((item: any) => item.control.key)).toEqual(['showSpaceSavedNotification', 'metadataMode']);
+    expect(general.items.map((item: any) => item.control.key)).toEqual(['metadataMode']);
     expect(dropPaste.items.map((item: any) => item.name)).toEqual([
       'Enable drop/paste', 'Preset',
-      'Show window', 'Cursor position', 'Never process these filenames',
+      'Show window', 'Cursor position', 'Show size change', 'Never process these filenames',
     ]);
+    expect(definitionNamed(tab, 'Show size change').control).toMatchObject({ type: 'toggle', key: 'showSpaceSavedNotification' });
+    // Searching the name the row had in the general settings still finds it
+    expect(definitionNamed(tab, 'Show size change').aliases).toContain('Show notification for image size changes');
     expect(definitionNamed(tab, 'Cursor position').aliases).toContain('Cursor position after drop/paste');
     // Searching the names the rows had before still finds the panel
     expect(definitionNamed(tab, 'Preset').aliases).toEqual(expect.arrayContaining([
@@ -1113,15 +1116,15 @@ describe('Declarative settings tab', () => {
   });
 
   it('shows the drop/paste presets and options only while drop/paste is on', () => {
-    const dropPasteRows = ['Preset', 'Show window', 'Cursor position', 'Never process these filenames'];
+    const dropPasteRows = ['Preset', 'Show window', 'Cursor position', 'Show size change', 'Never process these filenames'];
     expect(definitionNamed(tab, 'Enable drop/paste').control).toMatchObject({ type: 'toggle', key: 'enableDropPaste' });
     expect(plugin.settings.enableDropPaste).toBe(true);
-    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([true, true, true, true]);
+    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([true, true, true, true, true]);
 
     plugin.settings.enableDropPaste = false;
 
     expect(isVisible(definitionNamed(tab, 'Enable drop/paste'))).toBe(true);
-    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([false, false, false, false]);
+    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([false, false, false, false, false]);
   });
 
   it('turns drop/paste off and on without asking for a reload', async () => {

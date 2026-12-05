@@ -80,6 +80,14 @@ export class DropPasteSection implements SettingsSection {
                     },
                 },
                 {
+                    // Only drop and paste read it: the Convert/compress and Process image windows always show the size
+                    name: "Show size change",
+                    desc: "After converting a dropped or pasted image, show its size before and after.",
+                    aliases: ["Show notification for image size changes", "Space saved notification"],
+                    visible: isEnabled,
+                    control: { type: "toggle", key: "showSpaceSavedNotification" },
+                },
+                {
                     name: "Never process these filenames",
                     visible: isEnabled,
                     desc: "A comma-separated list of file names or patterns that the plugin should never process. Supports glob (*) and regex (enclosed in `/` or `r/` or `regex:`). E.g., `old.png, /^_/, r/temp-.*\\.jpg$/` . Or simply skip all cat images e.g.: /cat/ or all gif images *.gif",

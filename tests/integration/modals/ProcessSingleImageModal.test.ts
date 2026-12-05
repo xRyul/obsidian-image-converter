@@ -518,6 +518,30 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     // Modal may remain open depending on implementation; no strict close assertion
   });
 
+  it('Given "Show size change" is off, When the window converts an image, Then it still shows the size before and after: only drop and paste read that setting', async () => {
+    const plugin = await makePlugin(app);
+    (plugin as any).settings.showSpaceSavedNotification = false;
+    (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('WEBP', 8)) };
+    (plugin as any).folderAndFilenameManagement = {
+      combinePath: (dir: string, name: string) => (dir ? `${dir}/${name}` : name),
+      shouldSkipConversion: () => false
+    };
+    (plugin as any).getPresetByName = vi.fn(() => null);
+    (app as any).workspace.getActiveViewOfType = vi.fn(() => null);
+    (app as any).fileManager = {
+      renameFile: vi.fn(async (file: any, newPath: string) => { await (app as any).vault.rename(file, newPath); })
+    };
+    ((Notice as any).instances as unknown[]).length = 0;
+
+    const modal = new ProcessSingleImageModal(app, plugin as any, img);
+    await modal.onOpen();
+    (modal as any).modalSettings.outputFormat = 'WEBP';
+    await (modal as any).processImage();
+
+    const notices = ((Notice as any).instances as { message: string }[]).map((notice) => notice.message);
+    expect(notices).toContainEqual(expect.stringMatching(/ → .*%\)$/));
+  });
+
   // Issue #347: the dialog must not rename an image that it did not convert.
   describe('Process action: the original image is kept', () => {
     /**

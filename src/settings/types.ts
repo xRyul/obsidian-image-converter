@@ -186,6 +186,7 @@ export interface ImageConverterSettings {
 
     enableContextMenu: boolean;
 
+    /** "Show size change": drop and paste show the size notice. The Convert/compress and Process image windows always do. */
     showSpaceSavedNotification: boolean;
     metadataMode: MetadataMode;
     /**

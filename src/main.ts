@@ -887,7 +887,6 @@ export default class ImageConverterPlugin extends Plugin {
 
                             // Step 3.5.4: Create the Image File in Vault
                             // - Create the new image file in the Obsidian vault using `createBinary`.
-                            // Show space savings notification
                             // Keep the original when the image was not converted, or when the
                             // conversion saves less than the minimum savings.
                             const outputFormat = selectedConversionPreset
@@ -896,11 +895,14 @@ export default class ImageConverterPlugin extends Plugin {
                             const revertPolicy = getRevertPolicy(this.settings, selectedConversionPreset);
                             const keepReason = reasonToKeepOriginal(originalSize, this.processedImage, outputFormat, revertPolicy);
 
+                            // "Show size change" in the Drop/paste settings turns this notice off
+                            if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
+                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
+                            }
                             if (keepReason) {
                                 if (keepReason === "notConverted") {
                                     new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
                                 } else {
-                                    this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
                                     new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
                                 }
 
@@ -912,7 +914,6 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = originalPath;
                             } else {
                                 // The converted image is used
-                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
                                 const tfile = await this.app.vault.createBinary(newFullPath, this.processedImage);
                                 linkPath = tfile.path;
                             }
@@ -1239,7 +1240,6 @@ export default class ImageConverterPlugin extends Plugin {
                             let linkPath: string;
                             // Step 3.5.4: Create the Image File in Vault
                             // - Create the new image file in the Obsidian vault using `createBinary`.
-                            // - Show space savings notification
                             // Keep the original when the image was not converted, or when the
                             // conversion saves less than the minimum savings.
                             const outputFormat = selectedConversionPreset
@@ -1248,11 +1248,14 @@ export default class ImageConverterPlugin extends Plugin {
                             const revertPolicy = getRevertPolicy(this.settings, selectedConversionPreset);
                             const keepReason = reasonToKeepOriginal(originalSize, this.processedImage, outputFormat, revertPolicy);
 
+                            // "Show size change" in the Drop/paste settings turns this notice off
+                            if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
+                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
+                            }
                             if (keepReason) {
                                 if (keepReason === "notConverted") {
                                     new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
                                 } else {
-                                    this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
                                     new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
                                 }
 
@@ -1264,7 +1267,6 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = originalPath;
                             } else {
                                 // The converted image is used
-                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
                                 const tfile = await this.app.vault.createBinary(newFullPath, this.processedImage);
                                 linkPath = tfile.path;
                             }
@@ -1426,9 +1428,11 @@ export default class ImageConverterPlugin extends Plugin {
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     }
 
+    /**
+     * Shows the image's size before and after processing. Drop and paste show it only while
+     * "Show size change" is on; the Convert/compress and Process image windows always show it.
+     */
     showSizeComparisonNotification(originalSize: number, newSize: number) {
-        if (!this.settings.showSpaceSavedNotification) return;
-
         const originalSizeFormatted = this.formatFileSize(originalSize);
         const newSizeFormatted = this.formatFileSize(newSize);
 
