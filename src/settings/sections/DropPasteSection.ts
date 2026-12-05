@@ -1,11 +1,11 @@
-import { App, ExtraButtonComponent, SettingDefinitionGroup } from "obsidian";
+import { App, Menu, Setting, SettingDefinitionGroup } from "obsidian";
 import ImageConverterPlugin from "../../main";
 import { DEFAULT_SETTINGS } from "../defaults";
 import { ConfirmDialog } from "../modals/ConfirmDialog";
 import { SaveGlobalPresetModal } from "../modals/SaveGlobalPresetModal";
 import { PresetCategoryPage, PresetPageContext } from "../presets/PresetCategoryPage";
 import { PRESET_CATEGORIES, getSelectedPresetName } from "../presets/presetCategories";
-import { SettingChangeHandlers, SettingKey, SettingsSection } from "../settingsSection";
+import { SettingChangeHandlers, SettingKey, SettingsSection, SettingsTabActions } from "../settingsSection";
 import { GlobalPreset } from "../types";
 
 /** The "Drop/paste" settings: the presets a dropped or pasted image gets, and how a drop or paste behaves. */
@@ -14,44 +14,23 @@ export class DropPasteSection implements SettingsSection {
         selectedGlobalPreset: (name) => this.applyGlobalPreset(name),
     };
 
-    /** The header's delete button. The tab keeps header buttons across updates, so its state is set here. */
-    private deleteButton?: ExtraButtonComponent;
-
     constructor(
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
         private readonly pageContext: PresetPageContext,
-        private readonly refresh: () => void
+        private readonly tab: SettingsTabActions
     ) {}
 
     getDefinition(): SettingDefinitionGroup<SettingKey> {
-        const { settings } = this.plugin;
-        const globalPresetOptions: Record<string, string> = { "": "None" };
-        for (const preset of settings.globalPresets) {
-            globalPresetOptions[preset.name] = preset.name;
-        }
-
         return {
             type: "group",
             heading: "Drop/paste",
-            extraButtons: [
-                (button) => button
-                    .setIcon("plus")
-                    .setTooltip("Save current selection as a new global preset")
-                    .onClick(() => this.saveGlobalPreset()),
-                (button) => {
-                    this.deleteButton = button
-                        .setIcon("trash")
-                        .setTooltip("Delete selected global preset")
-                        .onClick(() => this.deleteGlobalPreset());
-                    this.updateDeleteButton();
-                },
-            ],
             items: [
                 {
                     name: "Global preset",
-                    desc: "Quickly apply a combination of presets",
-                    control: { type: "dropdown", key: "selectedGlobalPreset", options: globalPresetOptions },
+                    // Settings search indexes this; the row itself says what the selection does
+                    desc: "Apply a saved combination of the presets below.",
+                    render: (setting) => this.renderGlobalPresetRow(setting),
                 },
                 ...PRESET_CATEGORIES.map((category) => ({
                     type: "page" as const,
@@ -95,6 +74,66 @@ export class DropPasteSection implements SettingsSection {
         };
     }
 
+    /**
+     * The global preset dropdown and its menu, and what selecting a preset does.
+     * The tab draws the row again on every update, so it always shows the saved presets.
+     */
+    private renderGlobalPresetRow(setting: Setting): void {
+        const { globalPresets } = this.plugin.settings;
+        const selected = this.getSelectedGlobalPreset();
+
+        if (selected) {
+            setting.setDesc(`Picking a preset below also saves it to "${selected.name}".`);
+        } else if (globalPresets.length > 0) {
+            setting.setDesc("Apply a saved combination of the presets below.");
+        } else {
+            setting.setDesc("No global presets yet. Save the presets below as one from the menu on the right.");
+        }
+
+        setting
+            .addDropdown((dropdown) => {
+                dropdown.addOption("", "None");
+                for (const preset of globalPresets) {
+                    dropdown.addOption(preset.name, preset.name);
+                }
+                dropdown
+                    .setValue(selected?.name ?? "")
+                    .onChange((name) => {
+                        void this.tab.setControlValue("selectedGlobalPreset", name);
+                    });
+            })
+            .addExtraButton((button) => button
+                .setIcon("more-horizontal")
+                .setTooltip("More options")
+                .onClick(() => this.openGlobalPresetMenu(button.extraSettingsEl)));
+    }
+
+    private openGlobalPresetMenu(buttonEl: HTMLElement): void {
+        const selected = this.getSelectedGlobalPreset();
+        const menu = new Menu();
+        menu.addItem((item) => item
+            .setTitle("Save current choices as new preset…")
+            .setIcon("plus")
+            .onClick(() => this.saveGlobalPreset()));
+        if (selected) {
+            menu.addSeparator();
+            menu.addItem((item) => item
+                .setTitle(`Delete "${selected.name}"`)
+                .setIcon("trash")
+                .setWarning(true)
+                .onClick(() => this.deleteGlobalPreset(selected)));
+        }
+        const rect = buttonEl.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.right, y: rect.bottom, left: true }, buttonEl.doc);
+    }
+
+    /** The saved global preset the selection names, if there is one. */
+    private getSelectedGlobalPreset(): GlobalPreset | undefined {
+        const { globalPresets, selectedGlobalPreset } = this.plugin.settings;
+        if (!selectedGlobalPreset) return undefined;
+        return globalPresets.find((preset) => preset.name === selectedGlobalPreset);
+    }
+
     /** Selects the five presets the global preset names, or the defaults for "None". */
     private applyGlobalPreset(name: string): void {
         const { settings } = this.plugin;
@@ -114,13 +153,8 @@ export class DropPasteSection implements SettingsSection {
             settings.linkFormatSettings.selectedLinkFormatPreset = DEFAULT_SETTINGS.linkFormatSettings.selectedLinkFormatPreset;
             settings.nonDestructiveResizeSettings.selectedResizePreset = DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset;
         }
-        this.updateDeleteButton();
-        // The pages show what each category now has selected
-        this.refresh();
-    }
-
-    private updateDeleteButton(): void {
-        this.deleteButton?.setDisabled(!this.plugin.settings.selectedGlobalPreset);
+        // The row and the pages show the new selections
+        this.tab.update();
     }
 
     private saveGlobalPreset(): void {
@@ -134,27 +168,23 @@ export class DropPasteSection implements SettingsSection {
                 resizePreset: this.plugin.settings.nonDestructiveResizeSettings.selectedResizePreset,
             };
             this.plugin.settings.globalPresets.push(newPreset);
-            this.plugin.settings.selectedGlobalPreset = presetName;
-            this.updateDeleteButton();
-            void this.plugin.saveSettings().then(() => this.refresh());
+            // Selecting it changes none of the five presets: it holds the ones already selected
+            void this.tab.setControlValue("selectedGlobalPreset", presetName);
         }).open();
     }
 
-    private deleteGlobalPreset(): void {
+    /** Deletes the global preset and selects "None", keeping the five presets as they are. */
+    private deleteGlobalPreset(preset: GlobalPreset): void {
         const { settings } = this.plugin;
-        if (!settings.selectedGlobalPreset) return;
         new ConfirmDialog(
             this.app,
             "Confirm Delete",
-            `Are you sure you want to delete the global preset "${settings.selectedGlobalPreset}"?`,
+            `Are you sure you want to delete the global preset "${preset.name}"?`,
             "Delete",
             () => {
-                settings.globalPresets = settings.globalPresets.filter(
-                    (presetItem) => presetItem.name !== settings.selectedGlobalPreset
-                );
-                settings.selectedGlobalPreset = ""; // Reset selection
-                this.updateDeleteButton();
-                void this.plugin.saveSettings().then(() => this.refresh());
+                settings.globalPresets = settings.globalPresets.filter((presetItem) => presetItem.name !== preset.name);
+                settings.selectedGlobalPreset = "";
+                void this.plugin.saveSettings().then(() => this.tab.update());
             }
         ).open();
     }

@@ -52,7 +52,7 @@ export class ImageConverterSettingTab extends PluginSettingTab {
                 resizePresetForm: new ResizePresetForm(),
                 showAvailableVariables: () => this.showAvailableVariables(),
                 onClose: refresh,
-            }, refresh),
+            }, this),
             new ContextMenuSection(),
             new ImageAlignmentSection(plugin),
             new ImageDragResizeSection(plugin),

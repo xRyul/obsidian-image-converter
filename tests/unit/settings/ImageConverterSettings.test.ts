@@ -3,10 +3,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ImageConverterSettingTab } from '../../../src/settings/ImageConverterSettingTab';
 import { AvailableVariablesModal } from '../../../src/settings/modals/AvailableVariablesModal';
+import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
+import { SaveGlobalPresetModal } from '../../../src/settings/modals/SaveGlobalPresetModal';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import type { ConversionPreset, FilenamePreset } from '../../../src/settings/types';
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
-import { App, ExtraButtonComponent, Notice, Platform, Setting } from 'obsidian';
+import { App, Menu, MenuItem, Notice, Platform, Setting } from 'obsidian';
 import type { PresetCategoryPage } from '../../../src/settings/presets/PresetCategoryPage';
 import { crossPlatformPathPattern } from '../../helpers/test-setup';
 
@@ -78,6 +80,29 @@ function openPresetPage(tab: ImageConverterSettingTab, category: PresetCategoryI
   const page = definitionNamed(tab, PRESET_ENTRY_NAMES[category]).page() as PresetCategoryPage;
   page.display();
   return page;
+}
+
+/** Draws the "Global preset" row as the tab does, into a setting of its own. */
+function renderGlobalPresetRow(tab: ImageConverterSettingTab) {
+  const setting = new Setting(document.createElement('div'));
+  definitionNamed(tab, 'Global preset').render(setting);
+  return {
+    select: setting.controlEl.querySelector('select') as HTMLSelectElement,
+    menuButton: setting.controlEl.querySelector('button') as HTMLButtonElement,
+    desc: setting.descEl.textContent,
+  };
+}
+
+/** Opens the "Global preset" row's menu and returns its items. */
+function openGlobalPresetMenu(tab: ImageConverterSettingTab): MenuItem[] {
+  click(renderGlobalPresetRow(tab).menuButton);
+  return (Menu as any).lastShown.items;
+}
+
+/** Picks an option, as the user does: the dropdown then stores it through the tab. */
+function chooseOption(select: HTMLSelectElement, value: string) {
+  select.value = value;
+  select.dispatchEvent(new Event('change'));
 }
 
 function findCard(page: PresetCategoryPage, name: string): HTMLElement {
@@ -655,12 +680,14 @@ describe('Settings defaults, global preset application, and field constraints (1
   });
 
   it('11.7 Global preset application: selecting and resetting via dropdown updates selected presets', async () => {
-    const dropdown = definitionNamed(tab, 'Global preset').control;
-    expect(dropdown).toMatchObject({ type: 'dropdown', key: 'selectedGlobalPreset' });
-    expect(Object.keys(dropdown.options)).toEqual(['', 'WebP 75']);
+    const setControlValue = vi.spyOn(tab, 'setControlValue');
+    const { select } = renderGlobalPresetRow(tab);
+    expect(Array.from(select.options, option => option.value)).toEqual(['', 'WebP 75']);
 
     // Apply built-in global preset "WebP 75"
-    await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
+    chooseOption(select, 'WebP 75');
+    expect(setControlValue).toHaveBeenLastCalledWith('selectedGlobalPreset', 'WebP 75');
+    await setControlValue.mock.results.at(-1)?.value;
 
     expect(plugin.settings.selectedFolderPreset).toBe('Default (Obsidian setting)');
     expect(plugin.settings.selectedFilenamePreset).toBe('NoteName-Timestamp');
@@ -669,7 +696,9 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(plugin.settings.nonDestructiveResizeSettings.selectedResizePreset).toBe(DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset);
 
     // Reset to None
-    await tab.setControlValue('selectedGlobalPreset', '');
+    chooseOption(select, '');
+    await setControlValue.mock.results.at(-1)?.value;
+    expect(plugin.settings.selectedGlobalPreset).toBe('');
     expect(plugin.settings.selectedFolderPreset).toBe(DEFAULT_SETTINGS.selectedFolderPreset);
     expect(plugin.settings.selectedFilenamePreset).toBe(DEFAULT_SETTINGS.selectedFilenamePreset);
     expect(plugin.settings.selectedConversionPreset).toBe(DEFAULT_SETTINGS.selectedConversionPreset);
@@ -898,21 +927,78 @@ describe('Declarative settings tab', () => {
     expect(Notice.instances.at(-1)).toMatchObject({ message, timeout: 5000 });
   });
 
-  it('disables the delete button while no global preset is selected', async () => {
-    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+  it('says on the global preset row what the selected global preset does', () => {
+    plugin.settings.selectedGlobalPreset = 'WebP 75';
+    expect(renderGlobalPresetRow(tab).desc).toBe('Picking a preset below also saves it to "WebP 75".');
+
     plugin.settings.selectedGlobalPreset = '';
-    const group = tab.getSettingDefinitions().find((item: any) => item.heading === 'Drop/paste') as any;
-    const [, deleteButton] = group.extraButtons.map((addButton: (button: ExtraButtonComponent) => unknown) => {
-      const button = new ExtraButtonComponent(document.createElement('div'));
-      addButton(button);
-      return button;
+    expect(renderGlobalPresetRow(tab).desc).toBe('Apply a saved combination of the presets below.');
+
+    // A selection that names no saved global preset shows as "None"
+    plugin.settings.selectedGlobalPreset = 'missing combination';
+    const missing = renderGlobalPresetRow(tab);
+    expect(missing.select.value).toBe('');
+    expect(missing.desc).toBe('Apply a saved combination of the presets below.');
+
+    plugin.settings.globalPresets = [];
+    expect(renderGlobalPresetRow(tab).desc).toBe('No global presets yet. Save the presets below as one from the menu on the right.');
+  });
+
+  it('offers to delete a global preset in the row menu only while one is selected', () => {
+    plugin.settings.selectedGlobalPreset = '';
+    expect(openGlobalPresetMenu(tab).map(item => item.title)).toEqual(['Save current choices as new preset…']);
+
+    plugin.settings.selectedGlobalPreset = 'WebP 75';
+    expect(openGlobalPresetMenu(tab).map(item => [item.title, item.warning])).toEqual([
+      ['Save current choices as new preset…', false],
+      ['Delete "WebP 75"', true],
+    ]);
+  });
+
+  it('saves the selected presets as a new global preset from the row menu, and selects it', async () => {
+    const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    const update = vi.spyOn(tab, 'update');
+    plugin.settings.selectedGlobalPreset = '';
+    plugin.settings.selectedFolderPreset = 'Root folder';
+    vi.spyOn(SaveGlobalPresetModal.prototype, 'open').mockImplementation(function (this: SaveGlobalPresetModal) {
+      this.callback('My combination');
     });
 
-    expect(deleteButton.disabled).toBe(true);
+    openGlobalPresetMenu(tab)[0].trigger();
+    await vi.waitFor(() => expect(save).toHaveBeenCalled());
+
+    expect(plugin.settings.globalPresets.at(-1)).toEqual({
+      name: 'My combination',
+      folderPreset: 'Root folder',
+      filenamePreset: plugin.settings.selectedFilenamePreset,
+      conversionPreset: plugin.settings.selectedConversionPreset,
+      linkFormatPreset: plugin.settings.linkFormatSettings.selectedLinkFormatPreset,
+      resizePreset: plugin.settings.nonDestructiveResizeSettings.selectedResizePreset,
+    });
+    expect(plugin.settings.selectedGlobalPreset).toBe('My combination');
+    expect(plugin.settings.selectedFolderPreset).toBe('Root folder');
+    expect(update).toHaveBeenCalled();
+    expect(renderGlobalPresetRow(tab).select.value).toBe('My combination');
+  });
+
+  it('deletes the selected global preset from the row menu and keeps the presets it selected', async () => {
+    const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     await tab.setControlValue('selectedGlobalPreset', 'WebP 75');
-    expect(deleteButton.disabled).toBe(false);
-    await tab.setControlValue('selectedGlobalPreset', '');
-    expect(deleteButton.disabled).toBe(true);
+    plugin.settings.selectedFolderPreset = 'Root folder';
+    const update = vi.spyOn(tab, 'update');
+    save.mockClear();
+    vi.spyOn(ConfirmDialog.prototype, 'open').mockImplementation(function (this: ConfirmDialog) {
+      this.callback();
+    });
+
+    openGlobalPresetMenu(tab)[1].trigger();
+    await vi.waitFor(() => expect(update).toHaveBeenCalled());
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(plugin.settings.globalPresets.map(preset => preset.name)).toEqual([]);
+    expect(plugin.settings.selectedGlobalPreset).toBe('');
+    expect(plugin.settings.selectedFolderPreset).toBe('Root folder');
+    expect(plugin.settings.selectedConversionPreset).toBe('WEBP (75, no resizing)');
   });
 
   it('shows the selected preset on each preset entry and refreshes the tab when the global preset changes', async () => {

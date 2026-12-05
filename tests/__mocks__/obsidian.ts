@@ -345,7 +345,9 @@ export class Setting {
     this.controlEl.appendChild(el);
     const extra = {
       buttonEl: el,
+      extraSettingsEl: el,
       setIcon: (_icon: string) => { /* no-op for tests */ return extra; },
+      setDisabled: (disabled: boolean) => { el.disabled = disabled; return extra; },
       setTooltip: (_text: string) => { el.title = _text; return extra; },
       onClick: (handler: () => void) => { el.addEventListener('click', handler); return extra; }
     } as any;
@@ -549,17 +551,21 @@ export class Component {
 }
 
 export class MenuItem {
-  private title = '';
-  private icon = '';
+  title = '';
+  icon = '';
+  warning = false;
   private click: (() => void) | null = null;
   setTitle(title: string) { this.title = title; return this; }
   setIcon(iconName: string) { this.icon = iconName; return this; }
+  setWarning(isWarning: boolean) { this.warning = isWarning; return this; }
   onClick(cb: () => void) { this.click = cb; return this; }
   trigger() { this.click?.(); }
 }
 
 export class Menu extends Component {
-  private items: MenuItem[] = [];
+  /** The menu that showAtPosition last showed, for tests to pick its items. */
+  static lastShown: Menu | null = null;
+  items: MenuItem[] = [];
   private hideCallbacks: Array<() => void> = [];
   addItem(cb: (item: MenuItem) => void) { const i = new MenuItem(); cb(i); this.items.push(i); return this; }
   addSeparator() { return this; }
@@ -569,6 +575,10 @@ export class Menu extends Component {
     for (const item of this.items) {
       try { item.trigger(); } catch { /* ignore synchronous errors in tests */ }
     }
+    return this;
+  }
+  showAtPosition(_position: { x: number; y: number }, _doc?: Document) {
+    Menu.lastShown = this;
     return this;
   }
   hide() { this.hideCallbacks.forEach((cb) => cb()); this.unload(); return this; }
