@@ -184,6 +184,22 @@ body.image-converter-disable-native-image-selection:not(.is-mobile)
 	white-space: nowrap;
 }
 
+/*
+ * The picker and the buttons beside it match the category control under them: as tall as its
+ * segments, with their corners and type, so the header and the control read as one. The picker's
+ * room for its chevron is in ems, so it shrinks with the type.
+ */
+.image-converter-global-preset-bar button {
+	height: calc(var(--input-height) - 4px);
+	padding-block: 0;
+	border-radius: calc(var(--radius-m) - 2px);
+	font-size: var(--font-ui-smaller);
+}
+
+.image-converter-global-preset-bar button:not(.dropdown) {
+	padding-inline: var(--size-4-3);
+}
+
 @container (max-width: 420px) {
 	.image-converter-global-preset-bar {
 		flex-wrap: wrap;
