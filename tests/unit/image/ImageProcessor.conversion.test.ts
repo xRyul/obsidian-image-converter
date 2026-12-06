@@ -973,4 +973,54 @@ describe('ImageProcessor - Conversion Tests', () => {
       expect(new Uint8Array(resultTrue)).toEqual(new Uint8Array(resultFalse));
     });
   });
+
+  // #376: Chromium keeps the text of every data URL an image was loaded from until the window
+  // closes, so loading each image from a data URL ran a batch run out of memory.
+  describe('Images load from object URLs (#376)', () => {
+    let created: string[];
+
+    beforeEach(() => {
+      created = [];
+      vi.mocked(URL.createObjectURL).mockImplementation(() => {
+        const url = `blob:mock-${created.length + 1}`;
+        created.push(url);
+        return url;
+      });
+    });
+
+    const cases: { name: string; format: 'WEBP' | 'JPEG' | 'PNG' | 'ORIGINAL' | 'NONE'; resizeMode: 'None' | 'Fit'; inputType: string }[] = [
+      { name: 'PNG to WEBP', format: 'WEBP', resizeMode: 'None', inputType: 'image/png' },
+      { name: 'PNG to JPEG', format: 'JPEG', resizeMode: 'None', inputType: 'image/png' },
+      { name: 'JPEG to PNG', format: 'PNG', resizeMode: 'None', inputType: 'image/jpeg' },
+      { name: 'PNG compressed in its own format', format: 'ORIGINAL', resizeMode: 'None', inputType: 'image/png' },
+      { name: 'PNG resized only', format: 'NONE', resizeMode: 'Fit', inputType: 'image/png' },
+    ];
+
+    it.each(cases)('Given $name, When processing, Then the image loads from an object URL, which is revoked, and no data URL is read', async ({ format, resizeMode, inputType }) => {
+      // Arrange
+      const inputBytes = inputType === 'image/png' ? makePngBytes({ w: 200, h: 200 }) : makeJpegBytes({ w: 200, h: 200 });
+      const inputBlob = makeImageBlob(inputBytes, inputType);
+
+      // Act
+      await processor.processImage(inputBlob, format, 0.75, 1, resizeMode, 100, 100, 0, 'Auto', false);
+
+      // Assert
+      expect(URL.createObjectURL).toHaveBeenCalledWith(inputBlob);
+      expect(vi.mocked(URL.revokeObjectURL).mock.calls.map(([url]) => url).sort()).toEqual([...created].sort());
+      expect(FileReader).not.toHaveBeenCalled();
+    });
+
+    it('Given an image that fails to load, When converting to WEBP, Then its object URL is still revoked', async () => {
+      // Arrange
+      const inputBlob = makeImageBlob(makePngBytes({ w: 200, h: 200 }), 'image/png');
+      failNextImageLoad();
+
+      // Act
+      await processor.processImage(inputBlob, 'WEBP', 0.75, 1, 'None', 0, 0, 0, 'Auto', false);
+
+      // Assert
+      expect(created.length).toBeGreaterThan(0);
+      expect(vi.mocked(URL.revokeObjectURL).mock.calls.map(([url]) => url).sort()).toEqual([...created].sort());
+    });
+  });
 });

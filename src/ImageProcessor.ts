@@ -1145,7 +1145,7 @@ ffmpeg.on('error', (err: Error) => {
 
     // Add this helper method to check for transparency
     private async checkForTransparency(blob: Blob): Promise<boolean> {
-        return new Promise((resolve) => {
+        return this.withObjectUrl(blob, (imageUrl) => new Promise((resolve) => {
             const img = new Image();
             img.onload = () => {
                 const canvas = createEl('canvas');
@@ -1174,21 +1174,15 @@ ffmpeg.on('error', (err: Error) => {
             };
 
             img.onerror = () => resolve(false);
-
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                img.src = e.target?.result as string;
-            };
-            reader.onerror = () => resolve(false);
-            reader.readAsDataURL(blob);
-        });
+            img.src = imageUrl;
+        }));
     }
 
     /**
      * Helper function to get the dimensions of an image Blob.
      */
     private async getImageDimensions(blob: Blob): Promise<{ width: number, height: number }> {
-        return new Promise((resolve, reject) => {
+        return this.withObjectUrl(blob, (imageUrl) => new Promise((resolve, reject) => {
             const img = new Image();
             img.onload = () => {
                 resolve({ width: img.naturalWidth, height: img.naturalHeight });
@@ -1196,8 +1190,8 @@ ffmpeg.on('error', (err: Error) => {
             img.onerror = () => {
                 reject(new Error("Failed to load image to get dimensions."));
             }
-            img.src = URL.createObjectURL(blob);
-        });
+            img.src = imageUrl;
+        }));
     }
 
 
@@ -1309,7 +1303,7 @@ ffmpeg.on('error', (err: Error) => {
         }
 
         // Helper function to setup canvas with image
-        const setupCanvas = async (imageData: string): Promise<{
+        const setupCanvas = async (imageUrl: string): Promise<{
             canvas: HTMLCanvasElement;
             context: CanvasRenderingContext2D;
         }> => {
@@ -1374,21 +1368,13 @@ image.onload = () => { try {
                     console.error("WebP conversion error:", event);
                     reject(new Error('Failed to load image'));
                 };
-                image.src = imageData;
+                image.src = imageUrl;
             });
         };
 
         try {
-            // Read file as data URL once
-            const imageData = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = (e) => resolve(e.target?.result as string);
-                reader.onerror = () => reject(new Error('Failed to read file'));
-                reader.readAsDataURL(file);
-            });
-
             // Setup canvas
-            const { canvas } = await setupCanvas(imageData);
+            const { canvas } = await this.withObjectUrl(file, setupCanvas);
 
             // Try both conversion methods in parallel
             const [blobResult, dataUrlResult] = await Promise.all([
@@ -1476,7 +1462,7 @@ image.onload = () => { try {
         }
 
         // Helper function to setup canvas with image
-        const setupCanvas = async (imageData: string): Promise<{
+        const setupCanvas = async (imageUrl: string): Promise<{
             canvas: HTMLCanvasElement;
             context: CanvasRenderingContext2D;
         }> => {
@@ -1543,21 +1529,13 @@ image.onload = () => { try {
                     console.error("JPEG conversion error:", event);
                     reject(new Error('Failed to load image'));
                 };
-                image.src = imageData;
+                image.src = imageUrl;
             });
         };
 
         try {
-            // Read file as data URL once
-            const imageData = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = (e) => resolve(e.target?.result as string);
-                reader.onerror = () => reject(new Error('Failed to read file'));
-                reader.readAsDataURL(file);
-            });
-
             // Setup canvas
-            const { canvas } = await setupCanvas(imageData);
+            const { canvas } = await this.withObjectUrl(file, setupCanvas);
 
             // Try both conversion methods in parallel
             const [blobResult, dataUrlResult] = await Promise.all([
@@ -1645,7 +1623,7 @@ image.onload = () => { try {
         }
 
         // Helper function to setup canvas with image
-        const setupCanvas = async (imageData: string): Promise<{
+        const setupCanvas = async (imageUrl: string): Promise<{
             canvas: HTMLCanvasElement;
             context: CanvasRenderingContext2D;
         }> => {
@@ -1719,21 +1697,13 @@ image.onload = () => { try {
                     console.error("PNG conversion error:", event);
                     reject(new Error('Failed to load image'));
                 };
-                image.src = imageData;
+                image.src = imageUrl;
             });
         };
 
         try {
-            // Read file as data URL once
-            const imageData = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = (e) => resolve(e.target?.result as string);
-                reader.onerror = () => reject(new Error('Failed to read file'));
-                reader.readAsDataURL(file);
-            });
-
             // Setup canvas
-            const { canvas } = await setupCanvas(imageData);
+            const { canvas } = await this.withObjectUrl(file, setupCanvas);
 
             // Try both conversion methods in parallel
             const [blobResult, dataUrlResult] = await Promise.all([
@@ -1925,76 +1895,70 @@ image.onload = () => { try {
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce
     ): Promise<ArrayBuffer> {
-        return new Promise((resolve, reject) => {
+        return this.withObjectUrl(file, (imageUrl) => new Promise((resolve, reject) => {
             const img = new Image();
-            const reader = new FileReader();
 
-            reader.onload = (e) => {
-                img.onload = () => {
-                    const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
-                        img,
-                        resizeMode,
-                        desiredWidth,
-                        desiredHeight,
-                        desiredLongestEdge,
-                        enlargeOrReduce
-                    );
+            img.onload = () => {
+                const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
+                    img,
+                    resizeMode,
+                    desiredWidth,
+                    desiredHeight,
+                    desiredLongestEdge,
+                    enlargeOrReduce
+                );
 
-                    const canvas = createEl('canvas');
-                    canvas.width = imageWidth;
-                    canvas.height = imageHeight;
+                const canvas = createEl('canvas');
+                canvas.width = imageWidth;
+                canvas.height = imageHeight;
 
-                    const ctx = canvas.getContext('2d');
-                    if (!ctx) {
-                        reject(new Error('Failed to get canvas context'));
-                        return;
-                    }
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Failed to get canvas context'));
+                    return;
+                }
 
-                    // Calculate source x, y, width, and height for cropping (if needed)
-                    let sx = 0;
-                    let sy = 0;
-                    let sWidth = img.naturalWidth;
-                    let sHeight = img.naturalHeight;
+                // Calculate source x, y, width, and height for cropping (if needed)
+                let sx = 0;
+                let sy = 0;
+                let sWidth = img.naturalWidth;
+                let sHeight = img.naturalHeight;
 
-                    if (resizeMode === 'Fill') {
-                        // Scale factor to fill the canvas
-                        const scale = Math.max(imageWidth / img.naturalWidth, imageHeight / img.naturalHeight);
-                        sWidth = imageWidth / scale;
-                        sHeight = imageHeight / scale;
-                        sx = Math.floor((img.naturalWidth - sWidth) / 2);
-                        sy = Math.floor((img.naturalHeight - sHeight) / 2);
-                    }
+                if (resizeMode === 'Fill') {
+                    // Scale factor to fill the canvas
+                    const scale = Math.max(imageWidth / img.naturalWidth, imageHeight / img.naturalHeight);
+                    sWidth = imageWidth / scale;
+                    sHeight = imageHeight / scale;
+                    sx = Math.floor((img.naturalWidth - sWidth) / 2);
+                    sy = Math.floor((img.naturalHeight - sHeight) / 2);
+                }
 
-                    // Draw the (potentially cropped) image onto the canvas
-                    ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, imageWidth, imageHeight);
+                // Draw the (potentially cropped) image onto the canvas
+                ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, imageWidth, imageHeight);
 
-                    // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
-                    const blobType = (file.type === 'image/jpg' ? 'image/jpeg' : file.type) || 'image/jpeg';
+                // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
+                const blobType = (file.type === 'image/jpg' ? 'image/jpeg' : file.type) || 'image/jpeg';
 
-                    // Use original format instead of hardcoding JPEG
-                    canvas.toBlob(
-                        (blob) => {
-                            if (!blob) {
-                                reject(new Error('Failed to create blob'));
-                                return;
-                            }
-                            blob.arrayBuffer().then(resolve).catch(reject);
-                        },
-                        blobType,
-                        quality
-                    );
-                };
-
-                img.onerror = (event) => {
-                    console.error("Original Compression error:", event);
-                    reject(new Error('Failed to load image'));
-                };
-                img.src = e.target?.result as string;
+                // Use original format instead of hardcoding JPEG
+                canvas.toBlob(
+                    (blob) => {
+                        if (!blob) {
+                            reject(new Error('Failed to create blob'));
+                            return;
+                        }
+                        blob.arrayBuffer().then(resolve).catch(reject);
+                    },
+                    blobType,
+                    quality
+                );
             };
 
-            reader.onerror = () => reject(new Error('Failed to read file'));
-            reader.readAsDataURL(file);
-        });
+            img.onerror = (event) => {
+                console.error("Original Compression error:", event);
+                reject(new Error('Failed to load image'));
+            };
+            img.src = imageUrl;
+        }));
     }
 
     /**
@@ -2016,58 +1980,52 @@ async resizeImage(
         enlargeOrReduce: EnlargeReduce,
         quality: number = 1
     ): Promise<ArrayBuffer> {
-        return new Promise((resolve, reject) => {
+        return this.withObjectUrl(file, (imageUrl) => new Promise((resolve, reject) => {
             const img = new Image();
-            const reader = new FileReader();
 
-            reader.onload = (e) => {
-                img.onload = () => {
-                    const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
-                        img,
-                        resizeMode,
-                        desiredWidth,
-                        desiredHeight,
-                        desiredLongestEdge,
-                        enlargeOrReduce
-                    );
+            img.onload = () => {
+                const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
+                    img,
+                    resizeMode,
+                    desiredWidth,
+                    desiredHeight,
+                    desiredLongestEdge,
+                    enlargeOrReduce
+                );
 
-                    const canvas = createEl('canvas');
-                    canvas.width = imageWidth;
-                    canvas.height = imageHeight;
+                const canvas = createEl('canvas');
+                canvas.width = imageWidth;
+                canvas.height = imageHeight;
 
-                    const ctx = canvas.getContext('2d');
-                    if (!ctx) {
-                        reject(new Error('Failed to get canvas context'));
-                        return;
-                    }
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Failed to get canvas context'));
+                    return;
+                }
 
-                    // Draw the image onto the canvas with the new dimensions
-                    ctx.drawImage(img, 0, 0, imageWidth, imageHeight);
+                // Draw the image onto the canvas with the new dimensions
+                ctx.drawImage(img, 0, 0, imageWidth, imageHeight);
 
 canvas.toBlob(
-                        (blob) => {
-                            if (!blob) {
-                                reject(new Error('Failed to create blob'));
-                                return;
-                            }
-                            blob.arrayBuffer().then(resolve).catch(reject);
-                        },
-                        // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
-                        file.type === 'image/jpg' ? 'image/jpeg' : file.type, // Use the original file's MIME type
-                        quality
-                    );
-                };
-
-                img.onerror = (event) => {
-                    console.error("Image resizing error:", event);
-                    reject(new Error('Failed to load image for resizing'));
-                };
-                img.src = e.target?.result as string;
+                    (blob) => {
+                        if (!blob) {
+                            reject(new Error('Failed to create blob'));
+                            return;
+                        }
+                        blob.arrayBuffer().then(resolve).catch(reject);
+                    },
+                    // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
+                    file.type === 'image/jpg' ? 'image/jpeg' : file.type, // Use the original file's MIME type
+                    quality
+                );
             };
 
-            reader.onerror = () => reject(new Error('Failed to read file for resizing'));
-            reader.readAsDataURL(file);
-        });
+            img.onerror = (event) => {
+                console.error("Image resizing error:", event);
+                reject(new Error('Failed to load image for resizing'));
+            };
+            img.src = imageUrl;
+        }));
     }
 
     /**
@@ -2212,6 +2170,24 @@ canvas.toBlob(
         }
         const reducedImageData = new ImageData(reducedData, imageData.width, imageData.height);
         return reducedImageData;
+    }
+
+    /**
+     * Gives `use` an object URL for the image and revokes the URL once `use`
+     * is done.
+     *
+     * Images are loaded from object URLs, not data URLs. Chromium keeps the
+     * text of every data URL an image was loaded from for as long as the
+     * window is open, about 1.3 times the file's size in memory, so converting
+     * a note's images one after another ran Obsidian out of memory (#376).
+     */
+    private async withObjectUrl<T>(file: Blob, use: (url: string) => Promise<T>): Promise<T> {
+        const url = URL.createObjectURL(file);
+        try {
+            return await use(url);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
     }
 
     /**
