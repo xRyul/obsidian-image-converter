@@ -1,5 +1,7 @@
 # Image Converter for ObsidianMD
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 Making image management inside Obsidian slightly more convenient.
 
 https://github.com/xRyul/obsidian-image-converter/assets/47340038/63a0646b-29ec-4055-abfc-55d31e07b2f7

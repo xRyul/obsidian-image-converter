@@ -12,6 +12,7 @@ import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { getVaultConfigString } from "./utils/vaultConfig";
 import { extensionForFormat } from "./utils/imageExtension";
+import { t } from "./i18n";
 
 const WINDOWS_MAX_PATH = 260;
 
@@ -33,7 +34,7 @@ export type FilenamePresetPreview =
     | { parts: PreviewPart[]; extension: string; keptOriginal?: boolean }
     | { error: string };
 
-const NOTE_FOLDER_SOURCE = "the note's folder";
+const NOTE_FOLDER_SOURCE = t("folderFilename.noteFolderSource");
 
 /** Where a folder template starts: the vault root (a custom folder) or the note's folder (a subfolder). */
 export type FolderTemplateBase = "vault" | "note";
@@ -49,12 +50,12 @@ function dotFolderErrors(template: string, base: FolderTemplateBase): string[] {
     return [...dots].map(dot => {
         if (base === "note") {
             return dot === ".."
-                ? `Cannot use ".." in a subfolder template. For a folder above the note, use a custom folder with {directory:N}.`
-                : `Cannot use "." in a subfolder template - it starts at the note's folder already.`;
+                ? t("folderFilename.errorDotDotInSubfolderTemplate")
+                : t("folderFilename.errorDotInSubfolderTemplate");
         }
         return dot === ".."
-            ? `Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.`
-            : `Cannot use "." in a folder template - it starts at the vault root. For the note's folder, use {directory}.`;
+            ? t("folderFilename.errorDotDotInFolderTemplate")
+            : t("folderFilename.errorDotInFolderTemplate");
     });
 }
 
@@ -125,8 +126,8 @@ export class FolderAndFilenameManagement {
         if (selectedFolderPreset?.type === "CUSTOM" && selectedFolderPreset.customTemplate) {
             const folderValidation = this.validateFolderTemplate(selectedFolderPreset.customTemplate, context, "vault");
             if (!folderValidation.valid) {
-                new Notice(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
-                throw new Error(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
+                new Notice(t("folderFilename.folderTemplateValidationFailed", { errors: folderValidation.errors.join(', ') }));
+                throw new Error(t("folderFilename.folderTemplateValidationFailed", { errors: folderValidation.errors.join(', ') }));
             }
         }
 
@@ -134,8 +135,8 @@ export class FolderAndFilenameManagement {
         if (selectedFolderPreset?.type === "SUBFOLDER" && this.settings.subfolderTemplate) {
             const subfolderValidation = this.validateFolderTemplate(this.settings.subfolderTemplate, context, "note");
             if (!subfolderValidation.valid) {
-                new Notice(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
-                throw new Error(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
+                new Notice(t("folderFilename.subfolderTemplateValidationFailed", { errors: subfolderValidation.errors.join(', ') }));
+                throw new Error(t("folderFilename.subfolderTemplateValidationFailed", { errors: subfolderValidation.errors.join(', ') }));
             }
         }
 
@@ -143,8 +144,8 @@ export class FolderAndFilenameManagement {
         if (selectedFilenamePreset?.customTemplate) {
             const filenameValidation = this.variableProcessor.validateTemplate(selectedFilenamePreset.customTemplate, context);
             if (!filenameValidation.valid) {
-                new Notice(`Filename template validation failed: ${filenameValidation.errors.join(', ')}`);
-                throw new Error(`Filename template validation failed: ${filenameValidation.errors.join(', ')}`);
+                new Notice(t("folderFilename.filenameTemplateValidationFailed", { errors: filenameValidation.errors.join(', ') }));
+                throw new Error(t("folderFilename.filenameTemplateValidationFailed", { errors: filenameValidation.errors.join(', ') }));
             }
         }
     }
@@ -259,7 +260,7 @@ export class FolderAndFilenameManagement {
                         activeFile
                     );
                 } else {
-                    new Notice("Custom folder template is not defined.");
+                    new Notice(t("folderFilename.customFolderTemplateNotDefined"));
                     destinationDir = this.getDefaultAttachmentFolderPath(
                         activeFile
                     );
@@ -307,10 +308,10 @@ export class FolderAndFilenameManagement {
                 return "error" in subfolder ? subfolder : { parts: [...noteFolder, ...subfolder.parts] };
             }
             case "CUSTOM":
-                if (!preset.customTemplate) return { error: "No folder template" };
+                if (!preset.customTemplate) return { error: t("folderFilename.noFolderTemplate") };
                 return this.previewTemplate(preset.customTemplate, file, activeFile, "vault");
             default:
-                return { error: "Unknown location" };
+                return { error: t("folderFilename.unknownLocation") };
         }
     }
 
@@ -494,7 +495,7 @@ export class FolderAndFilenameManagement {
                             currentPath = newPath;  // Use existing folder path
                         } else {
                             // Rare case: renamed folder does not exist, stick to original
-                            new Notice(`Warning: Inconsistent folder casing detected. Using original path: ${currentPath}`);
+                            new Notice(t("folderFilename.inconsistentFolderCasing", { path: currentPath }));
                         }
                     }
                 }
@@ -1076,12 +1077,12 @@ export class FolderAndFilenameManagement {
                 await this.app.fileManager.renameFile(tempFile, newPath);
                 return true; // Indicate success
             }
-            new Notice("Error: temporary file not found after renaming.");
+            new Notice(t("folderFilename.temporaryFileNotFound"));
             return false; // Indicate failure
         } catch (error) {
             console.error('Error during safe rename:', error);
             const errorMessage = error instanceof Error ? error.message : String(error);
-            new Notice(`Error renaming file: ${errorMessage}`);
+            new Notice(t("folderFilename.errorRenamingFile", { message: errorMessage }));
             return false; // Indicate failure
         }
     }

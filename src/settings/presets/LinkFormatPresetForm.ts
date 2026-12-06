@@ -1,5 +1,6 @@
 import { Setting } from "obsidian";
 import { LinkFormat, PathFormat, LinkFormatPreset } from "../LinkFormatSettings";
+import { t } from "../../i18n";
 
 /** Form fields of a link format preset, with live examples. */
 export class LinkFormatPresetForm {
@@ -10,13 +11,13 @@ export class LinkFormatPresetForm {
     ): void {
         // Link Format (Dropdown)
         new Setting(formContainer)
-            .setName("Link format")
-            .setDesc("Choose between wikilink and Markdown format")
+            .setName(t("linkFormatPresetForm.linkFormat"))
+            .setDesc(t("linkFormatPresetForm.linkFormatDesc"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        wikilink: "Wikilink",
-                        markdown: "Markdown",
+                        wikilink: t("linkFormatPresetForm.linkWikilink"),
+                        markdown: t("linkFormatPresetForm.linkMarkdown"),
                     })
                     .setValue(preset.linkFormat)
                     .onChange((value: LinkFormat) => {
@@ -27,14 +28,14 @@ export class LinkFormatPresetForm {
 
         // Path Format (Dropdown)
         new Setting(formContainer)
-            .setName("Path format")
-            .setDesc("Choose how paths should be formatted")
+            .setName(t("linkFormatPresetForm.pathFormat"))
+            .setDesc(t("linkFormatPresetForm.pathFormatDesc"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        shortest: "Shortest",
-                        relative: "Relative",
-                        absolute: "Absolute",
+                        shortest: t("linkFormatPresetForm.pathShortest"),
+                        relative: t("linkFormatPresetForm.pathRelative"),
+                        absolute: t("linkFormatPresetForm.pathAbsolute"),
                     })
                     .setValue(preset.pathFormat)
                     .onChange((value: PathFormat) => {
@@ -47,7 +48,7 @@ export class LinkFormatPresetForm {
         const examplesSection = formContainer.createEl("details", {
             cls: "image-converter-format-examples-section"
         });
-        examplesSection.createEl("summary", { text: "Examples" }); // Use summary for details
+        examplesSection.createEl("summary", { text: t("linkFormatPresetForm.examples") }); // Use summary for details
 
         examplesSection.createDiv({
             cls: "image-converter-format-examples-content"
@@ -82,9 +83,9 @@ export class LinkFormatPresetForm {
         };
 
         const formats: Array<{ label: string; format: PathFormat; example: string }> = [
-            { label: "Shortest", format: "shortest", example: buildExample("shortest") },
-            { label: "Relative", format: "relative", example: buildExample("relative") },
-            { label: "Absolute", format: "absolute", example: buildExample("absolute") }
+            { label: t("linkFormatPresetForm.pathShortest"), format: "shortest", example: buildExample("shortest") },
+            { label: t("linkFormatPresetForm.pathRelative"), format: "relative", example: buildExample("relative") },
+            { label: t("linkFormatPresetForm.pathAbsolute"), format: "absolute", example: buildExample("absolute") }
         ];
 
         const appendCode = (parent: HTMLElement, text: string) => {
@@ -93,45 +94,45 @@ export class LinkFormatPresetForm {
 
         const appendFormatDescription = (parent: HTMLElement, format: PathFormat) => {
             if (format === "shortest") {
-                parent.append("Uses just the file name, or the whole path when another file in the vault has the same name:");
+                parent.append(t("linkFormatPresetForm.shortestDescription"));
                 const list = parent.createEl("ul");
                 const wikilinkItem = list.createEl("li");
-                wikilinkItem.createEl("b", { text: "Wikilink" });
+                wikilinkItem.createEl("b", { text: t("linkFormatPresetForm.linkWikilink") });
                 wikilinkItem.append(": ![[image.jpg]]");
                 const markdownItem = list.createEl("li");
-                markdownItem.createEl("b", { text: "Markdown" });
+                markdownItem.createEl("b", { text: t("linkFormatPresetForm.linkMarkdown") });
                 markdownItem.append(": ![](image.jpg)");
                 return;
             }
 
             if (format === "relative") {
-                parent.append("Uses the path relative to the current note:");
+                parent.append(t("linkFormatPresetForm.relativeDescription"));
                 const list = parent.createEl("ul");
 
                 const sameFolderItem = list.createEl("li");
-                sameFolderItem.append("Same folder: starts with ");
+                sameFolderItem.append(t("linkFormatPresetForm.sameFolderPrefix"));
                 appendCode(sameFolderItem, "./");
-                sameFolderItem.append(" (e.g., ");
+                sameFolderItem.append(t("linkFormatPresetForm.exampleOpen"));
                 appendCode(sameFolderItem, "./image.jpg");
-                sameFolderItem.append(")");
+                sameFolderItem.append(t("linkFormatPresetForm.parenClose"));
 
                 const parentFolderItem = list.createEl("li");
-                parentFolderItem.append("Parent folder: starts with ");
+                parentFolderItem.append(t("linkFormatPresetForm.parentFolderPrefix"));
                 appendCode(parentFolderItem, "../");
-                parentFolderItem.append(" (e.g., ");
+                parentFolderItem.append(t("linkFormatPresetForm.exampleOpen"));
                 appendCode(parentFolderItem, "../image.jpg");
-                parentFolderItem.append(")");
+                parentFolderItem.append(t("linkFormatPresetForm.parenClose"));
 
                 const subfolderItem = list.createEl("li");
-                subfolderItem.append("Subfolder: includes folder path (e.g., ");
+                subfolderItem.append(t("linkFormatPresetForm.subfolderPrefix"));
                 appendCode(subfolderItem, "./subfolder/image.jpg");
-                subfolderItem.append(")");
+                subfolderItem.append(t("linkFormatPresetForm.parenClose"));
                 return;
             }
 
-            parent.append("Uses the complete path from your vault root, always starting with ");
+            parent.append(t("linkFormatPresetForm.absolutePrefix"));
             appendCode(parent, "/");
-            parent.append(". This ensures the link works from any note in your vault, regardless of its location.");
+            parent.append(t("linkFormatPresetForm.absoluteSuffix"));
         };
 
         formats.forEach(({ label, format, example }) => {
@@ -145,13 +146,13 @@ export class LinkFormatPresetForm {
         // Practical example
         const scenario = content.createDiv({ cls: "image-converter-format-scenario" });
         const paths = scenario.createDiv({ cls: "image-converter-format-paths" });
-        paths.createDiv({ cls: "image-converter-path-label" }).setText("📄 Note location:");
+        paths.createDiv({ cls: "image-converter-path-label" }).setText(t("linkFormatPresetForm.noteLocation"));
         paths.createDiv({ cls: "image-converter-path-value" }).setText("/Folder/Subfolder1/note.md");
-        paths.createDiv({ cls: "image-converter-path-label" }).setText("🖼️ Image location:");
+        paths.createDiv({ cls: "image-converter-path-label" }).setText(t("linkFormatPresetForm.imageLocation"));
         paths.createDiv({ cls: "image-converter-path-value" }).setText("/Folder/Subfolder2/image.jpg");
 
         const result = scenario.createDiv({ cls: "image-converter-format-result" });
-        result.createDiv({ cls: "image-converter-result-label" }).setText("→ Path becomes:");
+        result.createDiv({ cls: "image-converter-result-label" }).setText(t("linkFormatPresetForm.pathBecomes"));
         const resultValue = result.createDiv({ cls: "image-converter-result-value" });
 
         const updateResult = () => {
@@ -170,13 +171,13 @@ export class LinkFormatPresetForm {
             };
 
             if (linkFormat === "wikilink") {
-                addRow("Shortest:", "![[Bäume.jpg]]");
-                addRow("Relative:", "![[../Subfolder2/Bäume.jpg]]");
-                addRow("Absolute:", "![[/Folder/Subfolder2/Bäume.jpg]]");
+                addRow(t("linkFormatPresetForm.rowShortest"), "![[Bäume.jpg]]");
+                addRow(t("linkFormatPresetForm.rowRelative"), "![[../Subfolder2/Bäume.jpg]]");
+                addRow(t("linkFormatPresetForm.rowAbsolute"), "![[/Folder/Subfolder2/Bäume.jpg]]");
             } else {
-                addRow("Shortest:", "![](Bäume.jpg)");
-                addRow("Relative:", "![](../Subfolder2/Bäume.jpg)");
-                addRow("Absolute:", "![](/Folder/Subfolder2/Bäume.jpg)");
+                addRow(t("linkFormatPresetForm.rowShortest"), "![](Bäume.jpg)");
+                addRow(t("linkFormatPresetForm.rowRelative"), "![](../Subfolder2/Bäume.jpg)");
+                addRow(t("linkFormatPresetForm.rowAbsolute"), "![](/Folder/Subfolder2/Bäume.jpg)");
             }
         };
 

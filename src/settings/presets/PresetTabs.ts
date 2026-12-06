@@ -6,6 +6,7 @@ import { GlobalPresetHeader } from "./GlobalPresetHeader";
 import { PresetCategoryView, PresetViewContext } from "./PresetCategoryView";
 import { getGlobalPresetChoice, getSelectedGlobalPreset } from "./globalPresets";
 import { PRESET_CATEGORIES, PresetCategory, getSelectedPresetName } from "./presetCategories";
+import { t } from "../../i18n";
 
 /** Each category's icon on its segment, the ones its tab had before the settings were declarative. */
 const CATEGORY_ICONS: Record<keyof PresetUIState, string> = {
@@ -51,7 +52,7 @@ export class PresetTabs {
 
         const segments = settingEl.createDiv({
             cls: "image-converter-preset-tabs",
-            attr: { role: "group", "aria-label": "Preset category" },
+            attr: { role: "group", "aria-label": t("presetTabs.presetCategory") },
         });
         this.segments.clear();
         for (const category of PRESET_CATEGORIES) {
@@ -89,7 +90,7 @@ export class PresetTabs {
             const changed = globalPreset !== undefined && selected !== getGlobalPresetChoice(globalPreset, category.setting);
             buttonEl.toggleClass("is-changed", changed);
             setTooltip(buttonEl, changed
-                ? `${category.summary} Not the one "${globalPreset.name}" saved.`
+                ? t("presetTabs.notSavedIn", { summary: category.summary, name: globalPreset.name })
                 : category.summary);
         }
     }

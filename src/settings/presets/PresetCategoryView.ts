@@ -16,6 +16,7 @@ import { getGlobalPresetChoice, getSelectedGlobalPreset } from "./globalPresets"
 import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
 import { makeDragReorderable } from "./dragReorder";
 import { addSkipPatternsSetting } from "./skipPatternsSetting";
+import { t } from "../../i18n";
 
 /** What every preset view shares with the settings tab: the forms, the card summaries and the edit state. */
 export interface PresetViewContext {
@@ -207,7 +208,7 @@ export class PresetCategoryView {
             card.addClass("image-converter-saved-preset");
             const savedMark = markerSlot.createSpan({ cls: "image-converter-preset-card-saved-in" });
             setIcon(savedMark, "layers");
-            setTooltip(savedMark, `Saved in "${globalPreset.name}"`);
+            setTooltip(savedMark, t("presetCategoryView.savedIn", { name: globalPreset.name }));
         }
 
         if (!this.isDefaultPreset(preset, activePresetSetting)) {
@@ -217,7 +218,7 @@ export class PresetCategoryView {
             // Edit Button
             new ButtonComponent(actionsContainer)
                 .setIcon("pencil")
-                .setTooltip("Edit")
+                .setTooltip(t("presetCategoryView.edit"))
                 .onClick(() => {
                     let correctActivePresetSetting = activePresetSetting;
                     if (Object.prototype.hasOwnProperty.call(preset, 'linkFormat')) { // Check if it's a Link Format preset
@@ -232,13 +233,13 @@ export class PresetCategoryView {
             new ButtonComponent(actionsContainer)
                 .setIcon("trash")
                 .setClass("danger")
-                .setTooltip("Delete")
+                .setTooltip(t("presetCategoryView.delete"))
                 .onClick(() => {
                     new ConfirmDialog(
                         this.app,
-                        "Confirm Delete",
-                        `Are you sure you want to delete the preset "${preset.name}"?`,
-                        "Delete",
+                        t("presetCategoryView.confirmDeleteTitle"),
+                        t("presetCategoryView.confirmDeleteMessage", { name: preset.name }),
+                        t("presetCategoryView.delete"),
                         () => {
                             const { settings } = this.plugin;
                             const presets = getPresets(settings, activePresetSetting);
@@ -338,7 +339,7 @@ export class PresetCategoryView {
 
         // Name Input
         new Setting(formContainer)
-            .setName("Preset name")
+            .setName(t("presetCategoryView.presetName"))
             .addText((text) => {
                 text.setValue(preset.name).onChange((value) => {
                     preset.name = value;
@@ -365,7 +366,7 @@ export class PresetCategoryView {
             );
 
             // Add Skip Rename Patterns Setting for Filename Preset
-            addSkipPatternsSetting(formContainer, preset as FilenamePreset, 'skipRenamePatterns', 'Skip rename patterns');
+            addSkipPatternsSetting(formContainer, preset as FilenamePreset, 'skipRenamePatterns', t("presetCategoryView.skipRenamePatterns"));
         } else if (activePresetSetting === "selectedLinkFormatPreset") {
             this.context.linkFormatPresetForm.renderLinkFormatFormFields(formContainer, preset as LinkFormatPreset);
         } else if (activePresetSetting === "selectedResizePreset") {
@@ -376,7 +377,7 @@ export class PresetCategoryView {
                 preset as ConversionPreset
             );
             // Add Skip Patterns Setting for Conversion Preset
-            addSkipPatternsSetting(formContainer, preset as ConversionPreset, 'skipConversionPatterns', 'Skip conversion patterns');
+            addSkipPatternsSetting(formContainer, preset as ConversionPreset, 'skipConversionPatterns', t("presetCategoryView.skipConversionPatterns"));
 
         }
 
@@ -422,7 +423,7 @@ export class PresetCategoryView {
             cls: "image-converter-preset-card image-converter-add-new-preset",
         });
         card.createDiv({
-            text: "+ Add new",
+            text: t("presetCategoryView.addNew"),
             cls: "image-converter-add-new-preset-text",
         });
 
@@ -494,11 +495,11 @@ export class PresetCategoryView {
         uiState: PresetCategoryUIState<T>
     ): void {
         new ButtonComponent(buttonContainer)
-            .setButtonText(isNew ? "Add" : "Save")
+            .setButtonText(t(isNew ? "presetCategoryView.add" : "presetCategoryView.save"))
             .setCta()
             .onClick(async () => {
                 if (!preset.name) {
-                    new Notice("Preset name cannot be empty.");
+                    new Notice(t("presetCategoryView.presetNameEmpty"));
                     return;
                 }
 
@@ -528,7 +529,7 @@ export class PresetCategoryView {
                             ))
                     )
                 ) {
-                    new Notice("A preset with this name already exists.");
+                    new Notice(t("presetCategoryView.presetNameExists"));
                     return;
                 }
 
@@ -564,7 +565,7 @@ export class PresetCategoryView {
         uiState: PresetCategoryUIState<T>
     ): void {
         new ButtonComponent(buttonContainer)
-            .setButtonText("Cancel")
+            .setButtonText(t("presetCategoryView.cancel"))
             .onClick(() => {
                 uiState.editingPreset = null;
                 uiState.newPreset = null;

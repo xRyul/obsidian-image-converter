@@ -1,4 +1,5 @@
 import { App, Modal, ButtonComponent } from "obsidian";
+import { t } from "../../i18n";
 
 export class ConfirmDialog extends Modal {
     message: string | DocumentFragment;
@@ -37,7 +38,7 @@ export class ConfirmDialog extends Modal {
 
         // Add a Cancel button
         new ButtonComponent(buttonContainer)
-            .setButtonText("Cancel")
+            .setButtonText(t("confirmDialog.cancel"))
             .onClick(() => this.close());
 
         // Add a Confirm button with danger styling

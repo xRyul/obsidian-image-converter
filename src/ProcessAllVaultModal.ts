@@ -8,6 +8,7 @@ import {
 import ImageConverterPlugin from "./main";
 import { BatchImageProcessor } from "./BatchImageProcessor";
 import { renderBatchRevertToOriginalSettings } from "./utils/revertToOriginalSettings";
+import { t } from "./i18n";
 
 export class ProcessAllVaultModal extends Modal {
     private enlargeReduceSettings: Setting | null = null;
@@ -74,10 +75,10 @@ export class ProcessAllVaultModal extends Modal {
     private createHeader(contentEl: HTMLElement) {
         const headerContainer = contentEl.createDiv({ cls: "modal-header" });
         headerContainer.createEl("h2", {
-            text: "Convert, compress and resize all images",
+            text: t("processAllVaultModal.title"),
         });
         headerContainer.createEl("h6", {
-            text: "In the vault",
+            text: t("processAllVaultModal.subtitle"),
             cls: "modal-subtitle",
         });
     }
@@ -85,22 +86,18 @@ export class ProcessAllVaultModal extends Modal {
     private createWarningMessage(contentEl: HTMLElement) {
         contentEl.createEl("p", {
             cls: "modal-warning",
-            text: "⚠️ This will modify all images in the vault. Please ensure you have backups.",
+            text: t("processAllVaultModal.warning"),
         });
     }
 
     private createGeneralSettings(contentEl: HTMLElement) {
         new Setting(contentEl)
-            .setName("Convert to ⓘ")
-            .setDesc(
-                "Choose output format. Same as original applies compression/resizing to current format"
-            )
-            .setTooltip(
-                "Same as original: preserves current format while applying compression/resizing"
-            )
+            .setName(t("processAllVaultModal.convertTo"))
+            .setDesc(t("processAllVaultModal.convertToDesc"))
+            .setTooltip(t("processAllVaultModal.convertToTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
-                    .addOption("disabled", "Same as original")
+                    .addOption("disabled", t("processAllVaultModal.sameAsOriginal"))
                     .addOptions({
                         webp: "WebP",
                         jpg: "JPG",
@@ -114,14 +111,12 @@ export class ProcessAllVaultModal extends Modal {
             });
 
         new Setting(contentEl)
-            .setName("Quality ⓘ")
-            .setDesc("Compression level (0-100)")
-            .setTooltip(
-                "100: no compression (original quality)\n75: recommended (good balance)\n0-50: high compression (lower quality)"
-            )
+            .setName(t("processAllVaultModal.quality"))
+            .setDesc(t("processAllVaultModal.qualityDesc"))
+            .setTooltip(t("processAllVaultModal.qualityTooltip"))
             .addText((text) => {
                 text
-                    .setPlaceholder("Enter quality (0-100)")
+                    .setPlaceholder(t("processAllVaultModal.qualityPlaceholder"))
                     .setValue(
                         (
                             this.plugin.settings.ProcessAllVaultquality * 100
@@ -144,23 +139,19 @@ export class ProcessAllVaultModal extends Modal {
 
     private createResizeSettings(contentEl: HTMLElement) {
         new Setting(contentEl)
-            .setName("Resize mode ⓘ")
-            .setDesc(
-                "Choose how images should be resized. Note: results are permanent"
-            )
-            .setTooltip(
-                "Fit: Maintains aspect ratio within dimensions\nFill: Exactly matches dimensions\nLongest edge: Limits the longest side\nShortest edge: Limits the shortest side\nWidth/Height: Constrains single dimension"
-            )
+            .setName(t("processAllVaultModal.resizeMode"))
+            .setDesc(t("processAllVaultModal.resizeModeDesc"))
+            .setTooltip(t("processAllVaultModal.resizeModeTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        None: "None",
-                        Fit: "Fit",
-                        Fill: "Fill",
-                        LongestEdge: "Longest edge",
-                        ShortestEdge: "Shortest edge",
-                        Width: "Width",
-                        Height: "Height",
+                        None: t("processAllVaultModal.resizeNone"),
+                        Fit: t("processAllVaultModal.resizeFit"),
+                        Fill: t("processAllVaultModal.resizeFill"),
+                        LongestEdge: t("processAllVaultModal.resizeLongestEdge"),
+                        ShortestEdge: t("processAllVaultModal.resizeShortestEdge"),
+                        Width: t("processAllVaultModal.resizeWidth"),
+                        Height: t("processAllVaultModal.resizeHeight"),
                     })
                     .setValue(
                         this.plugin.settings
@@ -186,16 +177,12 @@ export class ProcessAllVaultModal extends Modal {
 
     private createSkipSettings(contentEl: HTMLElement) {
         new Setting(contentEl)
-            .setName("Skip formats ⓘ")
-            .setDesc(
-                "Comma-separated list (no dots or spaces). Example: png,gif"
-            )
-            .setTooltip(
-                "Comma-separated list of file formats to skip (e.g., tif,tiff,heic). Leave empty to process all formats."
-            )
+            .setName(t("processAllVaultModal.skipFormats"))
+            .setDesc(t("processAllVaultModal.skipFormatsDesc"))
+            .setTooltip(t("processAllVaultModal.skipFormatsTooltip"))
             .addText((text) => {
                 text.setPlaceholder(
-                    "Example: png,gif"
+                    t("processAllVaultModal.skipFormatsPlaceholder")
                 )
                     .setValue(this.plugin.settings.ProcessAllVaultSkipFormats)
                     .onChange(async (value) => {
@@ -205,13 +192,9 @@ export class ProcessAllVaultModal extends Modal {
             });
 
         new Setting(contentEl)
-            .setName("Skip images in target format ⓘ")
-            .setDesc(
-                "Skip compression/resizing if image is already in target format."
-            )
-            .setTooltip(
-                "If image is already in target format, this allows you to skip its compression, conversion and resizing. Processing of all other formats will be still performed."
-            )
+            .setName(t("processAllVaultModal.skipTargetFormat"))
+            .setDesc(t("processAllVaultModal.skipTargetFormatDesc"))
+            .setTooltip(t("processAllVaultModal.skipTargetFormatTooltip"))
             .addToggle((toggle) => {
                 toggle
                     .setValue(
@@ -230,7 +213,7 @@ export class ProcessAllVaultModal extends Modal {
             cls: "button-container",
         });
         new ButtonComponent(buttonContainer)
-            .setButtonText("Process all images")
+            .setButtonText(t("processAllVaultModal.processButton"))
             .setCta()
             .onClick(async () => {
                 this.close();
@@ -267,19 +250,15 @@ export class ProcessAllVaultModal extends Modal {
 
         this.enlargeReduceSettings = new Setting(this.enlargeReduceDiv)
             .setClass("enlarge-reduce-setting")
-            .setName("Enlarge or reduce ⓘ")
-            .setDesc(
-                "Reduce and enlarge: adjusts all images. Reduce only: shrinks larger images. Enlarge only: enlarges smaller images"
-            )
-            .setTooltip(
-                "• Reduce and enlarge: Adjusts all images to fit specified dimensions\n• Reduce only: Only shrinks images larger than target\n• Enlarge only: Only enlarges images smaller than target"
-            )
+            .setName(t("processAllVaultModal.enlargeOrReduce"))
+            .setDesc(t("processAllVaultModal.enlargeOrReduceDesc"))
+            .setTooltip(t("processAllVaultModal.enlargeOrReduceTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        Always: "Reduce and enlarge",
-                        Reduce: "Reduce only",
-                        Enlarge: "Enlarge only",
+                        Always: t("processAllVaultModal.reduceAndEnlarge"),
+                        Reduce: t("processAllVaultModal.reduceOnly"),
+                        Enlarge: t("processAllVaultModal.enlargeOnly"),
                     })
                     .setValue(
                         this.plugin.settings.ProcessAllVaultEnlargeOrReduce
@@ -315,14 +294,14 @@ export class ProcessAllVaultModal extends Modal {
         let desc = "";
 
         if (["Fit", "Fill"].includes(resizeMode)) {
-            name = "Resize dimensions";
-            desc = "Enter the desired width and height in pixels";
+            name = t("processAllVaultModal.resizeDimensions");
+            desc = t("processAllVaultModal.resizeDimensionsDesc");
             this.resizeInputSettings
                 .setName(name)
                 .setDesc(desc)
                 .addText((text) =>
                     text
-                        .setPlaceholder("Width")
+                        .setPlaceholder(t("processAllVaultModal.resizeWidth"))
                         .setValue(
                             this.plugin.settings
                                 .ProcessAllVaultResizeModaldesiredWidth
@@ -339,7 +318,7 @@ export class ProcessAllVaultModal extends Modal {
                 )
                 .addText((text) =>
                     text
-                        .setPlaceholder("Height")
+                        .setPlaceholder(t("processAllVaultModal.resizeHeight"))
                         .setValue(
                             this.plugin.settings
                                 .ProcessAllVaultResizeModaldesiredHeight
@@ -359,15 +338,15 @@ export class ProcessAllVaultModal extends Modal {
                 case "LongestEdge":
                 case "ShortestEdge":
                     name = `${resizeMode}`;
-                    desc = "Enter the desired length in pixels";
+                    desc = t("processAllVaultModal.desiredLengthDesc");
                     break;
                 case "Width":
-                    name = "Width";
-                    desc = "Enter the desired width in pixels";
+                    name = t("processAllVaultModal.resizeWidth");
+                    desc = t("processAllVaultModal.desiredWidthDesc");
                     break;
                 case "Height":
-                    name = "Height";
-                    desc = "Enter the desired height in pixels";
+                    name = t("processAllVaultModal.resizeHeight");
+                    desc = t("processAllVaultModal.desiredHeightDesc");
                     break;
             }
 

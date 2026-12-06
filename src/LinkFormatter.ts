@@ -6,6 +6,7 @@ interface ObsidianEditorWithCM {
     cm: EditorView;
 }
 import { LinkFormat, PathFormat } from "./settings/LinkFormatSettings";
+import { t } from "./i18n";
 import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./settings/NonDestructiveResizeSettings";
 
 
@@ -556,7 +557,7 @@ export class LinkFormatter {
 
             img.onerror = (error) => {
                 // console.error(`Failed to load image ${file.name}:`, error);
-                new Notice(`Failed to load image dimensions for ${file.name}`);
+                new Notice(t("linkFormatter.failedToLoadImageDimensions", { name: file.name }));
                 resolve(null);
             };
 

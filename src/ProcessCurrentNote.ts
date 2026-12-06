@@ -20,6 +20,7 @@ import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData, CanvasNode } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 import { extensionMatchesFormat } from './utils/imageExtension';
+import { t } from "./i18n";
 
 export class ProcessCurrentNote extends Modal {
     private imageCount = 0;
@@ -63,11 +64,11 @@ export class ProcessCurrentNote extends Modal {
 			cls: "modal-header",
 		});
 		headerContainer.createEl("h2", {
-			text: "Convert, compress and resize",
+			text: t("processCurrentNote.modalTitle"),
 		});
 
 		headerContainer.createEl("h6", {
-			text: `all images in: ${this.activeFile.basename}.${this.activeFile.extension}`,
+			text: t("processCurrentNote.modalSubtitle", { filename: `${this.activeFile.basename}.${this.activeFile.extension}` }),
 			cls: "modal-subtitle",
 		});
 
@@ -79,24 +80,24 @@ export class ProcessCurrentNote extends Modal {
 			cls: "image-counts-display",
 		});
 
-		countsDisplay.createSpan({ text: "Total images found: " });
+		countsDisplay.createSpan({ text: t("processCurrentNote.totalImagesFound") });
 		this.imageCountDisplay = countsDisplay.createSpan();
 
 		countsDisplay.createEl("br");
 
-		countsDisplay.createSpan({ text: "To be processed: " });
+		countsDisplay.createSpan({ text: t("processCurrentNote.toBeProcessed") });
 		this.processedCountDisplay = countsDisplay.createSpan();
 
 		countsDisplay.createEl("br");
 
-		countsDisplay.createSpan({ text: "Skipped: " });
+		countsDisplay.createSpan({ text: t("processCurrentNote.skipped") });
 		this.skippedCountDisplay = countsDisplay.createSpan();
 
 		// Warning message
 		headerContainer.createEl("p", {
 			cls: "modal-warning",
 			 
-			text: "⚠️ This will modify all images in the current note — please ensure you have backups.",
+			text: t("processCurrentNote.warningModifiesImages"),
 		});
 
 		// --- Settings Container ---
@@ -111,15 +112,15 @@ export class ProcessCurrentNote extends Modal {
 
 		// Convert To setting
 		this.convertToSetting = new Setting(formatQualityContainer)
-			.setName("Convert to ⓘ ")
-			.setDesc("Choose output format for your images")
+			.setName(t("processCurrentNote.convertToName"))
+			.setDesc(t("processCurrentNote.convertToDesc"))
 			.setTooltip(
-				"Same as original: preserves current format while applying compression/resizing",
+				t("processCurrentNote.convertToTooltip"),
 			)
 			.addDropdown((dropdown) =>
 				dropdown
 					.addOptions({
-						disabled: "Same as original",
+						disabled: t("processCurrentNote.convertToSameAsOriginal"),
 						webp: "WebP",
 						jpg: "JPG",
 						png: "PNG",
@@ -135,14 +136,14 @@ export class ProcessCurrentNote extends Modal {
 
 		// Quality setting
 		new Setting(formatQualityContainer)
-			.setName("Quality ⓘ")
-			.setDesc("Compression level (0-100)")
+			.setName(t("processCurrentNote.qualityName"))
+			.setDesc(t("processCurrentNote.qualityDesc"))
 			.setTooltip(
-				"100: no compression (original quality)\n75: recommended (good balance)\n0-50: high compression (lower quality)",
+				t("processCurrentNote.qualityTooltip"),
 			)
 			.addText((text) =>
 				text
-					.setPlaceholder("Enter quality (0-100)")
+					.setPlaceholder(t("processCurrentNote.qualityPlaceholder"))
 					.setValue(
 						(
 							this.plugin.settings.ProcessCurrentNotequality * 100
@@ -169,24 +170,24 @@ export class ProcessCurrentNote extends Modal {
 
 		// Resize Mode setting
 		this.resizeModeSetting = new Setting(resizeContainer)
-			.setName("Resize mode ⓘ")
+			.setName(t("processCurrentNote.resizeModeName"))
 			.setDesc(
-				"Choose how images should be resized - results are permanent.",
+				t("processCurrentNote.resizeModeDesc"),
 			)
 			 
 			.setTooltip(
-				"Fit: maintains aspect ratio within dimensions\nFill: exactly matches dimensions\nLongest edge: limits the longest side\nShortest edge: limits the shortest side\nWidth/height: constrains single dimension",
+				t("processCurrentNote.resizeModeTooltip"),
 			)
 			.addDropdown((dropdown) =>
 				dropdown
 					.addOptions({
-						None: "None",
-						LongestEdge: "Longest edge",
-						ShortestEdge: "Shortest edge",
-						Width: "Width",
-						Height: "Height",
-						Fit: "Fit",
-						Fill: "Fill",
+						None: t("processCurrentNote.resizeModeNone"),
+						LongestEdge: t("processCurrentNote.resizeModeLongestEdge"),
+						ShortestEdge: t("processCurrentNote.resizeModeShortestEdge"),
+						Width: t("processCurrentNote.resizeModeWidth"),
+						Height: t("processCurrentNote.resizeModeHeight"),
+						Fit: t("processCurrentNote.resizeModeFit"),
+						Fill: t("processCurrentNote.resizeModeFill"),
 					})
 					.setValue(
 						this.plugin.settings
@@ -216,14 +217,14 @@ export class ProcessCurrentNote extends Modal {
 
 		// Skip formats setting
 		this.skipFormatsSetting = new Setting(skipContainer)
-			.setName("Skip file formats ⓘ")
+			.setName(t("processCurrentNote.skipFormatsName"))
 			.setTooltip(
-				"Comma-separated list of file formats to skip (e.g., tif,tiff,heic). Leave empty to process all formats.",
+				t("processCurrentNote.skipFormatsTooltip"),
 			)
 			.addText((text) =>
 				text
 					 
-					.setPlaceholder("e.g., tif, tiff, heic")
+					.setPlaceholder(t("processCurrentNote.skipFormatsPlaceholder"))
 					.setValue(
 						this.plugin.settings.ProcessCurrentNoteSkipFormats,
 					)
@@ -238,12 +239,12 @@ export class ProcessCurrentNote extends Modal {
 		// Ignore folders setting
 		new Setting(skipContainer)
 			.setClass("image-converter-ignore-folders-setting")
-			.setName("Skip folders ⓘ")
+			.setName(t("processCurrentNote.skipFoldersName"))
 			.setTooltip(
-				"Comma-separated folder patterns to exclude images from processing.",
+				t("processCurrentNote.skipFoldersTooltip"),
 			)
 			.addText((text) => {
-				text.setPlaceholder("e.g., _attachments, images/**")
+				text.setPlaceholder(t("processCurrentNote.skipFoldersPlaceholder"))
 					.setValue(
 						this.plugin.settings.ProcessCurrentNoteIgnoreFolders,
 					)
@@ -263,7 +264,7 @@ export class ProcessCurrentNote extends Modal {
 			cls: "image-converter-ignore-folders-help",
 		});
 		helpDetails.createEl("summary", {
-			text: "Show examples and how matching works",
+			text: t("processCurrentNote.helpSummary"),
 			cls: "image-converter-ignore-folders-help-summary",
 		});
 
@@ -272,30 +273,30 @@ export class ProcessCurrentNote extends Modal {
 		});
 
 		helpContent.createDiv({
-			text: "How matching works:",
+			text: t("processCurrentNote.helpHowMatchingWorks"),
 			attr: { style: "font-weight: bold; margin: 8px 0 4px 0;" },
 		});
 		const behaviorList = helpContent.createEl("ul", {
 			attr: { style: "margin: 4px 0; padding-left: 20px;" },
 		});
 		behaviorList.createEl("li", {
-			text: "Folder paths without wildcards skip that folder and all subfolders",
+			text: t("processCurrentNote.helpBehaviorNoWildcards"),
 		});
 		behaviorList.createEl("li", {
-			text: "Leading / is optional",
+			text: t("processCurrentNote.helpBehaviorLeadingSlash"),
 		});
 		behaviorList.createEl("li", {
-			text: "Use * to match only direct children",
+			text: t("processCurrentNote.helpBehaviorStar"),
 		});
 		behaviorList.createEl("li", {
-			text: "Use ** to include subfolders too",
+			text: t("processCurrentNote.helpBehaviorDoubleStar"),
 		});
 		behaviorList.createEl("li", {
-			text: "Regex is supported for advanced patterns",
+			text: t("processCurrentNote.helpBehaviorRegex"),
 		});
 
 		helpContent.createDiv({
-			text: "Examples:",
+			text: t("processCurrentNote.helpExamples"),
 			attr: { style: "font-weight: bold; margin-bottom: 4px;" },
 		});
 
@@ -303,26 +304,26 @@ export class ProcessCurrentNote extends Modal {
 			attr: { style: "margin: 4px 0 8px 0; padding-left: 20px;" },
 		});
 		examplesList.createEl("li", {
-			text: "_attachments → Skips that folder and everything inside it",
+			text: t("processCurrentNote.exampleFolder"),
 		});
 		examplesList.createEl("li", {
-			text: "/_attachments → Same as above",
+			text: t("processCurrentNote.exampleFolderLeadingSlash"),
 		});
 		examplesList.createEl("li", {
-			text: "_attachments/* → Skips only direct children in that folder",
+			text: t("processCurrentNote.exampleDirectChildren"),
 		});
 		examplesList.createEl("li", {
-			text: "_attachments/** → Skips that folder and all nested subfolders",
+			text: t("processCurrentNote.exampleNested"),
 		});
 		examplesList.createEl("li", {
-			text: "images/**, assets/** → Skips multiple folder trees",
+			text: t("processCurrentNote.exampleMultipleTrees"),
 		});
 		examplesList.createEl("li", {
-			text: "archive/2025/** → Skips a specific folder tree",
+			text: t("processCurrentNote.exampleSpecificTree"),
 		});
 
 		helpContent.createDiv({
-			text: "Advanced (regex):",
+			text: t("processCurrentNote.helpAdvanced"),
 			attr: { style: "font-weight: bold; margin-bottom: 4px;" },
 		});
 
@@ -330,20 +331,20 @@ export class ProcessCurrentNote extends Modal {
 			attr: { style: "margin: 4px 0 8px 0; padding-left: 20px;" },
 		});
 		advancedExamplesList.createEl("li", {
-			text: "/^_attachments\\// → Skips paths starting with _attachments/",
+			text: t("processCurrentNote.exampleRegexPrefix"),
 		});
 		advancedExamplesList.createEl("li", {
-			text: "regex:^media/(raw|temp)/ → Skips media/raw and media/temp",
+			text: t("processCurrentNote.exampleRegexMedia"),
 		});
 		advancedExamplesList.createEl("li", {
-			text: "r/^(drafts|scratch)\\// → Skips drafts/ and scratch/",
+			text: t("processCurrentNote.exampleRegexDrafts"),
 		});
 
 		// Skip target format setting
 		this.skipTargetFormatSetting = new Setting(skipContainer)
-			.setName("Skip images in target format ⓘ")
+			.setName(t("processCurrentNote.skipTargetFormatName"))
 			.setTooltip(
-				"If image is already in target format, this allows you to skip its compression, conversion and resizing. Processing of all other formats will be still performed.",
+				t("processCurrentNote.skipTargetFormatTooltip"),
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -378,7 +379,7 @@ export class ProcessCurrentNote extends Modal {
 			cls: "button-container",
 		});
 		this.submitButton = new ButtonComponent(buttonContainer)
-			.setButtonText("Submit")
+			.setButtonText(t("processCurrentNote.submitButton"))
 			.onClick(async () => {
 				// Use async here
 				this.close();
@@ -393,7 +394,7 @@ export class ProcessCurrentNote extends Modal {
 				} else {
 					 
 					new Notice(
-						"Error: active file must be a markdown or canvas file.",
+						t("processCurrentNote.errorActiveFileNotMarkdown"),
 					);
 				}
 			});
@@ -427,16 +428,16 @@ export class ProcessCurrentNote extends Modal {
 
         this.enlargeReduceSettings = new Setting(this.enlargeReduceDiv)
             .setClass('enlarge-reduce-setting')
-            .setName('Enlarge or reduce ⓘ')
-            .setDesc('Controls how images are adjusted relative to target size:')
+            .setName(t("processCurrentNote.enlargeReduceName"))
+            .setDesc(t("processCurrentNote.enlargeReduceDesc"))
              
-            .setTooltip('• Reduce and enlarge: adjusts all images to fit specified dimensions\n• Reduce only: only shrinks images larger than target\n• Enlarge only: only enlarges images smaller than target')
+            .setTooltip(t("processCurrentNote.enlargeReduceTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        Always: 'Reduce and enlarge',
-                        Reduce: 'Reduce only',
-                        Enlarge: 'Enlarge only',
+                        Always: t("processCurrentNote.enlargeReduceAlways"),
+                        Reduce: t("processCurrentNote.enlargeReduceReduce"),
+                        Enlarge: t("processCurrentNote.enlargeReduceEnlarge"),
                     })
                     .setValue(this.plugin.settings.ProcessCurrentNoteEnlargeOrReduce)
                     .onChange(async (value: 'Always' | 'Reduce' | 'Enlarge') => {
@@ -468,13 +469,13 @@ export class ProcessCurrentNote extends Modal {
         let desc = '';
 
         if (['Fit', 'Fill'].includes(resizeMode)) {
-            name = 'Resize dimensions';
-            desc = 'Enter the desired width and height in pixels';
+            name = t("processCurrentNote.resizeDimensionsName");
+            desc = t("processCurrentNote.resizeDimensionsDesc");
             this.resizeInputSettings
                 .setName(name)
                 .setDesc(desc)
                 .addText((text: TextComponent) => text
-                    .setPlaceholder('Width')
+                    .setPlaceholder(t("processCurrentNote.resizeModeWidth"))
                     .setValue(this.plugin.settings.ProcessCurrentNoteresizeModaldesiredWidth.toString())
                     .onChange(async (value: string) => {
                         const width = parseInt(value);
@@ -484,7 +485,7 @@ export class ProcessCurrentNote extends Modal {
                         }
                     }))
                 .addText((text: TextComponent) => text
-                    .setPlaceholder('Height')
+                    .setPlaceholder(t("processCurrentNote.resizeModeHeight"))
                     .setValue(this.plugin.settings.ProcessCurrentNoteresizeModaldesiredHeight.toString())
                     .onChange(async (value: string) => {
                         const height = parseInt(value);
@@ -498,15 +499,15 @@ export class ProcessCurrentNote extends Modal {
                 case 'LongestEdge':
                 case 'ShortestEdge':
                     name = `${resizeMode}`;
-                    desc = 'Enter the desired length in pixels';
+                    desc = t("processCurrentNote.lengthDesc");
                     break;
                 case 'Width':
-                    name = 'Width';
-                    desc = 'Enter the desired width in pixels';
+                    name = t("processCurrentNote.resizeModeWidth");
+                    desc = t("processCurrentNote.widthDesc");
                     break;
                 case 'Height':
-                    name = 'Height';
-                    desc = 'Enter the desired height in pixels';
+                    name = t("processCurrentNote.resizeModeHeight");
+                    desc = t("processCurrentNote.heightDesc");
                     break;
             }
 

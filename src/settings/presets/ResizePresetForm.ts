@@ -1,25 +1,26 @@
 import { Notice, Setting, TextComponent } from "obsidian";
 import { NonDestructiveResizePreset, ResizeDimension, ResizeScaleMode, ResizeUnits } from "../NonDestructiveResizeSettings";
+import { t } from "../../i18n";
 
 /** Form fields of a non-destructive resize preset. */
 export class ResizePresetForm {
     renderResizePresetFormFields(formContainer: HTMLElement, preset: NonDestructiveResizePreset): void {
         // Resize Dimension (Dropdown)
         new Setting(formContainer)
-            .setName("Resize dimension")
-            .setDesc("Choose how to resize the image")
+            .setName(t('resizePresetForm.resizeDimension'))
+            .setDesc(t('resizePresetForm.resizeDimensionDesc'))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        "none": "None",
-                        "width": "Width",
-                        "height": "Height",
-                        "both": "WidthxHeight (Custom)",
-                        ["longest-edge"]: "Longest edge",
-                        ["shortest-edge"]: "Shortest edge",
-                        ["original-width"]: "Apply original image width",
-                        ["original-height"]: "Apply original image height",
-                        ["editor-max-width"]: "Fit editor max-width"
+                        "none": t('resizePresetForm.none'),
+                        "width": t('resizePresetForm.width'),
+                        "height": t('resizePresetForm.height'),
+                        "both": t('resizePresetForm.widthByHeight'),
+                        ["longest-edge"]: t('resizePresetForm.longestEdge'),
+                        ["shortest-edge"]: t('resizePresetForm.shortestEdge'),
+                        ["original-width"]: t('resizePresetForm.originalWidth'),
+                        ["original-height"]: t('resizePresetForm.originalHeight'),
+                        ["editor-max-width"]: t('resizePresetForm.editorMaxWidth')
                     })
                     .setValue(preset.resizeDimension)
                     .onChange((value: ResizeDimension) => {
@@ -107,7 +108,7 @@ export class ResizePresetForm {
         switch (preset.resizeDimension) {
             case "width":
                 addInputSetting(
-                    "Width",
+                    t('resizePresetForm.width'),
                     "image-converter-resize-width-setting",
                     preset.width,
                     (value) => {
@@ -118,11 +119,11 @@ export class ResizePresetForm {
                     },
                     true // Add units dropdown
                 )
-                    .setDesc("Set new custom width"); // Add description here
+                    .setDesc(t('resizePresetForm.customWidthDesc')); // Add description here
                 break;
             case "height":
                 addInputSetting(
-                    "Height",
+                    t('resizePresetForm.height'),
                     "image-converter-resize-height-setting",
                     preset.height,
                     (value) => {
@@ -133,11 +134,11 @@ export class ResizePresetForm {
                     },
                     true // Add units dropdown
                 )
-                    .setDesc("Set new custom height"); // Add description here
+                    .setDesc(t('resizePresetForm.customHeightDesc')); // Add description here
                 break;
             case "longest-edge":
                 addInputSetting(
-                    "Longest edge",
+                    t('resizePresetForm.longestEdge'),
                     "image-converter-resize-longest-edge-setting",
                     preset.longestEdge,
                     (value) => {
@@ -148,11 +149,11 @@ export class ResizePresetForm {
                     },
                     true // Add units dropdown
                 )
-                    .setDesc("Plugin automatically reads the original image dimensions and applies the provided value to the longer of the width or height. The other dimension is then calculated automatically if 'maintain aspect ratio' is enabled."); // Add description here
+                    .setDesc(t('resizePresetForm.longestEdgeDesc')); // Add description here
                 break;
             case "shortest-edge":
                 addInputSetting(
-                    "Shortest edge",
+                    t('resizePresetForm.shortestEdge'),
                     "image-converter-resize-shortest-edge-setting",
                     preset.shortestEdge,
                     (value) => {
@@ -163,11 +164,11 @@ export class ResizePresetForm {
                     },
                     true // Add units dropdown
                 )
-                    .setDesc("Plugin automatically reads the original image dimensions and applies the provided value to the shorter of the width or height. The other dimension is then calculated automatically if 'maintain aspect ratio' is enabled."); // Add description here
+                    .setDesc(t('resizePresetForm.shortestEdgeDesc')); // Add description here
                 break;
             case "both":
                 customValueSetting = new Setting(formContainer)
-                    .setName("Custom value")
+                    .setName(t('resizePresetForm.customValue'))
                     .setClass("image-converter-resize-custom-setting")
                     .addText((text) => {
                         text.setValue(preset.customValue || "")
@@ -185,18 +186,18 @@ export class ResizePresetForm {
                                     preset.customValue = value;
                                 } else {
                                     new Notice(
-                                        "Invalid custom value format. Use |widthxheight or percentage format (e.g., 50x75%)."
+                                        t('resizePresetForm.invalidCustomValue')
                                     );
                                 }
                             });
                         // Set placeholder for customValueSetting correctly
                         text.setPlaceholder(
                             preset.resizeUnits === "percentage"
-                                ? "e.g. 50x75"
-                                : "widthxheight"
+                                ? t('resizePresetForm.customValuePlaceholderPercent')
+                                : t('resizePresetForm.customValuePlaceholderPx')
                         );
                     })
-                    .setDesc("Set both width and height using the format |widthxheight (e.g., 300x200) or percentage format (e.g., 50x75). This does not preserve aspect ratio.");
+                    .setDesc(t('resizePresetForm.customValueDesc'));
                 if (buttonContainer) {
                     formContainer.insertBefore(
                         customValueSetting.settingEl,
@@ -206,7 +207,7 @@ export class ResizePresetForm {
                 break;
             case "editor-max-width":
                 editorMaxWidthValueSetting = new Setting(formContainer)
-                    .setName("Max width value")
+                    .setName(t('resizePresetForm.maxWidthValue'))
                     .setClass(
                         "image-converter-resize-editor-max-width-value-setting"
                     )
@@ -223,8 +224,8 @@ export class ResizePresetForm {
                         // Set placeholder based on selected units
                         text.setPlaceholder(
                             preset.resizeUnits === "percentage"
-                                ? "e.g. 50%"
-                                : "e.g. 200px"
+                                ? t('resizePresetForm.maxWidthPlaceholderPercent')
+                                : t('resizePresetForm.maxWidthPlaceholderPx')
                         );
                     })
                     .addDropdown((dropdown) => {
@@ -239,15 +240,15 @@ export class ResizePresetForm {
                                 // Update placeholder (using optional chaining)
                                 (editorMaxWidthValueSetting?.components[0] as TextComponent)?.setPlaceholder(
                                     value === "percentage"
-                                        ? "e.g. 50%"
-                                        : "e.g. 200px"
+                                        ? t('resizePresetForm.maxWidthPlaceholderPercent')
+                                        : t('resizePresetForm.maxWidthPlaceholderPx')
                                 );
                             });
                         dropdown.selectEl.addClass(
                             "image-converter-resize-units-dropdown"
                         );
                     })
-                    .setDesc("Set the maximum width of the image to fit within the editor's width. You can specify a percentage or a fixed pixel value.");
+                    .setDesc(t('resizePresetForm.maxWidthDesc'));
                 if (buttonContainer) {
                     formContainer.insertBefore(
                         editorMaxWidthValueSetting.settingEl,
@@ -264,10 +265,10 @@ export class ResizePresetForm {
             preset.resizeDimension !== "both"
         ) {
             aspectToggle = new Setting(formContainer)
-                .setName("Maintain aspect ratio")
+                .setName(t('resizePresetForm.maintainAspectRatio'))
                 .setClass("image-converter-maintain-aspect-ratio-setting")
                 .setDesc(
-                    "Preserve the image's original proportions when resizing."
+                    t('resizePresetForm.maintainAspectRatioDesc')
                 )
                 .addToggle((toggle) => {
                     toggle
@@ -309,17 +310,17 @@ export class ResizePresetForm {
             preset.resizeDimension !== "editor-max-width"
         ) {
             const scaleModeSetting = new Setting(formContainer)
-                .setName("Scale mode")
+                .setName(t('resizePresetForm.scaleMode'))
                 .setClass("image-converter-resize-scale-mode-setting")
                 .setDesc(
-                    "Controls how images are adjusted relative to target size:\n- Auto: adjusts image to fit specified dimensions\n- Reduce only: only shrinks images larger than target\n- Enlarge only: only enlarges images smaller than target"
+                    t('resizePresetForm.scaleModeDesc')
                 )
                 .addDropdown((dropdown) => {
                     dropdown
                         .addOptions({
-                            auto: "Auto",
-                            reduce: "Reduce Only",
-                            enlarge: "Enlarge Only",
+                            auto: t('resizePresetForm.scaleAuto'),
+                            reduce: t('resizePresetForm.scaleReduceOnly'),
+                            enlarge: t('resizePresetForm.scaleEnlargeOnly'),
                         })
                         .setValue(preset.resizeScaleMode)
                         .onChange((value: ResizeScaleMode) => {
@@ -338,10 +339,10 @@ export class ResizePresetForm {
         // Respect Editor Max Width Toggle (not applicable for "editor-max-width")
         if (preset.resizeDimension !== "editor-max-width" && preset.resizeDimension !== "none") {
             const respectWidthToggle = new Setting(formContainer)
-                .setName("Respect editor max width")
+                .setName(t('resizePresetForm.respectEditorMaxWidth'))
                 .setClass("image-converter-resize-respect-width-setting")
                 .setDesc(
-                    "When calculating dimensions, prevent the image from exceeding the editor's width."
+                    t('resizePresetForm.respectEditorMaxWidthDesc')
                 )
                 .addToggle((toggle) => {
                     toggle

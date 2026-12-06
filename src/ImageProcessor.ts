@@ -8,6 +8,7 @@ import { type ChildProcess, importNodeModules, importSpawn, loadOsAndPath } from
 import { transferMetadata } from "./metadata/transferMetadata";
 import { parseExifBlock, readOrientation } from "./metadata/ExifBlock";
 import { transformCanvas, transformForOrientation } from "./utils/canvasTransform";
+import { t } from "./i18n";
 
 // Import types
 export type ResizeMode = 'None' | 'Fit' | 'Fill' | 'LongestEdge' | 'ShortestEdge' | 'Width' | 'Height';
@@ -682,7 +683,7 @@ if (format === 'ORIGINAL') {
             const filename = (file instanceof File) ? file.name : 'image';
             const message = error instanceof Error ? (error.message || 'Unknown error') : String(error);
             console.error(`Error processing image "${filename}" (target: ${format}):`, error);
-            new Notice(`Failed to process image "${filename}" (target: ${format}): ${message}`);
+            new Notice(t("imageProcessor.failedToProcessImage", { name: filename, format, message }));
             return file.arrayBuffer(); // Fallback to original
         }
     }
@@ -837,7 +838,7 @@ if (format === 'ORIGINAL') {
                 const pngquantQuality = this.preset?.pngquantQuality || this.settings.pngquantQuality;
                 // Check if executable path is set
                 if (!pngquantExecutablePath) {
-                    new Notice("The pngquant executable path is not set. Please configure it in the plugin settings.");
+                    new Notice(t("imageProcessor.pngquantPathNotSet"));
                     return file.arrayBuffer(); // Return original
                 }
 
@@ -860,7 +861,7 @@ if (format === 'ORIGINAL') {
 
                 // Check if executable path is set
                 if (!ffmpegExecutablePath) {
-                    new Notice("FFmpeg executable path is not set. Please configure it in the plugin settings.");
+                    new Notice(t("imageProcessor.ffmpegPathNotSet"));
                     return file.arrayBuffer();  // Return original
                 }
 
@@ -919,7 +920,7 @@ if (format === 'ORIGINAL') {
         const encoder = await this.detectAvifEncoder(normalizedExecutablePath, cachedEncoder);
         
         if (!encoder) {
-            const errorMsg = 'No AV1 encoder found in FFmpeg. Please install FFmpeg with AV1 support (libaom-av1, libsvtav1, or hardware encoder).';
+            const errorMsg = t("imageProcessor.noAv1Encoder");
             console.error(errorMsg);
             new Notice(errorMsg);
             throw new Error(errorMsg);
@@ -1077,7 +1078,7 @@ if (format === 'ORIGINAL') {
                             // Try to find a software fallback
                             const softwareFallback = await this.detectSoftwareEncoder(normalizedExecutablePath);
                             if (softwareFallback) {
-                                new Notice(`Hardware encoder unavailable. Falling back to ${softwareFallback}...`);
+                                new Notice(t("imageProcessor.hardwareEncoderFallback", { encoder: softwareFallback }));
                                 // Invalidate cache and retry with software encoder
                                 ImageProcessor.encoderDetectionCache.delete(normalizedExecutablePath);
                                 ImageProcessor.encoderDetectionCache.set(normalizedExecutablePath, softwareFallback);

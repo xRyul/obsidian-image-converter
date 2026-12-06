@@ -1,6 +1,7 @@
 import { Setting } from "obsidian";
 import type ImageConverterPlugin from "../main";
 import { BatchWindow, RevertToOriginalValues, getBatchWindowRevertValues, setBatchWindowRevertValues } from "./keepOriginal";
+import { t } from "../i18n";
 
 /**
  * Draws "Revert to original if larger" into containerEl, and "Minimum compression savings (KB)"
@@ -20,8 +21,8 @@ export function renderRevertToOriginalSettings(
     };
 
     new Setting(containerEl)
-        .setName("Revert to original if larger")
-        .setDesc("Leave an image as it is when the result is larger, or smaller by less than the minimum savings.")
+        .setName(t("utils.revert.revertToOriginalIfLarger"))
+        .setDesc(t("utils.revert.revertToOriginalIfLargerDesc"))
         .addToggle((toggle) => toggle
             .setValue(current.revertToOriginalIfLarger)
             .onChange(async (revertToOriginalIfLarger) => {
@@ -33,8 +34,8 @@ export function renderRevertToOriginalSettings(
     if (!current.revertToOriginalIfLarger) return;
 
     new Setting(containerEl)
-        .setName("Minimum compression savings (KB)")
-        .setDesc("Set to 0 to keep any result that is smaller.")
+        .setName(t("utils.revert.minimumCompressionSavings"))
+        .setDesc(t("utils.revert.minimumCompressionSavingsDesc"))
         .addText((text) => {
             text.setPlaceholder("30")
                 .setValue(String(current.minimumCompressionSavingsInKB))

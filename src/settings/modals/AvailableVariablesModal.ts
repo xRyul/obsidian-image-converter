@@ -1,5 +1,6 @@
 import { App, Modal } from "obsidian";
 import { VariableProcessor } from "../../VariableProcessor";
+import { t } from "../../i18n";
 
 export class AvailableVariablesModal extends Modal {
     private variableProcessor: VariableProcessor;
@@ -45,7 +46,7 @@ export class AvailableVariablesModal extends Modal {
     onOpen() {
         this.modalEl.addClass(this.modalClass); // Add class to modal container
         const { contentEl } = this;
-        contentEl.createEl("h2", { text: "Available variables" });
+        contentEl.createEl("h2", { text: t("availableVariables.title") });
 
         // Create search container
         const searchContainer = contentEl.createDiv({ cls: "variable-search-container" });
@@ -53,7 +54,7 @@ export class AvailableVariablesModal extends Modal {
         // Create search input
         this.searchInput = searchContainer.createEl("input", {
             type: "text",
-            placeholder: "Search variables...",
+            placeholder: t("availableVariables.searchPlaceholder"),
             cls: "variable-search-input"
         });
 
@@ -108,9 +109,9 @@ export class AvailableVariablesModal extends Modal {
                 // Add table header
                 const thead = table.createEl("thead");
                 const headerRow = thead.createEl("tr");
-                headerRow.createEl("th", { text: "Variable" });
-                headerRow.createEl("th", { text: "Description" });
-                headerRow.createEl("th", { text: "Example" });
+                headerRow.createEl("th", { text: t("availableVariables.tableVariable") });
+                headerRow.createEl("th", { text: t("availableVariables.tableDescription") });
+                headerRow.createEl("th", { text: t("availableVariables.tableExample") });
                 
                 const tbody = table.createTBody();
                 
@@ -136,7 +137,7 @@ export class AvailableVariablesModal extends Modal {
 
                                 // Show "Copied!" text temporarily
                                 const originalText = nameCell.textContent;
-                                nameCell.textContent = "Copied!";
+                                nameCell.textContent = t("availableVariables.copied");
 
                                 this.setFeedbackTimeout(() => {
                                     nameCell.classList.remove("variable-name-copied");
@@ -152,7 +153,7 @@ export class AvailableVariablesModal extends Modal {
                             }
                         })();
                     });
-                    nameCell.title = "Click to copy variable name";
+                    nameCell.title = t("availableVariables.copyTooltip");
                 }
             }
         }
@@ -161,7 +162,7 @@ export class AvailableVariablesModal extends Modal {
         if (searchTerm && this.contentContainer.children.length === 0) {
             this.contentContainer.createDiv({ 
                 cls: "variable-no-results",
-                text: `No variables found matching "${searchTerm}"`
+                text: t("availableVariables.noResults", { searchTerm })
             });
         }
     }

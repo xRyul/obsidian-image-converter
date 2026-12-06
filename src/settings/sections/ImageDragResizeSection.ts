@@ -1,16 +1,19 @@
 import { Notice, SettingDefinitionGroup } from "obsidian";
+import { t } from "../../i18n";
 import ImageConverterPlugin from "../../main";
 import { SettingChangeHandlers, SettingKey, SettingsSection, showReloadNotice } from "../settingsSection";
 
 /** The "Drag & scroll resize" settings. */
 export class ImageDragResizeSection implements SettingsSection {
     readonly onChange: SettingChangeHandlers = {
-        isImageResizeEnbaled: (enabled) => showReloadNotice("Image resizing", enabled),
+        isImageResizeEnbaled: (enabled) => showReloadNotice(t("settingsSection.dragResize.reloadFeatureName"), enabled),
         disableObsidianImageSelectionOnClick: (disabled) => {
             new Notice(
-                disabled
-                    ? "Obsidian image selection disabled. Reload Obsidian to see changes."
-                    : "Obsidian image selection enabled. Reload Obsidian to see changes.",
+                t(
+                    disabled
+                        ? "settingsSection.dragResize.imageSelectionDisabled"
+                        : "settingsSection.dragResize.imageSelectionEnabled"
+                ),
                 5000
             );
         },
@@ -22,76 +25,76 @@ export class ImageDragResizeSection implements SettingsSection {
         const isEnabled = () => this.plugin.settings.isImageResizeEnbaled;
         return {
             type: "group",
-            heading: "Drag & scroll resize",
+            heading: t("settingsSection.dragResize.heading"),
             items: [
                 {
-                    name: "Enable drag & scroll resize",
+                    name: t("settingsSection.dragResize.enableAllName"),
                     control: { type: "toggle", key: "isImageResizeEnbaled" },
                 },
                 {
-                    name: "Enable drag resize",
-                    desc: "Allow resizing images by dragging edges of the image. This creates a new <DIV> under the image to show resizing HANDLES. But this might cause some incompatibility with certain themes and cause images to jump around.",
+                    name: t("settingsSection.dragResize.dragResizeName"),
+                    desc: t("settingsSection.dragResize.dragResizeDesc"),
                     visible: isEnabled,
                     control: { type: "toggle", key: "isDragResizeEnabled" },
                 },
                 {
-                    name: "Lock the aspect ratio when dragging",
-                    desc: "Prevent accidental distortions of image aspect ratio when dragging to resize",
+                    name: t("settingsSection.dragResize.lockAspectRatioName"),
+                    desc: t("settingsSection.dragResize.lockAspectRatioDesc"),
                     visible: () => isEnabled() && this.plugin.settings.isDragResizeEnabled,
                     control: { type: "toggle", key: "isDragAspectRatioLocked" },
                 },
                 {
-                    name: "Enable scroll-wheel resize",
-                    desc: "Allow resizing images using the scroll wheel",
+                    name: t("settingsSection.dragResize.scrollResizeName"),
+                    desc: t("settingsSection.dragResize.scrollResizeDesc"),
                     visible: isEnabled,
                     control: { type: "toggle", key: "isScrollResizeEnabled" },
                 },
                 {
-                    name: "Scroll-wheel modifier key",
-                    desc: "Key that must be held while using scroll-wheel to resize",
+                    name: t("settingsSection.dragResize.modifierName"),
+                    desc: t("settingsSection.dragResize.modifierDesc"),
                     visible: () => isEnabled() && this.plugin.settings.isScrollResizeEnabled,
                     control: {
                         type: "dropdown",
                         key: "scrollwheelModifier",
                         options: {
-                            None: "None",
-                            Shift: "Shift",
-                            Control: "Control",
-                            Alt: "Alt",
-                            Meta: "Meta",
+                            None: t("settingsSection.dragResize.modifierNone"),
+                            Shift: t("settingsSection.dragResize.modifierShift"),
+                            Control: t("settingsSection.dragResize.modifierControl"),
+                            Alt: t("settingsSection.dragResize.modifierAlt"),
+                            Meta: t("settingsSection.dragResize.modifierMeta"),
                         },
                     },
                 },
                 {
-                    name: "Scroll-wheel resize sensitivity",
-                    desc: "Adjust how sensitive the scroll-wheel resize is (0.01-1.0)",
+                    name: t("settingsSection.dragResize.sensitivityName"),
+                    desc: t("settingsSection.dragResize.sensitivityDesc"),
                     visible: () => isEnabled() && this.plugin.settings.isScrollResizeEnabled,
                     control: { type: "slider", key: "resizeSensitivity", min: 0.01, max: 1, step: 0.01 },
                 },
                 {
-                    name: "Disable Obsidian image selection on click",
-                    desc: "Reveal the Markdown link and keep focus in the editor when clicking an internal image in live preview, while hiding Obsidian's native outline, resize corner, and image action buttons. Cursor placement follows the drop/paste cursor position setting.",
+                    name: t("settingsSection.dragResize.disableSelectionName"),
+                    desc: t("settingsSection.dragResize.disableSelectionDesc"),
                     visible: isEnabled,
                     control: { type: "toggle", key: "disableObsidianImageSelectionOnClick" },
                 },
                 {
-                    name: "Cursor position during resize",
-                    desc: "Where to place the cursor when resizing an image. Note: 'don't move cursor' - will try to keep your exisiting cursor in place but if you DRAG-RESIZE and cursor is still over the image when you finish resizing, it will get the text selected.",
+                    name: t("settingsSection.dragResize.cursorName"),
+                    desc: t("settingsSection.dragResize.cursorDesc"),
                     visible: isEnabled,
                     control: {
                         type: "dropdown",
                         key: "resizeCursorLocation",
                         options: {
-                            front: "At the front of the link",
-                            back: "At the back of the link",
-                            below: "1 Line below the image",
-                            none: "Don't move Cursor",
+                            front: t("settingsSection.dragResize.cursorFront"),
+                            back: t("settingsSection.dragResize.cursorBack"),
+                            below: t("settingsSection.dragResize.cursorBelow"),
+                            none: t("settingsSection.dragResize.cursorNone"),
                         },
                     },
                 },
                 {
-                    name: "Allow resizing in reading mode",
-                    desc: "Non-destructive resizing in reading mode is only visual, thus if it is too distractive you can disable it.",
+                    name: t("settingsSection.dragResize.readingModeName"),
+                    desc: t("settingsSection.dragResize.readingModeDesc"),
                     visible: isEnabled,
                     control: { type: "toggle", key: "isResizeInReadingModeEnabled" },
                 },

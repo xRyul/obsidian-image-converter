@@ -2,6 +2,7 @@ import { LinkFormatPreset } from "../LinkFormatSettings";
 import { NonDestructiveResizePreset } from "../NonDestructiveResizeSettings";
 import { PresetUIState } from "../presetUIState";
 import { ActivePresetSetting, ConversionPreset, FilenamePreset, FolderPreset, ImageConverterSettings } from "../types";
+import { t } from "../../i18n";
 
 export type AnyPreset = FolderPreset | FilenamePreset | ConversionPreset | LinkFormatPreset | NonDestructiveResizePreset;
 
@@ -21,37 +22,37 @@ export const PRESET_CATEGORIES: readonly PresetCategory[] = [
     {
         setting: "selectedFolderPreset",
         uiStateKey: "folder",
-        name: "Folder",
-        summary: "Where images are saved.",
-        description: "Define where converted images will be stored. Choose from predefined locations or create custom paths using variables.",
+        name: t("presetCategories.folder.name"),
+        summary: t("presetCategories.folder.summary"),
+        description: t("presetCategories.folder.description"),
     },
     {
         setting: "selectedFilenamePreset",
         uiStateKey: "filename",
-        name: "Filename",
-        summary: "How images are named.",
-        description: "Control how converted images are named. Use variables like {notename}, {timestamp}, {uuid}, or {MD5:filename} to create unique filenames.",
+        name: t("presetCategories.filename.name"),
+        summary: t("presetCategories.filename.summary"),
+        description: t("presetCategories.filename.description"),
     },
     {
         setting: "selectedConversionPreset",
         uiStateKey: "conversion",
-        name: "Conversion",
-        summary: "Output format, quality and size.",
-        description: "Control the output format, quality, and resizing options for converted images. This allows to significantly reduce file size and keep vault size small.",
+        name: t("presetCategories.conversion.name"),
+        summary: t("presetCategories.conversion.summary"),
+        description: t("presetCategories.conversion.description"),
     },
     {
         setting: "selectedLinkFormatPreset",
         uiStateKey: "linkformat",
-        name: "Link format",
-        summary: "How image links are written into notes.",
-        description: "Determine how image links are inserted into notes. Choose between Wikilinks and Markdown links, and specify how the file path should be formatted. This allows to use a different link style for images than your vault's default, offering better cross-compatibility with other applications.",
+        name: t("presetCategories.linkformat.name"),
+        summary: t("presetCategories.linkformat.summary"),
+        description: t("presetCategories.linkformat.description"),
     },
     {
         setting: "selectedResizePreset",
         uiStateKey: "resize",
-        name: "Resize",
-        summary: "Display size set in the link, without changing the file.",
-        description: "Configure non-destructive resizing options for images directly within the editor. This allows to adjust the display size without altering the original file.",
+        name: t("presetCategories.resize.name"),
+        summary: t("presetCategories.resize.summary"),
+        description: t("presetCategories.resize.description"),
     },
 ];
 

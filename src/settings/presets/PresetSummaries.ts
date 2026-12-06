@@ -5,20 +5,21 @@ import { LinkFormatPreset } from "../LinkFormatSettings";
 import { NonDestructiveResizePreset } from "../NonDestructiveResizeSettings";
 import { SettingsPreviewContext } from "../SettingsPreviewContext";
 import { FolderPreset, FilenamePreset, ConversionPreset, FolderPresetType } from "../types";
+import { t, type TranslationKey } from "../../i18n";
 
 /** What a folder preset without a template does, in a few words; its card shows the folder too. */
-const FOLDER_HINTS: Record<FolderPresetType, string> = {
-    DEFAULT: "Set in Files and links",
-    ROOT: "Top level of the vault",
-    CURRENT: "Next to the note",
-    SUBFOLDER: "A subfolder named after the note",
-    CUSTOM: "Custom path",
+const FOLDER_HINTS: Record<FolderPresetType, TranslationKey> = {
+    DEFAULT: "presetSummaries.folderHintDefault",
+    ROOT: "presetSummaries.folderHintRoot",
+    CURRENT: "presetSummaries.folderHintCurrent",
+    SUBFOLDER: "presetSummaries.folderHintSubfolder",
+    CUSTOM: "presetSummaries.folderHintCustom",
 };
 
 /** What a filename preset does when the folder already has a file with the name. */
-const CONFLICT_HINTS: Record<FilenamePreset["conflictResolution"], string> = {
-    increment: "If taken: adds -1, -2…",
-    reuse: "If taken: links the existing file",
+const CONFLICT_HINTS: Record<FilenamePreset["conflictResolution"], TranslationKey> = {
+    increment: "presetSummaries.conflictIncrement",
+    reuse: "presetSummaries.conflictReuse",
 };
 
 /** A line on a folder or filename card, cut short with an ellipsis; the tooltip has it whole. */
@@ -64,7 +65,7 @@ function renderParts(textEl: HTMLElement, parts: PreviewPart[], areFolders: bool
             if (nameIndex > 0) addSeparator(partEl);
             partEl.append(name);
         });
-        if (part.source) setTooltip(partEl, `From ${part.source}`);
+        if (part.source) setTooltip(partEl, t("presetSummaries.fromSource", { source: part.source }));
     });
 }
 
@@ -80,13 +81,16 @@ function renderFolderResult(resultEl: HTMLElement, textEl: HTMLElement, preview:
     }
     if (preview.parts.length === 0) {
         addSeparator(textEl);
-        textEl.createSpan({ text: "Vault root", cls: "image-converter-card-result-root" });
-        setTooltip(resultEl, `The top level of the vault, for ${notePath}`);
+        textEl.createSpan({ text: t("presetSummaries.vaultRoot"), cls: "image-converter-card-result-root" });
+        setTooltip(resultEl, t("presetSummaries.vaultRootTooltip", { path: notePath }));
         return;
     }
     renderParts(textEl, preview.parts, true);
     addSeparator(textEl);
-    setTooltip(resultEl, `${preview.parts.map(part => part.text).join("/")}/, for ${notePath}`);
+    setTooltip(resultEl, t("presetSummaries.folderTooltip", {
+        path: preview.parts.map(part => part.text).join("/"),
+        notePath,
+    }));
 }
 
 /**
@@ -108,10 +112,9 @@ function renderFilenameResult(
     renderParts(textEl, preview.parts, false);
     textEl.createSpan({ text: preview.extension, cls: "image-converter-card-result-ext" });
     const filename = `${preview.parts.map(part => part.text).join("")}${preview.extension}`;
-    const forImage = `for ${imageName} in ${notePath}`;
     setTooltip(resultEl, preview.keptOriginal
-        ? `${filename}, ${forImage}: the image matches a skip pattern, so keeps its name`
-        : `${filename}, ${forImage}`);
+        ? t("presetSummaries.filenameTooltipSkipped", { filename, image: imageName, note: notePath })
+        : t("presetSummaries.filenameTooltip", { filename, image: imageName, note: notePath }));
 }
 
 /** The summaries shown on preset cards. */
@@ -133,7 +136,7 @@ export class PresetSummaries {
             ? preset.customTemplate
             : preset.type === "SUBFOLDER" ? this.plugin.settings.subfolderTemplate : undefined;
         if (template) addHint(containerEl, template, true);
-        else addHint(containerEl, FOLDER_HINTS[preset.type]);
+        else addHint(containerEl, t(FOLDER_HINTS[preset.type]));
 
         const { resultEl, textEl } = addResultBox(containerEl, "folder");
         let preview: FolderPresetPreview;
@@ -144,7 +147,7 @@ export class PresetSummaries {
             preview = await this.plugin.folderAndFilenameManagement.previewDestinationDirectory(preset, file, activeFile);
         } catch (error) {
             console.error("Folder preview error:", error);
-            preview = { error: "Couldn't work out the folder" };
+            preview = { error: t("presetSummaries.folderPreviewError") };
         }
         renderFolderResult(resultEl, textEl, preview, notePath);
     }
@@ -159,8 +162,8 @@ export class PresetSummaries {
         this.previewContext.resetCachedMarkdownFile();
 
         addHint(containerEl, preset.customTemplate || "{imagename}", true);
-        addHint(containerEl, CONFLICT_HINTS[preset.conflictResolution] ?? CONFLICT_HINTS.reuse);
-        if (preset.skipRenamePatterns) addHint(containerEl, `Not renamed: ${preset.skipRenamePatterns}`);
+        addHint(containerEl, t(CONFLICT_HINTS[preset.conflictResolution] ?? CONFLICT_HINTS.reuse));
+        if (preset.skipRenamePatterns) addHint(containerEl, t("presetSummaries.notRenamed", { patterns: preset.skipRenamePatterns }));
 
         const { resultEl, textEl } = addResultBox(containerEl, "file-image");
         let preview: FilenamePresetPreview;
@@ -177,14 +180,14 @@ export class PresetSummaries {
             preview = await this.plugin.folderAndFilenameManagement.previewFilename(preset, file, activeFile, conversionPreset);
         } catch (error) {
             console.error("Filename preview error:", error);
-            preview = { error: "Couldn't work out the name" };
+            preview = { error: t("presetSummaries.filenamePreviewError") };
         }
         renderFilenameResult(resultEl, textEl, preview, imageName, notePath);
     }
 
 
     getLinkFormatPresetSummary(preset: LinkFormatPreset): string {
-        return `Link Type: ${preset.linkFormat}, Path Type: ${preset.pathFormat}`;
+        return t("presetSummaries.linkFormatSummary", { linkFormat: preset.linkFormat, pathFormat: preset.pathFormat });
     }
 
     getConversionPresetSummary(preset: ConversionPreset): DocumentFragment {
@@ -194,58 +197,60 @@ export class PresetSummaries {
             fragment.createEl("p", { text });
         };
 
-        addLine(`Format: ${preset.outputFormat}`);
+        addLine(t("presetSummaries.format", { format: preset.outputFormat }));
 
         if (preset.outputFormat !== "NONE") {
             // Only show quality for formats that use it (not AVIF - it uses CRF instead)
             if (preset.outputFormat !== "AVIF") {
-                addLine(`Quality: ${preset.quality}`);
+                addLine(t("presetSummaries.quality", { quality: preset.quality }));
             }
             if (preset.outputFormat === "PNG") {
-                addLine(`Color Depth: ${preset.colorDepth}`);
+                addLine(t("presetSummaries.colorDepth", { colorDepth: preset.colorDepth }));
             }
             if (preset.outputFormat === "AVIF") {
-                addLine(`FFmpeg CRF: ${preset.ffmpegCrf}`);
-                addLine(`FFmpeg Preset: ${preset.ffmpegPreset}`);
+                addLine(t("presetSummaries.ffmpegCrf", { crf: String(preset.ffmpegCrf) }));
+                addLine(t("presetSummaries.ffmpegPreset", { preset: String(preset.ffmpegPreset) }));
             }
 
-            addLine(`Resize: ${preset.resizeMode}`);
+            addLine(t("presetSummaries.resize", { resize: preset.resizeMode }));
 
             switch (preset.resizeMode) {
                 case "Fit":
                 case "Fill":
-                    addLine(`(${preset.desiredWidth}x${preset.desiredHeight})`);
+                    addLine(t("presetSummaries.dimensions", { width: preset.desiredWidth, height: preset.desiredHeight }));
                     break;
                 case "Width":
-                    addLine(`(Width: ${preset.desiredWidth})`);
+                    addLine(t("presetSummaries.widthValue", { width: preset.desiredWidth }));
                     break;
                 case "Height":
-                    addLine(`(Height: ${preset.desiredHeight})`);
+                    addLine(t("presetSummaries.heightValue", { height: preset.desiredHeight }));
                     break;
                 case "LongestEdge":
-                    addLine(`(Longest Edge: ${preset.desiredLongestEdge})`);
+                    addLine(t("presetSummaries.longestEdgeValue", { value: preset.desiredLongestEdge }));
                     break;
                 case "ShortestEdge":
-                    addLine(`(Shortest Edge: ${preset.desiredLongestEdge})`);
+                    addLine(t("presetSummaries.shortestEdgeValue", { value: preset.desiredLongestEdge }));
                     break;
                 default: // "None"
                     break;
             }
 
             if (preset.resizeMode !== "None") {
-                addLine(`Enlarge/Reduce: ${preset.enlargeOrReduce}`);
+                addLine(t("presetSummaries.enlargeReduce", { value: preset.enlargeOrReduce }));
             }
 
-            addLine(`Allow Larger Files: ${preset.allowLargerFiles ? "Yes" : "No"}`);
+            addLine(t("presetSummaries.allowLargerFiles", {
+                value: t(preset.allowLargerFiles ? "presetSummaries.yes" : "presetSummaries.no"),
+            }));
         }
 
         if (preset.skipConversionPatterns) {
-            addLine(`Skip Patterns: ${preset.skipConversionPatterns}`);
+            addLine(t("presetSummaries.skipPatterns", { patterns: preset.skipConversionPatterns }));
         }
         if (preset.revertToOriginalIfLarger) {
-            addLine("Revert to original if larger: Yes");
+            addLine(t("presetSummaries.revertToOriginal"));
             if (preset.minimumCompressionSavingsInKB !== undefined) {
-                addLine(`Minimum compression savings (KB): ${preset.minimumCompressionSavingsInKB}`);
+                addLine(t("presetSummaries.minimumCompressionSavings", { value: preset.minimumCompressionSavingsInKB }));
             }
         }
 
@@ -267,57 +272,57 @@ export class PresetSummaries {
         const shortestEdgeValue = `${preset.shortestEdge}${preset.resizeUnits === "percentage" ? "%" : "px"}`;
         const editorMaxWidthValue = `${preset.editorMaxWidthValue}${preset.resizeUnits === "percentage" ? "%" : "px"}`;
         const scaleModeValue = preset.resizeScaleMode;
-        const respectEditorMaxWidthValue = preset.respectEditorMaxWidth ? "Yes" : "No";
-        const maintainAspectRatioValue = preset.maintainAspectRatio ? "Yes" : "No";
+        const respectEditorMaxWidthValue = t(preset.respectEditorMaxWidth ? "presetSummaries.yes" : "presetSummaries.no");
+        const maintainAspectRatioValue = t(preset.maintainAspectRatio ? "presetSummaries.yes" : "presetSummaries.no");
 
         switch (preset.resizeDimension) {
             case "none":
-                addLine("No resizing");
+                addLine(t("presetSummaries.noResizing"));
                 break;
             case "width":
-                addLine(`Width: ${widthValue}`);
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
-                addLine(`Maintain Aspect Ratio: ${maintainAspectRatioValue}`);
+                addLine(t("presetSummaries.width", { value: widthValue }));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
+                addLine(t("presetSummaries.maintainAspectRatio", { value: maintainAspectRatioValue }));
                 break;
             case "height":
-                addLine(`Height: ${heightValue}`);
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
-                addLine(`Maintain Aspect Ratio: ${maintainAspectRatioValue}`);
+                addLine(t("presetSummaries.height", { value: heightValue }));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
+                addLine(t("presetSummaries.maintainAspectRatio", { value: maintainAspectRatioValue }));
                 break;
             case "both":
-                addLine(`Custom: ${customValue}`);
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
-                addLine(`Maintain Aspect Ratio: ${maintainAspectRatioValue}`);
+                addLine(t("presetSummaries.custom", { value: String(customValue) }));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
+                addLine(t("presetSummaries.maintainAspectRatio", { value: maintainAspectRatioValue }));
                 break;
             case "longest-edge":
-                addLine(`Longest Edge: ${longestEdgeValue}`);
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
-                addLine(`Maintain Aspect Ratio: ${maintainAspectRatioValue}`);
+                addLine(t("presetSummaries.longestEdge", { value: longestEdgeValue }));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
+                addLine(t("presetSummaries.maintainAspectRatio", { value: maintainAspectRatioValue }));
                 break;
             case "shortest-edge":
-                addLine(`Shortest Edge: ${shortestEdgeValue}`);
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
-                addLine(`Maintain Aspect Ratio: ${maintainAspectRatioValue}`);
+                addLine(t("presetSummaries.shortestEdge", { value: shortestEdgeValue }));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
+                addLine(t("presetSummaries.maintainAspectRatio", { value: maintainAspectRatioValue }));
                 break;
             case "original-width":
-                addLine("Original Width");
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
+                addLine(t("presetSummaries.originalWidth"));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
                 break;
             case "original-height":
-                addLine("Original Height");
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
+                addLine(t("presetSummaries.originalHeight"));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
                 break;
             case "editor-max-width":
-                addLine(`Editor Max Width: ${editorMaxWidthValue}`);
-                addLine(`Scale Mode: ${scaleModeValue}`);
-                addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
+                addLine(t("presetSummaries.editorMaxWidth", { value: editorMaxWidthValue }));
+                addLine(t("presetSummaries.scaleMode", { value: scaleModeValue }));
+                addLine(t("presetSummaries.respectEditorMaxWidth", { value: respectEditorMaxWidthValue }));
                 break;
         }
 

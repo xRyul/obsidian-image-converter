@@ -2,6 +2,7 @@ import { ButtonComponent, DropdownComponent, Component } from 'obsidian';
 import { BlendMode, BLEND_MODES, BRUSH_SIZES, BRUSH_OPACITIES, MOSAIC_BLOCK_SIZES, ToolPreset } from '../types';
 import { hexToRgba, hslToRgb, rgbToHex, getLuminosity } from '../utils/colorUtils';
 import { Canvas } from 'fabric';
+import { t } from '../../i18n';
 
 export interface ToolbarCallbacks {
     onDrawingToggle: () => void;
@@ -73,27 +74,27 @@ export class ToolbarBuilder {
 
         // Drawing tools
         const drawButton = new ButtonComponent(drawingToolsColumn)
-            .setTooltip('Draw (B)')
+            .setTooltip(t('toolbar.drawTooltip'))
             .setIcon('pencil')
             .onClick(() => this.callbacks.onDrawingToggle());
 
         const arrowButton = new ButtonComponent(drawingToolsColumn)
-            .setTooltip('Arrow (A)')
+            .setTooltip(t('toolbar.arrowTooltip'))
             .setIcon('arrow-right')
             .onClick(() => this.callbacks.onArrowToggle());
 
         const textButton = new ButtonComponent(drawingToolsColumn)
-            .setTooltip('Add Text (T)')
+            .setTooltip(t('toolbar.textTooltip'))
             .setIcon('type')
             .onClick(() => this.callbacks.onTextToggle());
 
         const mosaicButton = new ButtonComponent(drawingToolsColumn)
-            .setTooltip('Mosaic (M)')
+            .setTooltip(t('toolbar.mosaicTooltip'))
             .setIcon('grid')
             .onClick(() => this.callbacks.onMosaicToggle());
 
         new ButtonComponent(drawingToolsColumn)
-            .setTooltip('Reset Zoom (1:1)')
+            .setTooltip(t('toolbar.resetZoomTooltip'))
             .setIcon('search')
             .onClick(() => this.callbacks.onResetZoom());
 
@@ -118,26 +119,26 @@ export class ToolbarBuilder {
 
         // Layer controls
         const layerControls = brushControlsColumn.createDiv('layer-controls');
-        layerControls.createDiv('control-label').setText('Layer:');
+        layerControls.createDiv('control-label').setText(t('toolbar.layerLabel'));
         const layerButtonContainer = layerControls.createDiv('image-converter-annotation-tool-button-group');
 
         new ButtonComponent(layerButtonContainer)
-            .setTooltip('Bring to Front')
+            .setTooltip(t('toolbar.bringToFront'))
             .setIcon('arrow-up-to-line')
             .onClick(() => this.callbacks.onBringToFront());
 
         new ButtonComponent(layerButtonContainer)
-            .setTooltip('Bring Forward')
+            .setTooltip(t('toolbar.bringForward'))
             .setIcon('arrow-up')
             .onClick(() => this.callbacks.onBringForward());
 
         new ButtonComponent(layerButtonContainer)
-            .setTooltip('Send Backward')
+            .setTooltip(t('toolbar.sendBackward'))
             .setIcon('arrow-down')
             .onClick(() => this.callbacks.onSendBackward());
 
         new ButtonComponent(layerButtonContainer)
-            .setTooltip('Send to Back')
+            .setTooltip(t('toolbar.sendToBack'))
             .setIcon('arrow-down-to-line')
             .onClick(() => this.callbacks.onSendToBack());
 
@@ -151,14 +152,14 @@ export class ToolbarBuilder {
 
         // Utility buttons
         new ButtonComponent(utilityGroup)
-            .setTooltip('Clear all')
+            .setTooltip(t('toolbar.clearAll'))
             .setIcon('trash')
             .onClick(() => this.callbacks.onClearAll());
 
         this.createBackgroundButton(utilityGroup);
 
         const saveBtn = new ButtonComponent(utilityGroup)
-            .setTooltip('Save (Ctrl/Cmd + S)')
+            .setTooltip(t('toolbar.saveTooltip'))
             .setIcon('checkmark')
             .onClick(() => this.callbacks.onSave());
         saveBtn.buttonEl.addClass('mod-cta');
@@ -197,7 +198,7 @@ export class ToolbarBuilder {
 
         // Grayscale row
         const grayScaleRow = swatchesContainer.createDiv('image-converter-annotation-tool-color-row');
-        grayScaleRow.createSpan('image-converter-annotation-tool-row-label').setText('Grayscale:');
+        grayScaleRow.createSpan('image-converter-annotation-tool-row-label').setText(t('toolbar.grayscaleLabel'));
         const grayScaleSwatches = grayScaleRow.createDiv('image-converter-annotation-tool-swatches-container');
         grayScaleColors.forEach(color => {
             const swatch = grayScaleSwatches.createDiv('color-swatch preset');
@@ -208,7 +209,7 @@ export class ToolbarBuilder {
 
         // Palette row
         const paletteRow = swatchesContainer.createDiv('image-converter-annotation-tool-color-row');
-        paletteRow.createSpan('image-converter-annotation-tool-row-label').setText('Palette:');
+        paletteRow.createSpan('image-converter-annotation-tool-row-label').setText(t('toolbar.paletteLabel'));
         const paletteSwatches = paletteRow.createDiv('image-converter-annotation-tool-swatches-container');
         paletteColors.forEach(color => {
             const swatch = paletteSwatches.createDiv('color-swatch preset');
@@ -225,7 +226,7 @@ export class ToolbarBuilder {
         })).sort((left, right) => left.luminosity - right.luminosity);
 
         const dominantRow = swatchesContainer.createDiv('image-converter-annotation-tool-color-row');
-        dominantRow.createSpan('image-converter-annotation-tool-row-label').setText('Dominant:');
+        dominantRow.createSpan('image-converter-annotation-tool-row-label').setText(t('toolbar.dominantLabel'));
         const dominantSwatches = dominantRow.createDiv('image-converter-annotation-tool-swatches-container');
         colorPairs.forEach(pair => {
             const dominantSwatch = dominantSwatches.createDiv('color-swatch dominant');
@@ -257,7 +258,7 @@ export class ToolbarBuilder {
 
         const sizeButtonsContainer = brushControlsColumn.createDiv('size-buttons-container');
         const sizeLabel = sizeButtonsContainer.createDiv('control-label');
-        sizeLabel.setText('Size:');
+        sizeLabel.setText(t('toolbar.sizeLabel'));
 
         const sizeButtonContainer = sizeButtonsContainer.createDiv('image-converter-annotation-tool-button-group');
 
@@ -285,7 +286,7 @@ export class ToolbarBuilder {
 
         const opacityButtonsContainer = (brushControlsColumn as HTMLElement).createDiv('opacity-buttons-container');
         const opacityLabel = opacityButtonsContainer.createDiv('control-label');
-        opacityLabel.setText('Opacity:');
+        opacityLabel.setText(t('toolbar.opacityLabel'));
 
         const opacityButtonContainer = opacityButtonsContainer.createDiv('image-converter-annotation-tool-button-group');
 
@@ -308,24 +309,24 @@ export class ToolbarBuilder {
     private createBlendModeButtons(container: HTMLElement): void {
         const blendModesContainer = container.createDiv('blend-modes-container');
         const blendModeLabel = blendModesContainer.createDiv('control-label');
-        blendModeLabel.setText('Blend:');
+        blendModeLabel.setText(t('toolbar.blendLabel'));
 
         const dropdownContainer = blendModesContainer.createDiv('dropdown-container');
 
         const getFriendlyName = (mode: BlendMode): string => {
             switch (mode) {
-                case 'source-over': return 'Normal';
-                case 'multiply': return 'Multiply';
-                case 'screen': return 'Screen';
-                case 'overlay': return 'Overlay';
-                case 'darken': return 'Darken';
-                case 'lighten': return 'Lighten';
-                case 'color-dodge': return 'Dodge';
-                case 'color-burn': return 'Burn';
-                case 'hard-light': return 'Hard Light';
-                case 'soft-light': return 'Soft Light';
-                case 'difference': return 'Difference';
-                case 'exclusion': return 'Exclusion';
+                case 'source-over': return t('toolbar.blendNormal');
+                case 'multiply': return t('toolbar.blendMultiply');
+                case 'screen': return t('toolbar.blendScreen');
+                case 'overlay': return t('toolbar.blendOverlay');
+                case 'darken': return t('toolbar.blendDarken');
+                case 'lighten': return t('toolbar.blendLighten');
+                case 'color-dodge': return t('toolbar.blendDodge');
+                case 'color-burn': return t('toolbar.blendBurn');
+                case 'hard-light': return t('toolbar.blendHardLight');
+                case 'soft-light': return t('toolbar.blendSoftLight');
+                case 'difference': return t('toolbar.blendDifference');
+                case 'exclusion': return t('toolbar.blendExclusion');
                 default: return mode;
             }
         };
@@ -345,7 +346,7 @@ export class ToolbarBuilder {
 
     private createBackgroundButton(container: HTMLElement): void {
         const bgButton = new ButtonComponent(container)
-            .setTooltip('Background')
+            .setTooltip(t('toolbar.background'))
             .setIcon('layout-template')
             .onClick((e: MouseEvent) => {
                 e.stopPropagation();
@@ -355,7 +356,7 @@ export class ToolbarBuilder {
 
     private createTextBackgroundControls(container: HTMLElement): void {
         const textBgContainer = container.createDiv('image-converter-annotation-tool-control-group');
-        textBgContainer.createDiv('control-label').setText('Text Background:');
+        textBgContainer.createDiv('control-label').setText(t('toolbar.textBackgroundLabel'));
         const controlsContainer = textBgContainer.createDiv('image-converter-annotation-tool-button-group');
 
         const bgColorWrapper = controlsContainer.createDiv('image-converter-annotation-tool-background-color-wrapper');
@@ -376,14 +377,14 @@ export class ToolbarBuilder {
         });
 
         new ButtonComponent(controlsContainer)
-            .setTooltip('Transparent')
+            .setTooltip(t('toolbar.transparent'))
             .setIcon('eraser')
             .onClick(() => {
                 this.callbacks.onTextBackgroundChange('transparent');
             });
 
         new ButtonComponent(controlsContainer)
-            .setTooltip('Semi-transparent white')
+            .setTooltip(t('toolbar.semiTransparentWhite'))
             .setIcon('square')
             .onClick(() => {
                 this.callbacks.onTextBackgroundChange('rgba(255, 255, 255, 0.7)');
@@ -391,7 +392,7 @@ export class ToolbarBuilder {
             .buttonEl.addClass('bg-white-semi');
 
         new ButtonComponent(controlsContainer)
-            .setTooltip('Semi-transparent black')
+            .setTooltip(t('toolbar.semiTransparentBlack'))
             .setIcon('square')
             .onClick(() => {
                 this.callbacks.onTextBackgroundChange('rgba(0, 0, 0, 0.7)');
@@ -411,13 +412,13 @@ export class ToolbarBuilder {
 
     private createMosaicBlockSizeButtons(container: HTMLElement): void {
         const blockSizeContainer = container.createDiv('image-converter-annotation-tool-control-group');
-        blockSizeContainer.createDiv('control-label').setText('Block size:');
+        blockSizeContainer.createDiv('control-label').setText(t('toolbar.blockSizeLabel'));
         const buttonContainer = blockSizeContainer.createDiv('image-converter-annotation-tool-button-group');
 
         this.mosaicBlockSizeButtons = MOSAIC_BLOCK_SIZES.map((size, index) => {
             const button = new ButtonComponent(buttonContainer)
                 .setButtonText(`${size}px`)
-                .setTooltip('Block size for new and selected mosaics')
+                .setTooltip(t('toolbar.blockSizeTooltip'))
                 .onClick(() => {
                     this.callbacks.onMosaicBlockSizeChange(index);
                     this.setActiveMosaicBlockSize(size);
@@ -453,7 +454,7 @@ export class ToolbarBuilder {
                 }
             });
 
-            presetButton.setAttribute('title', 'Click to load, Shift+Click to save');
+            presetButton.setAttribute('title', t('toolbar.presetButtonTitle'));
         }
     }
 

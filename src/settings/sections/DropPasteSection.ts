@@ -1,7 +1,7 @@
 import { App, SettingDefinitionGroup } from "obsidian";
+import { t } from "../../i18n";
 import ImageConverterPlugin from "../../main";
 import { DEFAULT_SETTINGS } from "../defaults";
-import { PRESET_SCOPE } from "../presets/GlobalPresetHeader";
 import { PresetViewContext } from "../presets/PresetCategoryView";
 import { PresetTabs } from "../presets/PresetTabs";
 import { applyGlobalPreset } from "../presets/globalPresets";
@@ -30,20 +30,20 @@ export class DropPasteSection implements SettingsSection {
         const isEnabled = () => this.plugin.settings.enableDropPaste;
         return {
             type: "group",
-            heading: "Drop/paste",
+            heading: t("settingsSection.dropPaste.heading"),
             items: [
                 {
                     // The handlers read it on each drop or paste, so it needs no reload
-                    name: "Enable drop/paste",
-                    desc: "Convert, compress, rename and save images you drop or paste into a note.",
+                    name: t("settingsSection.dropPaste.enableName"),
+                    desc: t("settingsSection.dropPaste.enableDesc"),
                     aliases: ["drag and drop", "paste images"],
                     control: { type: "toggle", key: "enableDropPaste" },
                 },
                 {
                     // The row draws the global preset, the segmented control and the cards; settings search reads these
-                    name: "Preset",
+                    name: t("settingsSection.dropPaste.presetName"),
                     visible: isEnabled,
-                    desc: `Sets ${PRESET_SCOPE} in one go. Picking another card changes what new images get; the preset changes only when you update it.`,
+                    desc: t("settingsSection.dropPaste.presetDesc", { scope: t("settingsSection.dropPaste.presetScope") }),
                     aliases: [
                         "Global preset",
                         "Folder, filename, conversion, link format and resize",
@@ -52,45 +52,45 @@ export class DropPasteSection implements SettingsSection {
                     render: (setting) => this.presetTabs.render(setting),
                 },
                 {
-                    name: "Show window",
-                    desc: "Choose whether to show processing options on each image drop/paste",
+                    name: t("settingsSection.dropPaste.showWindowName"),
+                    desc: t("settingsSection.dropPaste.showWindowDesc"),
                     visible: isEnabled,
                     control: {
                         type: "dropdown",
                         key: "modalBehavior",
                         options: {
-                            always: "Always show",
-                            never: "Never show",
-                            ask: "Ask each time",
+                            always: t("settingsSection.dropPaste.showWindowAlways"),
+                            never: t("settingsSection.dropPaste.showWindowNever"),
+                            ask: t("settingsSection.dropPaste.showWindowAsk"),
                         },
                     },
                 },
                 {
-                    name: "Cursor position",
-                    desc: "Where to place the cursor after dropping or pasting the image",
+                    name: t("settingsSection.dropPaste.cursorName"),
+                    desc: t("settingsSection.dropPaste.cursorDesc"),
                     aliases: ["Cursor position after drop/paste"],
                     visible: isEnabled,
                     control: {
                         type: "dropdown",
                         key: "dropPasteCursorLocation",
                         options: {
-                            front: "At the front of the link",
-                            back: "At the back of the link",
+                            front: t("settingsSection.dropPaste.cursorFront"),
+                            back: t("settingsSection.dropPaste.cursorBack"),
                         },
                     },
                 },
                 {
                     // Only drop and paste read it: the Convert/compress and Process image windows always show the size
-                    name: "Show size change",
-                    desc: "After converting a dropped or pasted image, show its size before and after.",
+                    name: t("settingsSection.dropPaste.showSizeChangeName"),
+                    desc: t("settingsSection.dropPaste.showSizeChangeDesc"),
                     aliases: ["Show notification for image size changes", "Space saved notification"],
                     visible: isEnabled,
                     control: { type: "toggle", key: "showSpaceSavedNotification" },
                 },
                 {
-                    name: "Never process these filenames",
+                    name: t("settingsSection.dropPaste.neverProcessName"),
                     visible: isEnabled,
-                    desc: "A comma-separated list of file names or patterns that the plugin should never process. Supports glob (*) and regex (enclosed in `/` or `r/` or `regex:`). E.g., `old.png, /^_/, r/temp-.*\\.jpg$/` . Or simply skip all cat images e.g.: /cat/ or all gif images *.gif",
+                    desc: t("settingsSection.dropPaste.neverProcessDesc"),
                     control: { type: "textarea", key: "neverProcessFilenames" },
                 },
             ],

@@ -11,6 +11,7 @@ import {
     saveSelectionInGlobalPreset,
 } from "./globalPresets";
 import { PresetCategory } from "./presetCategories";
+import { t } from "../../i18n";
 
 /** The settings a preset sets, named so the panel says it leaves the rest of the tab alone. */
 export const PRESET_SCOPE = "folder, filename, conversion, link format and resize";
@@ -59,7 +60,7 @@ export class GlobalPresetHeader {
         const bar = containerEl.createDiv("image-converter-global-preset-bar");
         const picker = bar.createDiv("image-converter-global-preset-picker");
         setIcon(picker.createSpan({ cls: "image-converter-global-preset-icon" }), "layers");
-        picker.createSpan({ cls: "image-converter-global-preset-label", text: "Preset" });
+        picker.createSpan({ cls: "image-converter-global-preset-label", text: t("globalPresetHeader.preset") });
         const menuButton = this.addMenuButton(picker, selected, changed);
 
         // What the preset does, or what differs from it, is the picker's tooltip and the button's
@@ -75,17 +76,17 @@ export class GlobalPresetHeader {
             const actions = bar.createDiv("image-converter-global-preset-actions");
             if (modified) {
                 new ButtonComponent(actions)
-                    .setButtonText("Revert")
-                    .setTooltip(`Select what "${selected.name}" saved again`)
+                    .setButtonText(t("globalPresetHeader.revert"))
+                    .setTooltip(t("globalPresetHeader.revertTooltip", { name: selected.name }))
                     .onClick(() => void this.tab.setControlValue("selectedGlobalPreset", selected.name));
                 const update = new ButtonComponent(actions)
                     .setCta()
-                    .setTooltip(`Save the picks below in "${selected.name}"`)
+                    .setTooltip(t("globalPresetHeader.updateTooltip", { name: selected.name }))
                     .onClick(() => void this.updatePreset(selected));
-                setShrinkingText(update, `Update "${selected.name}"`);
+                setShrinkingText(update, t("globalPresetHeader.updateNamed", { name: selected.name }));
             }
             new ButtonComponent(actions)
-                .setButtonText("Save as new…")
+                .setButtonText(t("globalPresetHeader.saveAsNew"))
                 .onClick(() => this.saveAsNewPreset());
         }
     }
@@ -93,17 +94,19 @@ export class GlobalPresetHeader {
     private describe(selected: GlobalPreset | undefined, changed: PresetCategory[]): string {
         if (selected && changed.length > 0) {
             const list = listCategories(changed);
-            const verb = changed.length === 1 ? "differs" : "differ";
-            return `${list.charAt(0).toUpperCase()}${list.slice(1)} ${verb} from "${selected.name}". `
-                + `New images get what you picked below; "${selected.name}" stays as saved until you update it.`;
+            const capitalizedList = `${list.charAt(0).toUpperCase()}${list.slice(1)}`;
+            return t(
+                changed.length === 1 ? "globalPresetHeader.differsOne" : "globalPresetHeader.differsMany",
+                { list: capitalizedList, name: selected.name }
+            );
         }
         if (selected) {
-            return `Sets ${PRESET_SCOPE} below. Picking another card leaves "${selected.name}" as saved until you update it.`;
+            return t("globalPresetHeader.setsScope", { name: selected.name });
         }
         if (this.plugin.settings.globalPresets.length > 0) {
-            return `Pick a preset to set ${PRESET_SCOPE} below in one go.`;
+            return t("globalPresetHeader.pickPreset");
         }
-        return `No presets yet. Save as new keeps the ${PRESET_SCOPE} below as one.`;
+        return t("globalPresetHeader.noPresets");
     }
 
     /**
@@ -118,7 +121,7 @@ export class GlobalPresetHeader {
         button.buttonEl.addEventListener("pointerdown", () => {
             menuWasOpen = this.menu !== undefined;
         });
-        setShrinkingText(button, selected?.name ?? "None");
+        setShrinkingText(button, selected?.name ?? t("globalPresetHeader.none"));
         button
             .setClass("dropdown")
             .onClick(() => {
@@ -136,7 +139,7 @@ export class GlobalPresetHeader {
     private openMenu(buttonEl: HTMLElement, selected: GlobalPreset | undefined, changed: PresetCategory[]): void {
         const selectedValue = selected?.name ?? "";
         const menu = new Menu();
-        const choices = [{ value: "", label: "None" }, ...this.plugin.settings.globalPresets.map(
+        const choices = [{ value: "", label: t("globalPresetHeader.none") }, ...this.plugin.settings.globalPresets.map(
             (preset) => ({ value: preset.name, label: preset.name })
         )];
         for (const { value, label } of choices) {
@@ -147,7 +150,7 @@ export class GlobalPresetHeader {
                     if (value === selectedValue) return;
                     const select = () => void this.tab.setControlValue("selectedGlobalPreset", value);
                     if (selected && changed.length > 0) {
-                        this.confirmSwitch(selected, changed, value ? `"${label}"` : "None", select);
+                        this.confirmSwitch(selected, changed, value ? `"${label}"` : t("globalPresetHeader.none"), select);
                     } else {
                         select();
                     }
@@ -156,7 +159,7 @@ export class GlobalPresetHeader {
         if (selected) {
             menu.addSeparator();
             menu.addItem((item) => item
-                .setTitle(`Delete "${selected.name}"`)
+                .setTitle(t("globalPresetHeader.deleteNamed", { name: selected.name }))
                 .setIcon("trash")
                 .setWarning(true)
                 .onClick(() => this.deletePreset(selected)));
@@ -174,10 +177,12 @@ export class GlobalPresetHeader {
     private confirmSwitch(selected: GlobalPreset, changed: PresetCategory[], target: string, select: () => void): void {
         new ConfirmDialog(
             this.app,
-            "Switch preset",
-            `Your ${listCategories(changed)} choice${changed.length === 1 ? " isn't" : "s aren't"} saved in "${selected.name}". `
-                + `Switching to ${target} replaces ${changed.length === 1 ? "it" : "them"}.`,
-            "Switch",
+            t("globalPresetHeader.switchTitle"),
+            t(
+                changed.length === 1 ? "globalPresetHeader.switchMessageOne" : "globalPresetHeader.switchMessageMany",
+                { list: listCategories(changed), name: selected.name, target }
+            ),
+            t("globalPresetHeader.switch"),
             select
         ).open();
     }
@@ -211,9 +216,9 @@ export class GlobalPresetHeader {
         const { settings } = this.plugin;
         new ConfirmDialog(
             this.app,
-            "Confirm Delete",
-            `Are you sure you want to delete the preset "${preset.name}"?`,
-            "Delete",
+            t("globalPresetHeader.confirmDeleteTitle"),
+            t("globalPresetHeader.confirmDeleteMessage", { name: preset.name }),
+            t("globalPresetHeader.delete"),
             () => {
                 settings.globalPresets = settings.globalPresets.filter((presetItem) => presetItem.name !== preset.name);
                 settings.selectedGlobalPreset = "";

@@ -18,6 +18,7 @@ import {
 import { transferMetadata } from './metadata/transferMetadata';
 import { MetadataMode } from './metadata/types';
 import { refreshImageInView } from './utils/refreshImageInView';
+import { t } from './i18n';
 
 
 type SupportedImageFormat = 'jpeg' | 'png' | 'webp' | 'avif';
@@ -187,7 +188,7 @@ export class Crop extends Modal {
 	
 		// Create modal structure
 		const modalHeader = modalWrapper.createDiv('crop-modal-header');
-		modalHeader.createEl('h2', { text: 'Crop image' });
+		modalHeader.createEl('h2', { text: t('crop.title') });
 	
 		// Create main container
 		const modalContent = modalWrapper.createDiv('crop-modal-content');
@@ -202,9 +203,9 @@ export class Crop extends Modal {
 	
 		// Create buttons - Move this inside modalWrapper
 		const buttonContainer = modalWrapper.createDiv('crop-modal-buttons');
-		const saveButton = buttonContainer.createEl('button', { text: 'Save' });
-		const cancelButton = buttonContainer.createEl('button', { text: 'Cancel' });
-		const resetButton = buttonContainer.createEl('button', { text: 'Reset' });
+		const saveButton = buttonContainer.createEl('button', { text: t('crop.save') });
+		const cancelButton = buttonContainer.createEl('button', { text: t('crop.cancel') });
+		const resetButton = buttonContainer.createEl('button', { text: t('crop.reset') });
 		
 		// Add aspect ratio controls
 		const aspectRatioContainer = modalHeader.createDiv('aspect-ratio-controls');
@@ -218,7 +219,7 @@ export class Crop extends Modal {
 
 		// Add preset ratio buttons
 		[
-			{ name: 'free', ratio: null, label: 'Free' },
+			{ name: 'free', ratio: null, label: t('crop.ratioFree') },
 			{ name: 'square', ratio: 1, label: '1:1' },
 			{ name: '16:9', ratio: 16/9, label: '16:9' },
 			{ name: '4:3', ratio: 4/3, label: '4:3' },
@@ -261,7 +262,7 @@ export class Crop extends Modal {
 		
 		const widthInput = customRatioContainer.createEl('input', {
 			type: 'number',
-			placeholder: 'W',
+			placeholder: t('crop.widthPlaceholder'),
 			cls: 'custom-ratio-input'
 		});
 		
@@ -269,7 +270,7 @@ export class Crop extends Modal {
 		
 		const heightInput = customRatioContainer.createEl('input', {
 			type: 'number',
-			placeholder: 'H',
+			placeholder: t('crop.heightPlaceholder'),
 			cls: 'custom-ratio-input'
 		});
 
@@ -315,7 +316,7 @@ export class Crop extends Modal {
             this.componentContainer.registerDomEvent(cancelButton, 'click', () => this.close());
             this.componentContainer.registerDomEvent(resetButton, 'click', () => this.resetAll());
         } catch (error) {
-            new Notice('Error loading image for cropping');
+            new Notice(t('crop.errorLoadingImage'));
             console.error('Crop modal error:', error);
             this.close();
         }
@@ -415,13 +416,13 @@ export class Crop extends Modal {
     const rotateLeftBtn = rotateContainer.createEl('button', {
 			cls: 'transform-button',
 			text: '↺',
-			attr: { title: '90° counter clockwise' }
+			attr: { title: t('crop.rotateCounterClockwise') }
 		});
 		
 		const rotateRightBtn = rotateContainer.createEl('button', {
 			cls: 'transform-button',
 			text: '↻',
-			attr: { title: '90° clockwise' }
+			attr: { title: t('crop.rotateClockwise') }
 		});
 		
 		// Flip controls
@@ -430,13 +431,13 @@ export class Crop extends Modal {
 		const flipHorizontalBtn = flipContainer.createEl('button', {
 			cls: 'transform-button',
 			text: '↔',
-			attr: { title: 'Flip horizontally' }
+			attr: { title: t('crop.flipHorizontal') }
 		});
 		
 		const flipVerticalBtn = flipContainer.createEl('button', {
 			cls: 'transform-button',
 			text: '↕',
-			attr: { title: 'Flip vertically' }
+			attr: { title: t('crop.flipVertical') }
 		});
 
 		// Perspective correction
@@ -444,7 +445,7 @@ export class Crop extends Modal {
 		const perspectiveBtn = perspectiveContainer.createEl('button', {
 			cls: 'transform-button',
 			text: '▱',
-			attr: { title: 'Perspective correction' }
+			attr: { title: t('crop.perspectiveCorrection') }
 		});
 
 		// Add event listeners
@@ -491,7 +492,7 @@ export class Crop extends Modal {
 
 		// Rotation controls
 		const rotationContainer = controlsContainer.createDiv({ cls: 'control-group rotation-controls' });
-		rotationContainer.createSpan({ text: 'Rotation: ', cls: 'control-label' });
+		rotationContainer.createSpan({ text: t('crop.rotationLabel'), cls: 'control-label' });
 
 		const rotationValue = rotationContainer.createSpan({
 			text: '0°',
@@ -511,7 +512,7 @@ export class Crop extends Modal {
 
 		// Zoom controls
 		const zoomContainer = controlsContainer.createDiv({ cls: 'control-group zoom-controls' });
-		zoomContainer.createSpan({ text: 'Zoom: ', cls: 'control-label' });
+		zoomContainer.createSpan({ text: t('crop.zoomLabel'), cls: 'control-label' });
 
 		const zoomValue = zoomContainer.createSpan({
 			text: '100%',
@@ -1002,14 +1003,14 @@ export class Crop extends Modal {
 
 		const toolbar = this.perspectiveOverlay.createDiv('perspective-toolbar');
 		const previewBtn = toolbar.createEl('button', {
-			text: 'Preview',
+			text: t('crop.preview'),
 			cls: 'perspective-preview-button'
 		});
 		const applyBtn = toolbar.createEl('button', {
-			text: 'Apply',
+			text: t('crop.apply'),
 			cls: 'perspective-apply-button'
 		});
-		const cancelBtn = toolbar.createEl('button', { text: 'Cancel' });
+		const cancelBtn = toolbar.createEl('button', { text: t('crop.cancel') });
 		this.componentContainer.registerDomEvent(previewBtn, 'click', () => this.togglePerspectivePreview());
 		this.componentContainer.registerDomEvent(applyBtn, 'click', () => void this.applyPerspective());
 		this.componentContainer.registerDomEvent(cancelBtn, 'click', () => this.exitPerspectiveMode());
@@ -1097,11 +1098,11 @@ export class Crop extends Modal {
 		}
 		const quad = this.perspectiveQuad;
 		if (!isConvexQuad(quad)) {
-			new Notice('Perspective selection must be a convex shape');
+			new Notice(t('crop.perspectiveMustBeConvex'));
 			return;
 		}
 		if (Math.abs(quadArea(quad)) < 100) {
-			new Notice('Perspective selection is too small');
+			new Notice(t('crop.perspectiveTooSmall'));
 			return;
 		}
 
@@ -1162,10 +1163,10 @@ export class Crop extends Modal {
 			this.adjustModalSize();
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
 			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
-			new Notice('Perspective corrected');
+			new Notice(t('crop.perspectiveCorrected'));
 		} catch (error) {
 			console.error('Perspective correction error:', error);
-			new Notice('Perspective correction failed');
+			new Notice(t('crop.perspectiveFailed'));
 		}
 	}
 
@@ -1241,7 +1242,7 @@ export class Crop extends Modal {
 
 	async saveImage() {
 		if (this.perspectiveMode) {
-			new Notice('Apply or cancel the perspective correction first');
+			new Notice(t('crop.applyOrCancelPerspectiveFirst'));
 			return;
 		}
 		try {
@@ -1378,7 +1379,7 @@ export class Crop extends Modal {
 			const withMetadata = await transferMetadata(new Blob([this.originalArrayBuffer!]), arrayBuffer, true, this.metadataMode);
 			await this.app.vault.modifyBinary(this.imageFile, withMetadata);
 	
-			new Notice('Image saved successfully');
+			new Notice(t('crop.imageSaved'));
 
 			refreshImageInView(this.app, this.imageFile);
 
@@ -1387,7 +1388,7 @@ export class Crop extends Modal {
 	} catch (error) {
 			console.error('Save error:', error);
 			const message = error instanceof Error ? error.message : String(error);
-			new Notice(`Error saving image: ${message}`);
+			new Notice(t('crop.errorSavingImage', { message }));
 		}
 	}
 
