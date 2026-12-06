@@ -55,5 +55,11 @@
 		"tslib": "2.4.0",
 		"typescript": "^6.0.3",
 		"vitest": "^3.2.7"
+	},
+	"allowScripts": {
+		"canvas@3.2.3": true,
+		"canvas@2.11.2": true,
+		"esbuild@0.28.2": true,
+		"esbuild@0.25.12": true
 	}
 }
