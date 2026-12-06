@@ -49,6 +49,7 @@ export class PresetSelectionModal extends Modal {
     // without modifying the original preset objects stored in settings
     private temporaryCustomFolderOverride = "";      // Custom folder path typed by user this session
     private temporaryCustomFilenameOverride = "";    // Custom filename template typed by user this session
+    private applied = false;
 
     constructor(
         app: App,
@@ -61,7 +62,9 @@ export class PresetSelectionModal extends Modal {
             resizePreset: NonDestructiveResizePreset
         ) => void,
         private plugin: ImageConverterPlugin,
-        variableProcessor: VariableProcessor
+        variableProcessor: VariableProcessor,
+        /** Called when the window closes without Apply: Escape, its close button or Edit presets. */
+        private onCancel?: () => void
     ) {
         super(app);
         this.variableProcessor = variableProcessor;
@@ -524,6 +527,7 @@ export class PresetSelectionModal extends Modal {
                             folderPresetCopy.type = "CUSTOM";
                         }
 
+                        this.applied = true;
                         this.onApply(
                             this.selectedConversionPreset,
                             filenamePresetCopy,
@@ -782,5 +786,6 @@ export class PresetSelectionModal extends Modal {
 
         const { contentEl } = this;
         contentEl.empty();
+        if (!this.applied) this.onCancel?.();
     }
 }

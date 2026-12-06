@@ -44,6 +44,15 @@ import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
 import { PresetSelectionModal } from "./PresetSelectionModal";
 
+/** The presets a dropped or pasted image is saved with. */
+interface ChosenPresets {
+    selectedConversionPreset: ConversionPreset;
+    selectedFilenamePreset: FilenamePreset;
+    selectedFolderPreset: FolderPreset;
+    selectedLinkFormatPreset: LinkFormatPreset;
+    selectedResizePreset: NonDestructiveResizePreset;
+}
+
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
 
@@ -642,6 +651,81 @@ export default class ImageConverterPlugin extends Plugin {
         return false;
     }
 
+    /**
+     * The presets one dropped or pasted image is saved with: those picked in the preset window
+     * when "Show window" shows it, else the selected ones. Null when the image's question or preset
+     * window closes without going on (Cancel, Escape, or the window closed without Apply): the
+     * image is then not saved, and its drop or paste goes on with its other images.
+     */
+    private async choosePresets(): Promise<ChosenPresets | null> {
+        const { modalBehavior } = this.settings;
+        let showModal = modalBehavior === "always";
+
+        if (modalBehavior === "ask") {
+            showModal = await new Promise<boolean>((resolve) => {
+                new ConfirmDialog(
+                    this.app,
+                    "Show Preset Selection Modal?",
+                    "Do you want to select presets for this image?",
+                    "Yes",
+                    () => resolve(true),
+                    () => resolve(false)
+                ).open();
+            });
+            if (!showModal) return null;
+        }
+
+        if (showModal) {
+            return new Promise<ChosenPresets | null>((resolve) => {
+                new PresetSelectionModal(
+                    this.app,
+                    this.settings,
+                    (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset) => {
+                        resolve({
+                            selectedConversionPreset: conversionPreset,
+                            selectedFilenamePreset: filenamePreset,
+                            selectedFolderPreset: folderPreset,
+                            selectedLinkFormatPreset: linkFormatPreset,
+                            selectedResizePreset: resizePreset,
+                        });
+                    },
+                    this,
+                    this.variableProcessor,
+                    () => resolve(null)
+                ).open();
+            });
+        }
+
+        // Use default presets from settings using the generic getter
+        return {
+            selectedConversionPreset: this.getPresetByName(
+                this.settings.selectedConversionPreset,
+                this.settings.conversionPresets,
+                'Conversion'
+            ),
+            selectedFilenamePreset: this.getPresetByName(
+                this.settings.selectedFilenamePreset,
+                this.settings.filenamePresets,
+                'Filename'
+            ),
+            selectedFolderPreset: this.getPresetByName(
+                this.settings.selectedFolderPreset,
+                this.settings.folderPresets,
+                'Folder'
+            ),
+            selectedLinkFormatPreset: this.getPresetByName(
+                this.settings.linkFormatSettings.selectedLinkFormatPreset,
+                this.settings.linkFormatSettings.linkFormatPresets,
+                'Link Format'
+            ),
+            selectedResizePreset: this.getPresetByName(
+                this.settings.nonDestructiveResizeSettings.selectedResizePreset,
+                this.settings.nonDestructiveResizeSettings.resizePresets,
+                'Resize'
+            ),
+        };
+    }
+
     private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition) {
 
         // Step 1: Filter Supported Files
@@ -672,91 +756,17 @@ export default class ImageConverterPlugin extends Plugin {
             // failed, not once the whole drop is done
             let counterName: string | undefined;
             try {
-                // Check modal behavior setting
-                const { modalBehavior } = this.settings;
-                let showModal = modalBehavior === "always";
-
-                if (modalBehavior === "ask") {
-                    showModal = await new Promise<boolean>((resolve) => {
-                        new ConfirmDialog(
-                            this.app,
-                            "Show Preset Selection Modal?",
-                            "Do you want to select presets for this image?",
-                            "Yes",
-                            () => resolve(true)
-                        ).open();
-                    });
-                }
-
-                let selectedConversionPreset: ConversionPreset;
-                let selectedFilenamePreset: FilenamePreset;
-                let selectedFolderPreset: FolderPreset;
-                let selectedLinkFormatPreset: LinkFormatPreset;
-                let selectedResizePreset: NonDestructiveResizePreset;
-
-                if (showModal) {
-                    // Show the modal and wait for user selection
-                    ({
-                        selectedConversionPreset,
-                        selectedFilenamePreset,
-                        selectedFolderPreset,
-                        selectedLinkFormatPreset,
-                        selectedResizePreset
-                    } = await new Promise<{
-                        selectedConversionPreset: ConversionPreset;
-                        selectedFilenamePreset: FilenamePreset;
-                        selectedFolderPreset: FolderPreset;
-                        selectedLinkFormatPreset: LinkFormatPreset;
-                        selectedResizePreset: NonDestructiveResizePreset;
-                    }>((resolve) => {
-                        new PresetSelectionModal(
-                            this.app,
-                            this.settings,
-                            (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset) => {
-                                resolve({
-                                    selectedConversionPreset: conversionPreset,
-                                    selectedFilenamePreset: filenamePreset,
-                                    selectedFolderPreset: folderPreset,
-                                    selectedLinkFormatPreset: linkFormatPreset,
-                                    selectedResizePreset: resizePreset,
-                                });
-                            },
-                            this,
-                            this.variableProcessor
-                        ).open();
-                    }));
-                } else {
-                    // Use default presets from settings using the generic getter
-                    selectedConversionPreset = this.getPresetByName(
-                        this.settings.selectedConversionPreset,
-                        this.settings.conversionPresets,
-                        'Conversion'
-                    );
-
-                    selectedFilenamePreset = this.getPresetByName(
-                        this.settings.selectedFilenamePreset,
-                        this.settings.filenamePresets,
-                        'Filename'
-                    );
-
-                    selectedFolderPreset = this.getPresetByName(
-                        this.settings.selectedFolderPreset,
-                        this.settings.folderPresets,
-                        'Folder'
-                    );
-
-                    selectedLinkFormatPreset = this.getPresetByName(
-                        this.settings.linkFormatSettings.selectedLinkFormatPreset,
-                        this.settings.linkFormatSettings.linkFormatPresets,
-                        'Link Format'
-                    );
-
-                    selectedResizePreset = this.getPresetByName(
-                        this.settings.nonDestructiveResizeSettings.selectedResizePreset,
-                        this.settings.nonDestructiveResizeSettings.resizePresets,
-                        'Resize'
-                    );
-                }
+                // The presets this image is saved with. Without any, its question or preset window was
+                // closed without going on, and the image is not saved.
+                const presets = await this.choosePresets();
+                if (!presets) return;
+                const {
+                    selectedConversionPreset,
+                    selectedFilenamePreset,
+                    selectedFolderPreset,
+                    selectedLinkFormatPreset,
+                    selectedResizePreset,
+                } = presets;
 
                 // Step 3.2: Determine Destination and Filename
                 // - Use the `determineDestination` function to calculate the destination path and new filename for the current file.
@@ -1030,91 +1040,17 @@ export default class ImageConverterPlugin extends Plugin {
             // The name {counter:N} reserves for this image, freed as soon as it is saved or has
             // failed, not once the whole paste is done
             let counterName: string | undefined;
-            // Check modal behavior setting
-            const { modalBehavior } = this.settings;
-            let showModal = modalBehavior === "always";
-
-            if (modalBehavior === "ask") {
-                showModal = await new Promise<boolean>((resolve) => {
-                    new ConfirmDialog(
-                        this.app,
-                        "Show Preset Selection Modal?",
-                        "Do you want to select presets for this image?",
-                        "Yes",
-                        () => resolve(true)
-                    ).open();
-                });
-            }
-
-            let selectedConversionPreset: ConversionPreset;
-            let selectedFilenamePreset: FilenamePreset;
-            let selectedFolderPreset: FolderPreset;
-            let selectedLinkFormatPreset: LinkFormatPreset;
-            let selectedResizePreset: NonDestructiveResizePreset;
-
-            if (showModal) {
-                // Show the modal and wait for user selection
-                ({
-                    selectedConversionPreset,
-                    selectedFilenamePreset,
-                    selectedFolderPreset,
-                    selectedLinkFormatPreset,
-                    selectedResizePreset
-                } = await new Promise<{
-                    selectedConversionPreset: ConversionPreset;
-                    selectedFilenamePreset: FilenamePreset;
-                    selectedFolderPreset: FolderPreset;
-                    selectedLinkFormatPreset: LinkFormatPreset;
-                    selectedResizePreset: NonDestructiveResizePreset;
-                }>((resolve) => {
-                    new PresetSelectionModal(
-                        this.app,
-                        this.settings,
-                        (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset) => {
-                            resolve({
-                                selectedConversionPreset: conversionPreset,
-                                selectedFilenamePreset: filenamePreset,
-                                selectedFolderPreset: folderPreset,
-                                selectedLinkFormatPreset: linkFormatPreset,
-                                selectedResizePreset: resizePreset,
-                            });
-                        },
-                        this,
-                        this.variableProcessor
-                    ).open();
-                }));
-            } else {
-                // Use default presets from settings using the generic getter
-                selectedConversionPreset = this.getPresetByName(
-                    this.settings.selectedConversionPreset,
-                    this.settings.conversionPresets,
-                    'Conversion'
-                );
-
-                selectedFilenamePreset = this.getPresetByName(
-                    this.settings.selectedFilenamePreset,
-                    this.settings.filenamePresets,
-                    'Filename'
-                );
-
-                selectedFolderPreset = this.getPresetByName(
-                    this.settings.selectedFolderPreset,
-                    this.settings.folderPresets,
-                    'Folder'
-                );
-
-                selectedLinkFormatPreset = this.getPresetByName(
-                    this.settings.linkFormatSettings.selectedLinkFormatPreset,
-                    this.settings.linkFormatSettings.linkFormatPresets,
-                    'Link Format'
-                );
-
-                selectedResizePreset = this.getPresetByName(
-                    this.settings.nonDestructiveResizeSettings.selectedResizePreset,
-                    this.settings.nonDestructiveResizeSettings.resizePresets,
-                    'Resize'
-                );
-            }
+            // The presets this image is saved with. Without any, its question or preset window was
+            // closed without going on, and the image is not saved.
+            const presets = await this.choosePresets();
+            if (!presets) return;
+            const {
+                selectedConversionPreset,
+                selectedFilenamePreset,
+                selectedFolderPreset,
+                selectedLinkFormatPreset,
+                selectedResizePreset,
+            } = presets;
             // Step 3.2: Determine Destination and Filename
             // - Calculate the destination path and new filename for the current file.
             try {
