@@ -24,6 +24,16 @@
 	"keywords": [],
 	"author": "",
 	"license": "MIT",
+	"engines": {
+		"node": "24.x"
+	},
+	"devEngines": {
+		"runtime": {
+			"name": "node",
+			"version": "24.x",
+			"onFail": "error"
+		}
+	},
 	"devDependencies": {
 		"@codemirror/language": "^6.10.6",
 		"@codemirror/view": "6.43.13",
