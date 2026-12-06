@@ -16,11 +16,19 @@
 //             when an image with the same name is in another project
 //   settings  the settings tab: folder preset cards' folders and errors, the folder preset form's
 //             preview and the list of variables, for the note that is open
+//   counter   {counter:001} (#389): opening the settings, switching preset categories and the form's
+//             preview leave the number alone; after the plugin restarts, the next image takes the next
+//             number instead of a name an image already has (with each "If an output file already
+//             exists" choice, and with none chosen); each note numbers its own images (#211); two
+//             images dropped at once take two numbers
+//   dialogs   "Show window": Escape on "Ask each time"'s question, and the preset window closed
+//             without Apply, end the paste with nothing saved; of two images dropped with "Always
+//             show", the one whose window is closed is not saved, the other is, and the drop ends
 //   general   settings put back, no uncaught errors
 //
 // The folder variables work from the note's place in the vault, so the test notes are in the vault
-// root and in top-level folders, all named "IC Variables …". Each run deletes them and the folders it
-// saves images to first. The clipboard is put back afterwards.
+// root and in top-level folders, all named "IC Variables …", and the counter's in "IC Counter". Each run
+// deletes them and the folders it saves images to first. The clipboard is put back afterwards.
 (() => {
 	const ID = "image-converter";
 	const DIR = "_pi/variables";
@@ -39,8 +47,12 @@
 	const SECRET_NOTE = `${PROJECT}/rooms/secret/Secret.md`;
 	const ATTACHMENTS = "IC Attachments";
 	const OUT = "IC Out";
+	// #389: {counter}, with notes of their own and a folder of their own for their images
+	const COUNTER = "IC Counter";
+	const COUNTER_IMAGES = "IC Counter Images";
+	const COUNTER_NOTES = ["Settings", "Reuse", "Increment", "Unset", "Alpha", "Beta", "Drop", "Ask", "Window", "Two windows"].map((name) => `${COUNTER}/${name}.md`);
 	// Deleted before each run
-	const MADE = [ROOT_NOTE, TOPIC, DOCS, GAMING, ATTACHMENTS, OUT];
+	const MADE = [ROOT_NOTE, TOPIC, DOCS, GAMING, ATTACHMENTS, OUT, COUNTER, COUNTER_IMAGES];
 
 	const FOLDER_PRESETS = [
 		{ type: "CUSTOM", name: "E2E grandparent", customTemplate: "{grandparentfolder}/Pictures" },
@@ -51,6 +63,7 @@
 		{ type: "CUSTOM", name: "E2E images by project", customTemplate: `${ATTACHMENTS}/{folder:2}` },
 		{ type: "CUSTOM", name: "E2E up", customTemplate: "../images" },
 		{ type: "CUSTOM", name: "E2E misspelt", customTemplate: `${ATTACHMENTS}/{notname}` },
+		{ type: "CUSTOM", name: "E2E counter images", customTemplate: COUNTER_IMAGES },
 	];
 	const FILENAME_PRESETS = [
 		{ name: "E2E gp", customTemplate: "gp-{notename}" },
@@ -62,6 +75,13 @@
 		{ name: "E2E link", customTemplate: "link-{notename}" },
 		{ name: "E2E same name", customTemplate: "same" },
 	].map((p) => ({ ...p, skipRenamePatterns: "", conflictResolution: "increment" }));
+	// One for each "If an output file already exists" choice, and one saved without a choice, as the
+	// settings save a new preset whose dropdown is left as it is
+	const COUNTER_PRESETS = [
+		{ name: "E2E counter", customTemplate: "{notename}-{counter:001}", skipRenamePatterns: "", conflictResolution: "increment" },
+		{ name: "E2E counter reuse", customTemplate: "{notename}-{counter:001}", skipRenamePatterns: "", conflictResolution: "reuse" },
+		{ name: "E2E counter unset", customTemplate: "{notename}-{counter:001}", skipRenamePatterns: "" },
+	];
 
 	// Each of the plugin's link formats, and each of Obsidian's own link settings, which the plugin
 	// does not read: the link must open the image whichever they are
@@ -108,12 +128,12 @@
 
 	// ---------- fixtures and settings
 
-	async function drawPng(width, height) {
+	async function drawPng(width, height, hue = 200) {
 		const canvas = document.createElement("canvas");
 		canvas.width = width;
 		canvas.height = height;
 		const g = canvas.getContext("2d");
-		g.fillStyle = "hsl(200, 55%, 52%)";
+		g.fillStyle = `hsl(${hue}, 55%, 52%)`;
 		g.fillRect(0, 0, width, height);
 		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
 		return blob.arrayBuffer();
@@ -157,7 +177,7 @@
 	function addPresets() {
 		const s = plugin().settings;
 		s.folderPresets = [...s.folderPresets.filter((p) => !p.name.startsWith("E2E ")), ...FOLDER_PRESETS.map((p) => ({ ...p }))];
-		s.filenamePresets = [...s.filenamePresets.filter((p) => !p.name.startsWith("E2E ")), ...FILENAME_PRESETS.map((p) => ({ ...p }))];
+		s.filenamePresets = [...s.filenamePresets.filter((p) => !p.name.startsWith("E2E ")), ...[...FILENAME_PRESETS, ...COUNTER_PRESETS].map((p) => ({ ...p }))];
 	}
 	function select(folder, filename, link) {
 		const s = plugin().settings;
@@ -203,9 +223,21 @@
 		return file;
 	}
 
+	// The images saved and the notices shown from now on, until stop()
+	function watchSaves() {
+		const created = [];
+		const ref = app.vault.on("create", (f) => {
+			if (/\.png$/i.test(f.path)) created.push(f.path);
+		});
+		// by element: the case before can leave a notice with the same text on screen
+		const noticesBefore = new Set(document.querySelectorAll(".notice"));
+		const notices = () => [...document.querySelectorAll(".notice")].filter((n) => !noticesBefore.has(n)).map((n) => n.textContent.trim());
+		return { created, notices, stop: () => app.vault.offref(ref) };
+	}
+
 	// Puts the image on the system clipboard and pastes into the note at its end, the way Ctrl+V does:
 	// Electron's Edit menu calls webContents.paste(), which fires the editor's paste event
-	async function paste(notePath, png) {
+	async function startPaste(notePath, png) {
 		await openNote(notePath);
 		const { editor } = leaf.view;
 		editor.focus();
@@ -213,19 +245,17 @@
 		editor.setCursor({ line: last, ch: editor.getLine(last).length });
 		clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
 		await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
-		const created = [];
-		const ref = app.vault.on("create", (f) => {
-			if (/\.png$/i.test(f.path)) created.push(f.path);
-		});
-		// by element: the case before can leave a notice with the same text on screen
-		const noticesBefore = new Set(document.querySelectorAll(".notice"));
+		const saves = watchSaves();
 		mainWc.paste();
-		const newNotices = () => [...document.querySelectorAll(".notice")].filter((n) => !noticesBefore.has(n)).map((n) => n.textContent.trim());
-		await waitFor(() => created.length || newNotices().length, 8000);
+		return saves;
+	}
+	async function paste(notePath, png) {
+		const saves = await startPaste(notePath, png);
+		await waitFor(() => saves.created.length || saves.notices().length, 8000);
 		// the link goes in after the file is written
 		await wait(900);
-		app.vault.offref(ref);
-		return { created, notices: newNotices(), text: editor.getValue() };
+		saves.stop();
+		return { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() };
 	}
 
 	const linked = (text, savedPath) => {
@@ -290,13 +320,14 @@
 		return m ? m[1] : null;
 	};
 
-	// Obsidian's own reading of the note's embeds, once the note is saved and indexed
-	async function resolvedTargets(notePath) {
+	// Obsidian's own reading of the note's embeds, once the note is saved and indexed with at least
+	// `count` of them (the index can still hold the note as it was before the last paste)
+	async function resolvedTargets(notePath, count = 1) {
 		await leaf.view.save();
 		const file = app.vault.getAbstractFileByPath(notePath);
 		return waitFor(() => {
 			const embeds = app.metadataCache.getFileCache(file)?.embeds || [];
-			if (!embeds.length) return null;
+			if (embeds.length < count) return null;
 			return embeds.map((e) => app.metadataCache.getFirstLinkpathDest(e.link.split("#")[0].split("|")[0], notePath)?.path || `unresolved: ${e.link}`);
 		}, 4000);
 	}
@@ -385,15 +416,18 @@
 	// The settings can be drawn in a document of their own, and a dialog opened from them goes there too
 	const settingsDocs = () => [...new Set([settingsEl()?.ownerDocument, activeDocument, document].filter(Boolean))];
 	const variablesModal = () => settingsDocs().map((d) => d.querySelector(".modal.image-converter-available-variables-modal")).find(Boolean) || null;
-	async function openSettingsAt(notePath) {
+	async function showCategory(category) {
+		const tab = [...settingsEl().querySelectorAll(".image-converter-preset-tab")].find((b) => b.textContent.trim() === category);
+		if (!tab) throw new Error(`No ${category} preset category button in the settings tab`);
+		tab.click();
+		await wait(400);
+	}
+	async function openSettingsAt(notePath, category = "Folder") {
 		await openNote(notePath);
 		app.setting.open();
 		app.setting.openTabById(ID);
 		await waitFor(() => settingsEl()?.querySelector(".image-converter-preset-tab"), 5000);
-		const folderTab = [...settingsEl().querySelectorAll(".image-converter-preset-tab")].find((b) => b.textContent.trim() === "Folder");
-		if (!folderTab) throw new Error("No Folder preset category button in the settings tab");
-		folderTab.click();
-		await wait(400);
+		await showCategory(category);
 	}
 	const card = (name) => [...settingsEl().querySelectorAll(".image-converter-preset-card")].find((c) => c.querySelector(".image-converter-preset-card-title")?.textContent === name) || null;
 	function closeSettings() {
@@ -506,6 +540,287 @@
 		}
 	}
 
+	// ---------- {counter}
+
+	const counterNote = (name) => `${COUNTER}/${name}.md`;
+	const counterImage = (stem) => `${COUNTER_IMAGES}/${stem}.png`;
+	const savedAs = (r) => (r.created.length ? r.created.join(", ") : `nothing saved${r.notices.length ? `; notice: ${r.notices.join(" | ")}` : ""}`);
+
+	// Turns the plugin off and on, as restarting Obsidian does. The presets live only in memory, so
+	// they are added again.
+	async function restartPlugin() {
+		await app.plugins.disablePlugin(ID);
+		await wait(250);
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => plugin()?.folderAndFilenameManagement, 8000);
+		await wait(500);
+		addPresets();
+	}
+
+	// Drops image files on the end of the note with the DevTools protocol, as dragging them from the
+	// file manager does. The files are written to the system's temp folder first, and stay there
+	// until stop(): the plugin reads a dropped file only once it saves it.
+	async function startDrop(notePath, pngs) {
+		await openNote(notePath);
+		const { editor } = leaf.view;
+		const fs = require("fs");
+		const os = require("os");
+		const path = require("path");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ic-counter-drop-"));
+		const files = pngs.map((png, i) => {
+			const file = path.join(dir, `dropped-${i + 1}.png`);
+			fs.writeFileSync(file, Buffer.from(png));
+			return file;
+		});
+		const { cm } = editor;
+		const coords = cm.coordsAtPos(cm.state.doc.length);
+		const x = Math.round(coords.left + 2);
+		const y = Math.round((coords.top + coords.bottom) / 2);
+		const saves = watchSaves();
+		const stop = () => {
+			saves.stop();
+			fs.rmSync(dir, { recursive: true, force: true });
+		};
+		try {
+			const data = { items: [], files, dragOperationsMask: 1 };
+			for (const type of ["dragEnter", "dragOver", "drop"]) await cdp(mainWc, "Input.dispatchDragEvent", { type, x, y, data });
+		} catch (error) {
+			stop();
+			throw error;
+		}
+		return { ...saves, stop };
+	}
+	async function drop(notePath, pngs) {
+		const saves = await startDrop(notePath, pngs);
+		try {
+			await waitFor(() => saves.created.length >= pngs.length || saves.notices().length, 8000);
+			await wait(900);
+		} finally {
+			saves.stop();
+		}
+		return { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() };
+	}
+
+	async function counterCase(ctx, body) {
+		setStatus(`counter: ${ctx.case}`);
+		try {
+			await body();
+		} catch (error) {
+			rec(ctx, "no error", false, String(error?.stack || error), "no error");
+		}
+	}
+
+	// #389: the settings show the name the next image gets, and showing it takes no number
+	async function counterSettingsCase(suite) {
+		const note = counterNote("Settings");
+		const ctx = { suite, case: "opening the settings (#389)", what: note };
+		await counterCase(ctx, async () => {
+			await restartPlugin();
+			select("E2E counter images", "E2E counter");
+			const cardName = () => waitFor(() => {
+				const t = card("E2E counter")?.querySelector(".image-converter-card-result-text")?.textContent;
+				return t && t !== "…" ? t : null;
+			}, 4000);
+			const shown = [];
+			let preview = null;
+			try {
+				await openSettingsAt(note, "Filename");
+				shown.push(await cardName());
+				await showCategory("Folder");
+				await showCategory("Filename");
+				shown.push(await cardName());
+				closeSettings();
+				await wait(300);
+				await openSettingsAt(note, "Filename");
+				shown.push(await cardName());
+				const edit = card("E2E counter")?.querySelector('[aria-label="Edit"]');
+				if (!edit) throw new Error('No Edit button on the "E2E counter" card');
+				edit.click();
+				preview = await waitFor(() => {
+					const t = settingsEl().querySelector(".image-converter-custom-template-setting-wrapper .image-converter-preview-path")?.textContent;
+					return t && t !== "…" ? t : null;
+				}, 4000);
+				const cancel = [...settingsEl().querySelectorAll(".image-converter-form-buttons button")].find((b) => b.textContent.trim() === "Cancel");
+				cancel?.click();
+			} finally {
+				closeSettings();
+				await wait(300);
+			}
+			rec(ctx, "the card shows the same name each time", shown.length === 3 && shown.every((t) => t?.startsWith("Settings-001.")), shown.join(" → "), "Settings-001.… each time");
+			rec(ctx, "the form's preview shows it", preview === "Settings-001", preview, "Settings-001");
+			const r = await paste(note, OPTS.png);
+			const want = counterImage("Settings-001");
+			rec(ctx, "the first image pasted is 001", r.created.length === 1 && r.created[0] === want, savedAs(r), want);
+		});
+	}
+
+	// The number must go on from the images already saved, not start again when the plugin does
+	async function counterRestartCase(suite, preset, name, choice) {
+		const note = counterNote(name);
+		const ctx = { suite, case: `after a restart, ${choice}`, what: note };
+		await counterCase(ctx, async () => {
+			await restartPlugin();
+			select("E2E counter images", preset);
+			const first = await paste(note, await drawPng(320, 200, 200));
+			const firstWant = counterImage(`${name}-001`);
+			rec(ctx, "the first image is 001", first.created.length === 1 && first.created[0] === firstWant, savedAs(first), firstWant);
+			await restartPlugin();
+			select("E2E counter images", preset);
+			const second = await paste(note, await drawPng(200, 320, 20));
+			const want = counterImage(`${name}-002`);
+			rec(ctx, "the next image is saved as 002", second.created.length === 1 && second.created[0] === want, savedAs(second), want);
+			const targets = await resolvedTargets(note, 2);
+			const written = second.text.split("\n").filter((l) => l.includes("![")).join(" ");
+			rec(ctx, "the note links each image", targets?.length === 2 && targets[0] === firstWant && targets[1] === want, targets ? targets.join(", ") : `fewer than two links indexed; the note has ${written || "no image link"}`, `${firstWant}, ${want}`);
+		});
+	}
+
+	// #211: a name that starts with the note's name numbers that note's images from 001
+	async function counterPerNoteCase(suite) {
+		const ctx = { suite, case: "each note numbers its own images (#211)", what: `${counterNote("Alpha")}, ${counterNote("Beta")}` };
+		await counterCase(ctx, async () => {
+			await restartPlugin();
+			select("E2E counter images", "E2E counter");
+			const got = [];
+			for (const name of ["Alpha", "Alpha", "Beta"]) got.push(savedAs(await paste(counterNote(name), OPTS.png)));
+			const want = ["Alpha-001", "Alpha-002", "Beta-001"].map(counterImage);
+			rec(ctx, "saved as", got.join(" · ") === want.join(" · "), got.join(" · "), want.join(" · "));
+		});
+	}
+
+	// Images dropped together are saved at the same time: each must take a number of its own
+	async function counterDropCase(suite) {
+		const note = counterNote("Drop");
+		const ctx = { suite, case: "two images dropped at once", what: note };
+		await counterCase(ctx, async () => {
+			await restartPlugin();
+			select("E2E counter images", "E2E counter");
+			const r = await drop(note, [await drawPng(320, 200, 120), await drawPng(240, 160, 300)]);
+			const want = ["Drop-001", "Drop-002"].map(counterImage);
+			rec(ctx, "saved as", [...r.created].sort().join(", ") === want.join(", "), savedAs(r), want.join(", "));
+			const targets = await resolvedTargets(note, 2);
+			rec(ctx, "the note links both", [...(targets || [])].sort().join(", ") === want.join(", "), targets ? targets.join(", ") : "no link indexed", want.join(", "));
+		});
+	}
+
+	async function counterSuite() {
+		const suite = "counter";
+		await counterSettingsCase(suite);
+		await counterRestartCase(suite, "E2E counter reuse", "Reuse", '"Reuse existing file"');
+		await counterRestartCase(suite, "E2E counter", "Increment", '"Add number suffix"');
+		await counterRestartCase(suite, "E2E counter unset", "Unset", "no choice saved");
+		await counterPerNoteCase(suite);
+		await counterDropCase(suite);
+	}
+
+	// ---------- the preset dialogs on drop and paste
+
+	const openModals = () => [...document.querySelectorAll(".modal-container .modal")];
+	// "Ask each time"'s question, and the preset window
+	const questions = () => openModals().filter((m) => m.querySelector(".image-converter-confirm-modal-buttons"));
+	const presetWindows = () => openModals().filter((m) => m.querySelector(".image-converter-preset-selection-modal"));
+	const buttonIn = (modal, text) => [...(modal?.querySelectorAll("button") || [])].find((b) => b.textContent.trim() === text) || null;
+	async function pressEscape() {
+		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await wait(150);
+	}
+
+	// Counts the drops and pastes the plugin has finished handling, each image's dialogs included
+	function trackHandlers() {
+		const p = plugin();
+		const finished = { paste: 0, drop: 0 };
+		for (const [method, kind] of [["handlePaste", "paste"], ["handleDrop", "drop"]]) {
+			const original = p[method];
+			p[method] = function (...args) {
+				const result = original.apply(this, args);
+				const done = () => { finished[kind] += 1; };
+				Promise.resolve(result).then(done, done);
+				return result;
+			};
+		}
+		return { finished, restore: () => { delete p.handlePaste; delete p.handleDrop; } };
+	}
+
+	async function dialogCase(ctx, modalBehavior, body) {
+		setStatus(`dialogs: ${ctx.case}`);
+		let tracker = null;
+		try {
+			await restartPlugin();
+			select("E2E counter images", "E2E counter");
+			plugin().settings.modalBehavior = modalBehavior;
+			tracker = trackHandlers();
+			await body(tracker.finished);
+		} catch (error) {
+			rec(ctx, "no error", false, String(error?.stack || error), "no error");
+		} finally {
+			// a dialog left open would be in the way of what comes next
+			for (let i = 0; i < 4 && openModals().length; i++) await pressEscape();
+			tracker?.restore();
+			if (plugin()) plugin().settings.modalBehavior = "never";
+		}
+	}
+
+	async function dialogsSuite() {
+		const suite = "dialogs";
+
+		const ask = counterNote("Ask");
+		await dialogCase({ suite, case: "Ask each time: Escape on the question", what: ask }, "ask", async (finished) => {
+			const saves = await startPaste(ask, OPTS.png);
+			const asked = await waitFor(() => questions().length === 1, 4000);
+			rec({ suite, case: "Ask each time: Escape on the question", what: ask }, "asks", asked, `${questions().length} question(s)`, "1 question");
+			await pressEscape();
+			await waitFor(() => finished.paste === 1, 3000);
+			await wait(500);
+			saves.stop();
+			const ctx = { suite, case: "Ask each time: Escape on the question", what: ask };
+			rec(ctx, "the paste finishes", finished.paste === 1, finished.paste ? "finished" : "still waiting", "finished");
+			rec(ctx, "nothing is saved", saves.created.length === 0, saves.created.join(", ") || "nothing", "nothing");
+		});
+
+		const windowNote = counterNote("Window");
+		const windowCtx = { suite, case: "Ask each time: Yes, then the preset window closed with Escape", what: windowNote };
+		await dialogCase(windowCtx, "ask", async (finished) => {
+			const saves = await startPaste(windowNote, OPTS.png);
+			await waitFor(() => questions().length === 1, 4000);
+			const yes = buttonIn(questions()[0], "Yes");
+			if (!yes) throw new Error("No Yes button on the question");
+			yes.click();
+			const shown = await waitFor(() => presetWindows().length === 1, 4000);
+			rec(windowCtx, "shows the preset window", shown, `${presetWindows().length} window(s)`, "1 window");
+			await pressEscape();
+			await waitFor(() => finished.paste === 1, 3000);
+			await wait(500);
+			saves.stop();
+			rec(windowCtx, "the paste finishes", finished.paste === 1, finished.paste ? "finished" : "still waiting", "finished");
+			rec(windowCtx, "nothing is saved", saves.created.length === 0, saves.created.join(", ") || "nothing", "nothing");
+		});
+
+		const two = counterNote("Two windows");
+		const twoCtx = { suite, case: "Always show: two images dropped, one window closed, the other applied", what: two };
+		await dialogCase(twoCtx, "always", async (finished) => {
+			const saves = await startDrop(two, [await drawPng(320, 200, 60), await drawPng(240, 160, 260)]);
+			try {
+				const shown = await waitFor(() => presetWindows().length === 2, 4000);
+				rec(twoCtx, "shows a window for each image", shown, `${presetWindows().length} window(s)`, "2 windows");
+				await pressEscape();
+				await waitFor(() => presetWindows().length === 1, 2000);
+				const apply = buttonIn(presetWindows()[0], "Apply");
+				if (!apply) throw new Error("No Apply button on the preset window");
+				apply.click();
+				await waitFor(() => saves.created.length >= 1 && finished.drop === 1, 5000);
+				await wait(900);
+			} finally {
+				saves.stop();
+			}
+			const want = counterImage("Two windows-001");
+			rec(twoCtx, "the applied image is saved", saves.created.length === 1 && saves.created[0] === want, saves.created.join(", ") || "nothing", want);
+			rec(twoCtx, "the drop finishes", finished.drop === 1, finished.drop ? "finished" : "still waiting", "finished");
+			const targets = await resolvedTargets(two);
+			rec(twoCtx, "the note links it", targets?.length === 1 && targets[0] === want, targets ? targets.join(", ") : "no link indexed", want);
+		});
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -537,26 +852,20 @@
 			setStatus("setting up");
 			savedClipboard = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
 			await deleteMade();
-			for (const note of [ROOT_NOTE, ONE_DEEP, TWO_DEEP, THREE_DEEP, CATEGORY_NOTE, PROJECT_NOTE, ROOM_NOTE, SECRET_NOTE]) await makeNote(note);
+			for (const note of [ROOT_NOTE, ONE_DEEP, TWO_DEEP, THREE_DEEP, CATEGORY_NOTE, PROJECT_NOTE, ROOM_NOTE, SECRET_NOTE, ...COUNTER_NOTES]) await makeNote(note);
 			OPTS.png = await drawPng(320, 200);
 			// Drop and paste on, no dialog, no conversion: the image is saved as it is pasted
 			await useSettings({ enableDropPaste: true, modalBehavior: "never", selectedConversionPreset: "None", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 			addPresets();
 
-			try {
-				await pasteSuite();
-			} catch (error) {
-				rec({ suite: "paste" }, "no error", false, String(error?.stack || error), "no error");
-			}
-			try {
-				await linksSuite();
-			} catch (error) {
-				rec({ suite: "links" }, "no error", false, String(error?.stack || error), "no error");
-			}
-			try {
-				await settingsSuite();
-			} catch (error) {
-				rec({ suite: "settings" }, "no error", false, String(error?.stack || error), "no error");
+			const suites = { paste: pasteSuite, links: linksSuite, settings: settingsSuite, counter: counterSuite, dialogs: dialogsSuite };
+			for (const [suite, runSuite] of Object.entries(suites)) {
+				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
+				try {
+					await runSuite();
+				} catch (error) {
+					rec({ suite }, "no error", false, String(error?.stack || error), "no error");
+				}
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

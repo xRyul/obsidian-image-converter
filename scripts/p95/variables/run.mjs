@@ -7,6 +7,7 @@
 //
 //   npm run test:variables
 //   npm run test:variables -- --skip-build
+//   npm run test:variables -- --suites counter --skip-build
 //   npm run test:variables -- --plugin-dir <folder with a release's main.js, manifest.json, styles.css>
 //
 // See scripts/p95/README.md for what it needs.
@@ -23,13 +24,23 @@ const DIR = "_pi/variables";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
+const SUITES = ["paste", "links", "settings", "counter", "dialogs"];
+
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { timeoutMin: 10 },
+		defaults: { timeoutMin: 10, suites: null },
+		extra: {
+			"--suites": (args, value) => {
+				args.suites = value.split(",").map((s) => s.trim()).filter(Boolean);
+				const unknown = args.suites.filter((s) => !SUITES.includes(s));
+				if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are ${SUITES.join(", ")}.`);
+			},
+		},
 		help: `Usage: node scripts/p95/variables/run.mjs [options]
 
 Options:
 ${COMMON_HELP}
+  --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all)
   --timeout-min <n>    Give up after this many minutes (default: 10)`,
 	});
 }
@@ -59,12 +70,12 @@ async function main() {
 		global: "__icVariablesE2E",
 		what: "the folder variables checks",
 		timeoutMin: args.timeoutMin,
-		options: { runId: `${Date.now()}` },
+		options: { runId: `${Date.now()}`, suites: args.suites },
 	});
 	if (args.json) await fs.writeFile(args.json, JSON.stringify(report, null, 1));
 	const summary = printReport(report, previous);
 	console.log(`\nReport: ${reportFile}`);
-	console.log(`Took ${Math.round(report.durationMs / 1000)} s. The test notes are "IC Variables …" in the vault root.`);
+	console.log(`Took ${Math.round(report.durationMs / 1000)} s. The test notes are "IC Variables …" and "IC Counter" in the vault root.`);
 	if (args.close && vault.own) await cli([`vault=${vault.name}`, "eval", "code=window.close()"], { allowError: true });
 
 	if (args.fail && (summary.failed.length || report.fatal)) process.exitCode = 1;
