@@ -3,6 +3,7 @@ import ImageConverterPlugin from "../../main";
 import { SettingsPreviewContext } from "../SettingsPreviewContext";
 import { PresetUIState } from "../presetUIState";
 import { FolderPresetType, FolderPreset } from "../types";
+import { t } from "../../i18n";
 
 /** Form fields of a folder preset. */
 export class FolderPresetForm {
@@ -20,20 +21,20 @@ export class FolderPresetForm {
     ): void {
         // Options for the dropdown when creating a new preset
         const newPresetOptions = {
-            SUBFOLDER: "In subfolder under current note",
-            CUSTOM: "Custom",
+            SUBFOLDER: t("folderPresetForm.locationSubfolder"),
+            CUSTOM: t("folderPresetForm.locationCustom"),
         };
 
         // Options for the dropdown when editing an existing preset (includes all options)
         const existingPresetOptions = {
-            DEFAULT: "Default (Obsidian setting)",
-            ROOT: "Root folder",
-            CURRENT: "Same folder as current note",
+            DEFAULT: t("folderPresetForm.locationDefault"),
+            ROOT: t("folderPresetForm.locationRoot"),
+            CURRENT: t("folderPresetForm.locationCurrent"),
             ...newPresetOptions, // Include the options for new presets
         };
 
         new Setting(formContainer)
-            .setName("Location")
+            .setName(t("folderPresetForm.location"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions(
@@ -81,8 +82,8 @@ export class FolderPresetForm {
             const wrapper = containerEl.createDiv("image-converter-subfolder-name-setting-wrapper");
 
             const subfolderNameSetting = new Setting(wrapper)
-                .setName("Subfolder name")
-                .setDesc("Enter a custom subfolder name or path.")
+                .setName(t("folderPresetForm.subfolderName"))
+                .setDesc(t("folderPresetForm.subfolderNameDesc"))
                 .setClass("image-converter-subfolder-name-setting");
 
             const inputContainer = subfolderNameSetting.controlEl.createDiv("image-converter-input-button-container");
@@ -90,7 +91,7 @@ export class FolderPresetForm {
             let subfolderTemplateText: TextComponent | undefined;
             subfolderNameSetting.addText((text) => {
                 subfolderTemplateText = text;
-                text.setPlaceholder("e.g., {YYYY}/{MM}/{imagename}")
+                text.setPlaceholder(t("folderPresetForm.templatePlaceholder"))
                     .setValue(this.plugin.settings.subfolderTemplate)
                     .onChange(async (value) => {
                         this.plugin.settings.subfolderTemplate = value;
@@ -102,11 +103,11 @@ export class FolderPresetForm {
 
             new ButtonComponent(inputContainer)
                 .setIcon("help-circle")
-                .setTooltip("Show available variables")
+                .setTooltip(t("folderPresetForm.showAvailableVariables"))
                 .onClick(showVariablesCallback);
 
             const previewContainer = wrapper.createDiv("image-converter-preview-container");
-            previewContainer.createDiv({ text: 'Preview:', cls: 'image-converter-preview-label' });
+            previewContainer.createDiv({ text: t("folderPresetForm.previewLabel"), cls: 'image-converter-preview-label' });
             const previewEl = previewContainer.createDiv('image-converter-preview-path');
 
             const updatePreview = async () => {
@@ -143,7 +144,7 @@ export class FolderPresetForm {
                     // Logged even when a later update has replaced this one, which then shows nothing of it
                     if (subfolderTemplateText?.getValue() !== templateValue) return;
                     previewEl.removeClass("is-error");
-                    previewEl.setText('Error generating preview');
+                    previewEl.setText(t("folderPresetForm.errorGeneratingPreview"));
                 }
             };
             const schedulePreviewUpdate = debounce(() => void updatePreview(), 300, true);
@@ -159,8 +160,8 @@ export class FolderPresetForm {
             const wrapper = containerEl.createDiv("image-converter-custom-path-setting-wrapper");
 
             const customPathSetting = new Setting(wrapper)
-                .setName("Custom path")
-                .setDesc("Enter a custom path.")
+                .setName(t("folderPresetForm.customPath"))
+                .setDesc(t("folderPresetForm.customPathDesc"))
                 .setClass("image-converter-custom-template-setting");
 
             const inputContainer = customPathSetting.controlEl.createDiv("image-converter-input-button-container");
@@ -168,7 +169,7 @@ export class FolderPresetForm {
             let customTemplateText: TextComponent | undefined;
             customPathSetting.addText((text) => {
                 customTemplateText = text;
-                text.setPlaceholder("e.g., {YYYY}/{MM}/{imagename}")
+                text.setPlaceholder(t("folderPresetForm.templatePlaceholder"))
                     .setValue(preset.customTemplate || "")
                     .onChange((value) => {
                             preset.customTemplate = value;
@@ -180,11 +181,11 @@ export class FolderPresetForm {
 
             new ButtonComponent(inputContainer)
                 .setIcon("help-circle")
-                .setTooltip("Show available variables")
+                .setTooltip(t("folderPresetForm.showAvailableVariables"))
                 .onClick(showVariablesCallback);
 
             const previewContainer = wrapper.createDiv("image-converter-preview-container");
-            previewContainer.createDiv({ text: 'Preview:', cls: 'image-converter-preview-label' });
+            previewContainer.createDiv({ text: t("folderPresetForm.previewLabel"), cls: 'image-converter-preview-label' });
             const previewEl = previewContainer.createDiv('image-converter-preview-path');
 
             const updatePreview = async () => {
@@ -221,7 +222,7 @@ export class FolderPresetForm {
                     // Logged even when a later update has replaced this one, which then shows nothing of it
                     if (customTemplateText?.getValue() !== templateValue) return;
                     previewEl.removeClass("is-error");
-                    previewEl.setText('Error generating preview');
+                    previewEl.setText(t("folderPresetForm.errorGeneratingPreview"));
                 }
             };
             const schedulePreviewUpdate = debounce(() => void updatePreview(), 300, true);

@@ -2,6 +2,7 @@ import { App, Notice, Setting, ButtonComponent, TextComponent } from "obsidian";
 import ImageConverterPlugin from "../../main";
 import { findFfmpegExecutablePath, normalizeExecutablePath } from "../../utils/ffmpegPath";
 import { addInfoIcon } from "../../utils/settingInfo";
+import { t } from "../../i18n";
 import { OutputFormat, ResizeMode, EnlargeReduce, ConversionPreset } from "../types";
 
 /** Form fields of a conversion preset. */
@@ -16,17 +17,17 @@ export class ConversionPresetForm {
         preset: ConversionPreset
     ): void {
         const outputFormatSetting = new Setting(formContainer)
-            .setName("Output format")
+            .setName(t('conversionPresetForm.outputFormat'))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
                         WEBP: "WEBP",
                         JPEG: "JPEG",
                         PNG: "PNG",
-                        ORIGINAL: "Original (Compress)",
-                        NONE: "None (No Conversion/Compression)",
-                        PNGQUANT: "pngquant (Compression for PNG only))",
-                        AVIF: "AVIF (via ffmpeg)",
+                        ORIGINAL: t('conversionPresetForm.formatOriginal'),
+                        NONE: t('conversionPresetForm.formatNone'),
+                        PNGQUANT: t('conversionPresetForm.formatPngquant'),
+                        AVIF: t('conversionPresetForm.formatAvif'),
                     })
                     .setValue(preset.outputFormat)
                     .onChange((value: OutputFormat) => {
@@ -109,7 +110,7 @@ export class ConversionPresetForm {
         // Insert Quality setting after Output Format
         if (["WEBP", "JPEG", "ORIGINAL"].includes(preset.outputFormat)) {
             const newSetting = new Setting(containerEl)
-                .setName("Quality")
+                .setName(t('conversionPresetForm.quality'))
                 .setClass("image-converter-quality-setting")
                 .addSlider((slider) => {
                     slider
@@ -128,7 +129,7 @@ export class ConversionPresetForm {
         // Insert Color Depth setting after Quality (if applicable) or Output Format
         if (preset.outputFormat === "PNG") {
             const newSetting = new Setting(containerEl)
-                .setName("Color depth")
+                .setName(t('conversionPresetForm.colorDepth'))
                 .setClass("image-converter-color-depth-setting")
                 .addSlider((slider) => {
                     slider
@@ -158,8 +159,8 @@ export class ConversionPresetForm {
         // Insert PNGQUANT settings after Output Format
         if (preset.outputFormat === "PNGQUANT") {
             const executablePathSetting = new Setting(containerEl)
-                .setName("Executable path for pngquant")
-                .then((setting) => addInfoIcon(setting, "Provide full-path to the binary file. It can be inside vault or anywhere in your file system."))
+                .setName(t('conversionPresetForm.pngquantExecutablePath'))
+                .then((setting) => addInfoIcon(setting, t('conversionPresetForm.binaryPathInfo')))
                 .setClass("image-converter-pngquant-executable-path") // Add class for easy selection
                 .addText((text) => {
                     text.setValue(preset.pngquantExecutablePath || "")
@@ -180,8 +181,8 @@ export class ConversionPresetForm {
             );
 
             const qualitySetting = new Setting(containerEl)
-                .setName("Quality range for pngquant")
-                .setDesc("Quality setting for pngquant (e.g., 65-80). Both min-max values must be provided.")
+                .setName(t('conversionPresetForm.pngquantQualityRange'))
+                .setDesc(t('conversionPresetForm.pngquantQualityInfo'))
                 .setClass("image-converter-pngquant-quality") // Add class for easy selection
                 .addText((text) => {
                     text.setValue(preset.pngquantQuality || "")
@@ -210,8 +211,8 @@ export class ConversionPresetForm {
 
             let encoderDetectionButton: ButtonComponent | undefined;
 
-            const defaultEncoderDesc = "Detect and validate working AV1 encoder by running a test encode. This ensures hardware encoders are actually available on your system.";
-            const defaultCrfDesc = "Constant rate factor for AVIF (0-63, lower is better quality). Range varies by encoder - click 'Detect encoder' to see the specific range.";
+            const defaultEncoderDesc = t('conversionPresetForm.encoderDetectionInfo');
+            const defaultCrfDesc = t('conversionPresetForm.crfInfo');
 
             const resetEncoderUi = (encoderDetectionSetting: Setting, crfSetting: Setting, presetSetting: Setting) => {
                 encoderDetectionSetting.setDesc(defaultEncoderDesc);
@@ -222,7 +223,7 @@ export class ConversionPresetForm {
                 crfSetting.settingEl.removeClass("image-converter-encoder-detected");
 
                 presetSetting.settingEl.show();
-                presetSetting.setDesc("Encoding preset (speed vs. compression).");
+                presetSetting.setDesc(t('conversionPresetForm.encodingPresetInfo'));
 
                 const dropdown = presetSetting.controlEl.querySelector('select');
                 if (dropdown) {
@@ -236,20 +237,20 @@ export class ConversionPresetForm {
             };
 
             const executablePathSetting = new Setting(containerEl)
-                .setName("FFmpeg executable path")
-                .then((setting) => addInfoIcon(setting, "Provide full-path to the binary file. It can be inside vault or anywhere in your file system."))
+                .setName(t('conversionPresetForm.ffmpegExecutablePath'))
+                .then((setting) => addInfoIcon(setting, t('conversionPresetForm.binaryPathInfo')))
                 .setClass("image-converter-ffmpeg-executable-path")
                 .addButton(button => {
                     button
                         .setIcon("search")
-                        .setTooltip("Auto-detect FFmpeg")
+                        .setTooltip(t('conversionPresetForm.autoDetectFfmpeg'))
                         .setClass("image-converter-icon-button")
                         .onClick(async () => {
                             button.setDisabled(true);
                             try {
                                 const detectedPath = await findFfmpegExecutablePath(this.app);
                                 if (!detectedPath) {
-                                    new Notice("FFmpeg not found. Try installing via: Homebrew (macOS), Chocolatey (Windows), or apt/snap (Linux). Then set the path manually.", 8000);
+                                    new Notice(t('conversionPresetForm.ffmpegNotFound'), 8000);
                                     return;
                                 }
 
@@ -271,11 +272,11 @@ export class ConversionPresetForm {
                                 void this.plugin.saveSettings();
 
                                 textComponent?.setValue(normalizedPath);
-                                new Notice("FFmpeg path detected and saved.", 4000);
+                                new Notice(t('conversionPresetForm.ffmpegPathDetected'), 4000);
                             } catch (error) {
                                 const message = error instanceof Error ? error.message : String(error);
                                 console.error("FFmpeg auto-detection failed:", message);
-                                new Notice(`FFmpeg auto-detection failed: ${message}`);
+                                new Notice(t('conversionPresetForm.ffmpegAutoDetectFailed', { message }));
                             } finally {
                                 button.setDisabled(false);
                             }
@@ -311,21 +312,21 @@ export class ConversionPresetForm {
 
             // Add encoder detection button
             const encoderDetectionSetting = new Setting(containerEl)
-                .setName("Encoder detection")
+                .setName(t('conversionPresetForm.encoderDetection'))
                 .setDesc(defaultEncoderDesc)
                 .setClass("image-converter-encoder-detection")
                 .addButton(button => {
                     encoderDetectionButton = button;
                     button
-                        .setButtonText("Detect encoder")
+                        .setButtonText(t('conversionPresetForm.detectEncoder'))
                         .setCta()
                         .onClick(async () => {
                             if (!preset.ffmpegExecutablePath) {
-                                new Notice("Please specify FFmpeg executable path first");
+                                new Notice(t('conversionPresetForm.specifyFfmpegPath'));
                                 return;
                             }
                             
-                            button.setButtonText("Validating...");
+                            button.setButtonText(t('conversionPresetForm.validating'));
                             button.setDisabled(true);
                             
                             try {
@@ -340,7 +341,7 @@ export class ConversionPresetForm {
                                 if (encoder) {
                                     const encoderInfo = ENCODER_CONFIGS[encoder];
                                     const platformHint = encoderInfo ? ` (${encoderInfo.platformHint})` : '';
-                                    new Notice(`✓ Working encoder: ${encoder}${platformHint}`, 5000);
+                                    new Notice(t('conversionPresetForm.workingEncoderFound', { encoder: `${encoder}${platformHint}` }), 5000);
                                     
                                     // Save detected encoder to preset (persists in data.json)
                                     preset.detectedEncoder = encoder;
@@ -365,7 +366,7 @@ export class ConversionPresetForm {
                                     // Show/hide preset setting based on encoder support
                                     if (encoderInfo?.supportsPreset && encoderInfo.presetNames) {
                                         presetSetting.settingEl.show();
-                                        presetSetting.setDesc(`Encoding preset for ${encoder} (speed vs. compression).`);
+                                        presetSetting.setDesc(t('conversionPresetForm.encodingPresetFor', { encoder }));
                                         
                                         // Update dropdown options with encoder-specific presets
                                         const dropdown = presetSetting.controlEl.querySelector('select');
@@ -395,7 +396,7 @@ export class ConversionPresetForm {
                                             return;
                                         }
                                         const platformHint = cachedInfo ? ` (${cachedInfo.platformHint})` : '';
-                                        new Notice(`Encoder detection failed. Using cached encoder: ${cachedEncoder}${platformHint}`, 5000);
+                                        new Notice(t('conversionPresetForm.encoderDetectionFailedUsingCached', { encoder: `${cachedEncoder}${platformHint}` }), 5000);
                                         encoderDetectionDesc(`${cachedEncoder}${platformHint}`, cachedInfo.crfMin, cachedInfo.crfMax);
                                         encoderDetectionSetting.settingEl.addClass("image-converter-encoder-detected");
                                         encoderDetectionButton?.buttonEl?.addClass("image-converter-encoder-detected");
@@ -404,7 +405,7 @@ export class ConversionPresetForm {
 
                                         if (cachedInfo.supportsPreset && cachedInfo.presetNames) {
                                             presetSetting.settingEl.show();
-                                            presetSetting.setDesc(`Encoding preset for ${cachedEncoder} (speed vs. compression).`);
+                                            presetSetting.setDesc(t('conversionPresetForm.encodingPresetFor', { encoder: cachedEncoder }));
 
                                             const dropdown = presetSetting.controlEl.querySelector('select');
                                             if (dropdown) {
@@ -424,15 +425,15 @@ export class ConversionPresetForm {
                                         return;
                                     }
 
-                                    new Notice("No working AV1 encoder found. Install FFmpeg with AV1 support.", 5000);
-                                    encoderDetectionSetting.setDesc("No working encoder found. Install FFmpeg with libaom-av1, libsvtav1, or ensure hardware drivers are installed.");
+                                    new Notice(t('conversionPresetForm.noWorkingEncoder'), 5000);
+                                    encoderDetectionSetting.setDesc(t('conversionPresetForm.noWorkingEncoderDesc'));
                                     resetEncoderUi(encoderDetectionSetting, crfSetting, presetSetting);
                                 }
                             } catch (error) {
                                 console.error("Encoder detection error:", error);
-                                new Notice(`Error detecting encoder: ${error instanceof Error ? error.message : String(error)}`);
+                                new Notice(t('conversionPresetForm.errorDetectingEncoder', { message: error instanceof Error ? error.message : String(error) }));
                             } finally {
-                                button.setButtonText("Detect encoder");
+                                button.setButtonText(t('conversionPresetForm.detectEncoder'));
                                 button.setDisabled(false);
                             }
                         });
@@ -440,7 +441,7 @@ export class ConversionPresetForm {
             executablePathSetting.settingEl.insertAdjacentElement("afterend", encoderDetectionSetting.settingEl);
 
             const crfSetting = new Setting(containerEl)
-                .setName("FFmpeg CRF")
+                .setName(t('conversionPresetForm.ffmpegCrf'))
                 .setDesc(defaultCrfDesc)
                 .setClass("image-converter-ffmpeg-crf")
                 .addText((text) => { // Keep as TextComponent for numeric input
@@ -455,9 +456,9 @@ export class ConversionPresetForm {
             const encoderDetectionDesc = (encoderLabel: string, crfMin?: number, crfMax?: number) => {
                 encoderDetectionSetting.setDesc(
                     buildEncoderDesc(
-                        "Working encoder: ",
+                        t('conversionPresetForm.workingEncoderPrefix'),
                         encoderLabel,
-                        `. CRF range: ${crfMin ?? "?"}-${crfMax ?? "?"}`
+                        t('conversionPresetForm.crfRangeSuffix', { min: crfMin ?? "?", max: crfMax ?? "?" })
                     )
                 );
             };
@@ -465,9 +466,9 @@ export class ConversionPresetForm {
             const crfDesc = (encoderLabel: string, crfMin?: number, crfMax?: number) => {
                 crfSetting.setDesc(
                     buildEncoderDesc(
-                        "Constant rate factor for ",
+                        t('conversionPresetForm.crfForPrefix'),
                         encoderLabel,
-                        ` (${crfMin ?? "?"}-${crfMax ?? "?"}, lower is better quality).`
+                        t('conversionPresetForm.crfRangeDetail', { min: crfMin ?? "?", max: crfMax ?? "?" })
                     )
                 );
             };
@@ -475,8 +476,8 @@ export class ConversionPresetForm {
 
 
             const presetSetting = new Setting(containerEl)
-                .setName("FFmpeg preset")
-                .setDesc("Encoding preset (speed vs. compression).")
+                .setName(t('conversionPresetForm.ffmpegPreset'))
+                .setDesc(t('conversionPresetForm.encodingPresetInfo'))
                 .setClass("image-converter-ffmpeg-preset")
                 // Change this to a dropdown:
                 .addDropdown(dropdown => {
@@ -525,7 +526,7 @@ export class ConversionPresetForm {
 
                     if (encoderInfo.supportsPreset && encoderInfo.presetNames) {
                         presetSetting.settingEl.show();
-                        presetSetting.setDesc(`Encoding preset for ${encoder} (speed vs. compression).`);
+                        presetSetting.setDesc(t('conversionPresetForm.encodingPresetFor', { encoder }));
 
                         const dropdown = presetSetting.controlEl.querySelector('select');
                         if (dropdown) {
@@ -559,18 +560,18 @@ export class ConversionPresetForm {
 
         // Insert Resize Mode setting after the last added setting
         const resizeSetting = new Setting(containerEl)
-            .setName("Resize mode")
+            .setName(t('conversionPresetForm.resizeMode'))
             .setClass("image-converter-resize-mode-setting")
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        None: "None",
-                        Fit: "Fit",
-                        Fill: "Fill",
-                        LongestEdge: "Longest Edge",
-                        ShortestEdge: "Shortest Edge",
-                        Width: "Width",
-                        Height: "Height",
+                        None: t('conversionPresetForm.resizeNone'),
+                        Fit: t('conversionPresetForm.resizeFit'),
+                        Fill: t('conversionPresetForm.resizeFill'),
+                        LongestEdge: t('conversionPresetForm.resizeLongestEdge'),
+                        ShortestEdge: t('conversionPresetForm.resizeShortestEdge'),
+                        Width: t('conversionPresetForm.resizeWidth'),
+                        Height: t('conversionPresetForm.resizeHeight'),
                     })
                     .setValue(preset.resizeMode)
                     .onChange((value: ResizeMode) => {
@@ -594,7 +595,7 @@ export class ConversionPresetForm {
 
         if (["Fit", "Fill", "Width"].includes(preset.resizeMode)) {
             const newSetting = new Setting(containerEl)
-                .setName("Desired width")
+                .setName(t('conversionPresetForm.desiredWidth'))
                 .setClass("image-converter-desired-width-setting")
                 .addText((text) => {
                     text.setValue(preset.desiredWidth.toString()).onChange(
@@ -613,7 +614,7 @@ export class ConversionPresetForm {
 
         if (["Fit", "Fill", "Height"].includes(preset.resizeMode)) {
             const newSetting = new Setting(containerEl)
-                .setName("Desired height")
+                .setName(t('conversionPresetForm.desiredHeight'))
                 .setClass("image-converter-desired-height-setting")
                 .addText((text) => {
                     text.setValue(preset.desiredHeight.toString()).onChange(
@@ -638,7 +639,7 @@ export class ConversionPresetForm {
             existingEdgeSetting?.remove();
 
             const newSetting = new Setting(containerEl)
-                .setName(preset.resizeMode === "LongestEdge" ? "Desired longest edge" : "Desired shortest edge") // Dynamically set the name
+                .setName(preset.resizeMode === "LongestEdge" ? t('conversionPresetForm.desiredLongestEdge') : t('conversionPresetForm.desiredShortestEdge')) // Dynamically set the name
                 .setClass(preset.resizeMode === "LongestEdge" ? "image-converter-desired-longest-edge-setting" : "image-converter-desired-shortest-edge-setting") // Dynamically set the class
                 .addText((text) => {
                     text.setValue(
@@ -657,14 +658,14 @@ export class ConversionPresetForm {
 
         if (preset.resizeMode !== "None") {
             const newSetting = new Setting(containerEl)
-                .setName("Scale mode")
+                .setName(t('conversionPresetForm.scaleMode'))
                 .setClass("image-converter-enlarge-or-reduce-setting")
                 .addDropdown((dropdown) => {
                     dropdown
                         .addOptions({
-                            Auto: "Auto",
-                            Reduce: "Only Reduce",
-                            Enlarge: "Only Enlarge",
+                            Auto: t('conversionPresetForm.scaleAuto'),
+                            Reduce: t('conversionPresetForm.scaleOnlyReduce'),
+                            Enlarge: t('conversionPresetForm.scaleOnlyEnlarge'),
                         })
                         .setValue(preset.enlargeOrReduce)
                         .onChange((value: EnlargeReduce) => {
@@ -679,9 +680,9 @@ export class ConversionPresetForm {
         }
 
         const newSetting = new Setting(containerEl)
-            .setName("Revert to original if larger")
+            .setName(t('conversionPresetForm.revertToOriginalIfLarger'))
             .setClass("image-converter-revert-to-original")
-            .setDesc("If the processed image filesize is larger than the original, use the original image instead. Sometimes compression can increase file size, especially with certain formats or settings, but if you would prefer to always get smaller file sizes, enable this option. It applies to dropped and pasted images.")
+            .setDesc(t('conversionPresetForm.revertToOriginalDesc'))
             .addToggle((toggle) =>
                 toggle
                     .setValue(preset.revertToOriginalIfLarger ?? this.plugin.settings.revertToOriginalIfLarger)
@@ -698,9 +699,9 @@ export class ConversionPresetForm {
         lastAddedSetting = newSetting.settingEl;
 
         const minSavingsSetting = new Setting(containerEl)
-            .setName("Minimum compression savings (KB)")
+            .setName(t('conversionPresetForm.minimumSavings'))
             .setClass("image-converter-min-savings-setting")
-            .setDesc("This option allows you to further specify, how much the file size must be reduced before compressing the image. Sometimes an image's size might shrink by only 3 KB, but the visible degradation in quality is significant. This option helps catch those cases and avoids compressing such images. Default is 30kb, which means if after compressing the image file size would reduce only by 30kb or less, then the original image bytes will be used instead. Set to 0 to always allow compression when the output is smaller.")
+            .setDesc(t('conversionPresetForm.minimumSavingsDesc'))
             .addText((text) =>
                 text
                     .setPlaceholder("30")

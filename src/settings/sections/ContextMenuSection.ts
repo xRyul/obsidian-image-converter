@@ -1,20 +1,21 @@
 import { SettingDefinitionGroup } from "obsidian";
+import { t } from "../../i18n";
 import { SettingChangeHandlers, SettingKey, SettingsSection, showReloadNotice } from "../settingsSection";
 
 /** The "Right-click menu" settings. */
 export class ContextMenuSection implements SettingsSection {
     readonly onChange: SettingChangeHandlers = {
-        enableContextMenu: (enabled) => showReloadNotice("Context menu", enabled),
+        enableContextMenu: (enabled) => showReloadNotice(t("settingsSection.contextMenu.reloadFeatureName"), enabled),
     };
 
     getDefinition(): SettingDefinitionGroup<SettingKey> {
         return {
             type: "group",
-            heading: "Right-click menu",
+            heading: t("settingsSection.contextMenu.heading"),
             items: [
                 {
-                    name: "Enable right-click menu",
-                    desc: "Right-click an image to convert, crop, annotate, copy or delete it, or open it elsewhere.",
+                    name: t("settingsSection.contextMenu.enableName"),
+                    desc: t("settingsSection.contextMenu.enableDesc"),
                     aliases: ["context menu"],
                     control: { type: "toggle", key: "enableContextMenu" },
                 },

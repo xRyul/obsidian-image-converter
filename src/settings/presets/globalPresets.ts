@@ -1,5 +1,6 @@
 import { ActivePresetSetting, GlobalPreset, ImageConverterSettings } from "../types";
 import { PRESET_CATEGORIES, PresetCategory, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
+import { t } from "../../i18n";
 
 /**
  * A global preset ("Preset" in the settings) saves one preset of each category, like a Lightroom
@@ -53,5 +54,8 @@ export function saveSelectionInGlobalPreset(settings: ImageConverterSettings, pr
 export function listCategories(categories: readonly PresetCategory[]): string {
     const names = categories.map((category) => category.name.toLowerCase());
     if (names.length <= 1) return names.join("");
-    return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    return t("globalPresets.listAnd", {
+        leading: names.slice(0, -1).join(t("globalPresets.listSeparator")),
+        last: names[names.length - 1],
+    });
 }

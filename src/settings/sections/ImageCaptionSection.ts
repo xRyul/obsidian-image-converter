@@ -1,4 +1,5 @@
 import { SettingDefinitionGroup } from "obsidian";
+import { t } from "../../i18n";
 import ImageConverterPlugin from "../../main";
 import { SettingChangeHandlers, SettingKey, SettingsSection, showReloadNotice } from "../settingsSection";
 
@@ -20,7 +21,7 @@ const CAPTION_STYLE_KEYS = [
 /** The "Captions" settings. */
 export class ImageCaptionSection implements SettingsSection {
     readonly onChange: SettingChangeHandlers = {
-        enableImageCaptions: (enabled) => showReloadNotice("Image captions", enabled),
+        enableImageCaptions: (enabled) => showReloadNotice(t("settingsSection.caption.reloadFeatureName"), enabled),
         // Hides or shows the captions on screen as the list changes, both ways
         skipCaptionExtensions: () => this.plugin.captionManager?.refresh(),
         ...Object.fromEntries(CAPTION_STYLE_KEYS.map((key) => [key, () => this.plugin.captionManager?.applyCaptionStyles()])),
@@ -32,109 +33,116 @@ export class ImageCaptionSection implements SettingsSection {
         const visible = () => this.plugin.settings.enableImageCaptions;
         return {
             type: "group",
-            heading: "Captions",
+            heading: t("settingsSection.caption.heading"),
             items: [
                 {
-                    name: "Enable captions",
+                    name: t("settingsSection.caption.enableName"),
                     control: { type: "toggle", key: "enableImageCaptions" },
                 },
                 {
-                    name: "Text alignment within caption",
+                    name: t("settingsSection.caption.alignmentName"),
                     visible,
                     control: {
                         type: "dropdown",
                         key: "captionAlignment",
-                        options: { left: "Left", center: "Center", right: "Right" },
+                        options: {
+                            left: t("settingsSection.caption.alignLeft"),
+                            center: t("settingsSection.caption.alignCenter"),
+                            right: t("settingsSection.caption.alignRight"),
+                        },
                     },
                 },
                 {
-                    name: "Text transform",
-                    desc: "Set text transformation",
+                    name: t("settingsSection.caption.textTransformName"),
+                    desc: t("settingsSection.caption.textTransformDesc"),
                     visible,
                     control: {
                         type: "dropdown",
                         key: "captionTextTransform",
                         options: {
-                            none: "None",
-                            uppercase: "UPPERCASE",
-                            lowercase: "lowercase",
-                            capitalize: "Capitalize",
+                            none: t("settingsSection.caption.transformNone"),
+                            uppercase: t("settingsSection.caption.transformUppercase"),
+                            lowercase: t("settingsSection.caption.transformLowercase"),
+                            capitalize: t("settingsSection.caption.transformCapitalize"),
                         },
                     },
                 },
                 {
-                    name: "Font size",
-                    desc: "Set the font size for image captions (e.g., 12px, 1.2em).",
+                    name: t("settingsSection.caption.fontSizeName"),
+                    desc: t("settingsSection.caption.fontSizeDesc"),
                     visible,
                     control: { type: "text", key: "captionFontSize" },
                 },
                 {
-                    name: "Weight",
-                    desc: "Set font weight (e.g., normal, bold, 600)",
+                    name: t("settingsSection.caption.weightName"),
+                    desc: t("settingsSection.caption.weightDesc"),
                     visible,
                     control: {
                         type: "dropdown",
                         key: "captionFontWeight",
                         options: {
-                            normal: "Normal",
-                            bold: "Bold",
-                            300: "Light",
-                            400: "Regular",
-                            500: "Medium",
-                            600: "Semi-bold",
-                            700: "Bold",
+                            normal: t("settingsSection.caption.weightNormal"),
+                            bold: t("settingsSection.caption.weightBold"),
+                            300: t("settingsSection.caption.weightLight"),
+                            400: t("settingsSection.caption.weightRegular"),
+                            500: t("settingsSection.caption.weightMedium"),
+                            600: t("settingsSection.caption.weightSemiBold"),
+                            700: t("settingsSection.caption.weightBold700"),
                         },
                     },
                 },
                 {
-                    name: "Color",
-                    desc: "Choose a color for image captions e.g.: Red, grey, white, black, hsl(50, 50%, 50%), rgb(50%, 75%, 100%) ",
+                    name: t("settingsSection.caption.colorName"),
+                    desc: t("settingsSection.caption.colorDesc"),
                     visible,
                     control: { type: "text", key: "captionColor" },
                 },
                 {
-                    name: "Font style",
-                    desc: "Set the font style (e.g., italic, normal).",
+                    name: t("settingsSection.caption.fontStyleName"),
+                    desc: t("settingsSection.caption.fontStyleDesc"),
                     visible,
                     control: {
                         type: "dropdown",
                         key: "captionFontStyle",
-                        options: { italic: "Italic", normal: "Normal" },
+                        options: {
+                            italic: t("settingsSection.caption.fontStyleItalic"),
+                            normal: t("settingsSection.caption.fontStyleNormal"),
+                        },
                     },
                 },
                 {
-                    name: "Background color",
-                    desc: "Choose a background color for image captions (e.g.: Transparent, #f5f5f5, rgba(255,255,255,0.8))",
+                    name: t("settingsSection.caption.backgroundColorName"),
+                    desc: t("settingsSection.caption.backgroundColorDesc"),
                     visible,
                     control: { type: "text", key: "captionBackgroundColor" },
                 },
                 {
-                    name: "Border",
-                    desc: "Set border style (e.g., 1px solid gray)",
+                    name: t("settingsSection.caption.borderName"),
+                    desc: t("settingsSection.caption.borderDesc"),
                     visible,
                     control: { type: "text", key: "captionBorder" },
                 },
                 {
-                    name: "Border corner radius",
-                    desc: "Set border radius for caption (e.g., make it slightly rounded: 4px)",
+                    name: t("settingsSection.caption.borderRadiusName"),
+                    desc: t("settingsSection.caption.borderRadiusDesc"),
                     visible,
                     control: { type: "text", key: "captionBorderRadius" },
                 },
                 {
-                    name: "Space at the top",
-                    desc: "Set space between image and caption (e.g., 4px, 8px)",
+                    name: t("settingsSection.caption.marginTopName"),
+                    desc: t("settingsSection.caption.marginTopDesc"),
                     visible,
                     control: { type: "text", key: "captionMarginTop" },
                 },
                 {
-                    name: "Padding",
-                    desc: "Set padding around caption (e.g., 4px 8px)",
+                    name: t("settingsSection.caption.paddingName"),
+                    desc: t("settingsSection.caption.paddingDesc"),
                     visible,
                     control: { type: "text", key: "captionPadding" },
                 },
                 {
-                    name: "Skip caption extensions",
-                    desc: "Comma-separated list of image extensions to exclude from captions (e.g., PNG, JPG).",
+                    name: t("settingsSection.caption.skipExtensionsName"),
+                    desc: t("settingsSection.caption.skipExtensionsDesc"),
                     visible,
                     control: { type: "text", key: "skipCaptionExtensions" },
                 },

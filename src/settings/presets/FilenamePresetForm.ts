@@ -2,6 +2,7 @@ import { Setting, ButtonComponent, TextComponent, debounce } from "obsidian";
 import ImageConverterPlugin from "../../main";
 import { SettingsPreviewContext } from "../SettingsPreviewContext";
 import { FilenamePreset } from "../types";
+import { t } from "../../i18n";
 
 /** Form fields of a filename preset. */
 export class FilenamePresetForm {
@@ -22,7 +23,7 @@ export class FilenamePresetForm {
         const settingWrapper = containerEl.createDiv("image-converter-custom-template-setting-wrapper");
 
         const customTemplateSetting = new Setting(settingWrapper)
-            .setName("Custom imagename")
+            .setName(t("filenamePresetForm.customImagename"))
             .setClass("image-converter-custom-template-setting");
 
         const inputContainer = customTemplateSetting.controlEl.createDiv("image-converter-input-button-container");
@@ -31,7 +32,7 @@ export class FilenamePresetForm {
         let customTemplateText: TextComponent | undefined;
         customTemplateSetting.addText((text) => {
             customTemplateText = text;
-            text.setPlaceholder("e.g., {notename}-{timestamp}")
+            text.setPlaceholder(t("filenamePresetForm.templatePlaceholder"))
                 .setValue(preset.customTemplate || "")
                 .onChange((value) => {
             preset.customTemplate = value;
@@ -43,12 +44,12 @@ export class FilenamePresetForm {
 
         new ButtonComponent(inputContainer)
             .setIcon("help-circle")
-            .setTooltip("Show available variables")
+            .setTooltip(t("filenamePresetForm.showAvailableVariables"))
             .onClick(showVariablesCallback);
 
         // Add preview area
         const previewContainer = settingWrapper.createDiv("image-converter-preview-container");
-        previewContainer.createDiv({ text: 'Preview:', cls: 'image-converter-preview-label' }); // Use previewLabel here
+        previewContainer.createDiv({ text: t("filenamePresetForm.previewLabel"), cls: 'image-converter-preview-label' }); // Use previewLabel here
         const previewEl = previewContainer.createDiv('image-converter-preview-path');
 
         const updatePreview = async () => {
@@ -85,7 +86,7 @@ export class FilenamePresetForm {
                 // Logged even when a later update has replaced this one, which then shows nothing of it
                 if (customTemplateText.getValue() !== templateValue) return;
                 previewEl.removeClass("is-error");
-                previewEl.setText('Error generating preview');
+                previewEl.setText(t("filenamePresetForm.errorGeneratingPreview"));
             }
         };
         // Templates such as {MD5:image} read the whole preview image, so wait until typing pauses.
@@ -95,13 +96,13 @@ export class FilenamePresetForm {
         void updatePreview();
 
         new Setting(settingWrapper)
-            .setName("If an output file already exists")
-            .setDesc("Choose how to handle filename conflicts")
+            .setName(t("filenamePresetForm.outputExists"))
+            .setDesc(t("filenamePresetForm.outputExistsDesc"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        reuse: "Reuse existing file in vault (if any)",
-                        increment: "Add number suffix (-1, -2, etc.)",
+                        reuse: t("filenamePresetForm.conflictReuse"),
+                        increment: t("filenamePresetForm.conflictIncrement"),
                     })
                     .setValue(preset.conflictResolution || "reuse")
                     .onChange((value: "reuse" | "increment") => {
