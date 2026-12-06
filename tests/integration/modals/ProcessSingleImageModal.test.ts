@@ -518,6 +518,52 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     // Modal may remain open depending on implementation; no strict close assertion
   });
 
+  it('Given JPEG as the output format, When processing a PNG, Then the image is saved as .jpg, as the batch windows save JPEG (#330)', async () => {
+    const plugin = await makePlugin(app);
+    (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('JPEG', 8)) };
+    (plugin as any).folderAndFilenameManagement = {
+      combinePath: (dir: string, name: string) => (dir ? `${dir}/${name}` : name),
+      shouldSkipConversion: () => false
+    };
+    (plugin as any).showSizeComparisonNotification = vi.fn();
+    (app as any).workspace.getActiveViewOfType = vi.fn(() => null);
+    (app as any).fileManager = {
+      renameFile: vi.fn(async (file: any, newPath: string) => { await (app as any).vault.rename(file, newPath); })
+    };
+
+    const modal = new ProcessSingleImageModal(app, plugin as any, img);
+    await modal.onOpen();
+    Object.assign((modal as any).modalSettings, { outputFormat: 'JPEG', revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 0 });
+    await (modal as any).processImage();
+
+    expect((app as any).fileManager.renameFile).toHaveBeenCalledWith(img, 'images/a.jpg');
+    expect(img.path).toBe('images/a.jpg');
+  });
+
+  it('Given JPEG as the output format, When processing a .jpeg image, Then it keeps its name: the format does not change (#330)', async () => {
+    const jpegImg = fakeTFile({ path: 'images/photo.jpeg' });
+    const app = fakeApp({ vault: fakeVault({ files: [jpegImg] }) as any }) as any;
+    app.vault.modifyBinary = vi.fn(async () => undefined);
+    const plugin = await makePlugin(app);
+    (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('JPEG', 8)) };
+    (plugin as any).folderAndFilenameManagement = {
+      combinePath: (dir: string, name: string) => (dir ? `${dir}/${name}` : name),
+      shouldSkipConversion: () => false
+    };
+    (plugin as any).showSizeComparisonNotification = vi.fn();
+    app.workspace.getActiveViewOfType = vi.fn(() => null);
+    app.fileManager = { renameFile: vi.fn() };
+
+    const modal = new ProcessSingleImageModal(app, plugin as any, jpegImg);
+    await modal.onOpen();
+    Object.assign((modal as any).modalSettings, { outputFormat: 'JPEG', revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 0 });
+    await (modal as any).processImage();
+
+    expect(app.fileManager.renameFile).not.toHaveBeenCalled();
+    expect(app.vault.modifyBinary).toHaveBeenCalledWith(jpegImg, expect.anything());
+    expect(jpegImg.path).toBe('images/photo.jpeg');
+  });
+
   it('Given "Show size change" is off, When the window converts an image, Then it still shows the size before and after: only drop and paste read that setting', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).settings.showSpaceSavedNotification = false;

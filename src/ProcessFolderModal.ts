@@ -15,6 +15,7 @@ import ImageConverterPlugin from './main';
 import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
+import { extensionMatchesFormat } from './utils/imageExtension';
 
 enum ImageSource {
     DIRECT = "direct",
@@ -734,7 +735,7 @@ export class ProcessFolderModal extends Modal {
             total++;
             if (skipFormats.includes(image.extension.toLowerCase())) {
                 skipped++;
-            } else if (skipTargetFormat && image.extension.toLowerCase() === targetFormat) {
+            } else if (skipTargetFormat && extensionMatchesFormat(image.extension, targetFormat)) {
                 skipped++;
             } else {
                 processed++;
@@ -745,7 +746,7 @@ export class ProcessFolderModal extends Modal {
             total++;
             if (skipFormats.includes(image.extension.toLowerCase())) {
                 skipped++;
-            } else if (skipTargetFormat && image.extension.toLowerCase() === targetFormat) {
+            } else if (skipTargetFormat && extensionMatchesFormat(image.extension, targetFormat)) {
                 skipped++;
             } else {
                 processed++;

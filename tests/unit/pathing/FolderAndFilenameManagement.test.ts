@@ -220,6 +220,19 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     expect(res.newFilename).toBe('Pasted image.webp');
   });
 
+  it('3.6b Given a JPEG conversion preset, When an image is pasted, Then it is saved as .jpg, as the batch windows save JPEG (#330)', async () => {
+    const { app, ffm } = makeDepsDest({ attachmentFolderPath: 'attachments' });
+    const getAvailablePathForAttachment = vi.fn(async () => 'Notes/Topic/Active.assets/Pasted image 1.jpg');
+    app.fileManager.getAvailablePathForAttachment = getAvailablePathForAttachment;
+    const file = new File([new Uint8Array([1])], 'Pasted image.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'JPEG' } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'reuse' };
+    const folder: FolderPreset = { type: 'DEFAULT', name: 'Default' };
+    const res = await ffm.determineDestination(file, active as any, conv, fname, folder);
+    expect(getAvailablePathForAttachment).toHaveBeenCalledWith('Pasted image.jpg', 'Notes/Topic/Active.md');
+    expect(res.newFilename).toBe('Pasted image.jpg');
+  });
+
   it('3.7 DEFAULT maps an API answer in the vault root to "/"', async () => {
     const { app, ffm } = makeDepsDest({ attachmentFolderPath: 'attachments' });
     app.fileManager.getAvailablePathForAttachment = vi.fn(async () => 'img.png');
@@ -432,6 +445,13 @@ describe('FolderAndFilenameManagement destination resolution', () => {
       const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
       expect(await ffm.previewFilename(preset('{notename}', { skipRenamePatterns: '*.png' }), image(), active, none))
         .toEqual({ parts: [{ text: 'img' }], extension: '.png', keptOriginal: true });
+    });
+
+    it('3.21b shows .jpg for a JPEG conversion preset, the extension saving gives (#330)', async () => {
+      const { ffm } = makeDepsDest();
+      const jpeg = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'JPEG' } as ConversionPreset;
+      expect(await ffm.previewFilename(preset('{imagename}'), image(), active, jpeg))
+        .toEqual({ parts: [{ text: 'img', source: '{imagename}' }], extension: '.jpg' });
     });
 
     it('3.22 shows a name that saving makes safe whole, since its pieces no longer match', async () => {

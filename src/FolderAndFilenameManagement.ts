@@ -11,6 +11,7 @@ import {
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { getVaultConfigString } from "./utils/vaultConfig";
+import { extensionForFormat } from "./utils/imageExtension";
 
 const WINDOWS_MAX_PATH = 260;
 
@@ -669,13 +670,10 @@ export class FolderAndFilenameManagement {
             : this.settings.outputFormat;
         switch (outputFormat) {
             case "WEBP":
-                return `${filename}.webp`;
             case "JPEG":
-                return `${filename}.jpeg`;  // Corrected to .jpeg
             case "PNG":
-                return `${filename}.png`;
-            case "AVIF": // Correctly handle AVIF
-                return `${filename}.avif`;
+            case "AVIF":
+                return `${filename}.${extensionForFormat(outputFormat)}`;
             case "ORIGINAL":
             case "NONE":
             default:

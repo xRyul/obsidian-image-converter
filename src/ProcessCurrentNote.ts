@@ -19,6 +19,7 @@ import ImageConverterPlugin from './main';
 import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData, CanvasNode } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
+import { extensionMatchesFormat } from './utils/imageExtension';
 
 export class ProcessCurrentNote extends Modal {
     private imageCount = 0;
@@ -593,7 +594,7 @@ export class ProcessCurrentNote extends Modal {
                 if (!(imageFile instanceof TFile) || skipFormats.includes(imageFile.extension.toLowerCase())) {
                     return false; // Skip if not a TFile or in skipFormats
                 }
-                if (skipTargetFormat && imageFile.extension.toLowerCase() === targetFormat) {
+                if (skipTargetFormat && extensionMatchesFormat(imageFile.extension, targetFormat)) {
                     return false; // Skip if skipTargetFormat is true and the image is already in the target format
                 }
                 return true;
@@ -611,7 +612,7 @@ export class ProcessCurrentNote extends Modal {
                 if (skipFormats.includes(file.extension.toLowerCase())) {
                     return false;
                 }
-                if (skipTargetFormat && file.extension.toLowerCase() === targetFormat) {
+                if (skipTargetFormat && extensionMatchesFormat(file.extension, targetFormat)) {
                     return false;
                 }
                 return true;

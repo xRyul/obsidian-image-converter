@@ -214,6 +214,29 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
     expect(renameArgs.some((fileArg: any) => fileArg.path.endsWith('keep.webp'))).toBe(false);
   });
 
+  it('4.10b Skip target format (vault): when convertTo=jpg, a .jpeg image is JPEG already, so it is not converted again or renamed (#330)', async () => {
+    const noteFile = fakeTFile({ path: 'notes/m.md' });
+    const pasted = fakeTFile({ path: 'images/pasted.jpeg' });
+    const toConvert = fakeTFile({ path: 'images/x.png' });
+    const vaultIso = fakeVault({ files: [noteFile, pasted, toConvert] }) as any;
+    const appIso = fakeApp({ vault: vaultIso, metadataCache: { resolvedLinks: { [noteFile.path]: { [pasted.path]: 1, [toConvert.path]: 1 } } } as any }) as any;
+    appIso.fileManager = { renameFile: vi.fn(async (file: any, newPath: string) => { await appIso.vault.rename(file, newPath); }) };
+    // Set after: makePluginStub({ settings }) would replace every other setting
+    const pluginIso = makePluginStub();
+    Object.assign(pluginIso.settings, { ProcessAllVaultconvertTo: 'jpg', ProcessAllVaultskipImagesInTargetFormat: true });
+    const imgIso = { processImage: vi.fn(async (_blob: Blob, format: string) => makeImageBytesOfSize(format, 4)) };
+    const ffmIso = { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) };
+    const bipIso = new BatchImageProcessor(appIso as any, pluginIso as any, imgIso as any, ffmIso as any);
+
+    expect((bipIso as any).shouldProcessImage(pasted, false, 'jpg', [], true)).toBe(false);
+
+    await bipIso.processAllVaultImages();
+
+    const renameTargets = (appIso.fileManager.renameFile as any).mock.calls.map((callArgs: any[]) => callArgs[1]);
+    expect(renameTargets).toEqual(['images/x.jpg']);
+    expect(pasted.path).toBe('images/pasted.jpeg');
+  });
+
   it('4.13 Given fixed inputs, When processing vault-wide, Then order of processing is stable', async () => {
     // Helper to build a fresh vault and return rename order (newPath basenames)
     const runOnce = async () => {

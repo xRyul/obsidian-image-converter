@@ -15,6 +15,7 @@ import {
     getRevertPolicy,
     reasonToKeepOriginal,
 } from "./utils/keepOriginal";
+import { extensionMatchesFormat, processedImageName } from "./utils/imageExtension";
 
 /** Represents a node in an Obsidian canvas file. */
 interface CanvasNode {
@@ -163,7 +164,7 @@ export class BatchImageProcessor {
 
             // Check if all images are either in target format or in skip list
             const allImagesSkippable = linkedFiles.every(file =>
-                (file.extension === (isKeepOriginalFormat ? file.extension : targetFormat)) ||
+                (isKeepOriginalFormat || extensionMatchesFormat(file.extension, targetFormat)) ||
                 skipFormats.includes(file.extension.toLowerCase())
             );
 
@@ -210,9 +211,9 @@ export class BatchImageProcessor {
 
                 // Capture paths up-front so we can safely revert if needed
                 const oldPath = linkedFile.path;
-                // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                const newFileName = outputFormat === 'ORIGINAL' ? linkedFile.name : `${linkedFile.basename}.${targetFormat.toLowerCase()}`;
-                const newFilePath = outputFormat === 'ORIGINAL' ? linkedFile.path : linkedFile.path.replace(linkedFile.name, newFileName);
+                // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                const newFileName = processedImageName(linkedFile.name, linkedFile.extension, outputFormat);
+                const newFilePath = newFileName === linkedFile.name ? linkedFile.path : linkedFile.path.replace(linkedFile.name, newFileName);
 
                 let didRename = false;
                 let didWrite = false;
@@ -398,9 +399,9 @@ export class BatchImageProcessor {
                 imageCount++;
 
                 const oldPath = image.path;
-                // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                const newFileName = outputFormat === 'ORIGINAL' ? image.name : `${image.basename}.${targetFormat.toLowerCase()}`;
-                const newFilePath = outputFormat === 'ORIGINAL' ? image.path : image.path.replace(image.name, newFileName);
+                // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                const newFileName = processedImageName(image.name, image.extension, outputFormat);
+                const newFilePath = newFileName === image.name ? image.path : image.path.replace(image.name, newFileName);
 
                 let didRename = false;
                 let didWrite = false;
@@ -581,9 +582,9 @@ export class BatchImageProcessor {
                 imageCount++;
 
                 const oldPath = image.path;
-                // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                const targetName = outputFormat === 'ORIGINAL' ? image.name : `${image.basename}.${targetFormat.toLowerCase()}`;
-                let targetPath = outputFormat === 'ORIGINAL' ? image.path : image.path.replace(image.name, targetName);
+                // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                const targetName = processedImageName(image.name, image.extension, outputFormat);
+                let targetPath = targetName === image.name ? image.path : image.path.replace(image.name, targetName);
 
                 let didRename = false;
                 let didWrite = false;
@@ -751,7 +752,7 @@ export class BatchImageProcessor {
 
             // Check if all images are either in target format or in skip list
             const allImagesSkippable = imageFiles.every(file =>
-                (file.extension === (isKeepOriginalFormat ? file.extension : targetFormat)) ||
+                (isKeepOriginalFormat || extensionMatchesFormat(file.extension, targetFormat)) ||
                 skipFormats.includes(file.extension.toLowerCase())
             );
 
@@ -824,9 +825,9 @@ export class BatchImageProcessor {
                     }
 
                     // Construct the new file path based on conversion settings
-                    // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                    const newFileName = outputFormat === 'ORIGINAL' ? image.name : `${image.basename}.${targetFormat.toLowerCase()}`;
-                    let newFilePath = outputFormat === 'ORIGINAL' ? image.path : image.path.replace(image.name, newFileName);
+                    // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                    const newFileName = processedImageName(image.name, image.extension, outputFormat);
+                    let newFilePath = newFileName === image.name ? image.path : image.path.replace(image.name, newFileName);
 
                     // Check for conflicts and generate unique name if necessary using FolderAndFilenameManagement
                     if (
@@ -949,9 +950,9 @@ export class BatchImageProcessor {
             return false;
         }
 
-        // Skip images already in target format (or original format if disabled)
+        // Skip images already in target format (or original format if disabled): .jpeg is JPG
         if (skipImagesInTargetFormat &&
-            image.extension === effectiveTargetFormat) {
+            extensionMatchesFormat(image.extension, effectiveTargetFormat)) {
         console.debug(`Skipping ${image.name}: Already in ${effectiveTargetFormat} format`);
             return false;
         }

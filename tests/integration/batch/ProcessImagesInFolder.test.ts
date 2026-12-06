@@ -191,6 +191,57 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     }
   });
 });
+describe('BatchImageProcessor — a JPEG image saved as JPEG keeps its name (#330)', () => {
+  it.each([
+    ['processImagesInNote'],
+    ['processImagesInFolder'],
+    ['processLinkedImagesInFolder'],
+    ['processAllVaultImages'],
+  ] as const)('Given convertTo=jpg, When %s compresses .jpeg and .JPG images, Then they keep their names and only the .png is renamed', async (method) => {
+    const folder = fakeTFolder({ path: 'images', name: 'images' });
+    const notesFolder = fakeTFolder({ path: 'notes', name: 'notes' });
+    const note = fakeTFile({ path: 'notes/n.md' });
+    const jpeg = fakeTFile({ path: 'images/photo.jpeg' });
+    const upperJpg = fakeTFile({ path: 'images/X.JPG' });
+    const png = fakeTFile({ path: 'images/a.png' });
+    (folder as any).children = [jpeg, upperJpg, png];
+    const vault = fakeVault({ files: [note, jpeg, upperJpg, png], folders: [folder, notesFolder] }) as any;
+    await vault.modify(note, '![](images/photo.jpeg) ![](images/X.JPG) ![](images/a.png)');
+    const app = fakeApp({ vault, metadataCache: { resolvedLinks: { [note.path]: { [jpeg.path]: 1, [upperJpg.path]: 1, [png.path]: 1 } } } as any }) as any;
+    app.fileManager = { renameFile: vi.fn(async (file: any, newPath: string) => { await app.vault.rename(file, newPath); }) };
+    // Set after: makePluginStub({ settings }) would replace every other setting
+    const plugin = makePluginStub();
+    Object.assign(plugin.settings, {
+      ProcessCurrentNoteconvertTo: 'jpg',
+      ProcessCurrentNoteskipImagesInTargetFormat: false,
+      ProcessAllVaultconvertTo: 'jpg',
+      ProcessAllVaultquality: 0.8,
+      ProcessAllVaultResizeModalresizeMode: 'None',
+      ProcessAllVaultEnlargeOrReduce: 'Always',
+      ProcessAllVaultSkipFormats: '',
+      ProcessAllVaultskipImagesInTargetFormat: false,
+      ProcessAllVaultRevertToOriginalIfLarger: false,
+      ProcessAllVaultMinimumCompressionSavingsInKB: 30,
+    });
+    const imageProcessor = { processImage: vi.fn(async (_blob: Blob, format: string) => makeImageBytesOfSize(format, 4)) };
+    const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) } as any);
+
+    if (method === 'processImagesInNote') {
+      await bip.processImagesInNote(note);
+    } else if (method === 'processAllVaultImages') {
+      await bip.processAllVaultImages();
+    } else {
+      await bip[method](method === 'processImagesInFolder' ? 'images' : 'notes', false);
+    }
+
+    expect(imageProcessor.processImage).toHaveBeenCalledTimes(3);
+    const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
+    expect(renameTargets).toEqual(['images/a.jpg']);
+    expect(jpeg.path).toBe('images/photo.jpeg');
+    expect(upperJpg.path).toBe('images/X.JPG');
+  });
+});
+
 describe('BatchImageProcessor — revert to original when output is larger', () => {
   let app: any;
   let plugin: any;

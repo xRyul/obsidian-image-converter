@@ -8,6 +8,7 @@ import { addInfoIcon } from "./utils/settingInfo";
 import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { renderRevertToOriginalSettings } from "./utils/revertToOriginalSettings";
 import { refreshImageInView } from "./utils/refreshImageInView";
+import { processedImageName } from "./utils/imageExtension";
 
 /**
  * What the "Process image" window remembers between images. It is the window's own: no preset
@@ -643,14 +644,9 @@ export class ProcessSingleImageModal extends Modal {
             const imageFile = new File([fileBuffer], this.imageFile.name, { type: this.imageFile.extension ? `image/${this.imageFile.extension}` : 'application/octet-stream' });
 
             const destinationPath: string = this.imageFile.parent?.path || "";
-            let newFilename: string = (this.modalSettings.outputFormat === "NONE" || this.modalSettings.outputFormat === "ORIGINAL")
-                ? this.imageFile.name
-                : `${this.imageFile.name.substring(0, this.imageFile.name.lastIndexOf("."))}.${this.modalSettings.outputFormat.toLowerCase()}`;
-
-            //  Handle PNGQuant extension
-            if (this.modalSettings.outputFormat === "PNGQUANT") {
-                newFilename = `${this.imageFile.name.substring(0, this.imageFile.name.lastIndexOf("."))}.png`; // Force .png
-            }
+            // The name changes only with the format: a .jpeg image saved as JPEG keeps its name.
+            // pngquant writes PNG, so it gives .png.
+            const newFilename = processedImageName(this.imageFile.name, this.imageFile.extension, this.modalSettings.outputFormat);
 
             const fullPath: string = this.plugin.folderAndFilenameManagement.combinePath(destinationPath, newFilename);
 
