@@ -24,6 +24,7 @@ import { ImageAnnotationModal } from "./ImageAnnotation";
 import { Crop } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
+import { isNoteImage } from "./utils/noteImage";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
 import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
@@ -249,7 +250,8 @@ export class ContextMenu extends Component {
 	 */
 	private resolveImageFromTarget(target: HTMLElement): HTMLImageElement | null {
 		if (target.instanceOf(HTMLImageElement)) {
-			return target;
+			// A widget's <img>, such as a highlight's colour dot, gets Obsidian's own menu (#446)
+			return isNoteImage(target) ? target : null;
 		}
 
 		const wrapper = target.closest(".image-wrapper, .image-embed");

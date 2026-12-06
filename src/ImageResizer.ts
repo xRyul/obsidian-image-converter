@@ -5,6 +5,7 @@ import { LinkFormatter } from './LinkFormatter';
 import { hasUnescapedPipe } from './utils/markdownPipes';
 import { findMarkdownImageLinks } from './utils/markdownImageLinks';
 import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
+import { isNoteImage } from './utils/noteImage';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
@@ -815,6 +816,13 @@ export class ImageResizer extends Component {
         // Store the mouse event for scroll handling
         this.lastMouseEvent = event;
 
+        // An <img> a widget draws, such as a highlight's colour dot, gets no handles: CodeMirror
+        // would draw the widget again and again while the pointer is on it (#446)
+        if (target.instanceOf(HTMLImageElement) && !isNoteImage(target)) {
+            this.cleanupHandles();
+            return;
+        }
+
         // If we already have an active image and the hover is within its container, avoid cleanup/recreate thrash
         const activeContainer = this.activeImage?.matchParent(".image-resize-container") as HTMLElement | null;
         const activeWrapper = activeContainer?.parentElement;
@@ -1418,8 +1426,9 @@ export class ImageResizer extends Component {
             }
         }
 
-        // If no image found, or it's not in the active MarkdownView, return
-        if (!image || !this.markdownView?.containerEl.contains(image)) return;
+        // If no image found, or it's not in the active MarkdownView, return. A widget's <img>, such as a
+        // highlight's colour dot, is not the note's image and has no link to resize (#446)
+        if (!image || !isNoteImage(image) || !this.markdownView?.containerEl.contains(image)) return;
 
         // Skip Excalidraw images
         if (this.plugin.supportedImageFormats.isExcalidrawImage(image)) return;

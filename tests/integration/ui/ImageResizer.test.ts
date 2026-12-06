@@ -2475,3 +2475,90 @@ describe('ImageResizer keeps one resize frame at a time (13.35)', () => {
     expect(first.isConnected).toBe(true);
   });
 });
+
+describe('ImageResizer leaves the images of editor widgets alone (13.36, #446)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  // A Live Preview line with Obsidian 1.14's highlight colour dot, `==🔴text==`, and CodeMirror's widget buffer
+  function setupEditor() {
+    const made = makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const view = document.createElement('div');
+    view.className = 'markdown-source-view';
+    const content = document.createElement('div');
+    content.className = 'cm-content';
+    const line = document.createElement('div');
+    line.className = 'cm-line';
+    const widget = document.createElement('span');
+    widget.className = 'cm-highlight-color-widget';
+    widget.setAttribute('data-highlight', 'red');
+    const swatch = document.createElement('img');
+    swatch.className = 'highlight-swatch';
+    swatch.setAttribute('src', 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>');
+    setRect(swatch, { left: 0, top: 0, width: 14, height: 14 });
+    widget.appendChild(swatch);
+    const buffer = document.createElement('img');
+    buffer.className = 'cm-widgetBuffer';
+    line.append('Some text ', widget, buffer, 'red text');
+    content.appendChild(line);
+    view.appendChild(content);
+    document.body.appendChild(view);
+    return { ...made, content, widget, swatch, buffer };
+  }
+  const handles = () => document.querySelectorAll('.image-resize-handle').length;
+
+  it('13.36.1 Hovering a highlight colour dot adds no handles and leaves the widget as it was', () => {
+    const { resizer, widget, swatch, buffer } = setupEditor();
+
+    (resizer as any).handleImageHover({ target: swatch } as any);
+    (resizer as any).handleImageHover({ target: buffer } as any);
+
+    expect(handles()).toBe(0);
+    expect(swatch.parentElement).toBe(widget);
+    expect(swatch.classList.contains('image-resize-border')).toBe(false);
+    expect(swatch.getAttribute('style')).toBeNull();
+  });
+
+  it('13.36.2 Moving from an image to the dot removes the image\'s handles', () => {
+    const { resizer, content, swatch } = setupEditor();
+    const img = addInternalImage(content);
+
+    (resizer as any).handleImageHover({ target: img } as any);
+    expect(handles()).toBe(8);
+
+    (resizer as any).handleImageHover({ target: swatch } as any);
+    expect(handles()).toBe(0);
+    expect((img as any).matchParent('.image-resize-container')).toBeNull();
+  });
+
+  it('13.36.3 Scrolling over the dot resizes nothing and leaves the scroll to the editor', () => {
+    const { swatch } = setupEditor();
+
+    const wheel = new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true });
+    swatch.dispatchEvent(wheel);
+
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(swatch.style.width).toBe('');
+  });
+
+  it('13.36.4 The editor\'s own images still get handles: a data-URL image embed, and a web image in a table', () => {
+    const { resizer, content } = setupEditor();
+    const embedded = addInternalImage(content, 'data:image/png;base64,iVBORw0KGgo=');
+
+    (resizer as any).handleImageHover({ target: embedded } as any);
+    expect((embedded as any).matchParent('.image-resize-container')).toBeTruthy();
+
+    // Live Preview draws a table as rendered Markdown, where a web image is a bare <img>
+    const table = document.createElement('div');
+    table.className = 'cm-embed-block cm-table-widget markdown-rendered';
+    const cell = document.createElement('div');
+    cell.className = 'table-cell-wrapper';
+    table.appendChild(cell);
+    content.appendChild(table);
+    const web = addExternalImage(cell);
+
+    (resizer as any).handleImageHover({ target: web, clientX: 1, clientY: 1 } as any);
+    expect(web.classList.contains('image-resize-border')).toBe(true);
+  });
+});

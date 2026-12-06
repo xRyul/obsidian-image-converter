@@ -208,6 +208,37 @@ const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } 
       expect(showSpy).not.toHaveBeenCalled();
       (ctx as any).onunload?.();
     });
+
+    it('negative cases: leaves a highlight\'s colour dot, an <img> in a Live Preview widget, to Obsidian (#446)', () => {
+      const showSpy = vi.spyOn((Menu as any).prototype, 'showAtMouseEvent');
+      showSpy.mockClear();
+      plugin.settings.disableObsidianImageSelectionOnClick = true;
+      (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({ getViewType: () => 'markdown' }));
+      document.body.innerHTML = '';
+      const view = document.createElement('div');
+      view.className = 'markdown-source-view';
+      const content = view.createDiv({ cls: 'cm-content' });
+      const line = content.createDiv({ cls: 'cm-line' });
+      const widget = line.createSpan({ cls: 'cm-highlight-color-widget' });
+      const dot = document.createElement('img');
+      dot.className = 'highlight-swatch';
+      dot.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
+      widget.appendChild(dot);
+      document.body.appendChild(view);
+
+      const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
+      try {
+        const pressed = dot.dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true, cancelable: true }));
+        const opened = dot.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }));
+
+        // Neither event is taken: Obsidian opens its own editor menu
+        expect(pressed).toBe(true);
+        expect(opened).toBe(true);
+        expect(showSpy).not.toHaveBeenCalled();
+      } finally {
+        (ctx as any).onunload?.();
+      }
+    });
   });
 
   describe('14.3/14.4 Actions', () => {
