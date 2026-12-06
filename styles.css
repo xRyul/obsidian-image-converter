@@ -1247,7 +1247,6 @@ button.image-converter-encoder-detected:hover,
 /* Caption styling via ::after pseudo-element */
 .image-captions-enabled .image-embed[alt]:where(:not(.image-converter-no-caption)):after {
 	display: block;
-	width: var(--img-width);
 	font-family: var(--font-interface);
 	font-size: var(--image-converter-caption-font-size, var(--font-smaller));
 	color: var(--image-converter-caption-color, var(--text-muted));
@@ -1265,6 +1264,15 @@ button.image-converter-encoder-detected:hover,
 	text-align: var(--image-converter-caption-text-align, center);
 	transition: all 0.2s ease;
 	box-sizing: border-box;
+}
+
+/* Once its image has loaded, a caption is as wide as the image: it adds no width to the embed, which is
+   then as wide as the image, and stretches across it. The image is as wide as the line, or its file if
+   that is narrower, in any pane and after any view switch (#372). Before the image loads, it has no
+   width, and the caption keeps the width of its text, on one line */
+.image-captions-enabled .image-embed.image-converter-image-loaded[alt]:where(:not(.image-converter-no-caption)):after {
+	align-self: stretch;
+	contain: inline-size;
 }
 
 /* Image styling within captioned embeds */

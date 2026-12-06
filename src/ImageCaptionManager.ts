@@ -8,8 +8,16 @@ import ImageConverterPlugin from "./main";
  */
 export const NO_CAPTION_CLASS = 'image-converter-no-caption';
 
+/**
+ * Marks an image embed whose image has loaded. Its caption is then as wide as the image (styles.css).
+ * Before, the image has no width, and a caption as wide would stand one word to a line (#372).
+ */
+export const IMAGE_LOADED_CLASS = 'image-converter-image-loaded';
+
 export class ImageCaptionManager {
     private observer: MutationObserver | null = null;
+    // Images with a load listener, so an image processed again before it loads does not get another
+    private awaitingLoad = new WeakSet<HTMLImageElement>();
 
     constructor(private plugin: ImageConverterPlugin) {
         this.initializeObserver();
@@ -110,11 +118,7 @@ export class ImageCaptionManager {
         const { enableImageCaptions, skipCaptionExtensions } = this.plugin.settings;
         if (!enableImageCaptions) return;
 
-        // Get the actual width of the image
-        const imgWidth = img.width || img.getAttribute('width');
-        if (imgWidth) {
-            embed.style.setProperty('--img-width', `${imgWidth}px`);
-        }
+        this.markWhenLoaded(embed, img);
 
         const embedSrc = embed.getAttribute('src') || '';
         let altText = img.getAttribute('alt') || '';
@@ -146,6 +150,28 @@ export class ImageCaptionManager {
                 embed.setAttribute('alt', altText);
             }
         }
+    }
+
+    /**
+     * Gives the embed IMAGE_LOADED_CLASS once its image has loaded, and takes it away while another
+     * image loads into it. Nothing is measured: the stylesheet makes the caption as wide as the image.
+     * The caption once took the image's width from here, which was the file's whole width when the
+     * view was hidden (Obsidian keeps the view it leaves, hidden), and kept it when the pane got
+     * narrower: the image then stretched to it, wider than the note (#372).
+     */
+    private markWhenLoaded(embed: HTMLElement, img: HTMLImageElement) {
+        const loaded = img.complete && img.naturalWidth > 0;
+        embed.classList.toggle(IMAGE_LOADED_CLASS, loaded);
+        if (loaded || this.awaitingLoad.has(img)) return;
+
+        this.awaitingLoad.add(img);
+        img.addEventListener('load', () => {
+            this.awaitingLoad.delete(img);
+            // Not once the plugin or its captions are off: cleanup() took the class away
+            if (!this.observer) return;
+            // Obsidian may have moved the image to another embed meanwhile
+            img.closest<HTMLElement>('.image-embed')?.classList.add(IMAGE_LOADED_CLASS);
+        }, { once: true });
     }
 
     applyCaptionClass() {
@@ -245,7 +271,8 @@ export class ImageCaptionManager {
             this.observer = null;
         }
 
-        document.querySelectorAll(`.${NO_CAPTION_CLASS}`).forEach((embed) => embed.classList.remove(NO_CAPTION_CLASS));
+        document.querySelectorAll(`.${NO_CAPTION_CLASS}, .${IMAGE_LOADED_CLASS}`)
+            .forEach((embed) => embed.classList.remove(NO_CAPTION_CLASS, IMAGE_LOADED_CLASS));
 
         // Remove CSS custom properties
         document.body.style.removeProperty('--image-converter-caption-align-items');

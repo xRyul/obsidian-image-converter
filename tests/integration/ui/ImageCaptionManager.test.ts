@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unused-vars */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
-import { ImageCaptionManager, NO_CAPTION_CLASS } from '../../../src/ImageCaptionManager';
+import { ImageCaptionManager, IMAGE_LOADED_CLASS, NO_CAPTION_CLASS } from '../../../src/ImageCaptionManager';
 import { fakeApp, fakePluginManifest } from '../../factories/obsidian';
 
 function setupEmbed(alt: string, src: string, inCallout = false, presetEmbedAlt = !inCallout) {
@@ -372,7 +372,6 @@ describe('ImageCaptionManager (integration)', () => {
       await mutationsDelivered();
 
       expect(embed.getAttribute('alt')).toBe('A caption');
-      expect(embed.style.getPropertyValue('--img-width')).not.toBe(undefined);
       manager.cleanup();
     });
 
@@ -414,6 +413,107 @@ describe('ImageCaptionManager (integration)', () => {
       expect(embed.getAttribute('data-in-callout')).toBe('true');
       expect(process).toHaveBeenCalledTimes(1);
       manager.cleanup();
+    });
+  });
+
+  describe('15.14 Caption width (#372): the caption follows the image once it has loaded', () => {
+    const mutationsDelivered = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    /** A captioned embed whose image has loaded, or not yet: `state.loaded` says which */
+    function captionedEmbed(loaded: boolean) {
+      const embed = document.createElement('div');
+      embed.className = 'internal-embed media-embed image-embed';
+      embed.setAttribute('src', 'imgs/wide.png');
+      embed.setAttribute('alt', 'A caption');
+      const img = document.createElement('img');
+      img.setAttribute('alt', 'A caption');
+      const state = { loaded };
+      Object.defineProperty(img, 'complete', { configurable: true, get: () => state.loaded });
+      Object.defineProperty(img, 'naturalWidth', { configurable: true, get: () => (state.loaded ? 2400 : 0) });
+      embed.appendChild(img);
+      return { embed, img, state };
+    }
+    const load = (img: HTMLImageElement, state: { loaded: boolean }) => {
+      state.loaded = true;
+      img.dispatchEvent(new Event('load'));
+    };
+
+    let view: HTMLElement;
+    let manager: ImageCaptionManager;
+    beforeEach(() => {
+      document.body.innerHTML = '';
+      view = document.createElement('div');
+      view.className = 'markdown-source-view';
+      document.body.appendChild(view);
+      manager = new ImageCaptionManager(plugin);
+    });
+
+    it('marks an embed whose image has loaded', async () => {
+      const { embed } = captionedEmbed(true);
+      view.appendChild(embed);
+      await mutationsDelivered();
+
+      expect(embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(true);
+      manager.cleanup();
+    });
+
+    it('marks an embed when its image loads, and not before: the caption keeps its own width meanwhile', async () => {
+      const { embed, img, state } = captionedEmbed(false);
+      view.appendChild(embed);
+      await mutationsDelivered();
+      expect(embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
+
+      load(img, state);
+
+      expect(embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(true);
+      manager.cleanup();
+    });
+
+    it('takes the mark away while another image loads into the embed', async () => {
+      const { embed, img, state } = captionedEmbed(true);
+      view.appendChild(embed);
+      await mutationsDelivered();
+      expect(embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(true);
+
+      state.loaded = false;
+      img.setAttribute('src', 'app://local/imgs/other.png');
+      await mutationsDelivered();
+      expect(embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
+
+      load(img, state);
+      expect(embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(true);
+      manager.cleanup();
+    });
+
+    it('gives the caption no width of its own, even from an image in a hidden view', async () => {
+      // Obsidian keeps the view it leaves, hidden. A hidden image's width is its file's whole width,
+      // which the caption once took, and the image then stretched to it
+      const hidden = document.createElement('div');
+      hidden.className = 'markdown-reading-view';
+      hidden.style.display = 'none';
+      document.body.appendChild(hidden);
+      const { embed, img } = captionedEmbed(true);
+      Object.defineProperty(img, 'width', { configurable: true, get: () => 2400 });
+      hidden.appendChild(embed);
+      await mutationsDelivered();
+      manager.refresh();
+
+      expect(embed.style.getPropertyValue('--img-width')).toBe('');
+      expect(embed.getAttribute('style') ?? '').toBe('');
+      manager.cleanup();
+    });
+
+    it('cleanup takes the mark away, and an image that loads afterwards leaves none', async () => {
+      const loadedOne = captionedEmbed(true);
+      const loadingOne = captionedEmbed(false);
+      view.append(loadedOne.embed, loadingOne.embed);
+      await mutationsDelivered();
+
+      manager.cleanup();
+      load(loadingOne.img, loadingOne.state);
+
+      expect(loadedOne.embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
+      expect(loadingOne.embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
     });
   });
 });
