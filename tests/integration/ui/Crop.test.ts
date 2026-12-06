@@ -57,6 +57,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     // Assert
     expect(cropContainer).toBeTruthy();
     expect(originalImg).toBeTruthy();
+    expect(originalImg.draggable).toBe(false);
     expect(selection).toBeTruthy();
     expect(selection.style.display).not.toBe('none'); // shown (Crop checks display !== 'none')
     expect(parseInt(selection.style.left || '0', 10)).toBe(100);
@@ -65,7 +66,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     expect(parseInt(selection.style.height || '0', 10)).toBe(60);
   });
 
-  it('21.2 Move and bounds: selection moves within container', async () => {
+  it('21.2 Moves the selection within bounds and stops moving on release', async () => {
     const { crop } = openCropWithImage();
     // Do not await onOpen; allow image load microtask to resolve
     crop.onOpen();
@@ -85,16 +86,16 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const selection = root.querySelector('.selection-area') as HTMLDivElement;
-    // drag selection
+    setRect(selection, { width: 200, height: 100 });
     selection.dispatchEvent(new MouseEvent('mousedown', { clientX: 150, clientY: 150, bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1000, clientY: 1000, bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 1000, clientY: 1000, buttons: 1, bubbles: true }));
+    expect(selection.style.left).toBe('400px');
+    expect(selection.style.top).toBe('300px');
 
-    // should be clamped within container
-    const left = parseInt(selection.style.left || '0', 10);
-    const top = parseInt(selection.style.top || '0', 10);
-    expect(left).toBeGreaterThanOrEqual(0);
-    expect(top).toBeGreaterThanOrEqual(0);
+    // A move without the primary button also ends the drag if mouseup was missed.
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 150, clientY: 150, bubbles: true }));
+    expect(selection.style.left).toBe('400px');
+    expect(selection.style.top).toBe('300px');
   }, 20000);
 
   it('21.3 Resize handles with aspect ratio preserved and orthogonal adjustment', async () => {
@@ -121,7 +122,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     const selection = root.querySelector('.selection-area') as HTMLDivElement;
     const seHandle = selection.querySelector('.se-resize') as HTMLDivElement;
     seHandle.dispatchEvent(new MouseEvent('mousedown', { clientX: 200, clientY: 200, bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 250, clientY: 260, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 250, clientY: 260, buttons: 1, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
 

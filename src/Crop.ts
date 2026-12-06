@@ -107,6 +107,7 @@ export class Crop extends Modal {
                 
                 // Left button - start drawing selection
                 if (e.button === 0) {
+                    e.preventDefault();
                     this.isDrawing = true;
                     const rect = this.cropContainer.getBoundingClientRect();
                     this.startX = e.clientX - rect.left;
@@ -329,6 +330,7 @@ export class Crop extends Modal {
         // Create and load the original image
         this.originalImage = createEl('img');
         this.originalImage.className = 'crop-original-image';
+        this.originalImage.draggable = false;
 
         // Append the image element immediately so tests (and UI) can reference it before load
         // The sizing and scale will still be initialized on load below
@@ -622,6 +624,8 @@ export class Crop extends Modal {
 		let initialTop = 0;
 	
 		this.componentContainer.registerDomEvent(this.selectionArea, 'mousedown', (e: MouseEvent) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
 			e.stopPropagation(); // Prevent container's mousedown from firing
 			isDragging = true;
 			
@@ -634,6 +638,10 @@ export class Crop extends Modal {
 	
 		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
 			if (!isDragging) return;
+			if ((e.buttons & 1) === 0) {
+				isDragging = false;
+				return;
+			}
 	
 			// Calculate the distance moved from the start position
 			const deltaX = e.clientX - dragStartX;
@@ -658,9 +666,9 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => {
 			isDragging = false;
-		});
+		}, true);
 	}
 
 	// Add this method to handle aspect ratio constraints during drawing
@@ -756,6 +764,8 @@ export class Crop extends Modal {
 	
 		handles.forEach(handle => {
 			this.componentContainer.registerDomEvent(handle as HTMLElement, 'mousedown', (e: MouseEvent) => {
+				if (e.button !== 0) return;
+				e.preventDefault();
 				e.stopPropagation(); // Prevent dragging from starting
 				isResizing = true;
 				const [, handleClass] = handle.className.split(' ');
@@ -772,6 +782,11 @@ export class Crop extends Modal {
 	
 		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
 			if (!isResizing) return;
+			if ((e.buttons & 1) === 0) {
+				isResizing = false;
+				currentHandle = null;
+				return;
+			}
 	
 			const deltaX = e.clientX - startX;
 			const deltaY = e.clientY - startY;
@@ -859,10 +874,10 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => {
 			isResizing = false;
 			currentHandle = null;
-		});
+		}, true);
 	}
 
 
