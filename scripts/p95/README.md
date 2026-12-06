@@ -11,7 +11,7 @@ npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
 npm run test:image-resizer   # the image resizer (about a minute and a half)
 npm run test:context-menu    # the right-click menu (about 35 seconds)
 npm run test:variables       # the folder variables (about a minute and a half)
-npm run test:captions        # the right-click menu's caption and size fields (about a minute and a half)
+npm run test:captions        # the right-click menu's caption and size fields, and captioned images' width (about two minutes)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -156,11 +156,12 @@ The folder variables depend on where the note is, so the test notes are in the v
 
 ## Captions, end to end
 
-`captions/run.mjs` checks the right-click menu's caption and size fields in a real Obsidian: a change made there goes to the link of the image that was right-clicked, and to no other, and Enter, Escape and the arrow keys do in those fields what they do in any field. It sends real right-clicks, clicks, typing and key presses through the DevTools protocol, so leave the test window alone while it runs. It takes the same options as the image alignment checks, except `--themes`, `--suites` and `--perf-images`.
+`captions/run.mjs` checks the right-click menu's caption and size fields in a real Obsidian: a change made there goes to the link of the image that was right-clicked, and to no other, and Enter, Escape and the arrow keys do in those fields what they do in any field. It also checks that a captioned image keeps to the note's width. It sends real right-clicks, clicks, typing and key presses through the DevTools protocol, so leave the test window alone while it runs. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`.
 
 ```bash
 npm run test:captions
 npm run test:captions -- --skip-build
+npm run test:captions -- --suites width --skip-build    # about half a minute
 npm run test:captions -- --plugin-dir /tmp/ic-1.5.7 --no-fail
 ```
 
@@ -168,6 +169,7 @@ npm run test:captions -- --plugin-dir /tmp/ic-1.5.7 --no-fail
 |---|---|
 | `menu` | Each case is a note of its own. Two images on one line, as in #284: a new caption for the second leaves the first one's, in Live Preview and in Reading view, and the same for the first. A new size for the second of two leaves the first one's caption and size. A Markdown link beside a wiki link, and a wiki link beside a Markdown link: only the one right-clicked changes. The same image twice on one line: the menu asks about both links, then gives both the new caption. `antipasta.png` and `pasta.png` on other lines: a change to `antipasta.png` changes only its link, without asking about `pasta.png`. A Markdown link that gives only a width (`![caption\|200](…)`): its caption field shows its caption, and a new size keeps it. The size field with captions turned off: the menu has no caption field, and a new size for the second of two images leaves the first one's. Two web images on one line, served from the test window: a new caption for the second leaves the first one's, without asking about it, in Live Preview and in Reading view, and a web image's new size. For each case: the caption field shows the image's caption, the note as saved holds the change in the right link and nowhere else, and the captions drawn under the images are the ones in their links. |
 | `keys` | Keys pressed in the menu's fields, as in #346. A new caption, then Enter, closes the menu and changes the link, in Live Preview and in Reading view; a new size, then Enter in the height field, the same. In the caption field the left and right arrows move the cursor, and the up and down arrows leave the menu's highlight on the panel; then Escape closes the menu and changes nothing. In the width field the up arrow steps the number and leaves the highlight on the panel; then Enter applies the new width and the image is still there (Obsidian's menu took the up arrow to its last item, **Delete image and link**, which Enter then ran). |
+| `width` | A captioned image wider than the note's line, as in #372. Its caption added from the menu in Live Preview, then Ctrl+E (Cmd+E on macOS) to Reading view, back to Live Preview and to Reading view again; and, in Live Preview and in Reading view, its pane split in three, which makes the line narrower, then whole again. Each time: the image is as wide as the line, nothing scrolls sideways, and the caption is as wide as the image. The caption once took the width the image had when it was processed: the file's whole width when Obsidian had hidden that view, and the line's old width after the pane got narrower. A captioned image that is still loading, a new file of noise each run: its caption stays on one line until the image has loaded, as a caption as wide as an image with no width yet would stand one word to a line. Reading view shows an image only once it has loaded, so there this check is usually skipped. |
 | `general` | The plugin's settings put back, and no uncaught errors. |
 
 It reads the note from its file, not from the editor: in Reading view, a change made only in the view's editor is neither shown nor saved. Every feature of the plugin is on for the run, and Obsidian's own menus are used instead of the system's (its `nativeMenus` setting is turned off). The plugin's settings, that setting and the theme are put back afterwards. The test notes and images are in `_pi/captions/`, and each run writes them again. Each run writes `_pi/captions/report.json` in the test vault and keeps the one before as `report.previous.json`.

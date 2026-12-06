@@ -14,6 +14,11 @@
 //   keys      Enter in the caption or a size field applies them (#346). The arrow keys move the cursor
 //             and step a number, and leave the menu's highlight where it was: the up arrow then Enter
 //             once ran "Delete image and link". Escape closes the menu and changes nothing
+//   width     a captioned image wider than the note's line is as wide as the line, nothing scrolls
+//             sideways, and its caption is as wide as the image (#372): after its caption is added from
+//             the menu, and each time Ctrl+E switches to Reading view and back. In Live Preview and
+//             Reading view, when its pane is split, which makes the line narrower, and when the split is
+//             closed again. While the image loads, its caption stays on one line
 //   general   settings put back, no uncaught errors
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
@@ -76,6 +81,25 @@
 		g.strokeStyle = "#1b1b1b";
 		g.lineWidth = 6;
 		g.strokeRect(3, 3, width - 6, height - 6);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		return blob.arrayBuffer();
+	}
+	// Noise, which PNG cannot compress: a file of several megabytes, which takes a moment to load
+	async function drawNoisePng(width, height, seed) {
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const g = canvas.getContext("2d");
+		const pixels = g.createImageData(width, height);
+		let x = seed;
+		for (let i = 0; i < pixels.data.length; i += 4) {
+			x = (x * 1103515245 + 12345) & 0x7fffffff;
+			pixels.data[i] = x & 255;
+			pixels.data[i + 1] = (x >> 8) & 255;
+			pixels.data[i + 2] = (x >> 16) & 255;
+			pixels.data[i + 3] = 255;
+		}
+		g.putImageData(pixels, 0, 0);
 		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
 		return blob.arrayBuffer();
 	}
@@ -168,6 +192,12 @@
 	// A key pressed on the keyboard, sent to the field that has focus. Keys that type nothing go as
 	// rawKeyDown, as Chromium sends them, so the field does what it does for them (moves the cursor,
 	// steps a number) unless a listener prevents it.
+	// Ctrl+E (Cmd+E on macOS), Obsidian's key that switches between editing and Reading view
+	async function pressToggleView() {
+		const modifiers = process.platform === "darwin" ? 4 : 2;
+		await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "e", code: "KeyE", windowsVirtualKeyCode: 69, modifiers });
+		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "e", code: "KeyE", windowsVirtualKeyCode: 69, modifiers });
+	}
 	const KEYS = { Enter: [13, "\r"], ArrowLeft: [37], ArrowUp: [38], ArrowRight: [39], ArrowDown: [40] };
 	async function pressKey(key) {
 		const [keyCode, text] = KEYS[key];
@@ -458,7 +488,7 @@
 		const mode = c.mode || "lp";
 		let hue = 20;
 		for (const f of c.files || []) {
-			await ensureBinary(`${IMG}/${f}`, await drawPng(800, 600, hue));
+			await ensureBinary(`${IMG}/${f}`, await drawPng(...(c.imageSize || [800, 600]), hue));
 			hue += 140;
 		}
 		if (c.web) await startWebServer();
@@ -735,6 +765,215 @@
 		}
 	}
 
+	// ---------- the width of a captioned image (#372)
+
+	const R1 = (n) => Math.round(n * 10) / 10;
+	// Time for what a view switch or a new pane size sets off: Obsidian's layout-change, which refreshes
+	// the captions, and the frames after it
+	const settle = async () => {
+		await wait(800);
+		await frames(2);
+	};
+	// The box inside an element's padding and border
+	function contentBox(el) {
+		const r = el.getBoundingClientRect();
+		const cs = getComputedStyle(el);
+		const left = r.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth);
+		const right = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+		return { left, right, width: right - left };
+	}
+	// The note's line: the width its text and images get. Not the image's own line or paragraph, which an
+	// image too wide for the line can widen
+	const lineWidth = (mode) => {
+		const el = modeRoot(mode)?.querySelector(mode === "reading" ? ".markdown-preview-sizer" : ".cm-contentContainer");
+		return el ? contentBox(el).width : null;
+	};
+	const scrollerOf = (mode) => (mode === "reading" ? modeRoot(mode) : modeRoot(mode)?.querySelector(".cm-scroller"));
+
+	// Whether the image is as wide as the line (or as its file, when that is narrower), whether the note
+	// scrolls sideways, and whether the caption is as wide as the image. `when` names the moment.
+	function checkWidths(ctx, mode, file, when) {
+		const img = findImg(mode, file);
+		const line = lineWidth(mode);
+		if (!img || line === null) {
+			rec(ctx, `${when}: image drawn`, false, img ? "no line" : "not drawn", "drawn");
+			return;
+		}
+		const imageW = R1(img.getBoundingClientRect().width);
+		const want = R1(Math.min(img.naturalWidth, line));
+		rec(ctx, `${when}: the image is as wide as the line`, Math.abs(imageW - want) <= 1, `${imageW}px, the line ${R1(line)}px`, `${want}px`);
+		const scroller = scrollerOf(mode);
+		const sideways = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
+		rec(ctx, `${when}: nothing scrolls sideways`, sideways <= 1, sideways > 1 ? `scrolls ${sideways}px` : "no", "no");
+		const after = getComputedStyle(holder(img), "::after");
+		const captionW = after.content && after.content !== "none" ? R1(parseFloat(after.width)) : null;
+		rec(ctx, `${when}: the caption is as wide as the image`, captionW !== null && Math.abs(captionW - imageW) <= 1, captionW === null ? "no caption" : `${captionW}px`, `${imageW}px`);
+	}
+
+	const modeNow = () => (testLeaf?.view?.getMode?.() === "preview" ? "reading" : "lp");
+	const modeName = (mode) => (mode === "reading" ? "Reading view" : "Live Preview");
+
+	const WIDE = "cap-wide.png";
+	const WIDE_SIZE = [2400, 900];
+
+	// The steps of #372: an image wider than the line, its caption added in Live Preview, then Reading
+	// view and back. Obsidian keeps the view it leaves, hidden, and the caption once took its width from
+	// an image there: the image's whole width, as a hidden image has no width of its own on screen
+	async function viewSwitchCase() {
+		const c = {
+			key: "view-switch",
+			what: "an image wider than the line: add its caption, then switch to Reading view and back (#372)",
+			files: [WIDE],
+			imageSize: WIDE_SIZE,
+			lines: [`![[${WIDE}]]`],
+			click: { file: WIDE },
+			captionBefore: "",
+			caption: "Wide caption",
+		};
+		const ctx = { suite: "width", mode: modeName("lp"), case: c.key, what: c.what };
+		setStatus(`width · ${c.key}`);
+		const opened = await openMenu(c, ctx);
+		if (!opened) return;
+		const typed = await typeInto(opened.captionField, c.caption);
+		if (typed !== true) rec(ctx, "type the caption", false, typed, "typed");
+		await pressKey("Enter");
+		await waitFor(() => !opened.menu.isConnected, 2000);
+		await mouseMove(2, 2);
+		const want = `![[${WIDE}|${c.caption}]]`;
+		const saved = await waitForSaved(opened.path, (text) => lineOf(text, opened.first) === want, 5000);
+		rec(ctx, "the menu adds the caption", lineOf(saved, opened.first) === want, lineOf(saved, opened.first), want);
+		await imageReady("lp", WIDE);
+		await settle();
+		checkWidths(ctx, "lp", WIDE, "caption added");
+
+		const steps = [
+			["reading", "switched to Reading view"],
+			["lp", "switched back to Live Preview"],
+			["reading", "switched to Reading view again"],
+		];
+		for (const [to, when] of steps) {
+			const stepCtx = { ...ctx, mode: modeName(to) };
+			await pressToggleView();
+			const switched = await waitFor(() => modeNow() === to, 3000);
+			rec(stepCtx, `${when}: Ctrl+E switches the view`, switched, modeName(modeNow()), modeName(to));
+			if (!switched) return;
+			await imageReady(to, WIDE);
+			await settle();
+			checkWidths(stepCtx, to, WIDE, when);
+		}
+	}
+
+	// A captioned image once kept the width it had when it was drawn: in a narrower pane it stayed as
+	// wide as the line had been, and the note scrolled sideways
+	async function paneCase(mode) {
+		const key = "pane-narrows";
+		const what = "an image wider than the line, with a caption, in a pane that is split, then whole again";
+		const ctx = { suite: "width", mode: modeName(mode), case: key, what };
+		setStatus(`width · ${ctx.mode} · ${key}`);
+		await ensureBinary(`${IMG}/${WIDE}`, await drawPng(...WIDE_SIZE, 200));
+		const path = `${DIR}/${key}.md`;
+		await openNote(path, ["# Captions", "", `${what}.`, "", `![[${WIDE}|Wide caption]]`, "", "Text after the image.", ""].join("\n"), mode);
+		if (!(await imageReady(mode, WIDE))) {
+			rec(ctx, "image drawn", false, "not drawn", "drawn");
+			return;
+		}
+		await settle();
+		checkWidths(ctx, mode, WIDE, "whole pane");
+
+		const before = lineWidth(mode);
+		const added = [];
+		try {
+			added.push(app.workspace.createLeafBySplit(testLeaf, "vertical"));
+			added.push(app.workspace.createLeafBySplit(testLeaf, "vertical"));
+			await settle();
+			const narrower = lineWidth(mode);
+			const ok = narrower !== null && before !== null && narrower < before - 1;
+			rec(ctx, "splitting the pane in three makes the line narrower", ok, `${R1(narrower)}px`, `under ${R1(before)}px`);
+			if (ok) checkWidths(ctx, mode, WIDE, "pane split in three");
+		} finally {
+			added.forEach((leaf) => leaf.detach());
+		}
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		await settle();
+		checkWidths(ctx, mode, WIDE, "split closed");
+	}
+
+	// The caption takes the image's width once the image has loaded. Before, the image has no width: a
+	// caption as wide as the image would stand one word to a line, and Live Preview would measure the line
+	// that tall
+	async function loadingCase(mode) {
+		const key = "loading";
+		const what = "a captioned image that is still loading";
+		const ctx = { suite: "width", mode: modeName(mode), case: key, what };
+		setStatus(`width · ${ctx.mode} · ${key}`);
+		const file = "cap-loading.png";
+		// New content on each run gives the image a new address, so it is not loaded already
+		await ensureBinary(`${IMG}/${file}`, await drawNoisePng(2000, 800, Date.now() % 100000));
+		const path = `${DIR}/${key}.md`;
+		const text = ["# Captions", "", `${what}.`, "", `![[${file}|A caption long enough to stand on many lines if it were as narrow as an image with no width]]`, "", "Text after the image.", ""].join("\n");
+
+		// From the moment the image is added, before each frame, until it has loaded
+		const samples = [];
+		const sample = () => {
+			const img = testLeaf && findImg(mode, file);
+			if (!img) return;
+			samples.push({ loaded: img.complete && img.naturalWidth > 0, captionH: holder(img).getBoundingClientRect().height - img.getBoundingClientRect().height });
+		};
+		let sampling = true;
+		const onFrame = () => {
+			if (!sampling) return;
+			sample();
+			requestAnimationFrame(onFrame);
+		};
+		const observer = new MutationObserver(sample);
+		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "src"] });
+		requestAnimationFrame(onFrame);
+		try {
+			await openNote(path, text, mode);
+			await imageReady(mode, file);
+			await settle();
+		} finally {
+			sampling = false;
+			observer.disconnect();
+		}
+		sample();
+
+		const loading = samples.filter((s) => !s.loaded);
+		const loaded = samples.filter((s) => s.loaded).pop();
+		const check = "while the image loads, its caption stays on one line";
+		if (!loaded) {
+			rec(ctx, check, false, "the image did not load", "one line");
+			return;
+		}
+		const oneLine = R1(loaded.captionH);
+		if (!loading.length) {
+			rec(ctx, check, null, "not seen loading: the image had loaded when it was drawn", `${oneLine}px`);
+			return;
+		}
+		const tallest = R1(Math.max(...loading.map((s) => s.captionH)));
+		rec(ctx, check, tallest <= oneLine + 2, `${tallest}px tall`, `${oneLine}px, as once loaded`);
+	}
+
+	async function widthSuite() {
+		await ensureFolder(IMG);
+		await useSettings(SETTINGS);
+		const cases = [
+			{ key: "view-switch", mode: "lp", run: () => viewSwitchCase() },
+			{ key: "pane-narrows", mode: "lp", run: () => paneCase("lp") },
+			{ key: "pane-narrows", mode: "reading", run: () => paneCase("reading") },
+			{ key: "loading", mode: "lp", run: () => loadingCase("lp") },
+			{ key: "loading", mode: "reading", run: () => loadingCase("reading") },
+		];
+		for (const c of cases) {
+			try {
+				await c.run();
+			} catch (error) {
+				rec({ suite: "width", mode: modeName(c.mode), case: c.key }, "no error", false, String(error?.stack || error), "no error");
+				await closeAll().catch(() => {});
+			}
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -778,8 +1017,10 @@
 			}
 			app.customCss.setTheme("");
 			await useSettings(SETTINGS);
-			await menuSuite();
-			await keysSuite();
+			const runs = (suite) => !OPTS.suites || OPTS.suites.includes(suite);
+			if (runs("menu")) await menuSuite();
+			if (runs("keys")) await keysSuite();
+			if (runs("width")) await widthSuite();
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {

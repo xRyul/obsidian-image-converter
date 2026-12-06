@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Caption end-to-end checks in a real Obsidian, through the Obsidian CLI: the right-click menu's caption
 // and size fields change the link of the image that was right-clicked, and no other, and Enter, Escape and
-// the arrow keys work in those fields.
+// the arrow keys work in those fields. A captioned image stays as wide as the note's line when the view
+// is switched and when its pane gets narrower (#372).
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
-// what failed and what changed since the previous run. It takes about a minute and a half.
+// what failed and what changed since the previous run. It takes about two minutes.
 //
 //   npm run test:captions
 //   npm run test:captions -- --skip-build
+//   npm run test:captions -- --suites width --skip-build
 //   npm run test:captions -- --plugin-dir <folder with a release's main.js, manifest.json, styles.css>
 //
 // See scripts/p95/README.md for what it needs.
@@ -25,13 +27,23 @@ const DIR = "_pi/captions";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
+const SUITES = ["menu", "keys", "width"];
+
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { timeoutMin: 10 },
+		defaults: { timeoutMin: 10, suites: null },
+		extra: {
+			"--suites": (args, value) => {
+				args.suites = value.split(",").map((s) => s.trim()).filter(Boolean);
+				const unknown = args.suites.filter((s) => !SUITES.includes(s));
+				if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are ${SUITES.join(", ")}.`);
+			},
+		},
 		help: `Usage: node scripts/p95/captions/run.mjs [options]
 
 Options:
 ${COMMON_HELP}
+  --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all)
   --timeout-min <n>    Give up after this many minutes (default: 10)`,
 	});
 }
@@ -62,6 +74,7 @@ async function main() {
 		timeoutMin: args.timeoutMin,
 		options: {
 			runId: `${Date.now()}`,
+			suites: args.suites,
 			window: vault.own ? [1280, 860] : null,
 			collapseSidebars: vault.own,
 		},
