@@ -624,6 +624,24 @@ export default class ImageConverterPlugin extends Plugin {
         );
     }
 
+    /**
+     * Tells whether a dropped or pasted image has any bytes. An empty one is
+     * not saved, and a notice says so: saved, it would be a 0-byte image behind
+     * a broken link. On Windows the clipboard can give a screenshot as an empty
+     * file (#398). The notice stays until it is clicked, so that a paste in the
+     * middle of a meeting is not lost unseen.
+     */
+    private isNotEmpty(file: File, source: "drop" | "paste"): boolean {
+        if (file.size > 0) {
+            return true;
+        }
+        // A pasted image is named image.png whatever it is, so its name says nothing.
+        new Notice(source === "paste"
+            ? "The pasted image is empty (0 bytes), so it was not saved. Paste again, or take the screenshot again."
+            : `"${file.name}" is empty (0 bytes), so it was not saved.`, 0);
+        return false;
+    }
+
     private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition) {
 
         // Step 1: Filter Supported Files
@@ -633,7 +651,8 @@ export default class ImageConverterPlugin extends Plugin {
                 // console.log(`Dropped file: ${data.name}, file.type: ${data.type}`);
                 return this.supportedImageFormats.isSupported(data.type, data.name)
             })
-            .map(data => data.file);
+            .map(data => data.file)
+            .filter(file => this.isNotEmpty(file, "drop"));
 
         // Step 2: Check for Active File
         // - Return early if no supported files are found or if there's no active file in the Obsidian workspace.
@@ -987,7 +1006,8 @@ export default class ImageConverterPlugin extends Plugin {
             .filter(data => data.kind === "file" && data.file &&
                 this.supportedImageFormats.isSupported(data.type, data.file.name))
             .map(data => data.file!)
-            .filter((file): file is File => file !== null);
+            .filter((file): file is File => file !== null)
+            .filter(file => this.isNotEmpty(file, "paste"));
 
         // Step 2: Check for Active File
         // - Return early if no supported files are found or if there's no active file.
