@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unused-vars */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ImageCaptionManager, IMAGE_LOADED_CLASS, NO_CAPTION_CLASS } from '../../../src/ImageCaptionManager';
 import { fakeApp, fakePluginManifest } from '../../factories/obsidian';
@@ -32,6 +32,18 @@ function setupEmbed(alt: string, src: string, inCallout = false, presetEmbedAlt 
 describe('ImageCaptionManager (integration)', () => {
   let plugin: any;
 
+  // Each manager a test makes is cleaned up after it. One left behind keeps observing document.body,
+  // where the active view's content is in these tests, and processes the next tests' embeds too
+  const managers: ImageCaptionManager[] = [];
+  const makeManager = () => {
+    const manager = new ImageCaptionManager(plugin);
+    managers.push(manager);
+    return manager;
+  };
+  afterEach(() => {
+    managers.splice(0).forEach((manager) => manager.cleanup());
+  });
+
   beforeEach(() => {
     const app = fakeApp();
     plugin = new ImageConverterPlugin(app as any, fakePluginManifest());
@@ -57,7 +69,7 @@ describe('ImageCaptionManager (integration)', () => {
   it('15.1 Caption from alt text: given captions enabled and image has alt, when refreshed, then body marked and alt appears as caption', () => {
     const { embed } = setupEmbed('My Caption', 'imgs/pic.png', true);
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     expect(document.body.classList.contains('image-captions-enabled')).toBe(true);
@@ -67,7 +79,7 @@ describe('ImageCaptionManager (integration)', () => {
   it('15.2 Caption from wikilink: given wikilink alt/caption in callout, when refreshed, then embed alt matches caption', () => {
     const { embed } = setupEmbed('Wikilink Caption', 'imgs/pic.png', true);
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     expect(embed.getAttribute('alt')).toBe('Wikilink Caption');
@@ -76,7 +88,7 @@ describe('ImageCaptionManager (integration)', () => {
   it('15.3 Caption visibility: given non-empty alt, when DOM processed, then visible caption appears below image', () => {
     const { container, embed, img } = setupEmbed('Visible', 'imgs/pic.png');
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     expect(document.body.classList.contains('image-captions-enabled')).toBe(true);
@@ -110,7 +122,7 @@ describe('ImageCaptionManager (integration)', () => {
     container.appendChild(e2);
     document.body.appendChild(container);
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     expect(e1.getAttribute('alt')).toBe('A');
@@ -119,7 +131,7 @@ describe('ImageCaptionManager (integration)', () => {
 
   it('15.5 Styling: given configured font size and alignment, when styles applied, then caption reflects configuration', () => {
     const { embed } = setupEmbed('Styled', 'imgs/pic.png');
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
     expect(document.body.classList.contains('image-captions-enabled')).toBe(true);
     // Verify old style element approach is not used
@@ -137,7 +149,7 @@ describe('ImageCaptionManager (integration)', () => {
     plugin.settings.captionBorder = '';
 
     setupEmbed('Test', 'imgs/pic.png');
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     // Falsy values should result in empty string (property removed), not 'null'
@@ -150,7 +162,7 @@ describe('ImageCaptionManager (integration)', () => {
 
   it('15.6 Supported formats: given png/jpg/jpeg/webp/svg, when rendered with captions enabled, then captions shown', () => {
     const formats = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
 
     for (const ext of formats) {
       const { embed } = setupEmbed(`Caption for ${ext}`, `imgs/pic.${ext}`);
@@ -166,7 +178,7 @@ describe('ImageCaptionManager (integration)', () => {
     plugin.settings.skipCaptionExtensions = 'jpg';
     const { embed, img } = setupEmbed('Skip me', 'imgs/pic.jpg');
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
 
     // Act
     manager.refresh();
@@ -187,7 +199,7 @@ describe('ImageCaptionManager (integration)', () => {
   it('15.7b Skip extensions: given a hidden caption, when its extension leaves the list, then the caption shows again', () => {
     plugin.settings.skipCaptionExtensions = 'jpg';
     const { embed } = setupEmbed('Back again', 'imgs/pic.jpg');
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
     expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
 
@@ -201,7 +213,7 @@ describe('ImageCaptionManager (integration)', () => {
   it('15.7c Cleanup: given hidden captions, when the manager is cleaned up, then no embed keeps the class', () => {
     plugin.settings.skipCaptionExtensions = 'jpg';
     const { embed, img } = setupEmbed('Skip me', 'imgs/pic.jpg');
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     manager.cleanup();
@@ -212,7 +224,7 @@ describe('ImageCaptionManager (integration)', () => {
 
   it('15.8 Mode coverage: given reading and live preview simulated, when refreshed twice, then captions shown in both modes', () => {
     setupEmbed('Cap', 'imgs/pic.png');
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh(); // reading
     manager.refresh(); // simulate live preview
     expect(document.body.classList.contains('image-captions-enabled')).toBe(true);
@@ -232,7 +244,7 @@ describe('ImageCaptionManager (integration)', () => {
     callout.appendChild(embed);
     document.body.appendChild(container);
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     img.setAttribute('alt', 'New');
@@ -250,7 +262,7 @@ describe('ImageCaptionManager (integration)', () => {
     container.className = 'markdown-preview-view';
     document.body.appendChild(container);
 
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
 
     // Initially no embeds
     expect(document.querySelectorAll('.image-embed').length).toBe(0);
@@ -306,7 +318,7 @@ describe('ImageCaptionManager (integration)', () => {
     document.body.appendChild(container);
 
     // Act
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     // Assert: trailing backslash stripped
@@ -319,7 +331,7 @@ describe('ImageCaptionManager (integration)', () => {
     const { embed, img } = setupEmbed('caption\\', 'imgs/pic.png');
 
     // Act
-    const manager = new ImageCaptionManager(plugin);
+    const manager = makeManager();
     manager.refresh();
 
     // Assert: not in table, so backslash preserved
@@ -349,7 +361,7 @@ describe('ImageCaptionManager (integration)', () => {
       view = document.createElement('div');
       view.className = 'markdown-preview-view';
       document.body.appendChild(view);
-      manager = new ImageCaptionManager(plugin);
+      manager = makeManager();
     });
 
     it('hides the file path of a Reading view embed (a span), so it shows no caption', async () => {
@@ -445,7 +457,7 @@ describe('ImageCaptionManager (integration)', () => {
       view = document.createElement('div');
       view.className = 'markdown-source-view';
       document.body.appendChild(view);
-      manager = new ImageCaptionManager(plugin);
+      manager = makeManager();
     });
 
     it('marks an embed whose image has loaded', async () => {
