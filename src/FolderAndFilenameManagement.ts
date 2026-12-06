@@ -212,7 +212,7 @@ export class FolderAndFilenameManagement {
         // Step 2: Handle filename generation based on whether we should skip renaming
         if (selectedFilenamePreset && this.shouldSkipRename(file.name, selectedFilenamePreset)) {
             // Skip rename case - use the original name without extension
-            newFilename = file.name.substring(0, file.name.lastIndexOf('.'));
+            newFilename = this.originalName(file);
             shouldSkipRename = true; // Set the flag
 
         } else {
@@ -307,10 +307,10 @@ export class FolderAndFilenameManagement {
         }).join("");
         // As saving makes the name: cleaned up as a path, and an extension typed in the template
         // taken off. Whether that extension is taken off does not depend on the number.
-        const first = this.cleanUpPath(join(1));
+        const first = this.cleanUpPath(join(1), "file");
         const extensionLength = first.length - (await this.validateAndRemoveExtension(first, context.file)).length;
         const nameAt = (counter: number) => {
-            const name = this.cleanUpPath(join(counter));
+            const name = this.cleanUpPath(join(counter), "file");
             return name.slice(0, name.length - extensionLength);
         };
         const keyAt = (counter: number) => normalizePath(this.combinePath(folder, nameAt(counter))).toLowerCase();
@@ -499,8 +499,7 @@ export class FolderAndFilenameManagement {
         conversionPreset?: ConversionPreset
     ): Promise<FilenamePresetPreview> {
         const extension = this.addCorrectExtension("", file, conversionPreset);
-        const dotIndex = file.name.lastIndexOf(".");
-        const originalName = dotIndex > 0 ? file.name.substring(0, dotIndex) : file.name;
+        const originalName = this.originalName(file);
 
         if (this.shouldSkipRename(file.name, preset)) {
             return { parts: [{ text: originalName }], extension, keptOriginal: true };
@@ -516,7 +515,7 @@ export class FolderAndFilenameManagement {
         const pieces = (await this.variableProcessor.resolveTemplatePieces(template, context))
             .filter(piece => piece.text !== "");
         const resolved = pieces.map(piece => piece.text).join("");
-        const name = await this.validateAndRemoveExtension(this.cleanUpPath(resolved), file);
+        const name = await this.validateAndRemoveExtension(this.cleanUpPath(resolved, "file"), file);
 
         // Saving makes the name safe, such as replacing characters a file name can't have. Where
         // that changes it, the pieces no longer match, so the card shows the safe name whole.
@@ -763,17 +762,29 @@ export class FolderAndFilenameManagement {
             newFilename = await this.processSubfolderVariables(
                 selectedFilenamePreset.customTemplate,
                 file,
-                activeFile
+                activeFile,
+                "file"
             );
 
             // Validate and remove extension if necessary
             newFilename = await this.validateAndRemoveExtension(newFilename, file);
         } else {
             // Default behavior (e.g., original filename without extension)
-            newFilename = file.name.substring(0, file.name.lastIndexOf("."));
+            newFilename = this.originalName(file);
         }
 
         return newFilename;
+    }
+
+    /**
+     * The image's own name without its extension, as "Skip rename" and a preset without a template
+     * keep it. Leading dots are taken off, as {@link sanitizeFilename} takes them off: Obsidian hides
+     * a file whose name starts with one, so the image would not be in the vault (#395).
+     */
+    private originalName(file: File | TFile): string {
+        const dotIndex = file.name.lastIndexOf(".");
+        const name = dotIndex > 0 ? file.name.substring(0, dotIndex) : file.name;
+        return name.replace(/^\.+/, "");
     }
 
     private async validateAndRemoveExtension(filename: string, file: File | TFile): Promise<string> {
@@ -924,10 +935,13 @@ export class FolderAndFilenameManagement {
         // Leading and trailing spaces are removed using trim() in the beginning of the function.
         const trimmed = filename.trim();
 
-        // Handle the case where there's no extension
+        // Handle the case where there's no extension. A dot at the start does not start one:
+        // ".trashed-photo", as Google Photos names a photo in its trash, is a name whose leading
+        // dot step 3 removes. Kept, it would hide the file from Obsidian (#395).
         const lastDotIndex = trimmed.lastIndexOf(".");
-        const extension = lastDotIndex !== -1 ? trimmed.substring(lastDotIndex) : "";
-        const baseFilename = lastDotIndex !== -1 ? trimmed.substring(0, lastDotIndex) : trimmed;
+        const hasExtension = lastDotIndex > 0;
+        const extension = hasExtension ? trimmed.substring(lastDotIndex) : "";
+        const baseFilename = hasExtension ? trimmed.substring(0, lastDotIndex) : trimmed;
 
         // 1. Remove/replace invalid characters
         // \ / : * ? " < > | - will be replaced with underscore
@@ -966,7 +980,8 @@ export class FolderAndFilenameManagement {
             sanitizedBase = sanitizedBase.substring(0, 250);
         }
 
-        return sanitizedBase + extension;
+        // Nor does a name that is all extension, such as "..png", start with a dot (#395)
+        return sanitizedBase ? sanitizedBase + extension : extension.replace(/^\.+/, "");
     }
 
     shouldSkipConversion(filename: string, preset: ConversionPreset): boolean {
@@ -1102,10 +1117,16 @@ export class FolderAndFilenameManagement {
             && !this.isRegexPattern(pattern);
     }
 
+    /**
+     * A folder or filename template worked out for the image and note, made safe as a path.
+     *
+     * @param kind - "file" for a filename template, whose last segment is the image's name.
+     */
     async processSubfolderVariables(
         template: string,
         file: File | TFile,
-        activeFile: TFile
+        activeFile: TFile,
+        kind: "folder" | "file" = "folder"
     ): Promise<string> {
         const context: VariableContext = {
             file,
@@ -1116,19 +1137,37 @@ export class FolderAndFilenameManagement {
             template,
             context
         );
-        return this.cleanUpPath(result);
+        return this.cleanUpPath(result, kind);
     }
 
-    /** A processed template made safe as a path: each segment sanitized, without extra slashes. */
-    private cleanUpPath(path: string): string {
-        const result = path
-            .replace(/\/+/g, "/")
-            .split("/")
-            .map((segment) => this.sanitizeFilename(segment))
+    /**
+     * A processed template made safe as a path: each segment sanitized, without extra slashes.
+     * A folder keeps the leading dots it is given: Obsidian hides such a folder, but plugins
+     * such as Unhide show it, and people save their images there on purpose (#305). The
+     * image's own name, the last segment of a filename template, loses them, as
+     * {@link sanitizeFilename} takes them off (#395). A folder of dots alone, such as "..",
+     * is taken out of the path, not followed.
+     */
+    private cleanUpPath(path: string, kind: "folder" | "file"): string {
+        const segments = path.replace(/\/+/g, "/").split("/");
+        const result = segments
+            .map((segment, index) => (kind === "file" && index === segments.length - 1
+                ? this.sanitizeFilename(segment)
+                : this.sanitizeFolderName(segment)))
             .join("/")
+            .replace(/\/{2,}/g, "/")
             .replace(/^\/+|\/+$/g, "");
 
         return normalizePath(result);
+    }
+
+    /** A folder's name made safe as {@link sanitizeFilename} makes a file's, with its leading dots kept. */
+    private sanitizeFolderName(name: string): string {
+        const trimmed = name.trim();
+        const withoutDots = trimmed.replace(/^\.+/, "");
+        const dots = trimmed.slice(0, trimmed.length - withoutDots.length);
+        const sanitized = this.sanitizeFilename(withoutDots);
+        return sanitized ? dots + sanitized : "";
     }
 
     /**

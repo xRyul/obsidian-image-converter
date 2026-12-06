@@ -1207,7 +1207,8 @@ export class ContextMenu extends Component {
 
 		newName = this.folderAndFilenameManagement.sanitizeFilename(newName);
 
-		if (/^[.]+$/.test(newName.trim())) {
+		// Nothing is left of a name of dots, such as ".", once its leading dots are removed
+		if (!newName.trim() || /^[.]+$/.test(newName.trim())) {
 			new Notice("Please enter a valid file name");
 			return;
 		}

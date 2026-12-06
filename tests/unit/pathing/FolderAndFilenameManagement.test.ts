@@ -641,6 +641,104 @@ describe('FolderAndFilenameManagement {counter:N}', () => {
 });
 
 // -----------------------------------------------------------------------------
+// 1c) A name that starts with a dot (#395): Google Photos names a photo in its trash
+// ".trashed-…", and Obsidian hides a file whose name starts with a dot
+// -----------------------------------------------------------------------------
+describe('FolderAndFilenameManagement names that start with a dot (#395)', () => {
+  const note = () => fakeTFile({ path: 'Notes/Note.md', name: 'Note.md', basename: 'Note' });
+  const trashed = (name = '.trashed-1767225600-IMG_0001.jpg') => new File([new Uint8Array([1])], name, { type: 'image/jpeg' });
+  const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
+  const webp = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'WEBP' } as ConversionPreset;
+  const preset = (customTemplate: string, extra: Partial<FilenamePreset> = {}): FilenamePreset => (
+    { name: 'Preset', customTemplate, skipRenamePatterns: '', conflictResolution: 'increment', ...extra }
+  );
+  const images: FolderPreset = { type: 'CUSTOM', name: 'Images', customTemplate: 'Images' };
+  const deps = () => {
+    const app = fakeApp({ vault: fakeVault() }) as any;
+    const settings = { ...DEFAULT_SETTINGS, folderPresets: [images], selectedFolderPreset: 'Images' } as any;
+    const vp = new VariableProcessor(app, settings);
+    return new FolderAndFilenameManagement(app, settings, new SupportedImageFormats(app), vp);
+  };
+
+  beforeEach(() => installMomentStub());
+
+  it.each([
+    [webp, 'trashed-1767225600-IMG_0001.webp'],
+    [none, 'trashed-1767225600-IMG_0001.jpg'],
+  ])('3.50 {imagename} saves it without the dot (%#)', async (conversion, want) => {
+    const saved = await deps().determineDestination(trashed(), note(), conversion, preset('{imagename}'), images);
+    expect(saved).toEqual({ destinationPath: 'Images', newFilename: want });
+  });
+
+  it('3.51 the name Google Photos gives, with no number in it, as in the report', async () => {
+    const saved = await deps().determineDestination(trashed('.trashed-test.jpg'), note(), webp, preset('{imagename}'), images);
+    expect(saved.newFilename).toBe('trashed-test.webp');
+  });
+
+  it('3.52 "Skip rename" keeps its name without the dot', async () => {
+    const saved = await deps().determineDestination(trashed(), note(), none, preset('x-{imagename}', { skipRenamePatterns: '.trashed-*' }), images);
+    expect(saved.newFilename).toBe('trashed-1767225600-IMG_0001.jpg');
+  });
+
+  it('3.53 {counter:N} numbers it without the dot', async () => {
+    const ffm = deps();
+    const saved = await ffm.determineDestination(trashed('.trashed-test.jpg'), note(), none, preset('{imagename}-{counter:01}'), images);
+    expect(saved.newFilename).toBe('trashed-test-01.jpg');
+    ffm.releaseCounterName(saved.counterName!);
+  });
+
+  it('3.54 a dot inside the template keeps the name it gives', async () => {
+    const saved = await deps().determineDestination(trashed(), note(), webp, preset('{notename}-{imagename}'), images);
+    expect(saved.newFilename).toBe('Note-.trashed-1767225600-IMG_0001.webp');
+  });
+
+  // #305: Obsidian hides a folder whose name starts with a dot, but plugins such as Unhide show
+  // it, and people save their images there on purpose: a folder keeps the dots it is given
+  it.each([
+    ['.image', '.image'],
+    ['Attachments/.{notename}.assets', 'Attachments/.Note.assets'],
+    ['..hidden/images', '..hidden/images'],
+  ])('3.56 the folder %s keeps its leading dots, and the image loses its own', async (customTemplate, want) => {
+    const folder: FolderPreset = { type: 'CUSTOM', name: 'Hidden', customTemplate };
+    const saved = await deps().determineDestination(trashed(), note(), webp, preset('{imagename}'), folder);
+    expect(saved).toEqual({ destinationPath: want, newFilename: 'trashed-1767225600-IMG_0001.webp' });
+  });
+
+  it('3.57 a subfolder template keeps its leading dot, and the folder card shows it', async () => {
+    const ffm = deps();
+    (ffm as any).settings.subfolderTemplate = '.assets';
+    const subfolder: FolderPreset = { type: 'SUBFOLDER', name: 'Sub' };
+    expect((await ffm.determineDestination(trashed(), note(), webp, preset('{imagename}'), subfolder)).destinationPath).toBe('Notes/.assets');
+    const custom: FolderPreset = { type: 'CUSTOM', name: 'Hidden', customTemplate: '.image/{notename}' };
+    const preview = await ffm.previewDestinationDirectory(custom, trashed(), note()) as any;
+    expect(preview.parts.map((part: any) => part.text).join('/')).toBe('.image/Note');
+  });
+
+  it('3.58 in a filename template, a folder keeps its dot and the image\'s name loses it', async () => {
+    const saved = await deps().determineDestination(trashed(), note(), none, preset('.shots/.{imagename}'), images);
+    expect(saved.newFilename).toBe('.shots/trashed-1767225600-IMG_0001.jpg');
+  });
+
+  it('3.59 a folder of dots alone is taken out of the path, not followed', async () => {
+    // followed, "sub/.." would leave no "sub" in the name
+    const saved = await deps().determineDestination(trashed(), note(), none, preset('sub/../{imagename}'), images);
+    expect(saved).toEqual({ destinationPath: 'Images', newFilename: 'sub/trashed-1767225600-IMG_0001.jpg' });
+  });
+
+  it.each(['{imagename}', '{notename}-{imagename}', 'x-{imagename}'])(
+    '3.55 the filename card shows the name saving gives, for %s',
+    async (template) => {
+      const ffm = deps();
+      const skip = template === 'x-{imagename}' ? { skipRenamePatterns: '.trashed-*' } : {};
+      const filenamePreset = preset(template, { conflictResolution: 'reuse', ...skip });
+      const saved = await ffm.determineDestination(trashed(), note(), webp, filenamePreset, images);
+      const preview = await ffm.previewFilename(filenamePreset, trashed(), note(), webp) as any;
+      expect(preview.parts.map((part: any) => part.text).join('') + preview.extension).toBe(saved.newFilename);
+    }
+  );
+});
+
+// -----------------------------------------------------------------------------
 // 2) Conflicts and rename/convert skip rules
 // -----------------------------------------------------------------------------
 describe('FolderAndFilenameManagement conflicts and rename/convert skip rules', () => {
@@ -911,6 +1009,14 @@ describe('FolderAndFilenameManagement.sanitizeFilename additional cases', () => 
     const { ffm } = makeFFMGeneric();
     expect(ffm.sanitizeFilename('  file.png  ')).toBe('file.png');
     expect(ffm.sanitizeFilename('.hiddenfile.png')).toBe('hiddenfile.png');
+    // #395: a leading dot does not start an extension, so a name with no other dot loses it too
+    expect(ffm.sanitizeFilename('.hiddenfile')).toBe('hiddenfile');
+    expect(ffm.sanitizeFilename('.trashed-test')).toBe('trashed-test');
+    expect(ffm.sanitizeFilename('..png')).toBe('png');
+    // nothing is left of a name of dots
+    expect(ffm.sanitizeFilename('.')).toBe('');
+    expect(ffm.sanitizeFilename('..')).toBe('');
+    expect(ffm.sanitizeFilename('...')).toBe('');
     expect(ffm.sanitizeFilename('file..png')).toBe('file.png'); // trailing dots in base are trimmed, resulting in file.png
   });
 

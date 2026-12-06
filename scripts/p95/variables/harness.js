@@ -24,6 +24,10 @@
 //   dialogs   "Show window": Escape on "Ask each time"'s question, and the preset window closed
 //             without Apply, end the paste with nothing saved; of two images dropped with "Always
 //             show", the one whose window is closed is not saved, the other is, and the drop ends
+//   hidden    an image whose name starts with a dot, as Google Photos names a photo in its trash
+//             (".trashed-…", #395), dropped with each of the plugin's link formats: it is saved without
+//             the dot, which would hide it from Obsidian, and its link opens it. A folder whose name starts
+//             with a dot keeps it (#305): Obsidian leaves the image out of the vault, and the drop says so
 //   general   settings put back, no uncaught errors
 //
 // The folder variables work from the note's place in the vault, so the test notes are in the vault
@@ -50,6 +54,8 @@
 	// #389: {counter}, with notes of their own and a folder of their own for their images
 	const COUNTER = "IC Counter";
 	const COUNTER_IMAGES = "IC Counter Images";
+	// #305: a folder Obsidian hides, which only the adapter can see or delete
+	const HIDDEN = ".IC Hidden";
 	const COUNTER_NOTES = ["Settings", "Reuse", "Increment", "Unset", "Alpha", "Beta", "Drop", "Ask", "Window", "Two windows"].map((name) => `${COUNTER}/${name}.md`);
 	// Deleted before each run
 	const MADE = [ROOT_NOTE, TOPIC, DOCS, GAMING, ATTACHMENTS, OUT, COUNTER, COUNTER_IMAGES];
@@ -64,6 +70,7 @@
 		{ type: "CUSTOM", name: "E2E up", customTemplate: "../images" },
 		{ type: "CUSTOM", name: "E2E misspelt", customTemplate: `${ATTACHMENTS}/{notname}` },
 		{ type: "CUSTOM", name: "E2E counter images", customTemplate: COUNTER_IMAGES },
+		{ type: "CUSTOM", name: "E2E hidden folder", customTemplate: HIDDEN },
 	];
 	const FILENAME_PRESETS = [
 		{ name: "E2E gp", customTemplate: "gp-{notename}" },
@@ -74,6 +81,7 @@
 		{ name: "E2E byproj", customTemplate: "byproj-{notename}" },
 		{ name: "E2E link", customTemplate: "link-{notename}" },
 		{ name: "E2E same name", customTemplate: "same" },
+		{ name: "E2E keep name", customTemplate: "{imagename}" },
 	].map((p) => ({ ...p, skipRenamePatterns: "", conflictResolution: "increment" }));
 	// One for each "If an output file already exists" choice, and one saved without a choice, as the
 	// settings save a new preset whose dropdown is left as it is
@@ -161,6 +169,7 @@
 			const f = app.vault.getAbstractFileByPath(p);
 			if (f) await app.vault.delete(f, true);
 		}
+		if (await app.vault.adapter.exists(HIDDEN)) await app.vault.adapter.rmdir(HIDDEN, true);
 	}
 
 	async function useSettings(settings) {
@@ -558,9 +567,10 @@
 	}
 
 	// Drops image files on the end of the note with the DevTools protocol, as dragging them from the
-	// file manager does. The files are written to the system's temp folder first, and stay there
-	// until stop(): the plugin reads a dropped file only once it saves it.
-	async function startDrop(notePath, pngs) {
+	// file manager does. The files are written to the system's temp folder first, named `names` or
+	// dropped-1.png, dropped-2.png…, and stay there until stop(): the plugin reads a dropped file only
+	// once it saves it.
+	async function startDrop(notePath, pngs, names = []) {
 		await openNote(notePath);
 		const { editor } = leaf.view;
 		const fs = require("fs");
@@ -568,7 +578,7 @@
 		const path = require("path");
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ic-counter-drop-"));
 		const files = pngs.map((png, i) => {
-			const file = path.join(dir, `dropped-${i + 1}.png`);
+			const file = path.join(dir, names[i] || `dropped-${i + 1}.png`);
 			fs.writeFileSync(file, Buffer.from(png));
 			return file;
 		});
@@ -590,8 +600,8 @@
 		}
 		return { ...saves, stop };
 	}
-	async function drop(notePath, pngs) {
-		const saves = await startDrop(notePath, pngs);
+	async function drop(notePath, pngs, names) {
+		const saves = await startDrop(notePath, pngs, names);
 		try {
 			await waitFor(() => saves.created.length >= pngs.length || saves.notices().length, 8000);
 			await wait(900);
@@ -821,6 +831,68 @@
 		});
 	}
 
+	// ---------- names that start with a dot (#395)
+
+	// Google Photos marks a photo in its trash by putting ".trashed-" in front of its name, and the file
+	// keeps that name when it is dropped. Obsidian hides a file whose name starts with a dot: saved under
+	// that name, the image would not be in the vault, and its link would open nothing.
+	async function hiddenCase(ctx, { filename, link, name, want }) {
+		setStatus(`hidden: ${ctx.case}`);
+		select("E2E images by project", filename, link);
+		const note = ctx.what;
+		await app.vault.modify(app.vault.getAbstractFileByPath(note), BASE_TEXT(note));
+		let r;
+		try {
+			r = await drop(note, [OPTS.png], [name]);
+		} catch (error) {
+			rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			return;
+		}
+		rec(ctx, "saved as", r.created.length === 1 && r.created[0] === want, savedAs(r), want);
+		const hidden = `${want.slice(0, want.lastIndexOf("/"))}/${name}`;
+		const hiddenWritten = await app.vault.adapter.exists(hidden);
+		rec(ctx, "no hidden file written", !hiddenWritten, hiddenWritten ? hidden : "none", "none");
+		if (r.created.length !== 1) return;
+		const targets = await resolvedTargets(note);
+		rec(ctx, "the link opens the saved image", targets?.length === 1 && targets[0] === want, `${lastLink(r.text)} -> ${targets ? targets.join(", ") : "no link indexed"}`, want);
+		const shown = await shownInReadingView(note, want);
+		rec(ctx, "Reading view shows it", shown.ok, shown.got, want);
+	}
+
+	// #305: a folder whose name starts with a dot keeps it, as typed, for those whose plugin shows
+	// hidden folders. Without one, Obsidian leaves the image out of the vault: the drop says so,
+	// links nothing, and the image is on disk where the notice says.
+	async function hiddenFolderCase(ctx) {
+		setStatus(`hidden: ${ctx.case}`);
+		select("E2E hidden folder", "E2E keep name", LINK_PRESETS[0].name);
+		const note = ctx.what;
+		await app.vault.modify(app.vault.getAbstractFileByPath(note), BASE_TEXT(note));
+		let r;
+		try {
+			r = await drop(note, [OPTS.png], ["photo.png"]);
+		} catch (error) {
+			rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			return;
+		}
+		const want = `"photo.png" was saved to "${HIDDEN}", but Obsidian hides folders whose names start with a dot`;
+		rec(ctx, "says the folder is hidden", r.notices.some((n) => n.startsWith(want)), r.notices.join(" | ") || "no notice", `${want}…`);
+		const link = lastLink(r.text);
+		rec(ctx, "links nothing", link === null, link || "no link", "no link");
+		const saved = `${HIDDEN}/photo.png`;
+		const onDisk = await app.vault.adapter.exists(saved);
+		rec(ctx, "the image is where the notice says", onDisk, onDisk ? saved : "not there", saved);
+	}
+
+	async function hiddenSuite() {
+		const suite = "hidden";
+		// The image keeps its own name, from the note four folders deep, saving to another top-level folder
+		for (const preset of LINK_PRESETS) {
+			const stem = `trashed-1767225600-${preset.linkFormat} ${preset.pathFormat}`;
+			await hiddenCase({ suite, case: `${preset.linkFormat} ${preset.pathFormat} · {imagename}`, what: SECRET_NOTE }, { filename: "E2E keep name", link: preset.name, name: `.${stem}.png`, want: `${ATTACHMENTS}/game1/${stem}.png` });
+		}
+		await hiddenFolderCase({ suite, case: `the folder "${HIDDEN}" (#305)`, what: SECRET_NOTE });
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -858,7 +930,7 @@
 			await useSettings({ enableDropPaste: true, modalBehavior: "never", selectedConversionPreset: "None", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 			addPresets();
 
-			const suites = { paste: pasteSuite, links: linksSuite, settings: settingsSuite, counter: counterSuite, dialogs: dialogsSuite };
+			const suites = { paste: pasteSuite, links: linksSuite, settings: settingsSuite, counter: counterSuite, dialogs: dialogsSuite, hidden: hiddenSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {

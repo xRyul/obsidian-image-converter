@@ -24,7 +24,7 @@ const DIR = "_pi/variables";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["paste", "links", "settings", "counter", "dialogs"];
+const SUITES = ["paste", "links", "settings", "counter", "dialogs", "hidden"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {

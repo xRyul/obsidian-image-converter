@@ -541,8 +541,33 @@ export default class ImageConverterPlugin extends Plugin {
 
         // The original keeps only the metadata that the setting allows.
         const fileBuffer = await transferMetadata(file, await file.arrayBuffer(), true, this.settings.metadataMode);
-        const tfile = await this.app.vault.createBinary(fullPath, fileBuffer);
-        return tfile.path;
+        const tfile = await this.createImageFile(fullPath, fileBuffer);
+        return tfile ? tfile.path : null;
+    }
+
+    /**
+     * Writes a dropped or pasted image to the vault and gives its file, or null, with a notice
+     * that says why, when Obsidian gives none. Obsidian leaves a folder whose name starts with a
+     * dot out of the vault, unless a plugin such as Unhide shows it: an image saved there is
+     * written, but there is no file to link to (#305).
+     */
+    private async createImageFile(path: string, data: ArrayBuffer): Promise<TFile | null> {
+        // Typed as a TFile, but null when Obsidian leaves the file out of the vault
+        const tfile: TFile | null = await this.app.vault.createBinary(path, data);
+        if (tfile) {
+            return tfile;
+        }
+        const segments = path.split("/");
+        const hiddenIndex = segments.findIndex((segment) => segment.startsWith("."));
+        const name = segments[segments.length - 1];
+        if (hiddenIndex === -1) {
+            new Notice(`"${name}" was saved to "${path}", but Obsidian did not add it to the vault, so it can't be linked in the note.`, 15000);
+        } else {
+            const hidden = segments.slice(0, hiddenIndex + 1).join("/");
+            const what = hiddenIndex === segments.length - 1 ? "files" : "folders";
+            new Notice(`"${name}" was saved to "${hidden}", but Obsidian hides ${what} whose names start with a dot, so it can't be linked in the note. Save images to another folder, or turn on a plugin that shows hidden ${what}, such as Unhide.`, 15000);
+        }
+        return null;
     }
 
     private dropPasteRegisterEvents() {
@@ -864,8 +889,8 @@ export default class ImageConverterPlugin extends Plugin {
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
                         const fileBuffer = await file.arrayBuffer();
-                        // Vault.createBinary returns a TFile or throws on failure (no null result).
-                        const tfile = await this.app.vault.createBinary(newFullPath, fileBuffer);
+                        const tfile = await this.createImageFile(newFullPath, fileBuffer);
+                        if (!tfile) return; // Resolve this promise
 
                         // Insert a link to the newly created (but unprocessed) file.
                         try {
@@ -946,7 +971,8 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = originalPath;
                             } else {
                                 // The converted image is used
-                                const tfile = await this.app.vault.createBinary(newFullPath, this.processedImage);
+                                const tfile = await this.createImageFile(newFullPath, this.processedImage);
+                                if (!tfile) return; // Resolve this promise
                                 linkPath = tfile.path;
                             }
 
@@ -1152,8 +1178,8 @@ export default class ImageConverterPlugin extends Plugin {
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
                         const fileBuffer = await file.arrayBuffer();
-                        // Vault.createBinary returns a TFile or throws on failure (no null result).
-                        const tfile = await this.app.vault.createBinary(newFullPath, fileBuffer);
+                        const tfile = await this.createImageFile(newFullPath, fileBuffer);
+                        if (!tfile) return; // Resolve this promise
 
                         // Insert a link to the newly created (unprocessed) file.
                         try {
@@ -1231,7 +1257,8 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = originalPath;
                             } else {
                                 // The converted image is used
-                                const tfile = await this.app.vault.createBinary(newFullPath, this.processedImage);
+                                const tfile = await this.createImageFile(newFullPath, this.processedImage);
+                                if (!tfile) return; // Resolve this promise
                                 linkPath = tfile.path;
                             }
 
