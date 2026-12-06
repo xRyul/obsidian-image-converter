@@ -15,7 +15,10 @@
 //                  without moving it to the text cursor
 //   paths          a scroll-wheel resize, a drag and the menu's size field save the new size in Markdown
 //                  links whose path has brackets (#377) or is written in <…> (#447)
-//   general        no resize frame left in any window, no errors
+//   highlight      a highlight's colour dot (Obsidian 1.14, ==🔴text==) gets no resize handles, stays
+//                  still under the pointer, a click on it opens the colour menu, and a right-click
+//                  Obsidian's menu, not the plugin's image menu (#446)
+//   general       no resize frame left in any window, no errors
 //
 // The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
 // they run. The plugin's settings are changed for the run and put back afterwards.
@@ -941,6 +944,93 @@
 		await mouseMove(2, 2);
 	}
 
+	// ---------- suite: highlight
+
+	// Obsidian 1.14 draws a highlight's colour, `==🔴text==`, as a dot the colour menu opens from: an
+	// <img class="highlight-swatch"> in a CodeMirror widget, shown while the text cursor is in the
+	// highlight. The resizer took the dot for an image and put handles round it, CodeMirror drew the
+	// widget again, and the pointer still on the dot made the resizer add them again: the line
+	// flickered, and a click on the dot opened no menu (#446). An image in the same note still gets
+	// its handles, to show the rest of the check is sound.
+	const HL_NOTE = `${DIR}/Highlight.md`;
+	const HL_IMAGE = "highlight-image.png";
+	const hlText = () => `Some text ==\u{1F534}red highlighted text== after it.\n\nImage: ![[${IMG}/${HL_IMAGE}|300]]\n\nEnd.\n`;
+	const hlDot = () => testLeaf?.view?.contentEl?.querySelector(".cm-highlight-color-widget img.highlight-swatch") || null;
+
+	async function highlightSuite() {
+		await useSettings({ ...SETTINGS, enableContextMenu: true });
+		await ensureFolder(IMG);
+		await ensureBinary(`${IMG}/${HL_IMAGE}`, await drawPng(1200, 900));
+		const ctx = { suite: "highlight", case: "colour dot", what: "a red highlight's colour dot, ==\u{1F534}text== (#446)" };
+		await openTestNote(HL_NOTE, hlText());
+		const { editor } = testLeaf.view;
+		editor.focus();
+		editor.setCursor({ line: 0, ch: editor.getLine(0).indexOf("red highlighted") + 2 });
+		await waitFor(() => hlDot(), 2000, 50);
+		await frames(2);
+		const dot = hlDot();
+		rec(ctx, "the dot is drawn while the text cursor is in the highlight", Boolean(dot), dot ? "drawn" : "not drawn", "drawn");
+		if (!dot) return;
+
+		// The pointer comes onto the dot from below it and rests there for a second
+		const content = testLeaf.view.contentEl.querySelector(".cm-content");
+		let added = 0;
+		const observer = new MutationObserver((records) => {
+			for (const r of records) added += r.addedNodes.length;
+		});
+		const b = rect(dot);
+		const x = Math.round(b.left + b.width / 2);
+		const y = Math.round(b.top + b.height / 2);
+		await mouseMove(x, y + 120);
+		await wait(150);
+		observer.observe(content, { childList: true, subtree: true });
+		await mouseMove(x, y);
+		const places = new Set();
+		let handlesSeen = 0;
+		for (let i = 0; i < 20; i++) {
+			await wait(50);
+			const now = hlDot();
+			places.add(now ? `${Math.round(rect(now).left)},${Math.round(rect(now).top)}` : "gone");
+			handlesSeen = Math.max(handlesSeen, testLeaf.view.contentEl.querySelectorAll(".cm-highlight-color-widget .image-resize-handle").length);
+			// a real pointer resting on the dot sends a move now and then
+			await mouseMove(x, y);
+		}
+		observer.disconnect();
+		rec(ctx, "hovered: no resize handles on the dot", handlesSeen === 0, handlesSeen, 0);
+		rec(ctx, "hovered: the dot stays where it is", places.size === 1 && !places.has("gone"), [...places], "one place");
+		rec(ctx, "hovered: the editor's lines stay as they are (nodes added in a second)", added <= 5, added, "5 or fewer");
+
+		// A real click on the dot opens Obsidian's colour menu
+		const before = openMenus().length;
+		await realClick(hlDot() || dot);
+		const opened = await waitFor(() => openMenus().length > before, 1500, 30);
+		const titles = opened ? [...openMenus().pop().querySelectorAll(".menu-item-title")].map((t) => t.textContent) : [];
+		rec(ctx, "clicked: the colour menu opens", opened && titles.length > 1, opened ? titles : "no menu", "a menu of colours");
+		await closeMenus();
+
+		// A right-click on the dot opens Obsidian's editor menu. Image Converter's image menu, with its
+		// Cut and "Delete image and link", is not for the dot
+		await realClick(hlDot() || dot, "right");
+		const rightMenu = (await waitFor(() => openMenus().length > 0, 1500, 30)) ? openMenus().pop() : null;
+		const ours = Boolean(rightMenu?.querySelector(".image-converter-contextmenu-info-container"));
+		const rightGot = !rightMenu ? "no menu" : ours ? "Image Converter's image menu" : [...rightMenu.querySelectorAll(".menu-item-title")].map((t) => t.textContent).slice(0, 6);
+		rec(ctx, "right-clicked: Obsidian's menu opens, not Image Converter's", Boolean(rightMenu) && !ours, rightGot, "Obsidian's editor menu");
+		await closeMenus();
+		rec(ctx, "the note's text is as it was", editor.getValue() === hlText(), editor.getValue().split("\n")[0], hlText().split("\n")[0]);
+
+		// The image in the same note still gets its handles
+		const img = await bringIntoView(HL_IMAGE);
+		if (!img) return rec(ctx, "the image in the note is drawn", false, "not drawn", "drawn");
+		await mouseMove(2, 2);
+		await wait(100);
+		const ib = rect(img);
+		await mouseMove(Math.round(ib.left + ib.width / 2), Math.round(ib.top + ib.height / 2));
+		await wait(OPTS.interactionWaitMs);
+		const handles = img.closest(".image-resize-container")?.querySelectorAll(".image-resize-handle").length ?? 0;
+		rec(ctx, "an image in the same note still gets its handles", handles === 8, handles, 8);
+		await mouseMove(2, 2);
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1142,6 +1232,13 @@
 				await pathsSuite();
 			} catch (error) {
 				rec({ suite: "paths" }, "no error", false, String(error?.stack || error), "no error");
+			}
+
+			// ---------- highlight
+			try {
+				await highlightSuite();
+			} catch (error) {
+				rec({ suite: "highlight" }, "no error", false, String(error?.stack || error), "no error");
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
