@@ -668,6 +668,9 @@ export default class ImageConverterPlugin extends Plugin {
         // - Create an array of promises, each responsible for processing one file.
         // - This allows for sequential processing, avoiding concurrency issues.
         const filePromises = supportedFiles.map(async (file) => {
+            // The name {counter:N} reserves for this image, freed as soon as it is saved or has
+            // failed, not once the whole drop is done
+            let counterName: string | undefined;
             try {
                 // Check modal behavior setting
                 const { modalBehavior } = this.settings;
@@ -761,7 +764,7 @@ export default class ImageConverterPlugin extends Plugin {
                 let newFilename: string;
 
                 try {
-                    ({ destinationPath, newFilename } = await this.folderAndFilenameManagement.determineDestination(
+                    ({ destinationPath, newFilename, counterName } = await this.folderAndFilenameManagement.determineDestination(
                         file,
                         activeFile,
                         selectedConversionPreset,
@@ -987,6 +990,8 @@ export default class ImageConverterPlugin extends Plugin {
                 const errorMessage = error instanceof Error ? error.message : String(error);
                 console.error("An unexpected error occurred:", errorMessage);
                 new Notice('An unexpected error occurred. Check console for details.');
+            } finally {
+                if (counterName) this.folderAndFilenameManagement.releaseCounterName(counterName);
             }
         });
 
@@ -1022,6 +1027,9 @@ export default class ImageConverterPlugin extends Plugin {
         // Step 3: Map Files to Processing Promises
         // - Create an array of promises, each responsible for processing one pasted file.
         const filePromises = supportedFiles.map(async (file) => {
+            // The name {counter:N} reserves for this image, freed as soon as it is saved or has
+            // failed, not once the whole paste is done
+            let counterName: string | undefined;
             // Check modal behavior setting
             const { modalBehavior } = this.settings;
             let showModal = modalBehavior === "always";
@@ -1114,7 +1122,7 @@ export default class ImageConverterPlugin extends Plugin {
                 let newFilename: string;
 
                 try {
-                    ({ destinationPath, newFilename } = await this.folderAndFilenameManagement.determineDestination(
+                    ({ destinationPath, newFilename, counterName } = await this.folderAndFilenameManagement.determineDestination(
                         file,
                         activeFile,
                         selectedConversionPreset,
@@ -1338,6 +1346,7 @@ export default class ImageConverterPlugin extends Plugin {
                 console.error("An unexpected error occurred:", errorMessage);
                 new Notice('An unexpected error occurred. Check console for details.');
             } finally {
+                if (counterName) this.folderAndFilenameManagement.releaseCounterName(counterName);
                 // Clear memory after processing
                 this.clearMemory();
             }

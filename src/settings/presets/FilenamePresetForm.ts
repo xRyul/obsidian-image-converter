@@ -2,6 +2,7 @@ import { Setting, ButtonComponent, TextComponent, debounce } from "obsidian";
 import ImageConverterPlugin from "../../main";
 import { SettingsPreviewContext } from "../SettingsPreviewContext";
 import { FilenamePreset } from "../types";
+import { hasCounter } from "../../FolderAndFilenameManagement";
 
 /** Form fields of a filename preset. */
 export class FilenamePresetForm {
@@ -75,7 +76,11 @@ export class FilenamePresetForm {
                     previewEl.removeClass("is-error");
                     previewEl.setText("…");
                 }
-                const processedPath = await this.plugin.variableProcessor.processTemplate(templateValue, ctx);
+                // {counter:N} shows the number the next image gets; showing it takes none
+                const counter = hasCounter(templateValue)
+                    ? await this.plugin.folderAndFilenameManagement.previewCounter(templateValue, ctx)
+                    : undefined;
+                const processedPath = await this.plugin.variableProcessor.processTemplate(templateValue, { ...ctx, counter });
                 // A later update may have run while this one waited: it shows the template as it is now
                 if (customTemplateText.getValue() !== templateValue) return;
                 previewEl.removeClass("is-error");

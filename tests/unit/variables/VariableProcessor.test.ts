@@ -385,13 +385,13 @@ describe('VariableProcessor time and counters', () => {
     expect(out).toBe('2025-01-12|2024-12-29');
   });
 
-  it('2.40 counter increments per folder and is zero-padded', async () => {
+  it('2.40 counter gives the number it is given, zero-padded, and keeps no count of its own (#389)', async () => {
     const file = new File([new Uint8Array([1])], 'f.png', { type: 'image/png' });
     const ctx = { file, activeFile: activeNote };
-    const first = await processor.processTemplate('{counter:000}', ctx);
-    const second = await processor.processTemplate('{counter:000}', ctx);
-    expect(first).toBe('001');
-    expect(second).toBe('002');
+    expect(await processor.processTemplate('{counter:000}', ctx)).toBe('001');
+    expect(await processor.processTemplate('{counter:000}', ctx)).toBe('001');
+    expect(await processor.processTemplate('{counter:000}-{counter:0}', { ...ctx, counter: 12 })).toBe('012-12');
+    expect(await processor.processTemplate('{counter:00}', { ...ctx, counter: 1234 })).toBe('1234');
   });
 });
 

@@ -482,6 +482,165 @@ describe('FolderAndFilenameManagement destination resolution', () => {
 });
 
 // -----------------------------------------------------------------------------
+// 1b) {counter:N}: the next number for a name, from the files in the folder (#389, #211)
+// -----------------------------------------------------------------------------
+describe('FolderAndFilenameManagement {counter:N}', () => {
+  const note = () => fakeTFile({ path: 'Notes/Note.md', name: 'Note.md', basename: 'Note' });
+  const image = () => new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+  const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
+  const webp = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'WEBP' } as ConversionPreset;
+  const counterPreset = (customTemplate = '{notename}-{counter:001}', conflictResolution: 'reuse' | 'increment' = 'reuse'): FilenamePreset => (
+    { name: 'Counter', customTemplate, skipRenamePatterns: '', conflictResolution }
+  );
+  const imagesFolder: FolderPreset = { type: 'CUSTOM', name: 'Images', customTemplate: 'Images' };
+
+  // A vault with these files in Images/, and the Images folder preset selected
+  function makeCounterDeps(names: string[] = []) {
+    const folder = fakeTFolder({ path: 'Images' });
+    const files = names.map(name => fakeTFile({ path: `Images/${name}`, parent: folder }));
+    (folder as any).children = [...files];
+    const vault = fakeVault({ files, folders: [folder] });
+    const app = fakeApp({ vault }) as any;
+    const settings = { ...DEFAULT_SETTINGS, folderPresets: [imagesFolder], selectedFolderPreset: 'Images' } as any;
+    const vp = new VariableProcessor(app, settings);
+    const ffm = new FolderAndFilenameManagement(app, settings, new SupportedImageFormats(app), vp);
+    const add = (name: string) => (folder as any).children.push(fakeTFile({ path: `Images/${name}`, parent: folder }));
+    return { ffm, vp, add };
+  }
+  const next = (ffm: FolderAndFilenameManagement, template = '{notename}-{counter:001}') => ffm.nextCounter(template, { file: image(), activeFile: note() }, 'Images');
+  const save = async (ffm: FolderAndFilenameManagement, preset = counterPreset(), conversion = none) => (
+    await ffm.determineDestination(image(), note(), conversion, preset, imagesFolder)
+  );
+
+  it('3.30 an empty folder starts at 1, padded as the template says', async () => {
+    const { ffm } = makeCounterDeps();
+    expect(await next(ffm)).toBe(1);
+    expect((await save(ffm)).newFilename).toBe('Note-001.png');
+  });
+
+  it('3.31 goes on from the highest number the name has in the folder, after a restart too', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png', 'Note-002.png']);
+    expect(await next(ffm)).toBe(3);
+    // the next image is never given a name an image already has, whatever the conflict setting
+    for (const conflict of ['reuse', 'increment'] as const) {
+      const saved = await save(ffm, counterPreset(undefined, conflict));
+      expect(saved.newFilename).toBe('Note-003.png');
+      ffm.releaseCounterName(saved.counterName!);
+    }
+  });
+
+  it('3.32 counts each name on its own, so each note numbers its own images (#211)', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png', 'Other-007.png', 'Note-photo-009.png', 'Note-01.png']);
+    expect(await next(ffm)).toBe(2);
+    expect(await next(ffm, '{notename}-photo-{counter:001}')).toBe(10);
+  });
+
+  it('3.33 does not give a deleted image\'s number again while higher ones are there', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png', 'Note-005.png']);
+    expect(await next(ffm)).toBe(6);
+  });
+
+  it('3.34 compares names whatever their extension and case, and past the padding', async () => {
+    const { ffm } = makeCounterDeps(['note-001.WEBP', 'Note-002.jpg', 'Note-1000.png']);
+    expect(await next(ffm)).toBe(1001);
+    expect((await save(ffm, counterPreset(), webp)).newFilename).toBe('Note-1001.webp');
+  });
+
+  it('3.35 showing the name takes no number: previews and nextCounter change nothing (#389)', async () => {
+    const { ffm, vp } = makeCounterDeps(['Note-001.png']);
+    const context = { file: image(), activeFile: note() };
+    for (let i = 0; i < 3; i++) {
+      expect(await next(ffm)).toBe(2);
+      expect(await ffm.previewCounter('{notename}-{counter:001}', context)).toBe(2);
+      const preview = await ffm.previewFilename(counterPreset(), image(), note(), none) as any;
+      expect(preview.parts).toEqual([{ text: 'Note', source: '{notename}' }, { text: '-' }, { text: '002', source: '{counter:001}' }]);
+      expect(await vp.processTemplate('{counter:001}', context)).toBe('001');
+    }
+    expect((await save(ffm)).newFilename).toBe('Note-002.png');
+  });
+
+  it('3.36 images saved at the same time each take a number, until their names are freed', async () => {
+    const { ffm, add } = makeCounterDeps(['Note-001.png']);
+    const [first, second] = await Promise.all([save(ffm), save(ffm)]);
+    expect([first.newFilename, second.newFilename].sort()).toEqual(['Note-002.png', 'Note-003.png']);
+    expect(first.counterName).toBe(`images/${first.newFilename.replace('.png', '').toLowerCase()}`);
+    // one is saved, the other failed: its number is free again
+    add(first.newFilename);
+    ffm.releaseCounterName(first.counterName!);
+    ffm.releaseCounterName(second.counterName!);
+    expect(await next(ffm)).toBe(first.newFilename === 'Note-002.png' ? 3 : 2);
+  });
+
+  it('3.37 the other variables are worked out once for every number tried', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png']);
+    const { newFilename } = await save(ffm, counterPreset('{randomHex:6}-{counter:01}'));
+    expect(newFilename).toMatch(/^[0-9a-f]{6}-01\.png$/);
+  });
+
+  it('3.38 an extension typed in the template is taken off, as for other names', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png']);
+    expect((await save(ffm, counterPreset('{notename}-{counter:001}.png'))).newFilename).toBe('Note-002.png');
+  });
+
+  it('3.39 a template without {counter:N} has no number and reserves nothing', async () => {
+    const { ffm } = makeCounterDeps();
+    expect(await next(ffm, '{notename}')).toBeUndefined();
+    expect((await save(ffm, counterPreset('{notename}'))).counterName).toBeUndefined();
+  });
+
+  it('3.41 a name cut to 250 characters before its counter is used as it is, without a search that never ends', async () => {
+    // sanitizeFilename cuts a name to 250 characters, and here the counter with it, so every
+    // number gives the same name, which the folder has already
+    const cut = 'a'.repeat(250);
+    const template = `${'a'.repeat(260)}-{counter:001}`;
+    const { ffm } = makeCounterDeps([`${cut}.png`]);
+    expect(await next(ffm, template)).toBe(1);
+    expect(await ffm.previewCounter(template, { file: image(), activeFile: note() })).toBe(1);
+    // two images saved at the same time, one of them holding the name while the other looks
+    const [first, second] = await Promise.all([save(ffm, counterPreset(template)), save(ffm, counterPreset(template))]);
+    expect([first.newFilename, second.newFilename]).toEqual([`${cut}.png`, `${cut}.png`]);
+  });
+
+  it('3.42 a name cut to 250 characters after its first digits ends the search too, on a name that is taken', async () => {
+    // 249 characters, then one digit: 1 to 9 fit, and from 10 on the cut leaves only the first
+    // digit, so every number gives one of the names 1 to 9, which the folder has
+    const fixed = 'b'.repeat(249);
+    const template = `${fixed}{counter:1}`;
+    const { ffm } = makeCounterDeps(Array.from({ length: 9 }, (_, i) => `${fixed}${i + 1}.png`));
+    const counter = await next(ffm, template);
+    // one more than the 9 images, then one try for each of them, at most
+    expect(counter).toBeLessThanOrEqual(19);
+    // saving then handles the taken name as for any other template
+    expect((await save(ffm, counterPreset(template, 'increment'))).newFilename).toMatch(new RegExp(`^${fixed}\\d\\.png$`));
+  });
+
+  it('3.43 a name cut after its first digits still gets a free number while there is one', async () => {
+    const fixed = 'b'.repeat(249);
+    const { ffm } = makeCounterDeps(Array.from({ length: 8 }, (_, i) => `${fixed}${i + 1}.png`));
+    expect(await next(ffm, `${fixed}{counter:1}`)).toBe(9);
+  });
+
+  it('3.44 a name is freed again when working out the destination fails after reserving it', async () => {
+    const { ffm } = makeCounterDeps();
+    // "Add number suffix" asks the vault whether the name is taken, and here that fails
+    (ffm as any).app.vault.adapter.exists = vi.fn(async () => { throw new Error('disk gone'); });
+    await expect(save(ffm, counterPreset(undefined, 'increment'))).rejects.toThrow('disk gone');
+    expect(await next(ffm)).toBe(1);
+  });
+
+  it.each([
+    ['CUSTOM', { type: 'CUSTOM', name: 'C', customTemplate: 'Images/{counter:001}' }],
+    ['SUBFOLDER', { type: 'SUBFOLDER', name: 'S' }],
+  ] as const)('3.40 a %s folder template with {counter:N} is refused', async (_type, folder) => {
+    const { ffm } = makeCounterDeps();
+    (ffm as any).settings.subfolderTemplate = 'shots-{counter:01}';
+    const result = ffm.validateFolderTemplate((folder as any).customTemplate ?? 'shots-{counter:01}', { file: image(), activeFile: note() }, folder.type === 'SUBFOLDER' ? 'note' : 'vault');
+    expect(result.errors.join(' ')).toMatch(/Cannot use \{counter:0*1\} in a folder template/);
+    await expect(ffm.determineDestination(image(), note(), none, counterPreset('{notename}'), folder as FolderPreset)).rejects.toThrow(/validation failed/i);
+  });
+});
+
+// -----------------------------------------------------------------------------
 // 2) Conflicts and rename/convert skip rules
 // -----------------------------------------------------------------------------
 describe('FolderAndFilenameManagement conflicts and rename/convert skip rules', () => {

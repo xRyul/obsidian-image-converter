@@ -10,7 +10,15 @@ const moment: MomentModule = obsidianMomentModule as unknown as MomentModule;
 export interface VariableContext {
     file: TFile | File;
     activeFile: TFile;
+    /**
+     * The number `{counter:N}` gives. FolderAndFilenameManagement works it out from the files
+     * already in the image's folder (see its `nextCounter`); without one, `{counter:N}` gives 1.
+     */
+    counter?: number;
 }
+
+/** `{counter:N}`, the zeros or digits after the colon setting how many digits the number has. */
+export const COUNTER_PATTERN = /\{counter:(\d+)\}/g;
 
 /** A piece of a processed template: text from the template, or the value of one of its variables. */
 export interface TemplatePiece {
@@ -70,8 +78,6 @@ export function getPlatformName(): string {
 }
 
 export class VariableProcessor {
-
-    private counters: Map<string, number> = new Map();
 
     // Image-content MD5 by file. A paste runs the folder and filename templates separately,
     // and the settings preview reruns on every keystroke, so without this the same image
@@ -513,8 +519,8 @@ export class VariableProcessor {
         },
         {
             name: "{counter:00X}",
-            description: "An auto-incrementing counter (padded with zeros) for the folder. X determines the padding.",
-            example: "{counter:001} -> 005 (if it's the fifth image in the folder)",
+            description: "The next number for this name in the image's folder: one more than the highest number an image with this name has there, so each name counts from 1. The number of digits after the colon sets the padding with zeros. Use it in a filename template.",
+            example: "{counter:001} -> 003 (in {notename}-{counter:001}, when MyNote-001 and MyNote-002 are there)",
         },
         {
             name: "{MD5:image}",
@@ -946,15 +952,10 @@ export class VariableProcessor {
             variables[hexMatch[0]] = this.generateRandomHex(size);
         }
 
-        // Handle {counter:00X}
-        const counterPattern = /{counter:(\d+)}/g;
-        let counterMatch;
-        while ((counterMatch = counterPattern.exec(template)) !== null) {
-            const padding = counterMatch[1].length;
-            variables[counterMatch[0]] = await this.getNextCounter(
-                activeFile.parent?.path || "",
-                padding
-            );
+        // {counter:00X}: the number the caller worked out from the image's folder. Showing a name
+        // in the settings takes no number, so this keeps no count of its own.
+        for (const [token, digits] of template.matchAll(COUNTER_PATTERN)) {
+            variables[token] = String(context.counter ?? 1).padStart(digits.length, "0");
         }
 
         // --- Handle {date:FORMAT} and basic date/time variables ---
@@ -1443,17 +1444,6 @@ export class VariableProcessor {
             .map((byte) => byte.toString(16).padStart(2, "0"))
             .join("")
             .substring(0, size); // Trim in case size is odd
-    }
-
-    private async getNextCounter(
-        folderPath: string,
-        padding: number
-    ): Promise<string> {
-        const counterKey = `counter-${folderPath}`;
-        let counter = this.counters.get(counterKey) || 0;
-        counter++;
-        this.counters.set(counterKey, counter);
-        return counter.toString().padStart(padding, "0");
     }
 
     private async generateMD5(input: string | Uint8Array): Promise<string> {

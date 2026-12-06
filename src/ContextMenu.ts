@@ -17,7 +17,7 @@ import {
 // Required for path manipulation; Obsidian runs on Electron with Node.js support
 import { joinVaultPath, parseVaultPath, vaultDirname } from "./utils/vaultPath";
 import ImageConverterPlugin from "./main";
-import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
+import { FolderAndFilenameManagement, hasCounter } from "./FolderAndFilenameManagement";
 import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { ImageAnnotationModal } from "./ImageAnnotation";
@@ -1189,15 +1189,16 @@ export class ContextMenu extends Component {
 		let newDirectoryPath = pathInput.value;
 
 		// --- Process variables in the input fields ---
+		// The folder first: {counter:N} in the name takes the next number in that folder
 		const variableContext: VariableContext = { file, activeFile };
-		newName = await this.variableProcessor.processTemplate(
-			newName,
-			variableContext
-		);
 		newDirectoryPath = await this.variableProcessor.processTemplate(
 			newDirectoryPath,
 			variableContext
 		);
+		const counter = hasCounter(newName)
+			? await this.folderAndFilenameManagement.nextCounter(newName, variableContext, newDirectoryPath)
+			: undefined;
+		newName = await this.variableProcessor.processTemplate(newName, { ...variableContext, counter });
 
 		if (!newName.trim()) {
 			new Notice("Please enter a new file name.");

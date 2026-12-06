@@ -189,7 +189,7 @@ SHA-256 supports the special `image` type (hashes the image file content). The t
 ### Random Identifiers
 
 - `{randomHex:6}` - Random hex string e.g.: "A1B2C3"
-- `{counter:000}` - Incremental counter e.g.: "001", "002", "003"
+- `{counter:000}` - The next number for this name in the image's folder, e.g. "001", "002", "003". It is one more than the highest number an image with the same name already has there, so `{notename}-{counter:001}` numbers each note's images from 001, and the count goes on after Obsidian restarts. A deleted image's number is not given again while higher numbers are there. The digits after the colon set the padding with zeros. Use it in a filename template: a folder template with `{counter:…}` is refused
 - `{random}` - Random alphanumeric e.g.: "x7k9m2"
 - `{uuid}` - Random UUID e.g.: "550e8400-e29b-41d4-a716-446655440000"
 

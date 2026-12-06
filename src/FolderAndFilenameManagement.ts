@@ -8,7 +8,7 @@ import {
     FilenamePreset,
     ConversionPreset,
 } from "./settings/types";
-import { VariableProcessor, VariableContext } from "./VariableProcessor";
+import { VariableProcessor, VariableContext, COUNTER_PATTERN } from "./VariableProcessor";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { getVaultConfigString } from "./utils/vaultConfig";
 import { extensionForFormat } from "./utils/imageExtension";
@@ -58,7 +58,22 @@ function dotFolderErrors(template: string, base: FolderTemplateBase): string[] {
     });
 }
 
-/** A folder template's errors: those of its variables, and any "." or ".." folder in it. */
+/** Whether a template has `{counter:N}`. */
+export function hasCounter(template: string): boolean {
+    // search() ignores the pattern's lastIndex, which test() and exec() would carry over
+    return template.search(COUNTER_PATTERN) !== -1;
+}
+
+/**
+ * Why `{counter:N}` is refused in a folder template: it numbers the images that have one name in
+ * one folder, and a folder template is worked out before there is a folder to count in.
+ */
+function counterFolderErrors(template: string): string[] {
+    const tokens = new Set([...template.matchAll(COUNTER_PATTERN)].map(([token]) => token));
+    return [...tokens].map(token => `Cannot use ${token} in a folder template - it numbers the images in a folder. Use it in the filename template.`);
+}
+
+/** A folder template's errors: those of its variables, any "." or ".." folder in it, and any {counter:N}. */
 export function validateFolderTemplate(
     variableProcessor: VariableProcessor,
     template: string,
@@ -68,6 +83,7 @@ export function validateFolderTemplate(
     const errors = [
         ...variableProcessor.validateTemplate(template, context).errors,
         ...dotFolderErrors(template, base),
+        ...counterFolderErrors(template),
     ];
     return { valid: errors.length === 0, errors };
 }
@@ -97,7 +113,20 @@ function plainParts(folder: string): PreviewPart[] {
     return normalized === "" || normalized === "/" ? [] : [{ text: normalized }];
 }
 
+/** A file's path without its extension, in lower case, to compare names whatever their format. */
+function nameKey(file: TFile): string {
+    const path = file.extension ? file.path.slice(0, -(file.extension.length + 1)) : file.path;
+    return path.toLowerCase();
+}
+
 export class FolderAndFilenameManagement {
+    /**
+     * The names `{counter:N}` gave images that are still being saved, as {@link nameKey} writes
+     * them. Images dropped or pasted together are saved at the same time, and each must take a
+     * number of its own before any of them is in the vault.
+     */
+    private readonly pendingCounterNames = new Set<string>();
+
     constructor(
         private app: App,
         private settings: ImageConverterSettings,
@@ -164,7 +193,7 @@ export class FolderAndFilenameManagement {
         selectedConversionPreset: ConversionPreset,
         selectedFilenamePreset: FilenamePreset,
         selectedFolderPreset: FolderPreset
-    ): Promise<{ destinationPath: string; newFilename: string }> {
+    ): Promise<{ destinationPath: string; newFilename: string; counterName?: string }> {
         // Step 0: Validate templates before processing
         this.validateTemplates(file, activeFile, selectedFilenamePreset, selectedFolderPreset);
 
@@ -178,6 +207,7 @@ export class FolderAndFilenameManagement {
 
         let newFilename: string;
         let shouldSkipRename = false;
+        let counterName: string | undefined;
 
         // Step 2: Handle filename generation based on whether we should skip renaming
         if (selectedFilenamePreset && this.shouldSkipRename(file.name, selectedFilenamePreset)) {
@@ -187,31 +217,144 @@ export class FolderAndFilenameManagement {
 
         } else {
             // Normal case - generate a new filename according to preset
-            newFilename = await this.generateNewFilename(
+            ({ name: newFilename, counterName } = await this.generateFilename(
                 selectedFilenamePreset,
                 file,
-                activeFile
-            );
+                activeFile,
+                destinationDir
+            ));
         }
 
-        // Apply conflict resolution (only if NOT skipping rename)
-        if (!shouldSkipRename) {
-            newFilename = await this.handleNameConflicts(
-                destinationDir,
-                newFilename,
-                selectedFilenamePreset?.conflictResolution || "reuse"
-            );
+        try {
+            // Apply conflict resolution (only if NOT skipping rename)
+            if (!shouldSkipRename) {
+                newFilename = await this.handleNameConflicts(
+                    destinationDir,
+                    newFilename,
+                    selectedFilenamePreset?.conflictResolution || "reuse"
+                );
+            }
+
+            // Step 3: Add the appropriate file extension based on conversion settings
+            newFilename = this.addCorrectExtension(newFilename, file, selectedConversionPreset);
+        } catch (error) {
+            // The caller gets no name to free when this fails, so it is freed here
+            if (counterName) this.releaseCounterName(counterName);
+            throw error;
         }
 
-        // Step 3: Add the appropriate file extension based on conversion settings
-        newFilename = this.addCorrectExtension(newFilename, file, selectedConversionPreset);
 
-
-        // Step 4: Return both the destination path and final filename
+        // Step 4: Return both the destination path and final filename, and the name {counter:N}
+        // reserved, which the caller frees with releaseCounterName once the image is saved or has failed
         return {
             destinationPath: destinationDir,
-            newFilename
+            newFilename,
+            ...(counterName ? { counterName } : {}),
         };
+    }
+
+    /** Frees a name {@link determineDestination} reserved for `{counter:N}`, once its image is saved or has failed. */
+    releaseCounterName(name: string): void {
+        this.pendingCounterNames.delete(name);
+    }
+
+    /**
+     * The number `{counter:N}` gives an image that the filename template names in `folder`: one
+     * more than the highest number a file there has in that place of the name. So each name counts
+     * from 1, the count goes on after Obsidian restarts, and a deleted image's number is not given
+     * again while higher ones are there. Names are compared without their extension, so an image
+     * converted to another format goes on from the others, and names reserved for images still
+     * being saved count as taken. Nothing changes: the settings call it to show the next name.
+     * Undefined for a template without `{counter:N}`.
+     */
+    async nextCounter(template: string, context: VariableContext, folder: string): Promise<number | undefined> {
+        if (!hasCounter(template)) return undefined;
+        return (await this.counterName(template, context, folder)).counter;
+    }
+
+    /**
+     * The number {@link nextCounter} gives in the folder a folder preset saves the image to, the
+     * selected one by default, worked out as the preset's card does, without changing the vault.
+     * For the settings and the drop dialog, which show the name before there is an image to save.
+     */
+    async previewCounter(template: string, context: VariableContext, folderPreset?: FolderPreset): Promise<number | undefined> {
+        if (!hasCounter(template)) return undefined;
+        const preset = folderPreset ?? this.settings.folderPresets.find(folder => folder.name === this.settings.selectedFolderPreset);
+        if (!preset) return undefined;
+        const preview = await this.previewDestinationDirectory(preset, context.file, context.activeFile);
+        if ("error" in preview) return undefined;
+        const folder = preview.parts.length ? preview.parts.map(part => part.text).join("/") : "/";
+        return this.nextCounter(template, context, folder);
+    }
+
+    /**
+     * A filename template with `{counter:N}`, worked out for `folder`: the number, the name it gives
+     * (as {@link generateFilename} returns it, without extension) and that name's key. The other
+     * variables are worked out once, so a {timestamp} or {randomHex} is the same for each number tried.
+     * With `reserve`, the name is reserved in the same step as its number is chosen, with no await
+     * between them, so an image saved at the same time cannot choose it too.
+     */
+    private async counterName(
+        template: string,
+        context: VariableContext,
+        folder: string,
+        reserve = false
+    ): Promise<{ counter: number; name: string; key: string }> {
+        const pieces = await this.variableProcessor.resolveTemplatePieces(template, context);
+        const join = (counter: number) => pieces.map(piece => {
+            const digits = piece.variable?.match(/^\{counter:(\d+)\}$/)?.[1];
+            return digits === undefined ? piece.text : String(counter).padStart(digits.length, "0");
+        }).join("");
+        // As saving makes the name: cleaned up as a path, and an extension typed in the template
+        // taken off. Whether that extension is taken off does not depend on the number.
+        const first = this.cleanUpPath(join(1));
+        const extensionLength = first.length - (await this.validateAndRemoveExtension(first, context.file)).length;
+        const nameAt = (counter: number) => {
+            const name = this.cleanUpPath(join(counter));
+            return name.slice(0, name.length - extensionLength);
+        };
+        const keyAt = (counter: number) => normalizePath(this.combinePath(folder, nameAt(counter))).toLowerCase();
+
+        // A name longer than 250 characters is cut (see sanitizeFilename), and the counter can be
+        // cut off with it. Every number then gives the same name, so there is no number to look
+        // for: the name is used as it is, as a template without {counter:N} would be.
+        if (keyAt(1) === keyAt(2)) {
+            const key = keyAt(1);
+            if (reserve) this.pendingCounterNames.add(key);
+            return { counter: 1, name: nameAt(1), key };
+        }
+
+        // The names already taken in the folder the name is in (a filename template can add folders)
+        const firstPath = normalizePath(this.combinePath(folder, nameAt(1)));
+        const slash = firstPath.lastIndexOf("/");
+        const parent = this.app.vault.getAbstractFileByPath(slash === -1 ? "/" : firstPath.slice(0, slash));
+        const taken = new Set(this.pendingCounterNames);
+        if (parent instanceof TFolder) {
+            for (const child of parent.children) {
+                if (child instanceof TFile) taken.add(nameKey(child));
+            }
+        }
+
+        // A number in a taken name is the counter's when the template gives that name for it
+        let highest = 0;
+        for (const key of taken) {
+            const name = key.slice(key.lastIndexOf("/") + 1);
+            for (const [digits] of name.matchAll(/\d+/g)) {
+                const number = Number(digits);
+                if (number > highest && Number.isSafeInteger(number) && keyAt(number) === key) highest = number;
+            }
+        }
+        // The first number after the highest whose name is free. While each number gives a name
+        // of its own, one of the next taken.size + 1 numbers is free. When the cut leaves only the
+        // first digits of a longer number, as when 249 characters come before {counter:1},
+        // numbers from 10 on give the names of 1 to 9 again: the search then stops at the last
+        // of those tries, and saving handles the taken name as for any other template.
+        let counter = highest + 1;
+        const last = highest + taken.size + 1;
+        while (counter < last && taken.has(keyAt(counter))) counter++;
+        const key = keyAt(counter);
+        if (reserve) this.pendingCounterNames.add(key);
+        return { counter, name: nameAt(counter), key };
     }
 
     private async getDestinationDirectory(
@@ -365,10 +508,11 @@ export class FolderAndFilenameManagement {
         const template = preset.customTemplate;
         if (!template) return { parts: [{ text: originalName }], extension };
 
-        const context: VariableContext = { file, activeFile };
-        const validation = this.variableProcessor.validateTemplate(template, context);
+        const validation = this.variableProcessor.validateTemplate(template, { file, activeFile });
         if (!validation.valid) return { error: validation.errors.join(" ") };
 
+        // {counter:N} shows the number the next image saved with the selected folder preset gets
+        const context: VariableContext = { file, activeFile, counter: await this.previewCounter(template, { file, activeFile }) };
         const pieces = (await this.variableProcessor.resolveTemplatePieces(template, context))
             .filter(piece => piece.text !== "");
         const resolved = pieces.map(piece => piece.text).join("");
@@ -589,11 +733,29 @@ export class FolderAndFilenameManagement {
         return finalFilename;
     }
 
-    async generateNewFilename(
+    /**
+     * The name, without extension, a filename preset gives an image saved in `folder`. A template
+     * with `{counter:N}` takes the next number there, and reserves the name it gives, as `counterName`,
+     * until the caller frees it with {@link releaseCounterName}.
+     */
+    private async generateFilename(
         selectedFilenamePreset: FilenamePreset,
         file: File,
         activeFile: TFile,
-        selectedConversionPreset?: ConversionPreset
+        folder: string
+    ): Promise<{ name: string; counterName?: string }> {
+        const template = selectedFilenamePreset?.customTemplate;
+        if (template && hasCounter(template)) {
+            const { name, key } = await this.counterName(template, { file, activeFile }, folder, true);
+            return { name, counterName: key };
+        }
+        return { name: await this.generateNewFilename(selectedFilenamePreset, file, activeFile) };
+    }
+
+    async generateNewFilename(
+        selectedFilenamePreset: FilenamePreset,
+        file: File,
+        activeFile: TFile
     ): Promise<string> {
         let newFilename = file.name;
 

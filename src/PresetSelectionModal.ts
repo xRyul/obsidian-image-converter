@@ -10,7 +10,7 @@ import { AvailableVariablesModal } from "./settings/modals/AvailableVariablesMod
 import { LinkFormatPreset } from "./settings/LinkFormatSettings";
 import { NonDestructiveResizePreset } from "./settings/NonDestructiveResizeSettings";
 import { VariableProcessor } from "./VariableProcessor";
-import { validateFolderTemplate } from "./FolderAndFilenameManagement";
+import { hasCounter, validateFolderTemplate } from "./FolderAndFilenameManagement";
 import ImageConverterPlugin from "./main";
 
 export class PresetSelectionModal extends Modal {
@@ -686,11 +686,15 @@ export class PresetSelectionModal extends Modal {
                         )
                         : "";
 
+                    // {counter:N} shows the number the image gets in the folder it is saved to
+                    const counterFolder = folderTemplate
+                        ? { type: "CUSTOM" as const, name: "", customTemplate: folderTemplate }
+                        : this.selectedFolderPreset;
+                    const counter = hasCounter(filenameTemplate)
+                        ? await this.plugin.folderAndFilenameManagement.previewCounter(filenameTemplate, context, counterFolder)
+                        : undefined;
                     const filename = filenameTemplate
-                        ? await this.variableProcessor.processTemplate(
-                            filenameTemplate,
-                            context
-                        )
+                        ? await this.variableProcessor.processTemplate(filenameTemplate, { ...context, counter })
                         : "";
 
                     const fullPath = [folderPath, filename].filter(Boolean).join("/");
