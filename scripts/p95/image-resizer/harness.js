@@ -13,6 +13,8 @@
 //                  steps and handle drags past the room it has in its line, and in a narrower window
 //   menu           the right-click menu's size field, Cut and "Delete image and link" change the note
 //                  without moving it to the text cursor
+//   paths          a scroll-wheel resize, a drag and the menu's size field save the new size in Markdown
+//                  links whose path has brackets (#377) or is written in <…> (#447)
 //   general        no resize frame left in any window, no errors
 //
 // The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
@@ -409,11 +411,13 @@
 	const wheelModifiers = () => ({ None: 0, Alt: 1, Control: 2, Meta: 4, Shift: 8 })[plugin().settings.scrollwheelModifier] ?? 0;
 
 	let testLeaf = null;
+	// A key names an image file: "rz1" is rz1.png, and a name that ends in .png is the whole name
+	const fileOf = (key) => (key.endsWith(".png") ? key : `${key}.png`);
 	const findImg = (key) => {
 		const root = testLeaf?.view?.contentEl?.querySelector(".markdown-source-view");
 		if (!root) return null;
-		const re = new RegExp(`/${key}\\.png(\\?|$)`);
-		return [...root.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
+		const name = `/${fileOf(key)}`;
+		return [...root.querySelectorAll("img")].find((img) => img.isConnected && decodeURIComponent(img.getAttribute("src") || "").split("?")[0].endsWith(name)) || null;
 	};
 	async function imageLoaded(img) {
 		if (img.complete && img.naturalWidth) return;
@@ -424,10 +428,11 @@
 		});
 	}
 	// Bring an image into the middle of the view. CodeMirror sometimes drops an image while it
-	// re-measures after a big jump, so try again from a little higher up.
-	async function bringIntoView(key) {
+	// re-measures after a big jump, so try again from a little higher up. lineHas: text only the image's
+	// line has, when its link does not hold the file's name as it is (a Markdown link writes a space as %20)
+	async function bringIntoView(key, lineHas = `/${fileOf(key)}`) {
 		const { editor } = testLeaf.view;
-		const line = editor.getValue().split("\n").findIndex((l) => l.includes(`/${key}.png`));
+		const line = editor.getValue().split("\n").findIndex((l) => l.includes(lineHas));
 		const last = editor.lineCount() - 1;
 		for (let attempt = 0; attempt < 4; attempt++) {
 			const target = Math.max(0, Math.min(line - (attempt % 2 ? 4 : 0), last));
@@ -811,6 +816,131 @@
 		}
 	}
 
+	// ---------- suite: paths
+
+	// Markdown links whose path has brackets or is written in <…>, as Obsidian reads them. The plugin read
+	// a Markdown link's path up to its first ")", so a resize found no link to its image when the file's
+	// name had brackets (#377) or the path was in <…> (#447), and the new size was never saved. A
+	// wikilink to a name with brackets worked, and stays here to show the rest of the check is sound.
+	// Each case: link, the link as first written; sized(size), the link once it holds that size.
+	const PATHS_NOTE = `${DIR}/Paths.md`;
+	const PATH_CASES = [
+		{ key: "paren", what: "Markdown link as Obsidian writes it, a name with brackets, no size (#377)", file: "Paren (1).png", link: `![](${IMG}/Paren%20(1).png)`, sized: (s) => `![|${s}](${IMG}/Paren%20(1).png)` },
+		{ key: "paren-sized", what: "Markdown link to a name with brackets, with a size", file: "Sized (2).png", link: `![|400](${IMG}/Sized%20(2).png)`, sized: (s) => `![|${s}](${IMG}/Sized%20(2).png)` },
+		{ key: "angle", what: "Markdown link in <…>, a name with a space, no size (#447)", file: "Angle shot.png", link: `![](<${IMG}/Angle shot.png>)`, sized: (s) => `![|${s}](<${IMG}/Angle shot.png>)` },
+		{ key: "angle-paren", what: "Markdown link in <…>, a name with brackets, with a size", file: "Angle (3).png", link: `![|400](<${IMG}/Angle (3).png>)`, sized: (s) => `![|${s}](<${IMG}/Angle (3).png>)` },
+		{ key: "title", what: "Markdown link with a title, a name with brackets", file: "Titled (4).png", link: `![|400](${IMG}/Titled%20(4).png "A title")`, sized: (s) => `![|${s}](${IMG}/Titled%20(4).png "A title")` },
+		{ key: "caption", what: "Markdown link with a caption, a name with brackets", file: "Caption (5).png", link: `![A caption|400](${IMG}/Caption%20(5).png)`, sized: (s) => `![A caption|${s}](${IMG}/Caption%20(5).png)` },
+		{ key: "wiki-paren", what: "wikilink to a name with brackets (worked before)", file: "Wiki (6).png", link: `![[${IMG}/Wiki (6).png|400]]`, sized: (s) => `![[${IMG}/Wiki (6).png|${s}]]` },
+	];
+	const pathsText = () => ["Top.", "", ...PATH_CASES.flatMap((c) => [`${c.key}: ${c.link}`, ""]), "After.", ""].join("\n");
+	const pathLabel = (c) => `${c.key}: `;
+	const noteLines = () => testLeaf.view.editor.getValue().split("\n");
+	// The case's link with any size: a match gives the width and height it holds
+	const sizedPattern = (c) => {
+		const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		const [before, after] = c.sized("\u0000").split("\u0000").map(escape);
+		return new RegExp(`^${escape(pathLabel(c))}${before}(\\d+)(?:x(\\d+))?${after}$`);
+	};
+
+	// What a size change leaves in the note: the case's line holds the size, in a link that keeps its
+	// path as it was written, no other line changed, and Obsidian still draws the image from the link
+	async function pathsCheck(ctx, c, linesBefore, want) {
+		await waitFor(() => findImg(c.file), 2000, 50);
+		const lines = noteLines();
+		const at = lines.findIndex((l) => l.startsWith(pathLabel(c)));
+		const line = at >= 0 ? lines[at] : null;
+		const m = line ? sizedPattern(c).exec(line) : null;
+		const img = findImg(c.file);
+		if (want.width === "drawn") {
+			const drawn = img ? Math.round(rect(img).width) : null;
+			const ok = Boolean(m) && drawn !== null && Math.abs(Number(m[1]) - drawn) <= 3;
+			rec(ctx, `${want.when}: the link holds the width drawn`, ok, line ?? "no line", drawn === null ? c.sized("<width drawn>x<height>") : c.sized(`${drawn}x…`));
+		} else {
+			rec(ctx, `${want.when}: the link holds the new size`, line === `${pathLabel(c)}${c.sized(want.width)}`, line ?? "no line", `${pathLabel(c)}${c.sized(want.width)}`);
+		}
+		const changed = lines.map((l, i) => (i !== at && l !== linesBefore[i] ? `line ${i + 1}: ${l}` : null)).filter(Boolean);
+		rec(ctx, `${want.when}: no other line changes`, changed.length === 0 && lines.length === linesBefore.length, changed.length ? changed.slice(0, 3) : lines.length === linesBefore.length ? "none" : `${linesBefore.length} lines to ${lines.length}`, "none");
+		rec(ctx, `${want.when}: the image is still drawn`, Boolean(img), img ? "drawn" : "not drawn", "drawn");
+	}
+
+	async function pathsSuite() {
+		await useSettings(SETTINGS);
+		await ensureFolder(IMG);
+		for (const c of PATH_CASES) await ensureBinary(`${IMG}/${c.file}`, await drawPng(1200, 900));
+		const ctxOf = (c) => ({ suite: "paths", case: c.key, what: c.what });
+		const step = async (c, name, fn) => {
+			setStatus(`paths · ${c.key} · ${name}`);
+			try {
+				await fn(ctxOf(c));
+			} catch (error) {
+				rec(ctxOf(c), `${name}: no error`, false, String(error?.message || error), "no error");
+			}
+		};
+		// Each way of changing the size starts from the note as first written
+		const ready = async (ctx, c, when) => {
+			testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+			await wait(150);
+			if (await bringIntoView(c.file, pathLabel(c))) return true;
+			rec(ctx, `${when}: drawn`, false, "not drawn", "drawn");
+			return false;
+		};
+
+		// Real scroll-wheel steps, which make the image smaller
+		await openTestNote(PATHS_NOTE, pathsText());
+		for (const c of PATH_CASES) {
+			await step(c, "scroll", async (ctx) => {
+				if (!(await ready(ctx, c, "scrolled smaller"))) return;
+				const before = noteLines();
+				await rzWheel(c.file, 3, false);
+				await pathsCheck(ctx, c, before, { when: "scrolled smaller", width: "drawn" });
+			});
+		}
+
+		// A real drag of the bottom-right handle
+		await openTestNote(PATHS_NOTE, pathsText());
+		for (const c of PATH_CASES) {
+			await step(c, "drag", async (ctx) => {
+				if (!(await ready(ctx, c, "dragged smaller"))) return;
+				const before = noteLines();
+				const dragged = await rzDrag(c.file, -60);
+				if (dragged !== true) return rec(ctx, "dragged smaller: handle", false, dragged || "no image", "handle");
+				await pathsCheck(ctx, c, before, { when: "dragged smaller", width: "drawn" });
+			});
+		}
+
+		// The right-click menu's size field
+		await useSettings({ ...SETTINGS, enableContextMenu: true });
+		await openTestNote(PATHS_NOTE, pathsText());
+		for (const c of PATH_CASES) {
+			await step(c, "menu", async (ctx) => {
+				if (!(await ready(ctx, c, "size field"))) return;
+				const before = noteLines();
+				await realClick(findImg(c.file), "right");
+				const menu = (await waitFor(() => openMenus().length > 0, 1500, 30)) ? openMenus().pop() : null;
+				if (!menu) return rec(ctx, "size field: the menu opens", false, "no menu", "menu");
+				const width = menu.querySelector("#image-converter-width-input");
+				const height = menu.querySelector("#image-converter-height-input");
+				const confirm = menu.querySelector(".image-converter-contextmenu-confirm");
+				if (!width || !height || !confirm) {
+					await closeMenus();
+					return rec(ctx, "size field: the menu has it", false, "no size field", "size field");
+				}
+				// the menu fills the fields with the link's size a moment after it opens
+				await waitFor(() => width.value !== "", 1000);
+				width.value = "300";
+				height.value = "";
+				await realClick(confirm);
+				await mouseMove(2, 2);
+				await wait(1000);
+				await frames(2);
+				await pathsCheck(ctx, c, before, { when: "size field", width: "300" });
+				await closeMenus();
+			});
+		}
+		await mouseMove(2, 2);
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1005,6 +1135,13 @@
 				await menuSuite();
 			} catch (error) {
 				rec({ suite: "menu" }, "no error", false, String(error?.stack || error), "no error");
+			}
+
+			// ---------- paths
+			try {
+				await pathsSuite();
+			} catch (error) {
+				rec({ suite: "paths" }, "no error", false, String(error?.stack || error), "no error");
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

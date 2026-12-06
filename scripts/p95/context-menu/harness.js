@@ -13,7 +13,8 @@
 //                  changes the link there too (#346)
 //   cut and delete Cut and "Delete image and link" take the image's link out of the note as saved, in
 //                  Live Preview and Reading view, and leave the rest of it: also for an image linked
-//                  alone on two lines, and twice on one line. Delete moves the image to the trash
+//                  alone on two lines, and twice on one line, and for Markdown links whose path has
+//                  brackets (#377) or is in <…> (#447). Delete moves the image to the trash
 //   general        settings put back, no uncaught errors in either window
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
@@ -514,6 +515,26 @@
 			want: ["Two: end", "Below"],
 			trashed: true,
 		},
+		// A Markdown link's path was read up to its first ")": the menu found no link to an image whose
+		// name has brackets (#377) or whose path is in <…> (#447). name: the image's file name.
+		{
+			key: "cut-markdown-brackets",
+			item: "Cut",
+			what: "Cut a Markdown link to a name with brackets, as Obsidian writes it (#377)",
+			name: (mode) => `cm brackets (${mode}).png`,
+			lines: (img) => [`Before ![|300](${img.replace(/ /g, "%20")}) after`, "", `![[${KEEP}|200]]`],
+			want: ["Before after", "", `![[${KEEP}|200]]`],
+			clipboard: (img) => `![|300](${img.replace(/ /g, "%20")})`,
+		},
+		{
+			key: "delete-markdown-angle",
+			item: "Delete image and link",
+			what: "Delete a Markdown link in <…>, to a name with brackets (#447)",
+			name: (mode) => `cm angle (${mode}).png`,
+			lines: (img) => ["Above", `![|300](<${img}>)`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
 	];
 	const MODE_NAME = { lp: "Live Preview", reading: "Reading view" };
 	const fileOfImg = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
@@ -534,7 +555,7 @@
 	async function editCase(c, mode) {
 		const ctx = { suite: "cut and delete", mode: MODE_NAME[mode], case: c.key, what: c.what };
 		setStatus(`cut and delete · ${ctx.mode} · ${c.key}`);
-		const name = `cm-${c.key}-${mode}.png`;
+		const name = c.name ? c.name(mode) : `cm-${c.key}-${mode}.png`;
 		const imgPath = `${EDIT_DIR}/${name}`;
 		await ensureBinary(imgPath, await drawPng(SIZE[0], SIZE[1]));
 		const path = `${EDIT_DIR}/${c.key}-${mode}.md`;
