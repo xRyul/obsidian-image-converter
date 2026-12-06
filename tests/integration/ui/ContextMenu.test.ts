@@ -1009,6 +1009,42 @@ describe('14.18 The caption and size fields change only the right-clicked image\
     (ctx as any).onunload?.();
   });
 
+  // A Markdown link's path was read up to its first ")", so the menu found no link to an image whose
+  // name has brackets (#377) or whose path is in <…> (#447): the size and caption fields, Cut and
+  // Delete image and link did nothing to it
+  describe.each([
+    { what: 'a name with brackets, as Obsidian links it (#377)', target: 'img/Shot%20(1).png' },
+    { what: 'a path in <…> (#447)', target: '<img/Shot (1).png>' },
+    { what: 'a title', target: 'img/Shot%20(1).png "A title"' },
+    { what: 'escaped brackets', target: 'img/Shot%20\\(1\\).png' },
+  ])('14.18.10 a Markdown link with $what', ({ target }) => {
+    const other = '![Other|200](img/Shot%20(10).png)';
+
+    it('is found, whole, and the link beside it is not', async () => {
+      const link = `![Caption|200](${target})`;
+      const { ctx, editor } = menuFor('img/Shot (1).png', `Top\nx ${link} ${other}`);
+
+      const matches = await (ctx as any).findImageMatches(editor, 'img/Shot (1).png', false);
+
+      expect(matches.map((found: any) => [found.fullMatch, found.index])).toEqual([[link, 2]]);
+      (ctx as any).onunload?.();
+    });
+
+    it('shows its caption and size, and a new caption and size keep its path as written', async () => {
+      const { ctx, editor } = menuFor('img/Shot (1).png', `Top\nx ![Caption|200](${target}) ${other}`);
+      const [match] = await (ctx as any).findImageMatches(editor, 'img/Shot (1).png', false);
+      expect((ctx as any).getCaptionFromFullMatch(match.fullMatch, false)).toBe('Caption');
+      const rightClicked = document.createElement('img');
+      app.workspace.getActiveViewOfType = () => ({ editor, getMode: () => 'source', file: note });
+      expect(await (ctx as any).loadCurrentDimensions(rightClicked, note)).toEqual({ width: '200', height: '' });
+
+      await confirm(ctx, 'New caption', '300', '225');
+
+      expect(editor.text()).toBe(`Top\nx ![New caption|300x225](${target}) ${other}`);
+      (ctx as any).onunload?.();
+    });
+  });
+
   it('14.18.9 in Reading view the change goes to the note\'s file, which Reading view shows, not to its editor', async () => {
     const text = 'Top\r\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]\r\n';
     const { ctx, editor } = menuFor('b.webp', 'Top\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]\n', 'preview');

@@ -3,6 +3,7 @@ import ImageConverterPlugin from "./main";
 import { ImagePositionData } from './ImageAlignmentManager';
 import { LinkFormatter } from './LinkFormatter';
 import { hasUnescapedPipe } from './utils/markdownPipes';
+import { findMarkdownImageLinks } from './utils/markdownImageLinks';
 import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
@@ -64,6 +65,8 @@ interface ImageLinkMatch {
     fullMatch: string;
     index: number;
     path: string;
+    /** A Markdown link's path as written, in <…> or not, with any title: what a new link keeps */
+    target?: string;
     altText?: string;
     caption?: string;
     existingWidth?: number;
@@ -1821,10 +1824,11 @@ export class ImageResizer extends Component {
                         heightParam = `${Math.round(resolvedHeight)}`;
                     }
 
+                    const target = match.target ?? match.path;
                     if (match.caption) {
-                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${match.caption}${match.spacing.beforeSecondPipe}${match.dimensionPipeDelimiter}${dimensionPart}](${match.path})`;
+                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${match.caption}${match.spacing.beforeSecondPipe}${match.dimensionPipeDelimiter}${dimensionPart}](${target})`;
                     } else {
-                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${dimensionPart}](${match.path})`;
+                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${dimensionPart}](${target})`;
                     }
 
 
@@ -2234,16 +2238,15 @@ export class ImageResizer extends Component {
             });
         }
 
-        const mdRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
-        let mdMatch: RegExpExecArray | null;
-        while ((mdMatch = mdRegex.exec(content)) !== null) {
-            const [fullMatch, inner = "", rawPath = ""] = mdMatch;
-            const parsed = parseLinkSections(inner);
+        // A path may hold brackets, be written in <…> or be followed by a title (#377, #447)
+        for (const link of findMarkdownImageLinks(content)) {
+            const parsed = parseLinkSections(link.alt);
             matches.push({
                 type: "md",
-                fullMatch,
-                index: mdMatch.index,
-                path: rawPath.trim(),
+                fullMatch: link.fullMatch,
+                index: link.index,
+                path: link.path,
+                target: link.target,
                 altText: parsed.rawPrimary.trim(),
                 caption: parsed.caption,
                 existingWidth: parsed.dimensions?.width,

@@ -891,6 +891,43 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     });
   });
 
+  // A Markdown link's path was read up to its first ")", so a resize found no link to an image whose
+  // name has brackets (#377) or whose path is in <…> (#447), and the new size was never saved
+  it.each([
+    { what: 'a name with brackets, as Obsidian links it (#377)', link: '![](img/Shot%20(1).png)', want: '![|200x150](img/Shot%20(1).png)' },
+    { what: 'a path in <…> (#447)', link: '![](<img/Shot (1).png>)', want: '![|200x150](<img/Shot (1).png>)' },
+    { what: 'a path in <…> with a size', link: '![|400](<img/Shot (1).png>)', want: '![|200x150](<img/Shot (1).png>)' },
+    { what: 'a caption and a title', link: '![A caption|400](img/Shot%20(1).png "A title")', want: '![A caption|200x150](img/Shot%20(1).png "A title")' },
+    { what: 'escaped brackets', link: '![|400](img/Shot%20\\(1\\).png)', want: '![|200x150](img/Shot%20\\(1\\).png)' },
+  ])('13.29n Resize saves the size in a Markdown link with $what and keeps its path as written', async ({ link, want }) => {
+    const other = '![|300](img/Shot%20(10).png)';
+    const line = `before ${link} between ${other} after`;
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', 'app://vault/img/Shot%20(1).png?1700000000000');
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).toHaveBeenCalledWith({
+      changes: [{
+        from: { line: 0, ch: line.indexOf(link) },
+        to: { line: 0, ch: line.indexOf(link) + link.length },
+        text: want
+      }]
+    });
+  });
+
   it('13.29j Active table-cell resize updates the nested editor without corrupting table delimiters', async () => {
     const outerLine = '| ![[image.webp\\|122]] | control |';
     let cellLine = '![[image.webp|122]]';

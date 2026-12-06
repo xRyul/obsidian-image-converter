@@ -26,7 +26,15 @@ import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
+import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
 import { replaceRangeWithoutScrolling, setLineWithoutScrolling } from "./utils/editorWithoutScrolling";
+
+/**
+ * A Markdown link's alt text, ![caption|200x100](…), as its caption (group 1) and size (group 2). In a
+ * table the pipe is escaped as \|. No match when the alt holds anything else.
+ */
+const MARKDOWN_CAPTION_AND_SIZE = /^([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?$/;
+
 interface ImageMatch {
 	lineNumber: number;
 	line: string;
@@ -487,12 +495,13 @@ export class ContextMenu extends Component {
 			return "";
 		}
 
+		const markdownLink = parseMarkdownImageLink(fullMatch);
+
 		// Handle markdown-style links in tables: ![caption\|dimensions](path)
 		// For markdown links in tables, the pipe between caption and dimensions IS escaped.
 		if (inTable) {
-			const mdTableMatch = fullMatch.match(/!\[([^\]]*)\]\(([^)]+)\)/);
-			if (mdTableMatch) {
-				const alt = mdTableMatch[1] ?? "";
+			if (markdownLink) {
+				const { alt } = markdownLink;
 				const parts = alt.split(/\\\|/);
 				if (parts.length > 1) {
 					const last = parts[parts.length - 1] ?? "";
@@ -505,9 +514,7 @@ export class ContextMenu extends Component {
 		}
 
 		// Handle markdown-style links (non-table). The size may give a width only: ![caption|200](path)
-		const markdownMatch = fullMatch.match(
-			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/
-		);
+		const markdownMatch = markdownLink ? MARKDOWN_CAPTION_AND_SIZE.exec(markdownLink.alt) : null;
 		if (markdownMatch) {
 			const caption = markdownMatch[1] || "";
 			// If the delimiter pipe was escaped (\\|), markdownMatch[1] may end with a stray '\\'.
@@ -601,12 +608,13 @@ export class ContextMenu extends Component {
 					return { width: "", height: "" };
 				}
 
+				const markdownLink = parseMarkdownImageLink(firstMatch.fullMatch);
+
 				// Handle markdown-style links in tables: ![caption\|dimensions](path)
 				// For markdown links in tables, the pipe between caption and dimensions IS escaped.
 				if (inTable) {
-					const mdTableMatch = firstMatch.fullMatch.match(/!\[([^\]]*)\]\(([^)]+)\)/);
-					if (mdTableMatch) {
-						const alt = mdTableMatch[1] ?? "";
+					if (markdownLink) {
+						const { alt } = markdownLink;
 						const parts = alt.split(/\\\|/);
 						if (parts.length > 1) {
 							const last = parts[parts.length - 1] ?? "";
@@ -620,9 +628,7 @@ export class ContextMenu extends Component {
 				}
 
 				// Handle markdown-style links (non-table)
-				const markdownMatch = firstMatch.fullMatch.match(
-					/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/
-				);
+				const markdownMatch = markdownLink ? MARKDOWN_CAPTION_AND_SIZE.exec(markdownLink.alt) : null;
 				if (markdownMatch && markdownMatch[2]) {
 					const parts = markdownMatch[2].split("x");
 					return {
@@ -700,31 +706,32 @@ export class ContextMenu extends Component {
 			);
 		}
 
-		// Handle Markdown-style links
+		// Handle Markdown-style links. The link keeps its path as written: in <…> or not, with any title.
+		// A link whose alt holds more than a caption and a size is left as it is.
+		const markdownLink = parseMarkdownImageLink(link);
+		if (!markdownLink || !MARKDOWN_CAPTION_AND_SIZE.test(markdownLink.alt)) return link;
+		const { fullMatch, target } = markdownLink;
+		const rest = link.slice(fullMatch.length);
+
 		// For markdown, the pipe between caption and dimension in alt text needs escaping in tables
 		const mdPipe = inTable ? "\\|" : "|";
-		return link.replace(
-			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/,
-			(fullMatch, caption, dimensions, path) => {
-				const effectiveCaption = newCaption === null
-					? this.getCaptionFromFullMatch(fullMatch, inTable)
-					: newCaption;
-				const escapedCaption = inTable
-					? this.escapePipesForTable(effectiveCaption)
-					: effectiveCaption;
+		const effectiveCaption = newCaption === null
+			? this.getCaptionFromFullMatch(fullMatch, inTable)
+			: newCaption;
+		const escapedCaption = inTable
+			? this.escapePipesForTable(effectiveCaption)
+			: effectiveCaption;
 
-				if (escapedCaption && dimensionsPart) {
-					return `![${escapedCaption}${mdPipe}${dimensionsPart}](${path})`;
-				}
-				if (escapedCaption) {
-					return `![${escapedCaption}](${path})`;
-				}
-				if (dimensionsPart) {
-					return `![${mdPipe}${dimensionsPart}](${path})`;
-				}
-				return `![](${path})`;
-			}
-		);
+		if (escapedCaption && dimensionsPart) {
+			return `![${escapedCaption}${mdPipe}${dimensionsPart}](${target})${rest}`;
+		}
+		if (escapedCaption) {
+			return `![${escapedCaption}](${target})${rest}`;
+		}
+		if (dimensionsPart) {
+			return `![${mdPipe}${dimensionsPart}](${target})${rest}`;
+		}
+		return `![](${target})${rest}`;
 	}
 
 	/**
@@ -1503,9 +1510,9 @@ export class ContextMenu extends Component {
 			return wikiMatch[1].trim().replace(/\\$/, "");
 		}
 
-		const markdownMatch = link.match(/!\[.*?\]\(\s*(.*?)\s*\)/);
-		if (markdownMatch) {
-			return markdownMatch[1].trim(); // Trim spaces
+		const markdownLink = parseMarkdownImageLink(link);
+		if (markdownLink) {
+			return markdownLink.path;
 		}
 
 		return null;
@@ -1612,14 +1619,10 @@ export class ContextMenu extends Component {
 				}
 			}
 
-			// Check markdown-style links (![alt](path/to/image.png))
-			const mdMatches = [
-				...line.matchAll(
-					/!\[([^\]]*?)(?:\|\d+(?:\|\d+)?)?\]\(([^)]+)\)/g
-				),
-			];
-			for (const match of mdMatches) {
-				const [fullMatch, , linkPath] = match;
+			// Check markdown-style links (![alt](path/to/image.png)). A path may hold brackets, be written
+			// in <…> or be followed by a title (#377, #447).
+			for (const markdownLink of findMarkdownImageLinks(line)) {
+				const { fullMatch, path: linkPath, index } = markdownLink;
 
 				if (!isExternal && linkPath) {
 					const resolvedPath = resolveRelativePath(
@@ -1634,7 +1637,7 @@ export class ContextMenu extends Component {
 							this.normalizeImagePath(resolvedPath);
 
 						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
-							addMatch(i, line, fullMatch, match.index);
+							addMatch(i, line, fullMatch, index);
 						}
 
 						// Additional check for paths starting with ./
@@ -1642,7 +1645,7 @@ export class ContextMenu extends Component {
 							const normalizedLinkPathWithoutDotSlash =
 								this.normalizeImagePath(linkPath.substring(2));
 							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
-								addMatch(i, line, fullMatch, match.index);
+								addMatch(i, line, fullMatch, index);
 							}
 						}
 					}
@@ -1652,7 +1655,7 @@ export class ContextMenu extends Component {
 						linkPath.startsWith("https://")) &&
 					(webAddress === undefined || this.isSameWebAddress(linkPath, webAddress))
 				) {
-					addMatch(i, line, fullMatch, match.index);
+					addMatch(i, line, fullMatch, index);
 				}
 			}
 		}
