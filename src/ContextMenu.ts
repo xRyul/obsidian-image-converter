@@ -24,6 +24,7 @@ import { ImageAnnotationModal } from "./ImageAnnotation";
 import { Crop } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
+import { t } from "./i18n";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
 import { replaceRangeWithoutScrolling, setLineWithoutScrolling } from "./utils/editorWithoutScrolling";
@@ -811,7 +812,7 @@ export class ContextMenu extends Component {
 			(width && !/^\d+$/.test(width)) ||
 			(height && !/^\d+$/.test(height))
 		) {
-			new Notice("Dimensions must be positive numbers");
+			new Notice(t("contextMenu.dimensionsMustBePositive"));
 			return;
 		}
 
@@ -822,7 +823,7 @@ export class ContextMenu extends Component {
 		const matches = await this.findLinksToImage(editor, img);
 
 		if (matches.length === 0) {
-			new Notice("Failed to find image link in the current note.");
+			new Notice(t("contextMenu.imageLinkNotFound"));
 			return;
 		}
 
@@ -831,8 +832,8 @@ export class ContextMenu extends Component {
 			await this.applyLinkUpdates(editor, matches, newCaption, width, height, readingViewFile);
 			new Notice(
 				newCaption === null
-					? "Image dimensions updated successfully."
-					: "Image caption and dimensions updated successfully."
+					? t("contextMenu.dimensionsUpdated")
+					: t("contextMenu.captionAndDimensionsUpdated")
 			);
 			this.plugin.captionManager?.refresh();
 		};
@@ -840,13 +841,13 @@ export class ContextMenu extends Component {
 		if (matches.length > 1) {
 			new ConfirmDialog(
 				this.app,
-				"Confirm Updates",
-				`Found ${matches.length} matching image links. Update all?`,
-				"Update",
+				t("contextMenu.confirmUpdatesTitle"),
+				t("contextMenu.confirmUpdatesMessage", { count: matches.length }),
+				t("contextMenu.update"),
 				() => {
 					handleConfirmation().catch((error: unknown) => {
 						console.error("Failed to update image caption and dimensions:", error);
-						new Notice("Failed to update. See console for details.");
+						new Notice(t("contextMenu.failedToUpdate"));
 					});
 				}
 			).open();
@@ -910,7 +911,7 @@ export class ContextMenu extends Component {
 				const menuItemEl = menuItem.dom;
 				if (!menuItemEl) {
 					// Minimal fallback for test environment without MenuItem DOM
-					menuItem.setTitle?.("Image tools");
+					menuItem.setTitle?.(t("contextMenu.imageTools"));
 					return;
 				}
 
@@ -930,7 +931,7 @@ export class ContextMenu extends Component {
 					"file-text"
 				);
 				nameGroup.createEl("label", {
-					text: "Name:",
+					text: t("contextMenu.nameLabel"),
 					attr: { for: "image-converter-name-input" },
 				});
 				const nameInput = nameGroup.createEl("input", {
@@ -939,7 +940,7 @@ export class ContextMenu extends Component {
 				});
 				nameInput.type = "text";
 				nameInput.value = fileNameWithoutExt;
-				nameInput.placeholder = "Enter a new image name";
+				nameInput.placeholder = t("contextMenu.enterNewImageName");
 				if (!isImageResolvable) {
 					nameInput.addClass("image-converter-contextmenu-disabled");
 				}
@@ -953,7 +954,7 @@ export class ContextMenu extends Component {
 					"folder"
 				);
 				pathGroup.createEl("label", {
-					text: "Folder:",
+					text: t("contextMenu.folderLabel"),
 					attr: { for: "image-converter-path-input" },
 				});
 				const pathInput = pathGroup.createEl("input", {
@@ -962,7 +963,7 @@ export class ContextMenu extends Component {
 				});
 				pathInput.type = "text";
 				pathInput.value = directoryPath;
-				pathInput.placeholder = "Enter a new path for the image";
+				pathInput.placeholder = t("contextMenu.enterNewPathForImage");
 				if (!isImageResolvable) {
 					pathInput.addClass("image-converter-contextmenu-disabled");
 				}
@@ -980,7 +981,7 @@ export class ContextMenu extends Component {
 						"subtitles"
 					);
 					captionGroup.createEl("label", {
-						text: "Caption:",
+						text: t("contextMenu.captionLabel"),
 						attr: { for: "image-converter-caption-input" },
 					});
 					captionInput = captionGroup.createEl("input", {
@@ -988,7 +989,7 @@ export class ContextMenu extends Component {
 						attr: { id: "image-converter-caption-input" },
 					});
 					captionInput.type = "text";
-					captionInput.placeholder = "Loading caption...";
+					captionInput.placeholder = t("contextMenu.loadingCaption");
 				}
 
 				// Create dimensions input group
@@ -1000,7 +1001,7 @@ export class ContextMenu extends Component {
 					"aspect-ratio"
 				);
 				dimensionsGroup.createEl("label", {
-					text: "Size:",
+					text: t("contextMenu.sizeLabel"),
 					attr: { for: "image-converter-width-input" },
 				});
 
@@ -1013,7 +1014,7 @@ export class ContextMenu extends Component {
 				});
 				widthInput.type = "number";
 				widthInput.min = "1";
-				widthInput.placeholder = "W";
+				widthInput.placeholder = t("contextMenu.widthAbbreviation");
 				dimensionInputsContainer.append("×"); // multiplication symbol
 				const heightInput = dimensionInputsContainer.createEl("input", {
 					cls: "image-converter-contextmenu-dimension-input",
@@ -1021,7 +1022,7 @@ export class ContextMenu extends Component {
 				});
 				heightInput.type = "number";
 				heightInput.min = "1";
-				heightInput.placeholder = "H";
+				heightInput.placeholder = t("contextMenu.heightAbbreviation");
 
 				// Load current dimensions
 				this.loadCurrentDimensions(img, activeFile)
@@ -1061,11 +1062,11 @@ export class ContextMenu extends Component {
 					this.loadCurrentCaption(img, activeFile)
 						.then((currentCaption) => {
 							captionInput.value = currentCaption;
-							captionInput.placeholder = "Enter a custom caption";
+							captionInput.placeholder = t("contextMenu.enterCustomCaption");
 						})
 						.catch((error: unknown) => {
 							console.error("Failed to load caption:", error);
-							captionInput.placeholder = "Enter a custom caption";
+							captionInput.placeholder = t("contextMenu.enterCustomCaption");
 						});
 				}
 
@@ -1193,18 +1194,18 @@ export class ContextMenu extends Component {
 		);
 
 		if (!newName.trim()) {
-			new Notice("Please enter a new file name.");
+			new Notice(t("contextMenu.enterNewFilename"));
 			return;
 		}
 
 		newName = this.folderAndFilenameManagement.sanitizeFilename(newName);
 
 		if (/^[.]+$/.test(newName.trim())) {
-			new Notice("Please enter a valid file name");
+			new Notice(t("contextMenu.enterValidFilename"));
 			return;
 		}
 		if (!newDirectoryPath.trim()) {
-			new Notice("Please enter a new path.");
+			new Notice(t("contextMenu.pleaseEnterNewPath"));
 			return;
 		}
 
@@ -1230,7 +1231,7 @@ export class ContextMenu extends Component {
 							newPath
 						);
 						img.src = this.app.vault.getResourcePath(abstractFile);
-						new Notice("Image name updated successfully");
+						new Notice(t("contextMenu.imageNameUpdated"));
 					}
 				}
 				// Handle Movea
@@ -1256,11 +1257,11 @@ export class ContextMenu extends Component {
 								);
 							if (safeRenameSuccessful) {
 								new Notice(
-									"Image path updated (case-sensitive change)."
+									t("contextMenu.imagePathUpdatedCaseSensitive")
 								);
 							} else {
 								new Notice(
-									"Image path update failed (case-sensitive change)."
+									t("contextMenu.imagePathUpdateFailedCaseSensitive")
 								);
 							}
 						} else {
@@ -1268,7 +1269,7 @@ export class ContextMenu extends Component {
 								abstractFile,
 								newPath
 							);
-							new Notice("Image path updated successfully");
+							new Notice(t("contextMenu.imagePathUpdated"));
 						}
 						img.src = this.app.vault.getResourcePath(abstractFile);
 						const leaf = this.app.workspace.getMostRecentLeaf();
@@ -1284,7 +1285,7 @@ export class ContextMenu extends Component {
 				}
 			} catch (error) {
 				console.error("Failed to update image path:", error);
-				new Notice("Failed to update image path");
+				new Notice(t("contextMenu.failedToUpdateImagePath"));
 			}
 		}
 		this.hideMenu(menu);
@@ -1301,7 +1302,7 @@ export class ContextMenu extends Component {
 	 */
 	addOpenInNewWindowMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item) => {
-			item.setTitle("Open in new window")
+			item.setTitle(t("contextMenu.openInNewWindow"))
 				.setIcon("square-arrow-out-up-right")
 				.onClick(async () => {
 					try {
@@ -1319,7 +1320,7 @@ export class ContextMenu extends Component {
 							}
 						}
 					} catch (error) {
-						new Notice("Failed to open in new window");
+						new Notice(t("contextMenu.failedToOpenInNewWindow"));
 						console.error(error);
 					}
 				});
@@ -1337,7 +1338,7 @@ export class ContextMenu extends Component {
 	 */
 	addOpenWithDefaultAppMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item) => {
-			item.setTitle("Open with default app")
+			item.setTitle(t("contextMenu.openWithDefaultApp"))
 				.setIcon("external-link")
 				.onClick(async () => {
 					await this.openImageWithDefaultApp(img);
@@ -1358,7 +1359,7 @@ export class ContextMenu extends Component {
 				? this.app.vault.getAbstractFileByPath(imagePath)
 				: null;
 			if (!(file instanceof TFile)) {
-				new Notice("Cannot open with default app: image is not a file in this vault");
+				new Notice(t("contextMenu.cannotOpenWithDefaultApp"));
 				return;
 			}
 
@@ -1368,7 +1369,7 @@ export class ContextMenu extends Component {
 				!(this.app.vault.adapter instanceof FileSystemAdapter) ||
 				typeof this.app.openWithDefaultApp !== "function"
 			) {
-				new Notice("Open with default app is not available in this version of Obsidian");
+				new Notice(t("contextMenu.defaultAppUnavailable"));
 				return;
 			}
 
@@ -1376,7 +1377,7 @@ export class ContextMenu extends Component {
 			// through the active window and skips the unknown file type prompt.
 			await this.app.openWithDefaultApp(file.path, true);
 		} catch (error) {
-			new Notice("Failed to open with default app");
+			new Notice(t("contextMenu.failedToOpenWithDefaultApp"));
 			console.error(error);
 		}
 	}
@@ -1777,7 +1778,7 @@ export class ContextMenu extends Component {
 	 */
 	addCutImageMenuItem(menu: Menu, event: MouseEvent) {
 		menu.addItem((item) => {
-			item.setTitle("Cut")
+			item.setTitle(t("contextMenu.cut"))
 				.setIcon("scissors")
 				.onClick(async () => {
 					await this.cutImageAndLinkFromNote(event);
@@ -1796,7 +1797,7 @@ export class ContextMenu extends Component {
 
 		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
 		if (!activeView) {
-			new Notice("No active Markdown view found");
+			new Notice(t("contextMenu.noActiveMarkdownViewFound"));
 			return;
 		}
 
@@ -1820,7 +1821,7 @@ export class ContextMenu extends Component {
 					}
 				);
 				if (!found) {
-					new Notice("Failed to find Base64 image link");
+					new Notice(t("contextMenu.base64ImageLinkNotFound"));
 				}
 				return;
 			}
@@ -1840,7 +1841,7 @@ export class ContextMenu extends Component {
 			);
 
 			if (matches.length === 0) {
-				new Notice("Failed to find image link in the current note.");
+				new Notice(t("contextMenu.imageLinkNotFound"));
 				return;
 			}
 
@@ -1849,7 +1850,7 @@ export class ContextMenu extends Component {
 				await navigator.clipboard.writeText(matches[0].fullMatch);
 				await this.removeImageLinks(editor, matches, readingViewFile);
 				new Notice(
-					"Image link(s) cut from note and copied to clipboard"
+					t("contextMenu.imageLinkCut")
 				);
 			};
 
@@ -1857,13 +1858,13 @@ export class ContextMenu extends Component {
 				// Show confirmation modal
 				new ConfirmDialog(
 					this.app,
-					"Confirm Cut",
-					`Found ${matches.length} matching image links inside current note. Do you want to cut all of them?`,
-					"Cut",
+					t("contextMenu.confirmCutTitle"),
+					t("contextMenu.confirmCutMessage", { count: matches.length }),
+					t("contextMenu.cut"),
 					() => {
 						handleConfirmation().catch((error: unknown) => {
 							console.error("Failed to cut image links:", error);
-							new Notice("Failed to cut. See console for details.");
+							new Notice(t("contextMenu.failedToCut"));
 						});
 					}
 				).open();
@@ -1873,7 +1874,7 @@ export class ContextMenu extends Component {
 			}
 		} catch (error) {
 			console.error("Error cutting image:", error);
-			new Notice("Failed to cut image. Check console for details.");
+			new Notice(t("contextMenu.failedToCutImage"));
 		}
 	}
 
@@ -1889,7 +1890,7 @@ export class ContextMenu extends Component {
 	addCopyImageMenuItem(menu: Menu, event: MouseEvent) {
 		menu.addItem((item: MenuItem) =>
 			item
-				.setTitle("Copy image")
+				.setTitle(t("contextMenu.copyImage"))
 				.setIcon("copy")
 				.onClick(async () => {
 					await this.copyImageToClipboard(event);
@@ -1918,17 +1919,17 @@ export class ContextMenu extends Component {
 				canvas.height = img.naturalHeight;
 				const ctx = canvas.getContext("2d");
 				if (!ctx) {
-					new Notice("Failed to get canvas context");
+					new Notice(t("contextMenu.failedToGetCanvasContext"));
 					return;
 				}
 				ctx.drawImage(img, 0, 0);
 				const blob = await this.canvasToBlob(canvas);
 				const item = new ClipboardItem({ [blob.type]: blob });
 				await navigator.clipboard.write([item]);
-				new Notice("Image copied to clipboard");
+				new Notice(t("contextMenu.imageCopied"));
 			} catch (error) {
 				console.error("Failed to copy image:", error);
-				new Notice("Failed to copy image to clipboard");
+				new Notice(t("contextMenu.failedToCopyImage"));
 			} finally {
 				clearImageHandlers();
 			}
@@ -1936,7 +1937,7 @@ export class ContextMenu extends Component {
 
 		img.onerror = () => {
 			clearImageHandlers();
-			new Notice("Failed to load image for clipboard");
+			new Notice(t("contextMenu.failedToLoadImageForClipboard"));
 		};
 
 		img.src = targetImg.src;
@@ -1954,7 +1955,7 @@ export class ContextMenu extends Component {
 	addCopyBase64ImageMenuItem(menu: Menu, event: MouseEvent) {
 		menu.addItem((item: MenuItem) =>
 			item
-				.setTitle("Copy as Base64 encoded image")
+				.setTitle(t("contextMenu.copyAsBase64"))
 				.setIcon("copy")
 				.onClick(() => {
 					void this.copyImageAsBase64(event);
@@ -1983,16 +1984,16 @@ export class ContextMenu extends Component {
 				canvas.height = img.naturalHeight;
 				const ctx = canvas.getContext("2d");
 				if (!ctx) {
-					new Notice("Failed to get canvas context");
+					new Notice(t("contextMenu.failedToGetCanvasContext"));
 					return;
 				}
 				ctx.drawImage(img, 0, 0);
 				const dataURL = canvas.toDataURL();
 				await navigator.clipboard.writeText(`<img src="${dataURL}"/>`);
-				new Notice("Image copied to clipboard as Base64");
+				new Notice(t("contextMenu.imageCopiedAsBase64"));
 			} catch (error) {
 				console.error("Failed to copy image as Base64:", error);
-				new Notice("Failed to copy image as Base64");
+				new Notice(t("contextMenu.failedToCopyImageAsBase64"));
 			} finally {
 				clearImageHandlers();
 			}
@@ -2000,7 +2001,7 @@ export class ContextMenu extends Component {
 
 		img.onerror = () => {
 			clearImageHandlers();
-			new Notice("Failed to load image for base64 copy");
+			new Notice(t("contextMenu.failedToLoadImageForBase64Copy"));
 		};
 
 		img.src = targetImg.src;
@@ -2023,7 +2024,7 @@ export class ContextMenu extends Component {
 		event: MouseEvent
 	) {
 		menu.addItem((item) => {
-			item.setTitle("Convert/compress...")
+			item.setTitle(t("contextMenu.convertCompress"))
 				.setIcon("cog")
 				.onClick(async () => {
 					try {
@@ -2033,14 +2034,14 @@ export class ContextMenu extends Component {
 								MarkdownView
 							);
 					if (!activeView) {
-						new Notice("No active Markdown view");
+						new Notice(t("contextMenu.noActiveMarkdownView"));
 						return;
 					}
 
 					// Get the current note being viewed
 					const currentFile = activeView.file;
 					if (!currentFile) {
-						new Notice("No current file found");
+						new Notice(t("contextMenu.noCurrentFile"));
 							return;
 						}
 
@@ -2048,7 +2049,7 @@ export class ContextMenu extends Component {
 						const srcAttribute = img.getAttribute("src");
 						if (!srcAttribute) {
 							new Notice(
-								"No source attribute found on the image"
+								t("contextMenu.noSourceAttributeOnImage")
 							);
 							return;
 						}
@@ -2059,7 +2060,7 @@ export class ContextMenu extends Component {
 						);
 						if (!filename) {
 							new Notice(
-								"Unable to extract filename from the image source"
+								t("contextMenu.unableToExtractFilename")
 							);
 							return;
 						}
@@ -2073,7 +2074,7 @@ export class ContextMenu extends Component {
 								"No matching files found for:",
 								filename
 							);
-							new Notice(`Unable to find image: ${filename}`);
+							new Notice(t("contextMenu.unableToFindImage", { filename }));
 							return;
 						}
 
@@ -2099,11 +2100,11 @@ export class ContextMenu extends Component {
 								file
 							).open();
 					} else {
-						new Notice("Not a valid image file");
+						new Notice(t("contextMenu.notAValidImageFile"));
 					}
 					} catch (error) {
 						console.error("Error processing image:", error);
-						new Notice("Error processing image");
+						new Notice(t("contextMenu.errorProcessingImage"));
 					}
 				});
 		});
@@ -2120,28 +2121,28 @@ export class ContextMenu extends Component {
 	 */
 	addCropRotateFlipMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item) => {
-			item.setTitle("Crop/rotate/flip")
+			item.setTitle(t("contextMenu.cropRotateFlip"))
 				.setIcon("scissors")
 				.onClick(async () => {
 					// Get the active markdown view
 					const activeView =
 						this.app.workspace.getActiveViewOfType(MarkdownView);
 					if (!activeView) {
-						new Notice("No active Markdown view");
+						new Notice(t("contextMenu.noActiveMarkdownView"));
 						return;
 					}
 
 					// Get the current file (note) being viewed
 					const currentFile = activeView.file;
 					if (!currentFile) {
-						new Notice("No current file found");
+						new Notice(t("contextMenu.noCurrentFile"));
 						return;
 					}
 
 					// Get the filename from the src attribute
 					const srcAttribute = img.getAttribute("src");
 					if (!srcAttribute) {
-						new Notice("No source attribute found");
+						new Notice(t("contextMenu.noSourceAttribute"));
 						return;
 					}
 
@@ -2157,7 +2158,7 @@ export class ContextMenu extends Component {
 
 					if (matchingFiles.length === 0) {
 						console.error("No matching files found for:", filename);
-						new Notice(`Unable to find image: ${filename}`);
+						new Notice(t("contextMenu.unableToFindImage", { filename }));
 						return;
 					}
 
@@ -2176,7 +2177,7 @@ export class ContextMenu extends Component {
 					if (file instanceof TFile) {
 						new Crop(this.app, file, this.plugin.settings.metadataMode).open();
 					} else {
-						new Notice("Unable to locate image file");
+						new Notice(t("contextMenu.unableToLocateImageFile"));
 					}
 				});
 		});
@@ -2188,7 +2189,7 @@ export class ContextMenu extends Component {
 
 	addAnnotateImageMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item) => {
-			item.setTitle("Annotate image")
+			item.setTitle(t("contextMenu.annotateImage"))
 				.setIcon("pencil")
 				.onClick(async () => {
 					try {
@@ -2198,21 +2199,21 @@ export class ContextMenu extends Component {
 							MarkdownView
 						);
 					if (!activeView) {
-						new Notice("No active Markdown view");
+						new Notice(t("contextMenu.noActiveMarkdownView"));
 						return;
 					}
 
 					// Get the current file (note) being viewed
 					const currentFile = activeView.file;
 					if (!currentFile) {
-						new Notice("No current file found");
+						new Notice(t("contextMenu.noCurrentFile"));
 						return;
 					}
 
 					// Get the filename from the src attribute
 					const srcAttribute = img.getAttribute("src");
 					if (!srcAttribute) {
-						new Notice("No source attribute found");
+						new Notice(t("contextMenu.noSourceAttribute"));
 							return;
 						}
 
@@ -2232,7 +2233,7 @@ export class ContextMenu extends Component {
 								"No matching files found for:",
 								filename
 							);
-							new Notice(`Unable to find image: ${filename}`);
+							new Notice(t("contextMenu.unableToFindImage", { filename }));
 							return;
 						}
 
@@ -2259,11 +2260,11 @@ export class ContextMenu extends Component {
 								file
 							).open();
 						} else {
-							new Notice("Unable to locate image file");
+							new Notice(t("contextMenu.unableToLocateImageFile"));
 						}
 					} catch (error) {
 						console.error("Image location error:", error);
-						new Notice("Error processing image path");
+						new Notice(t("contextMenu.errorProcessingImagePath"));
 					}
 				});
 		});
@@ -2280,7 +2281,7 @@ export class ContextMenu extends Component {
 	 */
 	addShowInNavigationMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item) => {
-			item.setTitle("Show in navigation")
+			item.setTitle(t("contextMenu.showInNavigation"))
 				.setIcon("folder-open")
 				.onClick(async () => {
 					await this.showImageInNavigation(img);
@@ -2328,7 +2329,7 @@ export class ContextMenu extends Component {
 				}
 			}
 		} catch (error) {
-			new Notice("Failed to show in navigation");
+			new Notice(t("contextMenu.failedToShowInNavigation"));
 			console.error(error);
 		}
 	}
@@ -2343,7 +2344,7 @@ export class ContextMenu extends Component {
 	 */
 	addShowInSystemExplorerMenuItem(menu: Menu, img: HTMLImageElement) {
 		menu.addItem((item) => {
-			item.setTitle("Show in system explorer")
+			item.setTitle(t("contextMenu.showInSystemExplorer"))
 				.setIcon("arrow-up-right")
 				.onClick(async () => {
 					await this.showImageInSystemExplorer(img);
@@ -2364,7 +2365,7 @@ export class ContextMenu extends Component {
 				await this.app.showInFolder(imagePath);
 			}
 		} catch (error) {
-			new Notice("Failed to show in system explorer");
+			new Notice(t("contextMenu.failedToShowInSystemExplorer"));
 			console.error(error);
 		}
 	}
@@ -2380,7 +2381,7 @@ export class ContextMenu extends Component {
 	 */
 	addDeleteImageAndLinkMenuItem(menu: Menu, event: MouseEvent) {
 		menu.addItem((item) => {
-			item.setTitle("Delete image and link")
+			item.setTitle(t("contextMenu.deleteImageAndLink"))
 				.setIcon("trash")
 				.onClick(async () => {
 					await this.deleteImageAndLinkFromNote(event);
@@ -2399,7 +2400,7 @@ export class ContextMenu extends Component {
 
 		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
 		if (!activeView) {
-			new Notice("No active Markdown view found");
+			new Notice(t("contextMenu.noActiveMarkdownViewFound"));
 			return;
 		}
 
@@ -2423,7 +2424,7 @@ export class ContextMenu extends Component {
 					}
 				);
 			if (!found) {
-				new Notice("Failed to find Base64 image link");
+				new Notice(t("contextMenu.base64ImageLinkNotFound"));
 			}
 				return;
 			}
@@ -2441,7 +2442,7 @@ export class ContextMenu extends Component {
 			);
 
 			if (matches.length === 0) {
-				new Notice("Failed to find image link in the current note.");
+				new Notice(t("contextMenu.imageLinkNotFound"));
 				return;
 			}
 
@@ -2449,7 +2450,7 @@ export class ContextMenu extends Component {
 			const handleConfirmation = async () => {
 				await this.removeImageLinks(editor, matches, readingViewFile);
 
-				new Notice("Image link(s) removed from note");
+				new Notice(t("contextMenu.imageLinkRemoved"));
 
 				// Delete the actual image file if it exists in the vault
 				if (imagePath) {
@@ -2460,7 +2461,7 @@ export class ContextMenu extends Component {
 						// file deletion settings are honored (e.g., "Move to system trash" vs
 						// "Permanently delete").
 						await this.app.fileManager.trashFile(imageFile);
-						new Notice("Image file moved to trash");
+						new Notice(t("contextMenu.imageFileMovedToTrash"));
 					}
 				}
 			};
@@ -2471,7 +2472,7 @@ export class ContextMenu extends Component {
 				const detailsFragment = createFragment((fragment) => {
 					const messageContainer = fragment.createDiv();
 					messageContainer.createEl("p", {
-						text: `Found ${matches.length} unique matching image links inside current note. Do you want to delete all of them?`,
+						text: t("contextMenu.confirmDeleteMessage", { count: matches.length }),
 					});
 
 					matches.forEach((match, index) => {
@@ -2479,19 +2480,19 @@ export class ContextMenu extends Component {
 						const lineContent = match.line.trim();
 						messageContainer
 							.createDiv({ cls: "image-converter-confirm-detail" })
-							.createSpan({ text: `  ${index + 1}. Line ${lineNumber}: ${lineContent}` });
+							.createSpan({ text: t("contextMenu.confirmDetailLine", { index: index + 1, lineNumber, lineContent }) });
 					});
 				});
 
 				new ConfirmDialog(
 					this.app,
-					"Confirm Delete",
+					t("contextMenu.confirmDeleteTitle"),
 					detailsFragment,
-					"Delete",
+					t("contextMenu.delete"),
 					() => {
 						handleConfirmation().catch((error: unknown) => {
 							console.error("Failed to delete image:", error);
-							new Notice("Failed to delete. See console for details.");
+							new Notice(t("contextMenu.failedToDelete"));
 						});
 					}
 				).open();
@@ -2501,7 +2502,7 @@ export class ContextMenu extends Component {
 			}
 		} catch (error) {
 			console.error("Error deleting image:", error);
-			new Notice("Failed to delete image. Check console for details.");
+			new Notice(t("contextMenu.failedToDeleteImage"));
 		}
 	}
 

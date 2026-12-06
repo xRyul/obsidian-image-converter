@@ -8,6 +8,7 @@ import {
     EditorPosition,
     MarkdownView
 } from "obsidian";
+import { t } from "./i18n";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
 import { ImageProcessor } from "./ImageProcessor";
@@ -193,7 +194,7 @@ export default class ImageConverterPlugin extends Plugin {
         this.app.workspace.onLayoutReady(() => {
             this.initializeComponents().catch((err) => {
                 console.error('Failed to initialize components:', err);
-                new Notice('Image Converter: Failed to initialize. Check console for details.');
+                new Notice(t('notice.failedToInitialize'));
             });
 
             this.registerImageResizerWorkspaceEvents();
@@ -292,7 +293,7 @@ export default class ImageConverterPlugin extends Plugin {
             this.app.workspace.on("file-menu", (menu, file) => {
                 if (file instanceof TFile && this.supportedImageFormats.isSupported(undefined, file.name)) {
                     menu.addItem((item) => {
-                        item.setTitle("Process image")
+                        item.setTitle(t("editorMenu.processImage"))
                             .setIcon("cog")
                             .onClick(() => {
                                 new ProcessSingleImageModal(this.app, this, file).open();
@@ -300,7 +301,7 @@ export default class ImageConverterPlugin extends Plugin {
                     });
                 } else if (file instanceof TFolder) {
                     menu.addItem((item) => {
-                        item.setTitle("Process all images in Folder")
+                        item.setTitle(t("editorMenu.processAllInFolder"))
                             .setIcon("cog")
                             .onClick(() => {
                                 new ProcessFolderModal(this.app, this, file.path, this.batchImageProcessor).open();
@@ -308,7 +309,9 @@ export default class ImageConverterPlugin extends Plugin {
                     });
                 } else if (file instanceof TFile && (file.extension === 'md' || file.extension === 'canvas')) {
                     menu.addItem((item) => {
-                        item.setTitle(`Process all images in ${file.extension === 'md' ? 'note' : 'canvas'}`)
+                        item.setTitle(file.extension === 'md'
+                            ? t("editorMenu.processAllInNote")
+                            : t("editorMenu.processAllInCanvas"))
                             .setIcon("cog")
                             .onClick(() => {
                                 new ProcessCurrentNote(this.app, this, file, this.batchImageProcessor).open();
@@ -321,7 +324,7 @@ export default class ImageConverterPlugin extends Plugin {
         // Register commands
         this.addCommand({
             id: 'process-all-vault-images',
-            name: 'Process all vault images',
+            name: t('command.processAllVaultImages'),
             callback: () => {
                 new ProcessAllVaultModal(this.app, this, this.batchImageProcessor).open();
             }
@@ -329,13 +332,13 @@ export default class ImageConverterPlugin extends Plugin {
 
         this.addCommand({
             id: 'process-all-images-current-note',
-            name: 'Process all images in current note',
+            name: t('command.processAllImagesInCurrentNote'),
             callback: () => {
                 const activeFile = this.app.workspace.getActiveFile();
                 if (activeFile) {
                     new ProcessCurrentNote(this.app, this, activeFile, this.batchImageProcessor).open();
                 } else {
-                    new Notice('No active file detected');
+                    new Notice(t('notice.noActiveFile'));
                 }
             }
         });
@@ -343,7 +346,7 @@ export default class ImageConverterPlugin extends Plugin {
         this.addCommand({
             id: 'open-image-converter-settings',
             // Keeps the plugin name: renaming the command would break users' hotkey bindings.
-            name: 'Open Image Converter Settings',
+            name: t('command.openSettings'),
             callback: () => this.commandOpenSettingsTab()
         });
 
@@ -440,7 +443,7 @@ export default class ImageConverterPlugin extends Plugin {
             await setting.open();
             setting.openTabById(this.manifest.id);
         } else {
-            new Notice('Unable to open settings. Please check if the settings plugin is enabled.');
+            new Notice(t('notice.unableToOpenSettings'));
         }
     }
 
@@ -448,9 +451,9 @@ export default class ImageConverterPlugin extends Plugin {
 
         this.addCommand({
             id: 'reload-plugin',
-            name: 'Reload plugin',
+            name: t('command.reloadPlugin'),
             callback: async () => {
-                new Notice('Reloading Image Converter...');
+                new Notice(t('notice.reloadingPlugin'));
                 const { plugins } = this.app;
 
                 try {
@@ -459,7 +462,7 @@ export default class ImageConverterPlugin extends Plugin {
                         await plugins.disablePlugin(this.manifest.id);
                     } else {
                         console.error("Plugins API is not accessible.");
-                        new Notice('Failed to reload: plugins API unavailable');
+                        new Notice(t('notice.reloadApiUnavailable'));
                         return;
                     }
 
@@ -471,14 +474,14 @@ export default class ImageConverterPlugin extends Plugin {
                         await plugins.enablePlugin(this.manifest.id);
                     } else {
                         console.error("Plugins API is not accessible.");
-                        new Notice('Failed to reload: plugins API unavailable');
+                        new Notice(t('notice.reloadApiUnavailable'));
                         return;
                     }
 
-                    new Notice('Image Converter reloaded!');
+                    new Notice(t('notice.pluginReloaded'));
                 } catch (error) {
                     console.error("Error reloading plugin:", error);
-                    new Notice('Failed to reload plugin, see console');
+                    new Notice(t('notice.reloadFailed'));
                 }
             },
         });
@@ -490,7 +493,11 @@ export default class ImageConverterPlugin extends Plugin {
             return true;
         }
         new Notice(
-            `Image not added: the destination path is too long for Windows (${violation.length} characters). Paths must be shorter than ${violation.limit} characters. Shorten the destination folder or filename.\n${violation.absolutePath}`,
+            t('main.pathTooLongForWindows', {
+                length: violation.length,
+                limit: violation.limit,
+                path: violation.absolutePath,
+            }),
             15000
         );
         return false;
@@ -641,7 +648,7 @@ export default class ImageConverterPlugin extends Plugin {
 
         const activeFile = this.app.workspace.getActiveFile();
         if (!activeFile) {
-            new Notice('No active file detected');
+            new Notice(t('notice.noActiveFile'));
             return;
         }
 
@@ -752,7 +759,7 @@ export default class ImageConverterPlugin extends Plugin {
                 } catch (error) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
                     console.error("Error determining destination and filename:", errorMessage);
-                    new Notice(`Failed to determine destination or filename for "${file.name}". Check console for details.`);
+                    new Notice(t('main.failedToDetermineDestination', { name: file.name }));
                     return; // Resolve this promise (no further processing for this file)
                 }
 
@@ -764,9 +771,7 @@ export default class ImageConverterPlugin extends Plugin {
                 let skipFurtherProcessing = false;
 
                 if (selectedFilenamePreset && this.folderAndFilenameManagement.shouldSkipRename(file.name, selectedFilenamePreset)) {
-                    new Notice(
-                        `Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`
-                    );
+                    new Notice(t('main.skippedRenameByPattern', { name: file.name }));
                     skipFurtherProcessing = true;
                 } else if (selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "increment") {
                     try {
@@ -781,7 +786,7 @@ export default class ImageConverterPlugin extends Plugin {
                     } catch (error) {
                         const errorMessage = error instanceof Error ? error.message : String(error);
                         console.error("Error handling filename conflicts:", errorMessage);
-                        new Notice(`Error incrementing filename for "${file.name}". Check console for details.`);
+                        new Notice(t('main.errorIncrementingFilename', { name: file.name }));
                         return; // Resolve this promise
                     }
                 }
@@ -800,7 +805,7 @@ export default class ImageConverterPlugin extends Plugin {
                     const errorMessage = error instanceof Error ? error.message : String(error);
                     if (!errorMessage.startsWith('Folder already exists')) {
                         console.error("Error creating folder:", errorMessage);
-                        new Notice(`Failed to create folder "${destinationPath}". Check console for details.`);
+                        new Notice(t('main.failedToCreateFolder', { path: destinationPath }));
                         return; // Resolve this promise
                     }
                 }
@@ -816,7 +821,7 @@ export default class ImageConverterPlugin extends Plugin {
                         } catch (error) {
                             const errorMessage = error instanceof Error ? error.message : String(error);
                             console.error("Failed to insert link for reused file:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
+                            new Notice(t('main.failedToInsertLink', { name: existingFile.name }));
                         }
                         return; // Resolve this promise
                     }
@@ -826,7 +831,7 @@ export default class ImageConverterPlugin extends Plugin {
                     // - Check if the current file matches a skip pattern defined in the selected conversion preset.
                     // - If it matches, skip the image processing step entirely.
                     if (selectedConversionPreset && this.folderAndFilenameManagement.shouldSkipConversion(file.name, selectedConversionPreset)) {
-                        new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
+                        new Notice(t('main.skippedConversionByPattern', { name: file.name }));
 
 
                         // Save the original file directly to the vault without any processing.
@@ -841,7 +846,7 @@ export default class ImageConverterPlugin extends Plugin {
                         } catch (error) {
                             const errorMessage = error instanceof Error ? error.message : String(error);
                             console.error("Failed to insert link for skipped conversion:", errorMessage);
-                            new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
+                            new Notice(t('main.failedToInsertLink', { name: file.name }));
                         }
 
                     } else {
@@ -901,9 +906,9 @@ export default class ImageConverterPlugin extends Plugin {
                             }
                             if (keepReason) {
                                 if (keepReason === "notConverted") {
-                                    new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
+                                    new Notice(t('main.couldNotConvert', { name: file.name, format: outputFormat }));
                                 } else {
-                                    new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
+                                    new Notice(t('main.usingOriginalSmallSaving', { name: file.name, kb: revertPolicy.minSavingsKB }));
                                 }
 
                                 // The original is saved with its own extension, not that of the converted image.
@@ -925,7 +930,7 @@ export default class ImageConverterPlugin extends Plugin {
                             } catch (error) {
                                 const errorMessage = error instanceof Error ? error.message : String(error);
                                 console.error("Failed to insert link after processing:", errorMessage);
-                                new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
+                                new Notice(t('main.failedToInsertLink', { name: file.name }));
                             }
                         } catch (error) {
                             // Step 3.5.6: Handle Image Processing Errors
@@ -934,14 +939,14 @@ export default class ImageConverterPlugin extends Plugin {
                             console.error("Image processing failed:", errorMessage);
                             if (error instanceof Error) {
                                 if (error.message.includes("File already exists")) {
-                                    new Notice(`Failed to process image: File "${newFilename}" already exists.`);
+                                    new Notice(t('main.failedFileExists', { name: newFilename }));
                                 } else if (error.message.includes("Invalid input file type")) {
-                                    new Notice(`Failed to process image: Invalid input file type for "${file.name}".`);
+                                    new Notice(t('main.failedInvalidInputType', { name: file.name }));
                                 } else {
-                                    new Notice(`Failed to process image "${file.name}": ${error.message}. Check console for details.`);
+                                    new Notice(t('main.failedToProcessImageReason', { name: file.name, reason: error.message }));
                                 }
                             } else {
-                                new Notice(`Failed to process image "${file.name}". Check console for details.`);
+                                new Notice(t('main.failedToProcessImage', { name: file.name }));
                             }
                             return; // Resolve this promise
                         } finally {
@@ -958,7 +963,7 @@ export default class ImageConverterPlugin extends Plugin {
                         } catch (error) {
                             const errorMessage = error instanceof Error ? error.message : String(error);
                             console.error("Failed to insert link for skipped processing:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
+                            new Notice(t('main.failedToInsertLink', { name: existingFile.name }));
                         }
                     }
                 }
@@ -967,7 +972,7 @@ export default class ImageConverterPlugin extends Plugin {
                 // - Catch and display any other unexpected errors that might occur.
                 const errorMessage = error instanceof Error ? error.message : String(error);
                 console.error("An unexpected error occurred:", errorMessage);
-                new Notice('An unexpected error occurred. Check console for details.');
+                new Notice(t('main.unexpectedError'));
             }
         });
 
@@ -995,7 +1000,7 @@ export default class ImageConverterPlugin extends Plugin {
 
         const activeFile = this.app.workspace.getActiveFile();
         if (!activeFile) {
-            new Notice('No active file detected');
+            new Notice(t('notice.noActiveFile'));
             return;
         }
 
@@ -1104,7 +1109,7 @@ export default class ImageConverterPlugin extends Plugin {
                 } catch (error) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
                     console.error("Error determining destination and filename:", errorMessage);
-                    new Notice(`Failed to determine destination or filename for "${file.name}". Check console for details.`);
+                    new Notice(t('main.failedToDetermineDestination', { name: file.name }));
                     return; // Resolve this promise
                 }
 
@@ -1121,9 +1126,7 @@ export default class ImageConverterPlugin extends Plugin {
                         selectedFilenamePreset
                     )
                 ) {
-                    new Notice(
-                        `Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`
-                    );
+                    new Notice(t('main.skippedRenameByPattern', { name: file.name }));
                     skipFurtherProcessing = true;
                 } else if (
                     selectedFilenamePreset &&
@@ -1141,7 +1144,7 @@ export default class ImageConverterPlugin extends Plugin {
                     } catch (error) {
                         const errorMessage = error instanceof Error ? error.message : String(error);
                         console.error("Error handling filename conflicts:", errorMessage);
-                        new Notice(`Error incrementing filename for "${file.name}". Check console for details.`);
+                        new Notice(t('main.errorIncrementingFilename', { name: file.name }));
                         return; // Resolve this promise
                     }
                 }
@@ -1159,7 +1162,7 @@ export default class ImageConverterPlugin extends Plugin {
                     const errorMessage = error instanceof Error ? error.message : String(error);
                     if (!errorMessage.startsWith('Folder already exists')) {
                         console.error("Error creating folder:", errorMessage);
-                        new Notice(`Failed to create folder "${destinationPath}". Check console for details.`);
+                        new Notice(t('main.failedToCreateFolder', { path: destinationPath }));
                         return; // Resolve this promise
                     }
                 }
@@ -1174,7 +1177,7 @@ export default class ImageConverterPlugin extends Plugin {
                         } catch (error) {
                             const errorMessage = error instanceof Error ? error.message : String(error);
                             console.error("Failed to insert link for reused file:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
+                            new Notice(t('main.failedToInsertLink', { name: existingFile.name }));
                         }
                         return;
                     }
@@ -1183,7 +1186,7 @@ export default class ImageConverterPlugin extends Plugin {
                     // - Check if the current file matches a skip pattern in the conversion preset.
                     // - If it matches, skip image processing entirely.
                     if (selectedConversionPreset && this.folderAndFilenameManagement.shouldSkipConversion(file.name, selectedConversionPreset)) {
-                        new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
+                        new Notice(t('main.skippedConversionByPattern', { name: file.name }));
 
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
@@ -1197,7 +1200,7 @@ export default class ImageConverterPlugin extends Plugin {
                         } catch (error) {
                             const errorMessage = error instanceof Error ? error.message : String(error);
                             console.error("Failed to insert link for skipped conversion:", errorMessage);
-                            new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
+                            new Notice(t('main.failedToInsertLink', { name: file.name }));
                         }
                     } else {
                         // Step 3.5.3: Process the Image (ONLY if not skipped)
@@ -1254,9 +1257,9 @@ export default class ImageConverterPlugin extends Plugin {
                             }
                             if (keepReason) {
                                 if (keepReason === "notConverted") {
-                                    new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
+                                    new Notice(t('main.couldNotConvert', { name: file.name, format: outputFormat }));
                                 } else {
-                                    new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
+                                    new Notice(t('main.usingOriginalSmallSaving', { name: file.name, kb: revertPolicy.minSavingsKB }));
                                 }
 
                                 // The original is saved with its own extension, not that of the converted image.
@@ -1278,7 +1281,7 @@ export default class ImageConverterPlugin extends Plugin {
                             } catch (error) {
                                 const errorMessage = error instanceof Error ? error.message : String(error);
                                 console.error("Failed to insert link after processing:", errorMessage);
-                                new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
+                                new Notice(t('main.failedToInsertLink', { name: file.name }));
                             }
                         } catch (error) {
                             // Step 3.5.6: Handle Image Processing Errors
@@ -1287,14 +1290,14 @@ export default class ImageConverterPlugin extends Plugin {
                             console.error("Image processing failed:", errorMessage);
                             if (error instanceof Error) {
                                 if (error.message.includes("File already exists")) {
-                                    new Notice(`Failed to process image: File "${newFilename}" already exists.`);
+                                    new Notice(t('main.failedFileExists', { name: newFilename }));
                                 } else if (error.message.includes("Invalid input file type")) {
-                                    new Notice(`Failed to process image: Invalid input file type for "${file.name}".`);
+                                    new Notice(t('main.failedInvalidInputType', { name: file.name }));
                                 } else {
-                                    new Notice(`Failed to process image "${file.name}": ${error.message}. Check console for details.`);
+                                    new Notice(t('main.failedToProcessImageReason', { name: file.name, reason: error.message }));
                                 }
                             } else {
-                                new Notice(`Failed to process image "${file.name}". Check console for details.`);
+                                new Notice(t('main.failedToProcessImage', { name: file.name }));
                             }
                             return; // Resolve this promise
                         }
@@ -1308,7 +1311,7 @@ export default class ImageConverterPlugin extends Plugin {
                         } catch (error) {
                             const errorMessage = error instanceof Error ? error.message : String(error);
                             console.error("Failed to insert link for skipped processing:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
+                            new Notice(t('main.failedToInsertLink', { name: existingFile.name }));
                         }
                     }
                 }
@@ -1316,7 +1319,7 @@ export default class ImageConverterPlugin extends Plugin {
                 // Step 3.7: Handle Unexpected Errors
                 const errorMessage = error instanceof Error ? error.message : String(error);
                 console.error("An unexpected error occurred:", errorMessage);
-                new Notice('An unexpected error occurred. Check console for details.');
+                new Notice(t('main.unexpectedError'));
             } finally {
                 // Clear memory after processing
                 this.clearMemory();
@@ -1378,7 +1381,7 @@ export default class ImageConverterPlugin extends Plugin {
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             console.error('Failed to insert image link:', errorMessage);
-            new Notice('Failed to insert image link. Check console for details.');
+            new Notice(t('main.failedToInsertImageLink'));
             return;
         }
 

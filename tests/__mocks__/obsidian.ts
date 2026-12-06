@@ -592,6 +592,14 @@ export class View { getViewType(): string { return 'markdown'; } }
 export class MarkdownView extends View { editor: any = { getValue: () => '', setValue: (_: string) => {} }; }
 export class Editor {}
 
+// Language detection, as Obsidian reports it. Tests change it to try another locale.
+let currentLanguage = 'en';
+
+export function getLanguage(): string { return currentLanguage; }
+
+/** Sets the language `getLanguage()` reports, so a test can try another locale. */
+export function setLanguageForTests(language: string): void { currentLanguage = language; }
+
 // Utility functions
 export function normalizePath(pathname: string): string {
   if (!pathname) return '';

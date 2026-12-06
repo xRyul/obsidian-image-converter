@@ -5,6 +5,7 @@ import mime from '../../mime.min.js';
 import { transferMetadata } from '../../metadata/transferMetadata';
 import { MetadataMode } from '../../metadata/types';
 import { refreshImageInView } from '../../utils/refreshImageInView';
+import { t } from '../../i18n';
 
 function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
     try {
@@ -151,7 +152,7 @@ export class ImageExporter {
                 canvas.renderAll();
                 canvas.preserveObjectStacking = originalStacking;
                 canvas.requestRenderAll();
-                new Notice('Failed to export image');
+                new Notice(t('imageExporter.failedToExport'));
                 return false;
             }
 
@@ -162,7 +163,7 @@ export class ImageExporter {
             const withMetadata = await transferMetadata(new Blob([original]), arrayBuffer, true, this.metadataMode);
             await this.app.vault.modifyBinary(file, withMetadata);
 
-            new Notice('Image saved successfully');
+            new Notice(t('imageExporter.savedSuccessfully'));
 
             refreshImageInView(this.app, file);
 
@@ -172,7 +173,7 @@ export class ImageExporter {
             return true;
         } catch (error) {
             console.error('Save error:', error);
-            new Notice('Error saving image');
+            new Notice(t('imageExporter.errorSaving'));
             return false;
         }
     }

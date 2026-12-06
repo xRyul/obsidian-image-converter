@@ -16,6 +16,7 @@ import {
     reasonToKeepOriginal,
 } from "./utils/keepOriginal";
 import { extensionMatchesFormat, processedImageName } from "./utils/imageExtension";
+import { t } from "./i18n";
 
 /** Represents a node in an Obsidian canvas file. */
 interface CanvasNode {
@@ -86,16 +87,18 @@ export class BatchImageProcessor {
 
     /** Tells the user how many images a run left unchanged, and why. */
     private notifyKeptOriginals(kept: KeptOriginals, convertTo: string, minSavingsKB: number): void {
-        const leftUnchanged = (count: number) => `${count} ${count === 1 ? 'image' : 'images'} left unchanged`;
+        const leftUnchanged = (count: number) => count === 1
+            ? t('batchProcessor.imageLeftUnchanged', { count })
+            : t('batchProcessor.imagesLeftUnchanged', { count });
 
         if (kept.notConverted > 0) {
-            new Notice(`${leftUnchanged(kept.notConverted)}: the conversion to ${convertTo.toUpperCase()} did not work.`);
+            new Notice(t('batchProcessor.keptNotConverted', { left: leftUnchanged(kept.notConverted), format: convertTo.toUpperCase() }));
         }
         if (kept.smallSaving > 0) {
             const reason = minSavingsKB > 0
-                ? `the conversion saved less than ${minSavingsKB} KB`
-                : 'the converted file was larger';
-            new Notice(`${leftUnchanged(kept.smallSaving)}: ${reason}.`);
+                ? t('batchProcessor.conversionSavedLessThan', { minSavings: minSavingsKB })
+                : t('batchProcessor.convertedFileLarger');
+            new Notice(t('batchProcessor.keptWithReason', { left: leftUnchanged(kept.smallSaving), reason }));
         }
     }
 
@@ -158,7 +161,7 @@ export class BatchImageProcessor {
 
             // If no images found at all
             if (linkedFiles.length === 0) {
-                new Notice('No images found in the note.');
+                new Notice(t('batchProcessor.noImagesInNote'));
                 return;
             }
 
@@ -171,16 +174,16 @@ export class BatchImageProcessor {
             // Early return with appropriate message if no processing is needed
             if (allImagesSkippable && noCompression && noResize) {
                 if (isKeepOriginalFormat) {
-                    new Notice('No processing needed: all images are either in skip list or kept in original format with no compression or resizing.');
+                    new Notice(t('batchProcessor.noProcessingNeededNoteKeepOriginal'));
                 } else {
-                    new Notice(`No processing needed: All images are either in skip list or already in ${targetFormat.toUpperCase()} format with no compression or resizing.`);
+                    new Notice(t('batchProcessor.noProcessingNeededNoteFormat', { format: targetFormat.toUpperCase() }));
                 }
                 return;
             }
 
             // Early return if no processing is needed
             if (isKeepOriginalFormat && noCompression && noResize) {
-                new Notice('No processing needed: original format selected with no compression or resizing.');
+                new Notice(t('batchProcessor.noProcessingNeededOriginalFormat'));
                 return;
             }
 
@@ -191,9 +194,11 @@ export class BatchImageProcessor {
 
             if (filesToProcess.length === 0) {
                 if (processCurrentNoteSkipImagesInTargetFormat) {
-                    new Notice(`No processing needed: All images are already in ${isKeepOriginalFormat ? 'their original' : targetFormat.toUpperCase()} format.`);
+                    new Notice(isKeepOriginalFormat
+                        ? t('batchProcessor.noProcessingNeededAlreadyOriginal')
+                        : t('batchProcessor.noProcessingNeededAlreadyFormat', { format: targetFormat.toUpperCase() }));
                 } else {
-                    new Notice('No images found that need processing.');
+                    new Notice(t('batchProcessor.noImagesNeedProcessing'));
                 }
                 return;
             }
@@ -263,7 +268,7 @@ export class BatchImageProcessor {
                             await this.updateLinksInNote(noteFile, oldPath, newFilePath);
                         } catch (linkError) {
                             console.error('Error updating links in note:', linkError);
-                            new Notice(`Failed to update links in note for "${linkedFile.name}". Check console for details.`);
+                            new Notice(t('batchProcessor.failedUpdateLinksInNote', { name: linkedFile.name }));
                         }
                     }
                 } catch (error) {
@@ -278,17 +283,17 @@ export class BatchImageProcessor {
                         }
                     }
 
-                    new Notice(`Error processing image "${linkedFile.name}": ${this.getErrorMessage(error)}`);
+                    new Notice(t('batchProcessor.errorProcessingImage', { name: linkedFile.name, error: this.getErrorMessage(error) }));
                 } finally {
                     const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
                     statusBarItemEl.setText(
-                        `Processing image ${imageCount} of ${totalImages}, elapsed time: ${elapsedTime} seconds`
+                        t('batchProcessor.processingProgress', { current: imageCount, total: totalImages, elapsed: elapsedTime })
                     );
                 }
             }
 
             const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
-            statusBarItemEl.setText(`Finished processing ${imageCount} images, total time: ${totalTime} seconds`);
+            statusBarItemEl.setText(t('batchProcessor.finishedProcessing', { count: imageCount, time: totalTime }));
             this.notifyKeptOriginals(keptOriginals, targetFormat, revertPolicy.minSavingsKB);
             window.setTimeout(() => {
                 statusBarItemEl.remove();
@@ -296,7 +301,7 @@ export class BatchImageProcessor {
 
         } catch (error) {
             console.error('Error processing images in current note:', error);
-            new Notice(`Error processing images: ${this.getErrorMessage(error)}`);
+            new Notice(t('batchProcessor.errorProcessingImages', { error: this.getErrorMessage(error) }));
         }
     }
 
@@ -343,7 +348,7 @@ export class BatchImageProcessor {
         try {
             const folder = this.app.vault.getAbstractFileByPath(folderPath);
             if (!(folder instanceof TFolder)) {
-                new Notice('Error: invalid folder path.');
+                new Notice(t('batchProcessor.errorInvalidFolderPath'));
                 return;
             }
 
@@ -374,7 +379,7 @@ export class BatchImageProcessor {
 
             const images = this.getImageFiles(folder, recursive);
             if (images.length === 0) {
-                new Notice('No images found in the folder.');
+                new Notice(t('batchProcessor.noImagesInFolder'));
                 return;
             }
 
@@ -384,7 +389,7 @@ export class BatchImageProcessor {
             );
 
             if (filesToProcess.length === 0) {
-                new Notice('No images found that need processing.');
+                new Notice(t('batchProcessor.noImagesNeedProcessing'));
                 return;
             }
 
@@ -456,17 +461,17 @@ export class BatchImageProcessor {
                         }
                     }
 
-                    new Notice(`Error processing image "${image.name}": ${this.getErrorMessage(error)}`);
+                    new Notice(t('batchProcessor.errorProcessingImage', { name: image.name, error: this.getErrorMessage(error) }));
                 } finally {
                     const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
                     statusBarItemEl.setText(
-                        `Processing image ${imageCount} of ${totalImages}, elapsed time: ${elapsedTime} seconds`
+                        t('batchProcessor.processingProgress', { current: imageCount, total: totalImages, elapsed: elapsedTime })
                     );
                 }
             }
 
             const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
-            statusBarItemEl.setText(`Finished processing ${imageCount} images, total time: ${totalTime} seconds`);
+            statusBarItemEl.setText(t('batchProcessor.finishedProcessing', { count: imageCount, time: totalTime }));
             this.notifyKeptOriginals(keptOriginals, targetFormat, revertPolicy.minSavingsKB);
             window.setTimeout(() => {
                 statusBarItemEl.remove();
@@ -474,7 +479,7 @@ export class BatchImageProcessor {
 
         } catch (error) {
             console.error('Error processing images in folder:', error);
-            new Notice(`Error processing images: ${this.getErrorMessage(error)}`);
+            new Notice(t('batchProcessor.errorProcessingImages', { error: this.getErrorMessage(error) }));
         }
     }
 
@@ -482,7 +487,7 @@ export class BatchImageProcessor {
         try {
             const folder = this.app.vault.getAbstractFileByPath(folderPath);
             if (!(folder instanceof TFolder)) {
-                new Notice('Error: invalid folder path.');
+                new Notice(t('batchProcessor.errorInvalidFolderPath'));
                 return;
             }
 
@@ -558,7 +563,7 @@ export class BatchImageProcessor {
             const linkedImages = Array.from(imageMap.values());
 
             if (linkedImages.length === 0) {
-                new Notice('No images found in the folder.');
+                new Notice(t('batchProcessor.noImagesInFolder'));
                 return;
             }
 
@@ -567,7 +572,7 @@ export class BatchImageProcessor {
             );
 
             if (filesToProcess.length === 0) {
-                new Notice('No images found that need processing.');
+                new Notice(t('batchProcessor.noImagesNeedProcessing'));
                 return;
             }
 
@@ -666,20 +671,20 @@ export class BatchImageProcessor {
                         }
                     }
 
-                    new Notice(`Error processing image "${image.name}": ${this.getErrorMessage(error)}`);
+                    new Notice(t('batchProcessor.errorProcessingImage', { name: image.name, error: this.getErrorMessage(error) }));
                 } finally {
                     const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
-                    statusBarItemEl.setText(`Processing image ${imageCount} of ${totalImages}, elapsed time: ${elapsedTime} seconds`);
+                    statusBarItemEl.setText(t('batchProcessor.processingProgress', { current: imageCount, total: totalImages, elapsed: elapsedTime }));
                 }
             }
 
             const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
-            statusBarItemEl.setText(`Finished processing ${imageCount} images, total time: ${totalTime} seconds`);
+            statusBarItemEl.setText(t('batchProcessor.finishedProcessing', { count: imageCount, time: totalTime }));
             this.notifyKeptOriginals(keptOriginals, targetFormat, revertPolicy.minSavingsKB);
             window.setTimeout(() => { statusBarItemEl.remove(); }, 5000);
         } catch (error) {
             console.error('Error processing linked images in folder:', error);
-            new Notice(`Error processing images: ${this.getErrorMessage(error)}`);
+            new Notice(t('batchProcessor.errorProcessingImages', { error: this.getErrorMessage(error) }));
         }
     }
 
@@ -746,7 +751,7 @@ export class BatchImageProcessor {
 
             // If no images found at all
             if (imageFiles.length === 0) {
-                new Notice('No images found in the vault.');
+                new Notice(t('batchProcessor.noImagesInVault'));
                 return;
             }
 
@@ -759,9 +764,9 @@ export class BatchImageProcessor {
             // Early return with appropriate message if no processing is needed
             if (allImagesSkippable && noCompression && noResize) {
                 if (isKeepOriginalFormat) {
-                    new Notice('No processing needed: all vault images are either in skip list or kept in original format with no compression or resizing.');
+                    new Notice(t('batchProcessor.noProcessingNeededVaultKeepOriginal'));
                 } else {
-                    new Notice(`No processing needed: all vault images are either in skip list or already in ${targetFormat.toUpperCase()} format with no compression or resizing.`);
+                    new Notice(t('batchProcessor.noProcessingNeededVaultFormat', { format: targetFormat.toUpperCase() }));
                 }
                 return;
             }
@@ -773,9 +778,11 @@ export class BatchImageProcessor {
 
             if (filesToProcess.length === 0) {
                 if (skipTargetFormat) {
-                    new Notice(`No processing needed: All vault images are either in ${isKeepOriginalFormat ? 'their original' : targetFormat.toUpperCase()} format or in skip list.`);
+                    new Notice(isKeepOriginalFormat
+                        ? t('batchProcessor.noProcessingNeededVaultAlreadyOriginal')
+                        : t('batchProcessor.noProcessingNeededVaultAlreadyFormat', { format: targetFormat.toUpperCase() }));
                 } else {
-                    new Notice('No images found that need processing.');
+                    new Notice(t('batchProcessor.noImagesNeedProcessing'));
                 }
                 return;
             }
@@ -857,7 +864,7 @@ export class BatchImageProcessor {
                             await this.updateLinksInAllNotes(oldPath, newFilePath);
                         } catch (linkErr) {
                             console.error('Error updating links in all notes:', linkErr);
-                            new Notice(`Failed to update links for "${image.name}". Check console for details.`);
+                            new Notice(t('batchProcessor.failedUpdateLinks', { name: image.name }));
                         }
                     }
                 } catch (error) {
@@ -871,18 +878,18 @@ export class BatchImageProcessor {
                         }
                     }
 
-                    new Notice(`Error processing image "${image.name}": ${this.getErrorMessage(error)}`);
+                    new Notice(t('batchProcessor.errorProcessingImage', { name: image.name, error: this.getErrorMessage(error) }));
                 } finally {
                     const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
                     statusBarItemEl.setText(
-                        `Processing image ${imageCount} of ${totalImages}, elapsed time: ${elapsedTime} seconds`
+                        t('batchProcessor.processingProgress', { current: imageCount, total: totalImages, elapsed: elapsedTime })
                     );
                 }
             }
 
             const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
             statusBarItemEl.setText(
-                `Finished processing ${imageCount} images, total time: ${totalTime} seconds`
+                t('batchProcessor.finishedProcessing', { count: imageCount, time: totalTime })
             );
             this.notifyKeptOriginals(keptOriginals, targetFormat, revertPolicy.minSavingsKB);
             window.setTimeout(() => {
@@ -890,7 +897,7 @@ export class BatchImageProcessor {
             }, 5000);
         } catch (error) {
             console.error("Error processing images:", error);
-            new Notice(`Error processing images: ${this.getErrorMessage(error)}`);
+            new Notice(t('batchProcessor.errorProcessingImages', { error: this.getErrorMessage(error) }));
         }
     }
 

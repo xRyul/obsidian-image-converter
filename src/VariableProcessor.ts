@@ -1,6 +1,7 @@
 // VariableProcessor.ts
 import { App, FileSystemAdapter, Platform, TFile, moment as obsidianMomentModule } from "obsidian";
 import { ImageConverterSettings } from "./settings/types";
+import { t } from "./i18n";
 
 type MomentModule = typeof import('moment');
 // Obsidian exports `moment`, but the upstream typings can treat it as non-callable in TS5.9.
@@ -88,482 +89,482 @@ export class VariableProcessor {
         // Basic
         {
             name: "{imagename}",
-            description: "The original name of the image file (without extension).",
+            description: t("variable.imagename"),
             example: "image123",
         },
         {
             name: "{filetype}",
-            description: "The file extension of the image.",
+            description: t("variable.filetype"),
             example: "png",
         },
         {
             name: "{sizeb}",
-            description: "The size of the image in bytes.",
+            description: t("variable.sizeb"),
             example: "24576",
         },
         {
             name: "{sizekb}",
-            description: "The size of the image in kilobytes (2 decimal places).",
+            description: t("variable.sizekb"),
             example: "24.00",
         },
         {
             name: "{sizemb}",
-            description: "The size of the image in megabytes (2 decimal places).",
+            description: t("variable.sizemb"),
             example: "0.02",
         },
         {
             name: "{notename}",
-            description: "The name of the current note.",
+            description: t("variable.notename"),
             example: "MeetingNotes",
         },
         {
             name: "{notename_nospaces}",
-            description: "The name of the current note with spaces replaced by underscores.",
+            description: t("variable.notenameNospaces"),
             example: "Meeting_Notes",
         },
 
         // Date & Time
         {
             name: "{date}",
-            description: "The current date (YYYY-MM-DD).",
+            description: t("variable.date"),
             example: "2023-12-28",
         },
         {
             name: "{date:FORMAT}",
-            description: "The current date in a custom format using Moment.js syntax.",
+            description: t("variable.dateFormat"),
             example: "{date:YYYY-MM} -> 2023-12",
         },
         {
             name: "{time}",
-            description: "The current time (HH-mm-ss).",
+            description: t("variable.time"),
             example: "14-30-00",
         },
         {
             name: "{YYYY}",
-            description: "The current year.",
+            description: t("variable.currentYear"),
             example: "2023",
         },
         {
             name: "{MM}",
-            description: "The current month (01-12).",
+            description: t("variable.monthNumber"),
             example: "12",
         },
         {
             name: "{DD}",
-            description: "The current day of the month (01-31).",
+            description: t("variable.DD"),
             example: "28",
         },
         {
             name: "{HH}",
-            description: "The current hour (00-23).",
+            description: t("variable.HH"),
             example: "14",
         },
         {
             name: "{mm}",
-            description: "The current minute (00-59).",
+            description: t("variable.minuteNumber"),
             example: "30",
         },
         {
             name: "{ss}",
-            description: "The current second (00-59).",
+            description: t("variable.ss"),
             example: "00",
         },
         {
             name: "{weekday}",
-            description: "The current day of the week.",
+            description: t("variable.weekday"),
             example: "Thursday",
         },
         {
             name: "{month}",
-            description: "The current month name.",
+            description: t("variable.month"),
             example: "December",
         },
         {
             name: "{calendar}",
-            description: "A calendar view of the current date/time.",
+            description: t("variable.calendar"),
             example: "12/28/2023 2:30 PM",
         },
         {
             name: "{today}",
-            description: "The current date (YYYY-MM-DD).",
+            description: t("variable.today"),
             example: "2023-12-28",
         },
         {
             name: "{YYYY-MM-DD}",
-            description: "The current date (YYYY-MM-DD).",
+            description: t("variable.YYYYMMDD"),
             example: "2023-12-28",
         },
         {
             name: "{tomorrow}",
-            description: "Tomorrow's date (YYYY-MM-DD).",
+            description: t("variable.tomorrow"),
             example: "2023-12-29",
         },
         {
             name: "{yesterday}",
-            description: "Yesterday's date (YYYY-MM-DD).",
+            description: t("variable.yesterday"),
             example: "2023-12-27",
         },
         {
             name: "{startofweek}",
-            description: "The start of the current week (YYYY-MM-DD).",
+            description: t("variable.startofweek"),
             example: "2023-12-24",
         },
         {
             name: "{endofweek}",
-            description: "The end of the current week (YYYY-MM-DD).",
+            description: t("variable.endofweek"),
             example: "2023-12-30",
         },
         {
             name: "{startofmonth}",
-            description: "The start of the current month (YYYY-MM-DD).",
+            description: t("variable.startofmonth"),
             example: "2023-12-01",
         },
         {
             name: "{endofmonth}",
-            description: "The end of the current month (YYYY-MM-DD).",
+            description: t("variable.endofmonth"),
             example: "2023-12-31",
         },
         {
             name: "{nextweek}",
-            description: "The date of next week (YYYY-MM-DD).",
+            description: t("variable.nextweek"),
             example: "2024-01-04",
         },
         {
             name: "{lastweek}",
-            description: "The date of last week (YYYY-MM-DD).",
+            description: t("variable.lastweek"),
             example: "2023-12-21",
         },
         {
             name: "{nextmonth}",
-            description: "The date of next month (YYYY-MM-DD).",
+            description: t("variable.nextmonth"),
             example: "2024-01-28",
         },
         {
             name: "{lastmonth}",
-            description: "The date of last month (YYYY-MM-DD).",
+            description: t("variable.lastmonth"),
             example: "2023-11-28",
         },
         {
             name: "{daysinmonth}",
-            description: "The number of days in the current month.",
+            description: t("variable.daysinmonth"),
             example: "31",
         },
         {
             name: "{weekofyear}",
-            description: "The week number of the current year.",
+            description: t("variable.weekofyear"),
             example: "52",
         },
         {
             name: "{quarterofyear}",
-            description: "The quarter of the current year.",
+            description: t("variable.quarterofyear"),
             example: "4",
         },
         {
             name: "{week}",
-            description: "The current week number (alias for {weekofyear}).",
+            description: t("variable.week"),
             example: "52",
         },
         {
             name: "{w}",
-            description: "The current week number (alias for {weekofyear}).",
+            description: t("variable.w"),
             example: "52",
         },
         {
             name: "{quarter}",
-            description: "The current quarter (alias for {quarterofyear}).",
+            description: t("variable.quarter"),
             example: "4",
         },
         {
             name: "{Q}",
-            description: "The current quarter (alias for {quarterofyear}).",
+            description: t("variable.Q"),
             example: "4",
         },
         {
             name: "{dayofyear}",
-            description: "The day of the year (1-366).",
+            description: t("variable.dayofyear"),
             example: "362",
         },
         {
             name: "{DDD}",
-            description: "The day of the year (1-366).",
+            description: t("variable.DDD"),
             example: "362",
         },
         {
             name: "{monthname}",
-            description: "The name of the current month.",
+            description: t("variable.monthname"),
             example: "December",
         },
         {
             name: "{MMMM}",
-            description: "The name of the current month.",
+            description: t("variable.MMMM"),
             example: "December",
         },
         {
             name: "{dayname}",
-            description: "The name of the current day of the week.",
+            description: t("variable.dayname"),
             example: "Thursday",
         },
         {
             name: "{dddd}",
-            description: "The name of the current day of the week.",
+            description: t("variable.dddd"),
             example: "Thursday",
         },
         {
             name: "{dateordinal}",
-            description: "The current date with ordinal suffix (e.g., 28th).",
+            description: t("variable.dateordinal"),
             example: "28th",
         },
         {
             name: "{Do}",
-            description: "The current date with ordinal suffix (e.g., 28th).",
+            description: t("variable.Do"),
             example: "28th",
         },
         {
             name: "{relativetime}",
-            description: "The relative time from now.",
+            description: t("variable.relativetime"),
             example: "in a few seconds",
         },
         {
             name: "{currentdate}",
-            description: "The current date (YYYY-MM-DD).",
+            description: t("variable.currentdate"),
             example: "2023-12-28",
         },
         {
             name: "{yyyy}",
-            description: "The current year.",
+            description: t("variable.currentYearAlias"),
             example: "2023",
         },
         {
             name: "{timestamp}",
-            description: "The current timestamp in milliseconds.",
+            description: t("variable.timestamp"),
             example: "1672234800000",
         },
 
         // File & Vault
         {
             name: "{vaultname}",
-            description: "The name of the vault.",
+            description: t("variable.vaultname"),
             example: "MyVault",
         },
         {
             name: "{vaultpath}",
-            description: "The root path of the vault.",
+            description: t("variable.vaultpath"),
             example: "/Users/username/Documents/MyVault",
         },
         {
             name: "{parentfolder}",
-            description: "The name of the folder the note is in, the same as {notefolder}.",
+            description: t("variable.parentfolder"),
             example: "Project",
         },
         {
             name: "{grandparentfolder}",
-            description: "The name of the folder above the note's folder. For a note one folder below the vault root, the note's own folder.",
+            description: t("variable.grandparentfolder"),
             example: "ParentOfProject",
         },
         {
             name: "{notefolder}",
-            description: "The name of the folder the note is in.",
+            description: t("variable.notefolder"),
             example: "Project",
         },
         {
             name: "{notepath}",
-            description: "The path of the current note, without .md.",
+            description: t("variable.notepath"),
             example: "Project/MeetingNotes",
         },
         {
             name: "{directory}",
-            description: "The path of the folder the note is in. Empty for a note in the vault root.",
+            description: t("variable.directory"),
             example: "Work/Project",
         },
         {
             name: "{directory:N}",
-            description: "The path of the note's first N folders, counted from the vault root, so every note under a folder gets the same path however deep it is. A note fewer than N folders deep gets its own folder's path; a note in the vault root, nothing.",
+            description: t("variable.directoryN"),
             example: "{directory:2} -> Work/Project, for Work/Project/Meetings/Note.md",
         },
         {
             name: "{folder:N}",
-            description: "The name of the note's Nth folder, counted from the vault root. Can't be used for a note fewer than N folders deep.",
+            description: t("variable.folderN"),
             example: "{folder:2} -> Project, for Work/Project/Meetings/Note.md",
         },
 
         // Image Metadata
         {
             name: "{width}",
-            description: "The width of the image in pixels.",
+            description: t("variable.width"),
             example: "800",
         },
         {
             name: "{height}",
-            description: "The height of the image in pixels.",
+            description: t("variable.height"),
             example: "600",
         },
         {
             name: "{aspectratio}",
-            description: "The aspect ratio of the image (width/height, 2 decimal places).",
+            description: t("variable.aspectratio"),
             example: "1.33",
         },
         {
             name: "{orientation}",
-            description: "The orientation of the image (landscape, portrait, or square).",
+            description: t("variable.orientation"),
             example: "landscape",
         },
         {
             name: "{resolution}",
-            description: "The resolution of the image (width x height).",
+            description: t("variable.resolution"),
             example: "800x600",
         },
 
         // Calculated Image Properties
         {
             name: "{ratio}",
-            description: "The aspect ratio of the image, same as {aspectratio}.",
+            description: t("variable.ratio"),
             example: "1.33",
         },
         {
             name: "{quality}",
-            description: "The quality setting for image conversion/compression.",
+            description: t("variable.quality"),
             example: "75",
         },
         {
             name: "{megapixels}",
-            description: "The size of the image in megapixels (2 decimal places).",
+            description: t("variable.megapixels"),
             example: "0.48",
         },
         {
             name: "{issquare}",
-            description: "Whether the image is a perfect square (true/false).",
+            description: t("variable.issquare"),
             example: "false",
         },
         {
             name: "{pixelcount}",
-            description: "The total number of pixels in the image.",
+            description: t("variable.pixelcount"),
             example: "480000",
         },
         {
             name: "{aspectratiotype}",
-            description: "A common aspect ratio category (e.g., 4:3, 16:9, custom).",
+            description: t("variable.aspectratiotype"),
             example: "4:3",
         },
         {
             name: "{resolutioncategory}",
-            description: "A category based on pixel count (tiny, small, medium, large, very-large).",
+            description: t("variable.resolutioncategory"),
             example: "small",
         },
         {
             name: "{filesizecategory}",
-            description: "A category based on file size (e.g., 0-50KB, 51-200KB, etc.).",
+            description: t("variable.filesizecategory"),
             example: "0-50KB",
         },
         {
             name: "{dominantdimension}",
-            description: "Whether the width or height is larger, or if they are equal.",
+            description: t("variable.dominantdimension"),
             example: "width",
         },
         {
             name: "{dimensiondifference}",
-            description: "The absolute difference between width and height.",
+            description: t("variable.dimensiondifference"),
             example: "200",
         },
         {
             name: "{bytesperpixel}",
-            description: "The average number of bytes per pixel (2 decimal places).",
+            description: t("variable.bytesperpixel"),
             example: "0.50",
         },
         {
             name: "{compressionratio}",
-            description: "An estimate of the image compression ratio (2 decimal places).",
+            description: t("variable.compressionratio"),
             example: "0.33",
         },
         {
             name: "{maxdimension}",
-            description: "The larger dimension (width or height) of the image.",
+            description: t("variable.maxdimension"),
             example: "800",
         },
         {
             name: "{mindimension}",
-            description: "The smaller dimension (width or height) of the image.",
+            description: t("variable.mindimension"),
             example: "600",
         },
         {
             name: "{diagonalpixels}",
-            description: "The diagonal pixel length of the image.",
+            description: t("variable.diagonalpixels"),
             example: "1000",
         },
         {
             name: "{aspectratiosimplified}",
-            description: "The aspect ratio in its simplest whole number form.",
+            description: t("variable.aspectratiosimplified"),
             example: "4:3",
         },
         {
             name: "{screenfitcategory}",
-            description: "A category based on whether the image fits within common screen sizes (e.g., fits-1080p, fits-1440p, fits-4k, above-4k).",
+            description: t("variable.screenfitcategory"),
             example: "fits-1080p",
         },
 
         // Advanced
         {
             name: "{random}",
-            description: "A random alphanumeric string (6 characters).",
+            description: t("variable.random"),
             example: "a8f7n2",
         },
         {
             name: "{randomHex:X}",
-            description: "A random hexadecimal string of X characters.",
+            description: t("variable.randomHex"),
             example: "{randomHex:8} -> 3e4a7f9b",
         },
         {
             name: "{counter:00X}",
-            description: "An auto-incrementing counter (padded with zeros) for the folder. X determines the padding.",
+            description: t("variable.counter"),
             example: "{counter:001} -> 005 (if it's the fifth image in the folder)",
         },
         {
             name: "{MD5:image}",
-            description: "The MD5 hash of the image content. Recommended for clipboard pastes on macOS where filename is generic (e.g. image.png).",
+            description: t("variable.MD5Image"),
             example: "{MD5:image} -> full hash, {MD5:image:8} -> 7a3b9e2c",
         },
         {
             name: "{MD5:type}",
-            description: "The first 8 characters of the MD5 hash of the specified type. Supports: filename, fullpath, parentfolder, rootfolder, extension, notename, notefolder, notepath.",
+            description: t("variable.MD5Type"),
             example: "{MD5:filename} -> 7a3b9e2c",
         },
         {
             name: "{MD5:type:X}",
-            description: "The first X characters of the MD5 hash of the specified type. Supports the same types as {MD5:type}.",
+            description: t("variable.MD5TypeX"),
             example: "{MD5:fullpath:10} -> 7a3b9e2c1d",
         },
         {
             name: "{MD5:custom text}",
-            description: "The full MD5 hash of a custom text: any text without braces or colons.",
+            description: t("variable.MD5CustomText"),
             example: "{MD5:my project} -> cc656bea4a978d8320fb9147a52c74b3",
         },
         {
             name: "{size:UNIT:DECIMALS}",
-            description: "Image size in a specific unit (B, KB, MB) with custom decimal places.",
+            description: t("variable.sizeUnitDecimals"),
             example: "{size:KB:3} -> 24.000",
         },
         {
             name: "{sha256:image}",
-            description: "The SHA-256 hash of the image content.",
+            description: t("variable.sha256Image"),
             example: "{sha256:image} -> full hash, {sha256:image:8} -> e3b0c442",
         },
         {
             name: "{sha256:type}",
-            description: "The SHA-256 hash of the specified type. Supports: filename, fullpath, parentfolder, rootfolder, extension, notename, notefolder, notepath.",
+            description: t("variable.sha256Type"),
             example: "{sha256:filename} -> e3b0c442",
         },
         {
             name: "{sha256:type:X}",
-            description: "The first X characters of the SHA-256 hash of the specified type. Supports the same types as {sha256:type}.",
+            description: t("variable.sha256TypeX"),
             example: "{sha256:fullpath:10} -> e3b0c44298",
         },
         {
             name: "{sha256:custom text}",
-            description: "The SHA-256 hash of a custom text: any text without braces or colons.",
+            description: t("variable.sha256CustomText"),
             example: "{sha256:my project:8} -> dff9bd4a",
         },
         {
             name: "{uuid}",
-            description: "A universally unique identifier (UUID).",
+            description: t("variable.uuid"),
             example: "a1b2c3d4-e5f6-7890-1234-567890abcdef",
         },
     ];
@@ -623,7 +624,7 @@ export class VariableProcessor {
             const parentFolder = activeFile.parent;
 
             if (!parentFolder || parentFolder.path === "/") {
-                errors.push("Cannot use {grandparentfolder} - the current note is in the vault root. Please modify your template.");
+                errors.push(t("variable.errorGrandparentFolderInVaultRoot"));
             }
         }
 
@@ -633,7 +634,7 @@ export class VariableProcessor {
             
             // If there's no parent or the parent is the vault root
             if (!parentFolder || parentFolder.path === "/") {
-                errors.push("Cannot use {parentfolder} - the current note is in the vault root. Please modify your template.");
+                errors.push(t("variable.errorParentfolderInVaultRoot"));
             }
         }
 
@@ -643,8 +644,10 @@ export class VariableProcessor {
             .filter(([, kind, level]) => kind === "folder" && Number(level) > depth)
             .map(([token]) => token));
         for (const token of unfilled) {
-            const where = depth === 0 ? "in the vault root" : `only ${depth} folder${depth === 1 ? "" : "s"} deep`;
-            errors.push(`Cannot use ${token} - the current note is ${where}. Please modify your template.`);
+            const where = depth === 0
+                ? t("variable.errorNoteInVaultRoot")
+                : t(depth === 1 ? "variable.errorNoteOneFolderDeep" : "variable.errorNoteFoldersDeep", { count: depth });
+            errors.push(t("variable.errorCannotUseToken", { token, where }));
         }
 
         // Anything else in braces would be kept as it is, and saving would make a folder or a
@@ -657,10 +660,10 @@ export class VariableProcessor {
         // in the folder or file name too
         const outsideVariables = template.replace(TOKEN_PATTERN, "");
         if (outsideVariables.includes("{")) {
-            errors.push(`Cannot use "{" without a "}" after it. Please modify your template.`);
+            errors.push(t("variable.errorUnmatchedOpeningBrace"));
         }
         if (outsideVariables.includes("}")) {
-            errors.push(`Cannot use "}" without a "{" before it. Please modify your template.`);
+            errors.push(t("variable.errorUnmatchedClosingBrace"));
         }
 
         return {
@@ -695,13 +698,13 @@ export class VariableProcessor {
         if (!listed) {
             const sameApartFromCase = this.variablesApartFromCase(token);
             return sameApartFromCase.length
-                ? `Cannot use ${token} - variables are case-sensitive: use ${sameApartFromCase.join(" or ")}. Please modify your template.`
-                : `Cannot use ${token} - it is not a variable. Please modify your template.`;
+                ? t("variable.errorCaseSensitive", { token, suggestions: sameApartFromCase.join(" or ") })
+                : t("variable.errorNotAVariable", { token });
         }
         let shared = 0;
         while (shared < listed.name.length && listed.name[shared] === listed.example[shared]) shared++;
         const placeholder = listed.name.slice(shared, -1);
-        return `Cannot use ${token} as it is - replace ${placeholder} with a value, as in ${listed.example}. Please modify your template.`;
+        return t("variable.errorPlaceholderAsIs", { token, placeholder, example: listed.example });
     }
 
     /**
@@ -757,28 +760,35 @@ export class VariableProcessor {
     // Method to group variables by category (used by AvailableVariablesModal)
     private groupVariablesByCategory(variables: VariableInfo[]): Record<string, VariableInfo[]> {
 
+        const basic = t("variable.categoryBasic");
+        const dateAndTime = t("variable.categoryDateAndTime");
+        const fileAndVault = t("variable.categoryFileAndVault");
+        const imageMetadata = t("variable.categoryImageMetadata");
+        const calculatedProperties = t("variable.categoryCalculatedImageProperties");
+        const advanced = t("variable.categoryAdvanced");
+
         const categorized: Record<string, VariableInfo[]> = {
-            "Basic": [],
-            "Date & Time": [],
-            "File & Vault": [],
-            "Image Metadata": [],
-            "Calculated Image Properties": [],
-            "Advanced": []
+            [basic]: [],
+            [dateAndTime]: [],
+            [fileAndVault]: [],
+            [imageMetadata]: [],
+            [calculatedProperties]: [],
+            [advanced]: []
         };
 
         for (const variable of variables) {
             if (variable.name.startsWith("{date") || ["{YYYY}", "{MM}", "{DD}", "{HH}", "{mm}", "{ss}", "{weekday}", "{month}", "{calendar}", "{today}", "{YYYY-MM-DD}", "{tomorrow}", "{yesterday}", "{startofweek}", "{endofweek}", "{startofmonth}", "{endofmonth}", "{nextweek}", "{lastweek}", "{nextmonth}", "{lastmonth}", "{daysinmonth}", "{weekofyear}", "{quarterofyear}", "{week}", "{w}", "{quarter}", "{Q}", "{dayofyear}", "{DDD}", "{monthname}", "{MMMM}", "{dayname}", "{dddd}", "{dateordinal}", "{Do}", "{relativetime}", "{currentdate}", "{yyyy}", "{time}", "{timestamp}"].includes(variable.name)) {
-                categorized["Date & Time"].push(variable);
+                categorized[dateAndTime].push(variable);
             } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}", "{notefolder}", "{notepath}", "{directory}", "{directory:N}", "{folder:N}"].includes(variable.name)) {
-                categorized["File & Vault"].push(variable);
+                categorized[fileAndVault].push(variable);
             } else if (["{imagename}", "{filetype}", "{sizeb}", "{sizekb}", "{sizemb}", "{notename}", "{notename_nospaces}"].includes(variable.name)) {
-                categorized["Basic"].push(variable);
+                categorized[basic].push(variable);
             } else if (["{width}", "{height}", "{aspectratio}", "{orientation}", "{resolution}"].includes(variable.name)) {
-                categorized["Image Metadata"].push(variable);
+                categorized[imageMetadata].push(variable);
             } else if (["{ratio}", "{quality}", "{megapixels}", "{issquare}", "{pixelcount}", "{aspectratiotype}", "{resolutioncategory}", "{filesizecategory}", "{dominantdimension}", "{dimensiondifference}", "{bytesperpixel}", "{compressionratio}", "{maxdimension}", "{mindimension}", "{diagonalpixels}", "{aspectratiosimplified}", "{screenfitcategory}"].includes(variable.name)) {
-                categorized["Calculated Image Properties"].push(variable);
+                categorized[calculatedProperties].push(variable);
             } else {
-                categorized["Advanced"].push(variable);
+                categorized[advanced].push(variable);
             }
         }
 

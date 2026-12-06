@@ -16,6 +16,7 @@ import {
     Path,
 } from 'fabric';
 import { ConfirmDialog } from '../settings/modals/ConfirmDialog';
+import { t } from '../i18n';
 import ImageConverterPlugin from '../main';
 import { ToolMode, ToolPreset, BlendMode, BRUSH_SIZES, BRUSH_OPACITIES, DrawingBrushWithComposite } from './types';
 import { hexToRgba, rgbaToHex, rgbaToHexWithAlpha, analyzeImageColors, updateRgbaOpacity } from './utils/colorUtils';
@@ -226,7 +227,7 @@ export class ImageAnnotationModal extends Modal {
             img.src = blobUrl;
         } catch (error) {
             console.error('Error loading image:', error);
-            new Notice('Error loading image');
+            new Notice(t('annotation.errorLoadingImage'));
         }
     }
 
@@ -1010,7 +1011,7 @@ export class ImageAnnotationModal extends Modal {
 
         await this.plugin.saveSettings();
         this.updatePresetButtons();
-        new Notice(`Preset ${index + 1} saved`);
+        new Notice(t('annotation.presetSaved', { number: index + 1 }));
     }
 
     private loadPreset(index: number): void {

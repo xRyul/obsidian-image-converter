@@ -16,6 +16,7 @@ import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 import { extensionMatchesFormat } from './utils/imageExtension';
+import { t } from "./i18n";
 
 enum ImageSource {
     DIRECT = "direct",
@@ -145,11 +146,11 @@ export class ProcessFolderModal extends Modal {
         const headerContainer = contentEl.createDiv({ cls: "modal-header" });
 
         // Main title
-        headerContainer.createEl("h2", { text: "Convert, compress and resize" });
+        headerContainer.createEl("h2", { text: t("processFolderModal.title") });
 
         // Subtitle
         headerContainer.createEl("h6", {
-            text: `all images in: /${folderName}`,
+            text: t("processFolderModal.subtitle", { folderName }),
             cls: "modal-subtitle", // Add a class for styling
         });
     }
@@ -158,7 +159,7 @@ export class ProcessFolderModal extends Modal {
     private createWarningMessage(contentEl: HTMLElement) {
         contentEl.createEl("p", {
             cls: "modal-warning",
-            text: "⚠️ This will modify all images in the selected folder and subfolders (if recursive is enabled). Please ensure you have backups.",
+            text: t("processFolderModal.warning"),
         });
     }
 
@@ -177,13 +178,13 @@ export class ProcessFolderModal extends Modal {
 
         // Function to update the description text
         const updateDescription = (source: ImageSource | null) => {
-            let descText = "No selection."; // Default text
+            let descText = t("processFolderModal.noSelection"); // Default text
             if (source === ImageSource.DIRECT) {
                 descText =
-                    "Processing images directly in the folder.";
+                    t("processFolderModal.processingDirect");
             } else if (source === ImageSource.LINKED) {
                 descText =
-                    "Processing images linked in notes or Canvas files.";
+                    t("processFolderModal.processingLinked");
             }
             imageSourceDesc.setText(descText);
         };
@@ -194,21 +195,21 @@ export class ProcessFolderModal extends Modal {
         // Set initial description
         updateDescription(this.selectedImageSource);
         // Image Counts
-        countsDisplay.createSpan({ text: "Total images found: " });
+        countsDisplay.createSpan({ text: t("processFolderModal.totalImagesFound") });
         this.imageCountDisplay = countsDisplay.createSpan({
             text: this.imageCount.toString(),
         });
 
         countsDisplay.createEl("br");
 
-        countsDisplay.createSpan({ text: "To be skipped: " });
+        countsDisplay.createSpan({ text: t("processFolderModal.toBeSkipped") });
         this.skippedCountDisplay = countsDisplay.createSpan({
             text: this.skippedCount.toString(),
         });
 
         countsDisplay.createEl("br");
 
-        countsDisplay.createSpan({ text: "To be processed: " });
+        countsDisplay.createSpan({ text: t("processFolderModal.toBeProcessed") });
         this.processedCountDisplay = countsDisplay.createSpan({
             text: this.processedCount.toString(),
         });
@@ -218,12 +219,12 @@ export class ProcessFolderModal extends Modal {
 
     // --- Image Source Settings with Radio Buttons ---
     private createImageSourceSettings(contentEl: HTMLElement) {
-        contentEl.createEl("h4", { text: "Image source" }); // Heading for Image Source
+        contentEl.createEl("h4", { text: t("processFolderModal.imageSourceHeading") }); // Heading for Image Source
 
         // --- Recursive Setting ---
         new Setting(contentEl)
-            .setName("Recursive")
-            .setDesc("Process images in all subfolders as well")
+            .setName(t("processFolderModal.recursive"))
+            .setDesc(t("processFolderModal.recursiveDesc"))
             .addToggle((toggle) =>
                 toggle.setValue(this.recursive).onChange(async (value) => {
                     this.recursive = value;
@@ -254,8 +255,8 @@ export class ProcessFolderModal extends Modal {
 
         // --- Create Radio Buttons ---
         new Setting(imageSourceSettingContainer)
-            .setName("Direct images")
-            .setDesc("Images directly in the folder")
+            .setName(t("processFolderModal.directImages"))
+            .setDesc(t("processFolderModal.directImagesDesc"))
             .addExtraButton((button) => {
                 buttonRefs[ImageSource.DIRECT] = button;
                 button
@@ -266,8 +267,8 @@ export class ProcessFolderModal extends Modal {
                     )
                     .setTooltip(
                         this.selectedImageSource === ImageSource.DIRECT
-                            ? "Selected"
-                            : "Select"
+                            ? t("processFolderModal.selected")
+                            : t("processFolderModal.select")
                     )
                     .onClick(async () => {
                         this.selectedImageSource = ImageSource.DIRECT;
@@ -282,8 +283,8 @@ export class ProcessFolderModal extends Modal {
             });
 
         new Setting(imageSourceSettingContainer)
-            .setName("Linked images")
-            .setDesc("Images linked in notes or Canvas")
+            .setName(t("processFolderModal.linkedImages"))
+            .setDesc(t("processFolderModal.linkedImagesDesc"))
             .addExtraButton((button) => {
                 buttonRefs[ImageSource.LINKED] = button;
                 button
@@ -294,8 +295,8 @@ export class ProcessFolderModal extends Modal {
                     )
                     .setTooltip(
                         this.selectedImageSource === ImageSource.LINKED
-                            ? "Selected"
-                            : "Select"
+                            ? t("processFolderModal.selected")
+                            : t("processFolderModal.select")
                     )
                     .onClick(async () => {
                         this.selectedImageSource = ImageSource.LINKED;
@@ -321,20 +322,16 @@ export class ProcessFolderModal extends Modal {
 
     // --- General Settings ---
     private async createGeneralSettings(contentEl: HTMLElement) {
-        contentEl.createEl("h4", { text: "General" }); // Heading for General Settings
+        contentEl.createEl("h4", { text: t("processFolderModal.generalHeading") }); // Heading for General Settings
 
         // --- Convert To Setting ---
         this.convertToSetting = new Setting(contentEl)
-            .setName("Convert to ⓘ")
-            .setDesc(
-                "Choose output format. 'Same as original' applies compression/resizing to current format."
-            )
-            .setTooltip(
-                "Same as original: preserves current format while applying compression/resizing"
-            )
+            .setName(t("processFolderModal.convertTo"))
+            .setDesc(t("processFolderModal.convertToDesc"))
+            .setTooltip(t("processFolderModal.convertToTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
-                    .addOption("disabled", "Same as original")
+                    .addOption("disabled", t("processFolderModal.sameAsOriginal"))
                     .addOptions({
                         webp: "WebP",
                         jpg: "JPG",
@@ -350,14 +347,12 @@ export class ProcessFolderModal extends Modal {
 
         // --- Quality Setting ---
         this.qualitySetting = new Setting(contentEl)
-            .setName("Quality ⓘ")
-            .setDesc("Compression level (0-100)")
-            .setTooltip(
-                "100: No compression (original quality)\n75: Recommended (good balance)\n0-50: High compression (lower quality)"
-            )
+            .setName(t("processFolderModal.quality"))
+            .setDesc(t("processFolderModal.qualityDesc"))
+            .setTooltip(t("processFolderModal.qualityTooltip"))
             .addText((text) => {
                 text
-                    .setPlaceholder("Enter quality (0-100)")
+                    .setPlaceholder(t("processFolderModal.qualityPlaceholder"))
                     .setValue(
                         (
                             this.plugin.settings.ProcessCurrentNotequality * 100
@@ -383,17 +378,13 @@ export class ProcessFolderModal extends Modal {
     }
 
     private createSkipSettings(contentEl: HTMLElement): void {
-        contentEl.createEl("h4", { text: "Skip" }); // Heading for Resize Settings
+        contentEl.createEl("h4", { text: t("processFolderModal.skipHeading") }); // Heading for Resize Settings
 
         // --- Skip Formats Setting ---
         this.skipFormatsSetting = new Setting(contentEl)
-            .setName("Skip formats ⓘ")
-            .setDesc(
-                "Comma-separated list (no dots or spaces, e.g., png,gif)."
-            )
-            .setTooltip(
-                "Comma-separated list of file formats to skip (e.g., tif,tiff,heic). Leave empty to process all formats."
-            )
+            .setName(t("processFolderModal.skipFormats"))
+            .setDesc(t("processFolderModal.skipFormatsDesc"))
+            .setTooltip(t("processFolderModal.skipFormatsTooltip"))
             .addText((text) => {
                 text
                     .setPlaceholder("png,gif")
@@ -410,13 +401,9 @@ export class ProcessFolderModal extends Modal {
 
         // --- Skip Target Format Setting ---
         this.skipTargetFormatSetting = new Setting(contentEl)
-            .setName("Skip images in target format ⓘ")
-            .setDesc(
-                "Skip compression/resizing if image is already in target format."
-            )
-            .setTooltip(
-                "If image is already in target format, this allows you to skip its compression, conversion and resizing. Processing of all other formats will be still performed."
-            )
+            .setName(t("processFolderModal.skipTargetFormat"))
+            .setDesc(t("processFolderModal.skipTargetFormatDesc"))
+            .setTooltip(t("processFolderModal.skipTargetFormatTooltip"))
             .addToggle((toggle) => {
                 toggle
                     .setValue(
@@ -433,27 +420,23 @@ export class ProcessFolderModal extends Modal {
 
     // --- Resize Settings ---
     private async createResizeSettings(contentEl: HTMLElement) {
-        contentEl.createEl("h4", { text: "Resize" }); // Heading for Resize Settings
+        contentEl.createEl("h4", { text: t("processFolderModal.resizeHeading") }); // Heading for Resize Settings
 
         // --- Resize Mode Setting ---
         this.resizeModeSetting = new Setting(contentEl)
-            .setName("Resize mode ⓘ")
-            .setDesc(
-                "Choose how images should be resized. Note: Results are permanent"
-            )
-            .setTooltip(
-                "Fit: Maintains aspect ratio within dimensions\nFill: Exactly matches dimensions\nLongest Edge: Limits the longest side\nShortest Edge: Limits the shortest side\nWidth/Height: Constrains single dimension"
-            )
+            .setName(t("processFolderModal.resizeMode"))
+            .setDesc(t("processFolderModal.resizeModeDesc"))
+            .setTooltip(t("processFolderModal.resizeModeTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        None: "None",
-                        Fit: "Fit (maintain aspect ratio within dimensions)",
-                        Fill: "Fill (exactly match dimensions)",
-                        LongestEdge: "Longest edge",
-                        ShortestEdge: "Shortest edge",
-                        Width: "Width",
-                        Height: "Height",
+                        None: t("processFolderModal.resizeNone"),
+                        Fit: t("processFolderModal.resizeFit"),
+                        Fill: t("processFolderModal.resizeFill"),
+                        LongestEdge: t("processFolderModal.resizeLongestEdge"),
+                        ShortestEdge: t("processFolderModal.resizeShortestEdge"),
+                        Width: t("processFolderModal.resizeWidth"),
+                        Height: t("processFolderModal.resizeHeight"),
                     })
                     .setValue(
                         this.plugin.settings
@@ -488,7 +471,7 @@ export class ProcessFolderModal extends Modal {
     private createProcessButton(contentEl: HTMLElement) {
         const buttonContainer = contentEl.createDiv({ cls: "button-container" });
         new ButtonComponent(buttonContainer)
-            .setButtonText("Process")
+            .setButtonText(t("processFolderModal.processButton"))
             .setCta()
             .onClick(async () => { // Use async here
                 this.close();
@@ -530,19 +513,15 @@ export class ProcessFolderModal extends Modal {
 
         this.enlargeReduceSettings = new Setting(this.enlargeReduceDiv)
             .setClass("enlarge-reduce-setting")
-            .setName("Enlarge or reduce ⓘ")
-            .setDesc(
-                "Reduce and enlarge: Adjusts all images. Reduce only: Shrinks larger images. Enlarge only: Enlarges smaller images."
-            )
-            .setTooltip(
-                "• Reduce and enlarge: Adjusts all images to fit specified dimensions\n• Reduce only: Only shrinks images larger than target\n• Enlarge only: Only enlarges images smaller than target"
-            )
+            .setName(t("processFolderModal.enlargeOrReduce"))
+            .setDesc(t("processFolderModal.enlargeOrReduceDesc"))
+            .setTooltip(t("processFolderModal.enlargeOrReduceTooltip"))
             .addDropdown((dropdown) => {
                 dropdown
                     .addOptions({
-                        Always: "Reduce and enlarge",
-                        Reduce: "Reduce only",
-                        Enlarge: "Enlarge only",
+                        Always: t("processFolderModal.reduceAndEnlarge"),
+                        Reduce: t("processFolderModal.reduceOnly"),
+                        Enlarge: t("processFolderModal.enlargeOnly"),
                     })
                     .setValue(
                         this.plugin.settings.ProcessCurrentNoteEnlargeOrReduce
@@ -578,14 +557,14 @@ export class ProcessFolderModal extends Modal {
         let desc = "";
 
         if (["Fit", "Fill"].includes(resizeMode)) {
-            name = "Resize dimensions";
-            desc = "Enter the desired width and height in pixels";
+            name = t("processFolderModal.resizeDimensions");
+            desc = t("processFolderModal.resizeDimensionsDesc");
             this.resizeInputSettings
                 .setName(name)
                 .setDesc(desc)
                 .addText((text: TextComponent) =>
                     text
-                        .setPlaceholder("Width")
+                        .setPlaceholder(t("processFolderModal.resizeWidth"))
                         .setValue(
                             this.plugin.settings
                                 .ProcessCurrentNoteresizeModaldesiredWidth
@@ -602,7 +581,7 @@ export class ProcessFolderModal extends Modal {
                 )
                 .addText((text: TextComponent) =>
                     text
-                        .setPlaceholder("Height")
+                        .setPlaceholder(t("processFolderModal.resizeHeight"))
                         .setValue(
                             this.plugin.settings
                                 .ProcessCurrentNoteresizeModaldesiredHeight
@@ -622,15 +601,15 @@ export class ProcessFolderModal extends Modal {
                 case "LongestEdge":
                 case "ShortestEdge":
                     name = `${resizeMode}`;
-                    desc = "Enter the desired length in pixels";
+                    desc = t("processFolderModal.desiredLengthDesc");
                     break;
                 case "Width":
-                    name = "Width";
-                    desc = "Enter the desired width in pixels";
+                    name = t("processFolderModal.resizeWidth");
+                    desc = t("processFolderModal.desiredWidthDesc");
                     break;
                 case "Height":
-                    name = "Height";
-                    desc = "Enter the desired height in pixels";
+                    name = t("processFolderModal.resizeHeight");
+                    desc = t("processFolderModal.desiredHeightDesc");
                     break;
             }
 
@@ -707,7 +686,7 @@ export class ProcessFolderModal extends Modal {
     }> {
         const folder = this.app.vault.getAbstractFileByPath(this.folderPath);
         if (!(folder instanceof TFolder)) {
-            new Notice("Error: Invalid folder path.");
+            new Notice(t("processFolderModal.invalidFolderPath"));
             return { total: 0, processed: 0, skipped: 0 };
         }
 

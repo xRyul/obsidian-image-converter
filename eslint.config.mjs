@@ -152,7 +152,8 @@ export default defineConfig([
 				"error",
 				{
 					min: 2,
-					exceptions: ["i", "j", "k", "x", "y", "z", "_", "e"],
+					// `t` is the conventional name of a translation function.
+					exceptions: ["i", "j", "k", "x", "y", "z", "_", "e", "t"],
 				},
 			],
 		},

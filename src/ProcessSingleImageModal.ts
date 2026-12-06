@@ -9,6 +9,7 @@ import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { renderRevertToOriginalSettings } from "./utils/revertToOriginalSettings";
 import { refreshImageInView } from "./utils/refreshImageInView";
 import { processedImageName } from "./utils/imageExtension";
+import { t } from "./i18n";
 
 /**
  * What the "Process image" window remembers between images. It is the window's own: no preset
@@ -51,7 +52,7 @@ export class ProcessSingleImageModal extends Modal {
         super(app);
         this.imageFile = file;
         this.modalSettings = this.loadModalSettings();
-        this.titleEl.setText(`Process Image: ${file.name}`);
+        this.titleEl.setText(t('processSingleModal.title', { name: file.name }));
     }
 
     private loadModalSettings(): SingleImageModalSettings {
@@ -130,16 +131,16 @@ export class ProcessSingleImageModal extends Modal {
         this.conversionSettingsContainer.empty();
 
         new Setting(this.conversionSettingsContainer)
-            .setName("Output Format")
+            .setName(t('processSingleModal.outputFormat'))
             .addDropdown(dropdown => {
                 const options: Record<OutputFormat, string> = {
                     "WEBP": "WEBP",
                     "JPEG": "JPEG",
                     "PNG": "PNG",
-                    "ORIGINAL": "Original (Compress)",
-                    "NONE": "None (No Conversion)",
-                    "PNGQUANT": "pngquant (PNG Only)",
-                    "AVIF": "AVIF (via ffmpeg)"
+                    "ORIGINAL": t('processSingleModal.formatOriginal'),
+                    "NONE": t('processSingleModal.formatNone'),
+                    "PNGQUANT": t('processSingleModal.formatPngquant'),
+                    "AVIF": t('processSingleModal.formatAvif')
                 };
                 Object.entries(options).forEach(([key, value]) => {
                     dropdown.addOption(key, value);
@@ -160,7 +161,7 @@ export class ProcessSingleImageModal extends Modal {
 
         if (["WEBP", "JPEG", "ORIGINAL"].includes(this.modalSettings.outputFormat)) {
             new Setting(this.conversionSettingsContainer)
-                .setName("Quality")
+                .setName(t('processSingleModal.quality'))
                 .addSlider(slider => {
                     slider.setLimits(1, 100, 1)
                         .setValue(this.modalSettings.quality)
@@ -173,7 +174,7 @@ export class ProcessSingleImageModal extends Modal {
 
         if (this.modalSettings.outputFormat === "PNG") {
             new Setting(this.conversionSettingsContainer)
-                .setName("Color depth")
+                .setName(t('processSingleModal.colorDepth'))
                 .addSlider(slider => {
                     slider.setLimits(0, 1, 0.1)
                         .setValue(this.modalSettings.colorDepth)
@@ -186,8 +187,8 @@ export class ProcessSingleImageModal extends Modal {
 
         if (this.modalSettings.outputFormat === "PNGQUANT") {
             new Setting(this.conversionSettingsContainer)
-                .setName("Executable path for pngquant")
-                .then((setting) => addInfoIcon(setting, "Provide full-path to the binary file. It can be inside vault or anywhere in your file system."))
+                .setName(t('processSingleModal.pngquantExecutablePath'))
+                .then((setting) => addInfoIcon(setting, t('processSingleModal.binaryPathInfo')))
                 .addText(text => {
                     text.setValue(this.modalSettings.pngquantExecutablePath)
                         .onChange(async value => {
@@ -199,8 +200,8 @@ export class ProcessSingleImageModal extends Modal {
                 });
 
             new Setting(this.conversionSettingsContainer)
-                .setName("Quality min-max range")
-                .then((setting) => addInfoIcon(setting, "Instructs pngquant to use the least amount of colors required to meet or exceed the max quality. min and max are numbers in range 0 (worst) to 100 (perfect)."))
+                .setName(t('processSingleModal.pngquantQualityRange'))
+                .then((setting) => addInfoIcon(setting, t('processSingleModal.pngquantQualityInfo')))
                 .addText(text => {
                     text.setValue(this.modalSettings.pngquantQuality)
                         .onChange(async value => {
@@ -258,9 +259,9 @@ export class ProcessSingleImageModal extends Modal {
                 const platformHint = encoderInfo ? ` (${encoderInfo.platformHint})` : "";
                 encoderDetectionSetting.setDesc(
                     buildEncoderDesc(
-                        "Working encoder: ",
+                        t('processSingleModal.workingEncoderPrefix'),
                         `${encoder}${platformHint}`,
-                        `. CRF range: ${encoderInfo.crfMin}-${encoderInfo.crfMax}`
+                        t('processSingleModal.crfRangeSuffix', { min: encoderInfo.crfMin, max: encoderInfo.crfMax })
                     )
                 );
                 encoderDetectionSetting.settingEl.addClass("image-converter-encoder-detected");
@@ -268,16 +269,16 @@ export class ProcessSingleImageModal extends Modal {
 
                 crfSetting.setDesc(
                     buildEncoderDesc(
-                        "Constant rate factor for ",
+                        t('processSingleModal.crfForPrefix'),
                         `${encoder}${platformHint}`,
-                        ` (${encoderInfo.crfMin}-${encoderInfo.crfMax}, lower is better quality).`
+                        t('processSingleModal.crfRangeDetail', { min: encoderInfo.crfMin, max: encoderInfo.crfMax })
                     )
                 );
                 crfSetting.settingEl.addClass("image-converter-encoder-detected");
 
                 if (encoderInfo.supportsPreset && encoderInfo.presetNames && presetSelectEl) {
                     presetSetting.settingEl.show();
-                    presetSetting.setDesc(`Encoding preset for ${encoder} (speed vs. compression).`);
+                    presetSetting.setDesc(t('processSingleModal.encodingPresetFor', { encoder }));
                     presetSelectEl.innerHTML = "";
                     encoderInfo.presetNames.forEach(presetName => {
                         const option = createEl("option");
@@ -303,14 +304,14 @@ export class ProcessSingleImageModal extends Modal {
             };
 
             const resetEncoderUi = () => {
-                encoderDetectionSetting.setDesc("Detect and validate working AV1 encoder by running a test encode. This ensures hardware encoders are actually available on your system.");
+                encoderDetectionSetting.setDesc(t('processSingleModal.encoderDetectionInfo'));
                 encoderDetectionSetting.settingEl.removeClass("image-converter-encoder-detected");
                 encoderDetectionButtonEl?.classList.remove("image-converter-encoder-detected");
                 crfSetting.settingEl.removeClass("image-converter-encoder-detected");
-                crfSetting.setDesc("Constant rate factor for AVIF (0-63, lower is better quality). Range varies by encoder - click 'Detect encoder' to see the specific range.");
+                crfSetting.setDesc(t('processSingleModal.crfInfo'));
                 if (presetSelectEl) {
                     presetSetting.settingEl.show();
-                    presetSetting.setDesc("Encoding preset (speed vs. compression).");
+                    presetSetting.setDesc(t('processSingleModal.encodingPresetInfo'));
                     presetSelectEl.innerHTML = "";
                     defaultPresetNames.forEach(presetName => {
                         const option = createEl("option");
@@ -332,27 +333,27 @@ export class ProcessSingleImageModal extends Modal {
             };
 
             new Setting(this.conversionSettingsContainer)
-                .setName("FFmpeg executable path")
-                .then((setting) => addInfoIcon(setting, "Provide full-path to the binary file. It can be inside vault or anywhere in your file system."))
+                .setName(t('processSingleModal.ffmpegExecutablePath'))
+                .then((setting) => addInfoIcon(setting, t('processSingleModal.binaryPathInfo')))
                 .addButton(button => {
                     button
                         .setIcon("search")
-                        .setTooltip("Auto-detect FFmpeg")
+                        .setTooltip(t('processSingleModal.autoDetectFfmpeg'))
                         .onClick(async () => {
                             button.setDisabled(true);
                             try {
                                 const detectedPath = await findFfmpegExecutablePath(this.app);
                                 if (!detectedPath) {
-                                    new Notice("FFmpeg not found. Try installing via: Homebrew (macOS), Chocolatey (Windows), or apt/snap (Linux). Then set the path manually.", 8000);
+                                    new Notice(t('processSingleModal.ffmpegNotFound'), 8000);
                                     return;
                                 }
                                 updateFfmpegPath(detectedPath);
                                 void this.plugin.saveSettings();
-                                new Notice("FFmpeg path detected and saved.", 4000);
+                                new Notice(t('processSingleModal.ffmpegPathDetected'), 4000);
                             } catch (error) {
                                 const message = this.getErrorMessage(error);
                                 console.error("FFmpeg auto-detection failed:", message);
-                                new Notice(`FFmpeg auto-detection failed: ${message}`);
+                                new Notice(t('processSingleModal.ffmpegAutoDetectFailed', { message }));
                             } finally {
                                 button.setDisabled(false);
                             }
@@ -370,20 +371,20 @@ export class ProcessSingleImageModal extends Modal {
                 });
 
             const encoderDetectionSetting = new Setting(this.conversionSettingsContainer)
-                .setName("Encoder detection")
-                .setDesc("Detect and validate working AV1 encoder by running a test encode. This ensures hardware encoders are actually available on your system.")
+                .setName(t('processSingleModal.encoderDetection'))
+                .setDesc(t('processSingleModal.encoderDetectionInfo'))
                 .addButton(button => {
                     encoderDetectionButtonEl = button.buttonEl;
                     button
-                        .setButtonText("Detect encoder")
+                        .setButtonText(t('processSingleModal.detectEncoder'))
                         .setCta()
                         .onClick(async () => {
                             if (!this.modalSettings.ffmpegExecutablePath) {
-                                new Notice("Please specify FFmpeg executable path first");
+                                new Notice(t('processSingleModal.specifyFfmpegPath'));
                                 return;
                             }
 
-                            button.setButtonText("Validating...");
+                            button.setButtonText(t('processSingleModal.validating'));
                             button.setDisabled(true);
 
                             try {
@@ -393,7 +394,7 @@ export class ProcessSingleImageModal extends Modal {
                                 if (encoder) {
                                     const encoderInfo = ENCODER_CONFIGS[encoder];
                                     const platformHint = encoderInfo ? ` (${encoderInfo.platformHint})` : "";
-                                    new Notice(`✓ Working encoder: ${encoder}${platformHint}`, 5000);
+                                    new Notice(t('processSingleModal.workingEncoderFound', { encoder: `${encoder}${platformHint}` }), 5000);
 
                                     this.modalSettings.detectedEncoder = encoder;
                                     this.plugin.settings.detectedEncoder = encoder;
@@ -405,27 +406,27 @@ export class ProcessSingleImageModal extends Modal {
                                     const cachedInfo = cachedEncoder ? ENCODER_CONFIGS[cachedEncoder] : undefined;
                                     if (cachedEncoder && cachedInfo) {
                                         const platformHint = cachedInfo ? ` (${cachedInfo.platformHint})` : "";
-                                        new Notice(`Encoder detection failed. Using cached encoder: ${cachedEncoder}${platformHint}`, 5000);
+                                        new Notice(t('processSingleModal.encoderDetectionFailedUsingCached', { encoder: `${cachedEncoder}${platformHint}` }), 5000);
                                         updateEncoderConfig(cachedEncoder);
                                         return;
                                     }
 
-                                    new Notice("No working AV1 encoder found. Install FFmpeg with AV1 support.", 5000);
+                                    new Notice(t('processSingleModal.noWorkingEncoder'), 5000);
                                     resetEncoderUi();
                                 }
                             } catch (error) {
                                 console.error("Encoder detection error:", error);
-                                new Notice(`Error detecting encoder: ${error instanceof Error ? error.message : String(error)}`);
+                                new Notice(t('processSingleModal.errorDetectingEncoder', { message: error instanceof Error ? error.message : String(error) }));
                             } finally {
-                                button.setButtonText("Detect encoder");
+                                button.setButtonText(t('processSingleModal.detectEncoder'));
                                 button.setDisabled(false);
                             }
                         });
                 });
 
             const crfSetting = new Setting(this.conversionSettingsContainer)
-                .setName("FFmpeg CRF")
-                .setDesc("Constant rate factor for AVIF (0-63, lower is better quality). Range varies by encoder - click 'Detect encoder' to see the specific range.")
+                .setName(t('processSingleModal.ffmpegCrf'))
+                .setDesc(t('processSingleModal.crfInfo'))
                 .addText((text) => {
                     text.setValue(this.modalSettings.ffmpegCrf?.toString() || "")
                         .onChange(value => {
@@ -446,8 +447,8 @@ export class ProcessSingleImageModal extends Modal {
                 });
 
             const presetSetting = new Setting(this.conversionSettingsContainer)
-                .setName("FFmpeg preset")
-                .setDesc("Encoding preset (speed vs. compression).")
+                .setName(t('processSingleModal.ffmpegPreset'))
+                .setDesc(t('processSingleModal.encodingPresetInfo'))
                 .addDropdown(dropdown => {
                     dropdown.addOptions(
                         defaultPresetNames.reduce((options, presetName) => ({
@@ -475,16 +476,16 @@ export class ProcessSingleImageModal extends Modal {
         this.resizeSettingsContainer.empty();
 
         new Setting(this.resizeSettingsContainer)
-            .setName("Resize Mode")
+            .setName(t('processSingleModal.resizeMode'))
             .addDropdown(dropdown => {
                 const resizeOptions: Record<ResizeMode, string> = {
-                    "None": "None",
-                    "Fit": "Fit",
-                    "Fill": "Fill",
-                    "LongestEdge": "Longest Edge",
-                    "ShortestEdge": "Shortest Edge",
-                    "Width": "Width",
-                    "Height": "Height",
+                    "None": t('processSingleModal.resizeNone'),
+                    "Fit": t('processSingleModal.resizeFit'),
+                    "Fill": t('processSingleModal.resizeFill'),
+                    "LongestEdge": t('processSingleModal.resizeLongestEdge'),
+                    "ShortestEdge": t('processSingleModal.resizeShortestEdge'),
+                    "Width": t('processSingleModal.resizeWidth'),
+                    "Height": t('processSingleModal.resizeHeight'),
                 };
                 Object.entries(resizeOptions).forEach(([key, value]) => {
                     dropdown.addOption(key, value);
@@ -501,7 +502,7 @@ export class ProcessSingleImageModal extends Modal {
              //Consolidate all text inputs that effect the generate preview function
               if (["Fit", "Fill", "Width"].includes(this.modalSettings.resizeMode)){
                 new Setting(this.resizeSettingsContainer)
-                .setName("Desired Width")
+                .setName(t('processSingleModal.desiredWidth'))
                 .addText(text => {
                     text.setValue(this.modalSettings.desiredWidth.toString())
                         .onChange(async (value) => {
@@ -515,7 +516,7 @@ export class ProcessSingleImageModal extends Modal {
               }
             if (["Fit", "Fill", "Height"].includes(this.modalSettings.resizeMode)) {
                 new Setting(this.resizeSettingsContainer)
-                    .setName("Desired Height")
+                    .setName(t('processSingleModal.desiredHeight'))
                     .addText(text => {
                         text.setValue(this.modalSettings.desiredHeight.toString())
                             .onChange(async (value) => {
@@ -530,7 +531,7 @@ export class ProcessSingleImageModal extends Modal {
 
             if (["LongestEdge", "ShortestEdge"].includes(this.modalSettings.resizeMode)) {
                 new Setting(this.resizeSettingsContainer)
-                    .setName(this.modalSettings.resizeMode === "LongestEdge" ? "Desired Longest Edge" : "Desired Shortest Edge")
+                    .setName(t(this.modalSettings.resizeMode === "LongestEdge" ? 'processSingleModal.desiredLongestEdge' : 'processSingleModal.desiredShortestEdge'))
                     .addText(text => {
                         text.setValue(this.modalSettings.desiredLongestEdge.toString())
                             .onChange(async (value) => {
@@ -544,12 +545,12 @@ export class ProcessSingleImageModal extends Modal {
             }
 
             new Setting(this.resizeSettingsContainer)
-                .setName("Enlarge/Reduce")
+                .setName(t('processSingleModal.enlargeReduce'))
                 .addDropdown(dropdown => {
                     const enlargeReduceOptions: Record<EnlargeReduce, string> = {
-                        "Auto": "Auto",
-                        "Reduce": "Only Reduce",
-                        "Enlarge": "Only Enlarge",
+                        "Auto": t('processSingleModal.enlargeReduceAuto'),
+                        "Reduce": t('processSingleModal.enlargeReduceOnlyReduce'),
+                        "Enlarge": t('processSingleModal.enlargeReduceOnlyEnlarge'),
                     };
                     Object.entries(enlargeReduceOptions).forEach(([key, value]) => {
                         dropdown.addOption(key, value);
@@ -576,12 +577,12 @@ export class ProcessSingleImageModal extends Modal {
         this.buttonContainer.empty();
         new Setting(this.buttonContainer)
             .addButton(button => {
-                button.setButtonText("Process")
+                button.setButtonText(t('processSingleModal.process'))
                     .setCta()
                     .onClick(() => this.processImage());
             })
             .addButton(button => {
-                button.setButtonText("Cancel")
+                button.setButtonText(t('processSingleModal.cancel'))
                     .onClick(() => this.close());
             });
     }
@@ -592,12 +593,12 @@ export class ProcessSingleImageModal extends Modal {
         //  Skip preview for PNGQUANT and AVIF
         if (this.modalSettings.outputFormat === "PNGQUANT" || this.modalSettings.outputFormat === "AVIF") {
             this.previewContainer.empty();
-            this.previewContainer.createEl("p", { text: "Preview not available for this format." });
+            this.previewContainer.createEl("p", { text: t('processSingleModal.previewNotAvailable') });
             return;
         }
 
         this.previewContainer.empty();
-        const loadingEl = this.previewContainer.createEl("p", { text: "Generating preview..." });
+        const loadingEl = this.previewContainer.createEl("p", { text: t('processSingleModal.generatingPreview') });
 
         try {
             const fileBuffer = await this.app.vault.readBinary(this.imageFile);
@@ -633,7 +634,7 @@ export class ProcessSingleImageModal extends Modal {
             loadingEl.remove();
 
         } catch (error) {
-            loadingEl.setText(`Preview failed: ${this.getErrorMessage(error)}`);
+            loadingEl.setText(t('processSingleModal.previewFailed', { message: this.getErrorMessage(error) }));
             console.error("Preview generation failed:", error);
         }
     }
@@ -652,7 +653,7 @@ export class ProcessSingleImageModal extends Modal {
 
             // Skip if the conversion is not needed
             if (this.modalSettings.outputFormat === "NONE" && this.modalSettings.resizeMode === "None") {
-                new Notice(`No processing needed for "${this.imageFile.name}".`, 1000);
+                new Notice(t('processSingleModal.noProcessingNeeded', { name: this.imageFile.name }), 1000);
                 this.close();
                 return;
             }
@@ -724,14 +725,14 @@ export class ProcessSingleImageModal extends Modal {
 
             if (keepReason === "notConverted") {
                 // As for an error: the dialog stays open, so another format can be tried.
-                new Notice(`"${this.imageFile.name}" could not be converted to ${this.modalSettings.outputFormat}. The file was not changed.`);
+                new Notice(t('processSingleModal.couldNotConvert', { name: this.imageFile.name, format: this.modalSettings.outputFormat }));
                 return;
             }
 
             let keptOriginal = false;
             if (keepReason === "smallSaving") {
                 this.plugin.showSizeComparisonNotification(originalSize, processedImageBuffer.byteLength);
-                new Notice(`Using original image for "${this.imageFile.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`, 1000);
+                new Notice(t('processSingleModal.usingOriginalSmallSaving', { name: this.imageFile.name, size: revertPolicy.minSavingsKB }), 1000);
                 // The file keeps its name and its content, so the link in the note stays as it is.
                 keptOriginal = true;
             } else if (processedImageBuffer) {
@@ -747,7 +748,7 @@ export class ProcessSingleImageModal extends Modal {
                         // Now modify the *renamed* file.
                         await this.app.vault.modifyBinary(renamedFile, processedImageBuffer);
                     } else {
-                        new Notice(`Error: Could not find renamed file at ${fullPath}`);
+                        new Notice(t('processSingleModal.renamedFileNotFound', { path: fullPath }));
                         return; // Exit if rename failed
                     }
                 } else {
@@ -773,7 +774,7 @@ export class ProcessSingleImageModal extends Modal {
                 const newContent = fileContent.replace(linkRegex, newLinkText);
                 if (newContent !== fileContent) {
                     editor.setValue(newContent);
-                    new Notice(`Link updated in "${activeView.file?.name}"`, 1000);
+                    new Notice(t('processSingleModal.linkUpdated', { name: String(activeView.file?.name) }), 1000);
                 }
             }
 
@@ -782,15 +783,15 @@ export class ProcessSingleImageModal extends Modal {
             } catch (error) {
                 // Non-critical: image was processed successfully, but view refresh failed
                 console.error("Error refreshing active note after image processing:", error);
-                new Notice("Image processed, but failed to refresh view. You may need to reload the note.");
+                new Notice(t('processSingleModal.refreshFailed'));
             }
-            new Notice(`Image "${this.imageFile.name}" processed`, 1000);
+            new Notice(t('processSingleModal.imageProcessed', { name: this.imageFile.name }), 1000);
             this.close();
 
         } catch (error) {
             console.error("Error processing image:", error);
             new Notice(
-                `Failed to process image "${this.imageFile.name}" (target: ${this.modalSettings.outputFormat}): ${this.getErrorMessage(error)}`,
+                t('processSingleModal.failedToProcess', { name: this.imageFile.name, format: this.modalSettings.outputFormat, message: this.getErrorMessage(error) }),
                 2000
             );
         }
