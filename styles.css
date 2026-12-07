@@ -3151,7 +3151,16 @@ button.image-converter-encoder-detected:hover,
    - A list, quote or indented line is laid out as its own block (flow-root), which sits next
      to the float instead of flowing under it, so its marker starts after the image and the
      measured indent stays right. Its width is auto, so it narrows beside the image: a theme
-     that sets a width on lines (Minimal, 0,6,1) would push it below instead. A line that holds
+     that sets a width on lines (Minimal, 0,6,1) would push it below instead. Minimal keeps
+     each line in the readable column with that width and auto margins, in a pane-wide
+     .cm-content: with width auto, those margins came to 0, and the line, and its text, took
+     the whole pane, past the column on both sides. Minimal's margin reads --content-margin,
+     which such a line sets to the column's offset, worked out as Minimal works out
+     --content-margin-start, but on the line: cssclasses wide and max set --line-width on the
+     note, and Minimal's own offset, worked out on body, keeps the default width. Only where
+     --content-margin is auto: a theme or snippet that sets it to a length keeps it, and a line
+     with width auto keeps that margin. No other theme of the 14 checked uses that variable.
+     A line that holds
      a wrapped image is left out: as its own block, it would keep the image to itself and stop
      the lines below from wrapping. It is its own block only while Obsidian measures it, which
      Obsidian does with the line's padding-inline-start cleared, so an image wrapped on the
@@ -3187,6 +3196,13 @@ button.image-converter-encoder-detected:hover,
 .workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap):not([style*="padding-inline-start"]) {
 	display: flow-root;
 	width: auto;
+}
+
+@container style(--content-margin: auto) {
+	.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):not(:has(> .image-embed.image-wrap)),
+	.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap):not([style*="padding-inline-start"]) {
+		--content-margin: max(calc(50% - var(--line-width) / 2), calc(50% - var(--max-width) / 2));
+	}
 }
 
 .workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap.image-position-left) {
