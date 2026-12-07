@@ -2,7 +2,7 @@
 // Caption end-to-end checks in a real Obsidian, through the Obsidian CLI: the right-click menu's caption
 // and size fields change the link of the image that was right-clicked, and no other, and Enter, Escape and
 // the arrow keys work in those fields. A captioned image stays as wide as the note's line when the view
-// is switched and when its pane gets narrower (#372).
+// is switched and when its pane gets narrower (#372). Web images show their links' captions (#321).
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
@@ -11,6 +11,7 @@
 //   npm run test:captions
 //   npm run test:captions -- --skip-build
 //   npm run test:captions -- --suites width --skip-build
+//   npm run test:captions -- --suites web --skip-build
 //   npm run test:captions -- --plugin-dir <folder with a release's main.js, manifest.json, styles.css>
 //
 // See scripts/p95/README.md for what it needs.
@@ -27,7 +28,7 @@ const DIR = "_pi/captions";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["menu", "keys", "width"];
+const SUITES = ["menu", "keys", "width", "web"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {

@@ -109,6 +109,10 @@
 		{ key: "p2", ctx: "pair", group: "p", link: "wiki", align: "right", wrap: true, width: 150, text: "p2: ", what: "pair on one line, right" },
 		{ key: "k1", ctx: "para", link: "wiki", align: "left", wrap: true, width: 200, text: "k1: ", caption: "Caption k1", what: "captioned, left, wrap" },
 		{ key: "k2", ctx: "para", link: "wiki", align: "center", wrap: false, width: 200, text: "k2: ", caption: "Caption k2", what: "captioned, centre" },
+		// A captioned web image: in Reading view the plugin puts it in an embed, which the alignment then places (#321)
+		{ key: "k3", ctx: "para", link: "web", align: "left", wrap: true, width: 200, text: "k3: ", caption: "Caption k3", what: "captioned web image, left, wrap" },
+		{ key: "k4", ctx: "para", link: "web", align: "center", wrap: false, width: 200, text: "k4: ", caption: "Caption k4", what: "captioned web image, centre" },
+		{ key: "k5", ctx: "para", link: "web", align: "right", wrap: true, width: 200, text: "k5: ", caption: "Caption k5", what: "captioned web image, right, wrap" },
 		{ key: "r1", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r1", what: "two on one line, first" },
 		{ key: "r2", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r2", what: "two on one line, second" },
 	];
@@ -219,14 +223,17 @@
 		port = server.address().port;
 	}
 
+	// Where the links point: this run's images, or those of a note written for a person (writeReviewNote)
+	let linkTarget = null;
+	const webSrcOf = (key) => (linkTarget ? linkTarget.web(key) : `http://127.0.0.1:${port}/${key}.png`);
 	function caseLink(c, { inTable = false } = {}) {
 		const sep = inTable ? "\\|" : "|";
 		const size = c.width ? `${sep}${c.width}` : "";
 		const alt = c.caption ? `${sep}${c.caption}` : "";
-		if (c.link === "wiki") return `![[${IMG}/${c.key}.png${alt}${size}]]`;
+		if (c.link === "wiki") return `![[${linkTarget ? linkTarget.img : IMG}/${c.key}.png${alt}${size}]]`;
 		const mdAlt = `${c.caption || ""}${c.width ? `|${c.width}` : ""}`;
 		if (c.link === "md") return `![${mdAlt}](img/${c.key}.png)`;
-		return `![${mdAlt}](http://127.0.0.1:${port}/${c.key}.png)`;
+		return `![${mdAlt}](${webSrcOf(c.key)})`;
 	}
 
 	function casesNote() {
@@ -293,9 +300,36 @@
 
 	function srcOf(key) {
 		const c = CASES.find((x) => x.key === key);
-		if (c && c.link === "web") return `http://127.0.0.1:${port}/${key}.png`;
-		return app.vault.getResourcePath(app.vault.getAbstractFileByPath(`${IMG}/${key}.png`));
+		if (c && c.link === "web") return webSrcOf(key);
+		return app.vault.getResourcePath(app.vault.getAbstractFileByPath(`${linkTarget ? linkTarget.img : IMG}/${key}.png`));
 	}
+
+	// The note of every case, its images and their alignments, written to `dir` of the vault this file is
+	// loaded in, for a person to scroll through in each theme. Nothing is checked. Web images are at
+	// `webUrl`, with {key} for the case's key: a real address, as no server of this run is there to serve them
+	H.writeReviewNote = async ({ dir, webUrl }) => {
+		const img = `${dir}/img`;
+		const note = `${dir}/Alignment cases.md`;
+		await ensureFolder(img);
+		let hue = 0;
+		for (const c of CASES) {
+			const [w, h] = naturalSize(c.key);
+			const data = await drawPng(w, h, c.key, (hue += 37) % 360);
+			if (c.link !== "web") await writeBinary(`${img}/${c.key}.png`, data);
+		}
+		linkTarget = { img, web: (key) => webUrl.replace("{key}", key) };
+		try {
+			mgr().removeNoteFromCache(note);
+			await writeText(note, casesNote());
+			await sleep(600);
+			for (const c of CASES) {
+				if (c.align !== "none") await mgr().saveImageAlignmentToCache(note, srcOf(c.key), c.align, "", "", c.wrap);
+			}
+		} finally {
+			linkTarget = null;
+		}
+		return note;
+	};
 
 	// ---------- views
 
@@ -402,6 +436,15 @@
 	async function setCaptions(on) {
 		if (Boolean(plugin().settings.enableImageCaptions) === on) return;
 		plugin().settings.enableImageCaptions = on;
+		await plugin().saveSettings();
+		await reloadPlugin();
+	}
+	// The image resizer's settings, which take effect when the plugin loads
+	const RESIZE_KEYS = ["isImageResizeEnbaled", "isDragResizeEnabled"];
+	const resizeSettings = () => Object.fromEntries(RESIZE_KEYS.map((key) => [key, Boolean(plugin().settings[key])]));
+	async function setResize(wanted) {
+		if (RESIZE_KEYS.every((key) => resizeSettings()[key] === wanted[key])) return;
+		Object.assign(plugin().settings, wanted);
 		await plugin().saveSettings();
 		await reloadPlugin();
 	}
@@ -835,9 +878,10 @@
 		const moved = Math.max(Math.abs(r1.left - r0.left), Math.abs(r1.top - r0.top), Math.abs(r1.width - r0.width), Math.abs(r1.height - r0.height));
 		return { changes, moved: R1(moved), mouseOff: off > 8 };
 	}
-	function reachableHandles(mode, key) {
-		const img = findImg(mode, key);
-		const container = img?.closest(".image-resize-container");
+	// The handles on the hovered image, and how many of them a click at their middle reaches. The resizer adds
+	// them a moment after the pointer arrives: they are waited for, up to a second
+	async function reachableHandles(mode, key) {
+		const container = await waitFor(() => findImg(mode, key)?.closest(".image-resize-container"), 1000);
 		if (!container) return null;
 		const handles = [...container.querySelectorAll(".image-resize-handle")];
 		const ok = handles.filter((h) => {
@@ -848,7 +892,20 @@
 		return { ok, total: handles.length };
 	}
 
+	// The resize handles, which this suite hovers, reaches and drags, appear only with the image resizer and
+	// drag resizing on. The vault's settings are what an earlier run left in it: they are turned on for the
+	// suite, then put back. With them off, the handles were never there, and those checks failed or were skipped
 	async function mouseSuite(themes) {
+		const before = resizeSettings();
+		await setResize({ isImageResizeEnbaled: true, isDragResizeEnabled: true });
+		try {
+			await mouseChecks(themes);
+		} finally {
+			await setResize(before);
+		}
+	}
+
+	async function mouseChecks(themes) {
 		try {
 			await cdp("Runtime.evaluate", { expression: "1" });
 		} catch (error) {
@@ -932,8 +989,8 @@
 							rec(ctx, "hover: no flicker", h.changes < 3, `${h.changes} changes`, "< 3 changes");
 							rec(ctx, "hover: image stays put", h.moved <= 1.5 && !h.mouseOff, h.mouseOff ? "moved out from under the mouse" : `${h.moved}px`, "0px");
 							if (mode === "lp" && c.wrap) {
-								const handles = reachableHandles(mode, key);
-								rec(ctx, "resize handles reachable", handles && handles.ok === handles.total && handles.total === 8, handles ? `${handles.ok}/${handles.total}` : "no handles", "8/8");
+								const handles = await reachableHandles(mode, key);
+								rec(ctx, "resize handles reachable", Boolean(handles) && handles.ok === handles.total && handles.total === 8, handles ? `${handles.ok}/${handles.total}` : "no handles", "8/8");
 							}
 						}
 						await mouseMove(2, 2);

@@ -10,7 +10,7 @@
 //             either uses, not an image whose file name ends the clicked one's name. The same image twice
 //             on one line is asked about, then both links change. A web image's link changes, and not
 //             the web image's beside it. Live Preview and Reading view, and the size field with captions
-//             turned off
+//             turned off. The captions drawn afterwards are the ones in the links
 //   keys      Enter in the caption or a size field applies them (#346). The arrow keys move the cursor
 //             and step a number, and leave the menu's highlight where it was: the up arrow then Enter
 //             once ran "Delete image and link". Escape closes the menu and changes nothing
@@ -19,6 +19,18 @@
 //             the menu, and each time Ctrl+E switches to Reading view and back. In Live Preview and
 //             Reading view, when its pane is split, which makes the line narrower, and when the split is
 //             closed again. While the image loads, its caption stays on one line
+//   web       web images' captions (#321), in Live Preview and Reading view: a Markdown link's caption is
+//             drawn under its web image, as wide as the image, in a paragraph, a callout and a table, and
+//             two side by side, and in an embedded note. A link without a caption shows none, not the end
+//             of the image's address, and nor does an HTML <img> tag: in a paragraph, in a callout (which
+//             Live Preview renders without telling where in the note it is), in an embedded note, with a
+//             vault image's path (which Reading view turns into the file's app:// address), or with the
+//             same address as a Markdown image beside it, which keeps its caption. An <img> tag written as
+//             code, inline or in a code block, takes no Markdown image's caption away. Neither does a web
+//             image whose type is in "Skip caption
+//             extensions", or any image with captions turned off, and those images keep their alt text.
+//             Turning the plugin off leaves the web images as Obsidian draws them, and turning it on again
+//             shows their captions without opening the note again
 //   general   settings put back, no uncaught errors
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
@@ -233,9 +245,11 @@
 
 	let testLeaf = null;
 	const modeRoot = (mode) => testLeaf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-preview-view" : ".markdown-source-view");
-	const fileOf = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
+	// A vault image's embed, not the embed of a note an image is in (![[note]])
+	const vaultEmbedOf = (img) => img.closest(".internal-embed:not(.markdown-embed)");
+	const fileOf = (img) => decodeURIComponent((vaultEmbedOf(img)?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
 	// Obsidian may draw a Markdown link's image without an embed around it
-	const holder = (img) => img.closest(".image-embed, .internal-embed") || img;
+	const holder = (img) => img.closest(".image-embed") || vaultEmbedOf(img) || img;
 	// not CodeMirror's spacers beside each widget, which are <img> elements too
 	const imagesIn = (mode) => [...(modeRoot(mode)?.querySelectorAll("img") || [])].filter((img) => img.isConnected && !img.closest(".menu") && !img.classList.contains("cm-widgetBuffer") && fileOf(img));
 	// The image drawn for a link: the nth image of that file, in the order of the note
@@ -266,8 +280,21 @@
 		}
 		return null;
 	}
-	// The captions drawn under the images: the plugin shows each embed's alt
-	const captionsShown = (mode) => imagesIn(mode).map((img) => `${fileOf(img)}: ${holder(img).getAttribute("alt") ?? ""}`);
+	// The caption drawn under an image: the text of its embed's ::after, as the page draws it, or "" for
+	// none. Not the embed's alt, which a hidden caption keeps, and which an image without an embed (a
+	// web image in Reading view) cannot draw: an <img> has no ::after
+	function drawnCaption(img) {
+		const box = holder(img);
+		if (box === img) return "";
+		const after = getComputedStyle(box, "::after");
+		if (!after.content || after.content === "none" || after.content === "normal" || after.display === "none") return "";
+		try {
+			return JSON.parse(after.content);
+		} catch (error) {
+			return after.content;
+		}
+	}
+	const captionsShown = (mode) => imagesIn(mode).map((img) => `${fileOf(img)}: ${drawnCaption(img)}`);
 
 	async function openNote(path, text, mode) {
 		// close the tab first: closing it saves its note, which would undo a write made before
@@ -448,6 +475,7 @@
 			captionBefore: "Web B",
 			caption: "New web B",
 			want: ["![Web A|200]({web}/cap-web-a.png) ![New web B|200]({web}/cap-web-b.png)"],
+			shown: ["cap-web-a.png: Web A", "cap-web-b.png: New web B"],
 		},
 		{
 			key: "web-image",
@@ -459,6 +487,7 @@
 			captionBefore: "Web B",
 			caption: "New web B",
 			want: ["![Web A|200]({web}/cap-web-a.png) ![New web B|200]({web}/cap-web-b.png)"],
+			shown: ["cap-web-a.png: Web A", "cap-web-b.png: New web B"],
 		},
 		{
 			key: "web-image-size",
@@ -469,6 +498,7 @@
 			captionBefore: "Web size",
 			size: ["300", "225"],
 			want: ["![Web size|300x225]({web}/cap-web-size.png)"],
+			shown: ["cap-web-size.png: Web size"],
 		},
 		{
 			key: "size-captions-off",
@@ -974,6 +1004,232 @@
 		}
 	}
 
+	// ---------- web images' captions (#321)
+
+	// A note of web images, with and without a caption, and a vault image to compare with. Obsidian draws
+	// a web image in Live Preview in an .image-embed with no alt of its own, and in Reading view, a
+	// callout or a table as a bare <img>. A link that gives no caption, as `![|200](url)`, still gets an
+	// alt in Live Preview: the last part of its address, which must not show as a caption
+	const WEB_VAULT = "cap-web-vault.png";
+	const WEB_EMBEDDED = "cap-web-embedded-note";
+	const WEB_NOTE = [
+		"![Web caption|200]({web}/cap-web-shown.png)",
+		"",
+		"![|200]({web}/cap-web-noalt.png)",
+		"",
+		"![]({web}/cap-web-empty.png)",
+		"",
+		`![[${WEB_VAULT}|Vault caption|200]]`,
+		"",
+		"![Left web|150]({web}/cap-web-left.png) ![Right web|150]({web}/cap-web-right.png)",
+		"",
+		"![Query caption|200]({web}/cap-web-query.png?v=2)",
+		"",
+		"> [!note] A callout",
+		"> ![Callout caption|150]({web}/cap-web-callout.png)",
+		"> ![Fenced caption|120]({web}/cap-web-fenced.png)",
+		'> <img src="{web}/cap-web-callout-html.png" alt="Callout HTML alt" width="120">',
+		'> <img src="img/cap-web-vault-callout-html.png" alt="Callout vault HTML alt" width="120">',
+		"",
+		"| A table |",
+		"| --- |",
+		"| ![Table caption\\|120]({web}/cap-web-table.png) |",
+		"",
+		'<img src="{web}/cap-web-html.png" alt="HTML alt" width="120">',
+		"",
+		'<img src="img/cap-web-vault-html.png" alt="Vault HTML alt" width="120">',
+		"",
+		'![Same address|120]({web}/cap-web-same.png) <img src="{web}/cap-web-same.png" alt="HTML same" width="120">',
+		"",
+		// <img> tags written as code are text, not tags: one in inline code beside the Markdown image of the
+		// same address and alt text, and one in a code block, with the same as the callout's second image
+		'Inline code `<img src="{web}/cap-web-code.png" alt="Code caption">` beside ![Code caption|120]({web}/cap-web-code.png)',
+		"",
+		"```html",
+		'<img src="{web}/cap-web-fenced.png" alt="Fenced caption">',
+		"```",
+		"",
+		`![[${WEB_EMBEDDED}]]`,
+	];
+	// A note the note above embeds: Obsidian draws it as Reading view does, in Live Preview too
+	const WEB_EMBEDDED_NOTE = ["![Embedded caption|120]({web}/cap-web-embedded.png)", "", '<img src="{web}/cap-web-embedded-html.png" alt="Embedded HTML alt" width="120">', ""];
+	const writeEmbeddedNote = () => ensureFile(`${DIR}/${WEB_EMBEDDED}.md`, WEB_EMBEDDED_NOTE.map(withWeb).join("\n"));
+	// Each image of the note: its caption, and the width its link gives
+	const WEB_IMAGES = [
+		{ file: "cap-web-shown.png", caption: "Web caption", width: 200 },
+		{ file: "cap-web-noalt.png", caption: "", width: 200, untouched: true },
+		{ file: "cap-web-empty.png", caption: "", width: 300, size: [300, 200], untouched: true },
+		{ file: WEB_VAULT, caption: "Vault caption", width: 200, vault: true },
+		{ file: "cap-web-left.png", caption: "Left web", width: 150 },
+		{ file: "cap-web-right.png", caption: "Right web", width: 150 },
+		{ file: "cap-web-query.png", caption: "Query caption", width: 200 },
+		{ file: "cap-web-callout.png", caption: "Callout caption", width: 150 },
+		{ file: "cap-web-fenced.png", caption: "Fenced caption", width: 120 },
+		{ file: "cap-web-table.png", caption: "Table caption", width: 120 },
+		// An HTML <img> tag: Live Preview gives it no caption, and Reading view must not either. Also in a
+		// callout, which Live Preview renders without telling where in the note it is
+		{ file: "cap-web-html.png", caption: "", width: 120, keepsAlt: "HTML alt", untouched: true },
+		{ file: "cap-web-callout-html.png", caption: "", width: 120, keepsAlt: "Callout HTML alt", untouched: true },
+		// An HTML <img> tag with a vault image's path, which Reading view gives the file's app:// address. Files
+		// of their own: Obsidian draws only the lines near the view, so counting copies of one file would not do
+		{ file: "cap-web-vault-callout-html.png", caption: "", width: 120, keepsAlt: "Callout vault HTML alt", untouched: true, vault: true },
+		{ file: "cap-web-vault-html.png", caption: "", width: 120, keepsAlt: "Vault HTML alt", untouched: true, vault: true },
+		// A Markdown image and an HTML <img> tag with the same address, on one line: the HTML tag is no reason
+		// to leave out the Markdown image's caption
+		{ file: "cap-web-same.png", nth: 0, caption: "Same address", width: 120 },
+		{ file: "cap-web-same.png", nth: 1, caption: "", width: 120, keepsAlt: "HTML same", untouched: true },
+		{ file: "cap-web-code.png", caption: "Code caption", width: 120 },
+		// In a note the note embeds
+		{ file: "cap-web-embedded.png", caption: "Embedded caption", width: 120 },
+		{ file: "cap-web-embedded-html.png", caption: "", width: 120, keepsAlt: "Embedded HTML alt", untouched: true },
+	];
+	const WEB_CASES = [
+		{
+			key: "web-captions",
+			what: "web images with and without a caption, beside a vault image",
+			images: WEB_IMAGES,
+			sideBySide: ["cap-web-left.png", "cap-web-right.png"],
+		},
+		{
+			key: "web-skipped",
+			what: "png in Skip caption extensions: no image shows its caption",
+			settings: { skipCaptionExtensions: "icns, png" },
+			images: WEB_IMAGES.map((i) => ({ ...i, caption: "", keepsAlt: i.caption || i.keepsAlt })),
+		},
+		{
+			key: "web-captions-off",
+			what: "captions turned off: no caption, and web images are left as Obsidian draws them",
+			settings: { enableImageCaptions: false },
+			images: WEB_IMAGES.map((i) => ({ ...i, caption: "", untouched: !i.vault })),
+		},
+	];
+
+	async function webCase(c, mode) {
+		const ctx = { suite: "web", mode: modeName(mode), case: c.key, what: c.what };
+		setStatus(`web · ${ctx.mode} · ${c.key}`);
+		for (const i of WEB_IMAGES.filter((x) => x.vault)) await ensureBinary(`${IMG}/${i.file}`, await drawPng(800, 600, 200));
+		await startWebServer();
+		let hue = 30;
+		for (const i of WEB_IMAGES.filter((x) => !x.vault)) {
+			webImages[i.file] = await drawPng(...(i.size || [800, 600]), hue);
+			hue += 41;
+		}
+		await writeEmbeddedNote();
+		const path = `${DIR}/${c.key}.md`;
+		await openNote(path, ["# Web image captions", "", `${c.what}.`, "", ...WEB_NOTE.map(withWeb), "", "Text after the images.", ""].join("\n"), mode);
+
+		for (const i of c.images) {
+			const ictx = { ...ctx, case: `${c.key} · ${i.file}${i.nth ? ` (#${i.nth + 1})` : ""}` };
+			const img = await imageReady(mode, i.file, i.nth || 0);
+			if (!img) {
+				rec(ictx, "image drawn", false, `not drawn (images: ${imagesIn(mode).map(fileOf).join(", ") || "none"})`, "drawn");
+				continue;
+			}
+			img.scrollIntoView({ block: "center" });
+			await frames(2);
+			// Obsidian may draw the image again meanwhile: each check finds it anew
+			const now = () => findImg(mode, i.file, i.nth || 0);
+			const settled = await waitFor(() => (now() && drawnCaption(now()) === i.caption ? true : null), 2500, 50);
+			const shown = settled ? i.caption : now() ? drawnCaption(now()) : "(no image)";
+			rec(ictx, "the caption drawn under the image", shown === i.caption, shown || "none", i.caption || "none");
+
+			const el = now();
+			if (!el) continue;
+			const imageW = R1(el.getBoundingClientRect().width);
+			rec(ictx, "the image is as wide as its link says", Math.abs(imageW - i.width) <= 1, `${imageW}px`, `${i.width}px`);
+			const alt = el.getAttribute("alt");
+			if (i.caption || i.keepsAlt) {
+				const wantAlt = i.caption || i.keepsAlt;
+				rec(ictx, "the image keeps its alt text", alt === wantAlt, alt, wantAlt);
+			}
+			if (i.caption) {
+				const after = getComputedStyle(holder(el), "::after");
+				const captionW = R1(parseFloat(after.width));
+				rec(ictx, "the caption is as wide as the image", Math.abs(captionW - imageW) <= 1, `${captionW}px`, `${imageW}px`);
+				const below = R1(holder(el).getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+				rec(ictx, "the caption is under the image", below >= 8, `${below}px under the image`, "8px or more");
+			}
+			if (i.untouched) {
+				const embed = el.closest(".image-embed");
+				const as = mode === "reading" ? (embed ? `in ${embed.tagName.toLowerCase()}.${[...embed.classList].join(".")}` : "bare") : embed?.hasAttribute("alt") ? `its embed has alt ${JSON.stringify(embed.getAttribute("alt"))}` : "its embed has no alt";
+				const want = mode === "reading" ? "bare" : "its embed has no alt";
+				rec(ictx, "the image is as Obsidian draws it", as === want, as, want);
+			}
+			// Now, while their line is in view: Obsidian draws only the lines near the view
+			if (c.sideBySide && i.file === c.sideBySide[1]) {
+				const [a, b] = c.sideBySide.map((f) => findImg(mode, f)?.getBoundingClientRect());
+				if (!a || !b) rec(ctx, "two captioned web images on one line sit side by side", false, "not drawn", "side by side");
+				else {
+					const side = Math.abs(a.top - b.top) <= 2 && a.right <= b.left + 1;
+					rec(ctx, "two captioned web images on one line sit side by side", side, side ? "side by side" : `tops ${R1(a.top)} and ${R1(b.top)}, the first ends at ${R1(a.right)}, the second starts at ${R1(b.left)}`, "side by side");
+				}
+			}
+		}
+	}
+
+	// Reading view, with the note open: turning the plugin off leaves its web images as Obsidian draws
+	// them, and turning it on again shows their captions, without the note being opened again
+	async function webOffAndOnCase() {
+		const mode = "reading";
+		const file = "cap-web-shown.png";
+		const ctx = { suite: "web", mode: modeName(mode), case: "web-plugin-off-and-on", what: "the plugin turned off, then on again, with the note open" };
+		setStatus(`web · ${ctx.mode} · ${ctx.case}`);
+		await useSettings(SETTINGS);
+		await startWebServer();
+		await writeEmbeddedNote();
+		await openNote(`${DIR}/web-off-and-on.md`, ["# Web image captions", "", `${ctx.what}.`, "", ...WEB_NOTE.map(withWeb), ""].join("\n"), mode);
+		const captionOf = () => {
+			const img = findImg(mode, file);
+			return img ? drawnCaption(img) : "(no image)";
+		};
+		await imageReady(mode, file);
+		const before = (await waitFor(() => captionOf() === "Web caption", 2500, 50)) ? "Web caption" : captionOf();
+		rec(ctx, "the caption drawn, with the plugin on", before === "Web caption", before || "none", "Web caption");
+
+		await app.plugins.disablePlugin(ID);
+		await wait(300);
+		await frames(2);
+		const left = modeRoot(mode)?.querySelectorAll("[data-image-converter-caption-wrapper], .image-converter-web-embed").length ?? 0;
+		rec(ctx, "with the plugin off, nothing it added is left", left === 0, left ? `${left} elements` : "nothing", "nothing");
+		const img = findImg(mode, file);
+		const parent = img ? img.parentElement?.tagName.toLowerCase() : "no image";
+		rec(ctx, "with the plugin off, the image is as Obsidian draws it", parent === "p", parent === "p" ? "in its paragraph" : `in ${parent}`, "in its paragraph");
+		rec(ctx, "with the plugin off, no caption", captionOf() === "", captionOf() || "none", "none");
+
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => plugin()?.contextMenu, 8000);
+		await imageReady(mode, file);
+		const after = (await waitFor(() => captionOf() === "Web caption", 3000, 50)) ? "Web caption" : captionOf();
+		rec(ctx, "turned on again, the caption drawn without opening the note again", after === "Web caption", after || "none", "Web caption");
+	}
+
+	async function webSuite() {
+		await ensureFolder(IMG);
+		let current = null;
+		for (const c of WEB_CASES) {
+			for (const mode of ["lp", "reading"]) {
+				try {
+					const settings = { ...SETTINGS, ...(c.settings || {}) };
+					if (JSON.stringify(settings) !== JSON.stringify(current)) {
+						setStatus(`web · ${c.key} · settings`);
+						await useSettings(settings);
+						current = settings;
+					}
+					await webCase(c, mode);
+				} catch (error) {
+					rec({ suite: "web", mode: modeName(mode), case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+					await closeAll().catch(() => {});
+				}
+			}
+		}
+		try {
+			await webOffAndOnCase();
+		} catch (error) {
+			rec({ suite: "web", mode: "Reading view", case: "web-plugin-off-and-on" }, "no error", false, String(error?.stack || error), "no error");
+		}
+		await useSettings(SETTINGS);
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1021,6 +1277,7 @@
 			if (runs("menu")) await menuSuite();
 			if (runs("keys")) await keysSuite();
 			if (runs("width")) await widthSuite();
+			if (runs("web")) await webSuite();
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {
