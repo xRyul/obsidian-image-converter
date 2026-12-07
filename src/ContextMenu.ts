@@ -25,6 +25,7 @@ import { Crop } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 import { isNoteImage } from "./utils/noteImage";
+import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
 import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
@@ -130,24 +131,6 @@ export class ContextMenu extends Component {
 	 */
 	private isNativeMenusEnabled(): boolean {
 		return getVaultConfigBoolean(this.app, "nativeMenus");
-	}
-
-	/**
-	 * Converts a canvas element to a Blob.
-	 * @param canvas - The canvas element to convert.
-	 * @param type - Optional MIME type for the blob (defaults to image/png).
-	 * @returns A promise that resolves to a Blob.
-	 */
-	private canvasToBlob(canvas: HTMLCanvasElement, type?: string): Promise<Blob> {
-		return new Promise((resolve, reject) => {
-			canvas.toBlob(
-				(result) => {
-					if (result) resolve(result);
-					else reject(new Error("Failed to create blob from canvas"));
-				},
-				type
-			);
-		});
 	}
 
 	private readonly documentClickHandler = (event: MouseEvent) => {
@@ -1905,48 +1888,35 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * Copies the image to the clipboard.
+	 * Copies the image to the clipboard, as a PNG: the clipboard takes no other image format.
 	 * @param event - The MouseEvent object.
 	 */
 	async copyImageToClipboard(event: MouseEvent) {
-		const img = new Image();
-		img.crossOrigin = "anonymous";
-		const targetImg = event.target as HTMLImageElement;
+		const png = await this.shownImageAsPng(event.target as HTMLImageElement, "Failed to load image for clipboard");
+		if (!png) return;
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+			new Notice("Image copied to clipboard");
+		} catch (error) {
+			console.error("Failed to copy image:", error);
+			new Notice("Failed to copy image to clipboard");
+		}
+	}
 
-		const clearImageHandlers = () => {
-			img.onload = null;
-			img.onerror = null;
-		};
-
-		img.onload = async () => {
-			try {
-				const canvas = createEl("canvas");
-				canvas.width = img.naturalWidth;
-				canvas.height = img.naturalHeight;
-				const ctx = canvas.getContext("2d");
-				if (!ctx) {
-					new Notice("Failed to get canvas context");
-					return;
-				}
-				ctx.drawImage(img, 0, 0);
-				const blob = await this.canvasToBlob(canvas);
-				const item = new ClipboardItem({ [blob.type]: blob });
-				await navigator.clipboard.write([item]);
-				new Notice("Image copied to clipboard");
-			} catch (error) {
-				console.error("Failed to copy image:", error);
-				new Notice("Failed to copy image to clipboard");
-			} finally {
-				clearImageHandlers();
-			}
-		};
-
-		img.onerror = () => {
-			clearImageHandlers();
-			new Notice("Failed to load image for clipboard");
-		};
-
-		img.src = targetImg.src;
+	/**
+	 * The PNG to copy for an image in a note, read from its file or the web rather than loaded from its
+	 * address (see shownImageToPng). Null, after a notice that says so, when there is none.
+	 * @param img - The image.
+	 * @param failure - The notice to give when there is no image to copy.
+	 */
+	private async shownImageAsPng(img: HTMLImageElement, failure: string): Promise<Blob | null> {
+		try {
+			return await shownImageToPng(this.app, img, (image) => this.folderAndFilenameManagement.getImagePath(image));
+		} catch (error) {
+			console.error(`${failure}:`, error);
+			new Notice(failure);
+			return null;
+		}
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -1970,47 +1940,19 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * Copies the image as a Base64 encoded string to the clipboard.
+	 * Copies the image to the clipboard as an <img> whose src is a Base64 data URL of a PNG.
 	 * @param event - The MouseEvent object.
 	 */
 	async copyImageAsBase64(event: MouseEvent) {
-		const targetImg = event.target as HTMLImageElement;
-		const img = new Image();
-		img.crossOrigin = "anonymous";
-
-		const clearImageHandlers = () => {
-			img.onload = null;
-			img.onerror = null;
-		};
-
-		img.onload = async () => {
-			try {
-				const canvas = createEl("canvas");
-				canvas.width = img.naturalWidth;
-				canvas.height = img.naturalHeight;
-				const ctx = canvas.getContext("2d");
-				if (!ctx) {
-					new Notice("Failed to get canvas context");
-					return;
-				}
-				ctx.drawImage(img, 0, 0);
-				const dataURL = canvas.toDataURL();
-				await navigator.clipboard.writeText(`<img src="${dataURL}"/>`);
-				new Notice("Image copied to clipboard as Base64");
-			} catch (error) {
-				console.error("Failed to copy image as Base64:", error);
-				new Notice("Failed to copy image as Base64");
-			} finally {
-				clearImageHandlers();
-			}
-		};
-
-		img.onerror = () => {
-			clearImageHandlers();
-			new Notice("Failed to load image for base64 copy");
-		};
-
-		img.src = targetImg.src;
+		const png = await this.shownImageAsPng(event.target as HTMLImageElement, "Failed to load image for base64 copy");
+		if (!png) return;
+		try {
+			await navigator.clipboard.writeText(`<img src="${await pngToDataUrl(png)}"/>`);
+			new Notice("Image copied to clipboard as Base64");
+		} catch (error) {
+			console.error("Failed to copy image as Base64:", error);
+			new Notice("Failed to copy image as Base64");
+		}
 	}
 
 	/*-----------------------------------------------------------------*/

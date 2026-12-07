@@ -1,8 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { fakeApp, fakeTFile, fakeVault, fakePluginManifest } from '../../factories/obsidian';
 import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
+import { makePngBytes, makeWebpBytes } from '../../factories/image';
+import { failNextImageLoad, setMockImageSize } from '../../helpers/test-setup';
 
 // Record Notice messages so tests can assert on user-facing feedback
 const noticeMessages = vi.hoisted(() => [] as string[]);
@@ -1379,5 +1381,98 @@ describe('14.20 Keys in the image tools panel (#346) and web images', () => {
 
     await vi.waitFor(() => expect(noticeMessages).toContain('Failed to find image link in the current note.'));
     expect(editor.text()).toBe(text);
+  });
+});
+
+describe('14.21 Copy image and Copy as Base64 encoded image copy the image from its file (#425)', () => {
+  let app: any;
+  let plugin: any;
+  let contextMenuCls: any;
+  let write: ReturnType<typeof vi.fn>;
+  let writeText: ReturnType<typeof vi.fn>;
+  const webp = fakeTFile({ path: 'imgs/pic.webp', name: 'pic.webp', extension: 'webp' });
+  const png = fakeTFile({ path: 'imgs/pic.png', name: 'pic.png', extension: 'png' });
+  const pngBytes = makePngBytes({ width: 800, height: 600 });
+  const drawnPng = new Blob([makePngBytes({ width: 720, height: 540 })], { type: 'image/png' });
+
+  beforeEach(async () => {
+    contextMenuCls = (await import('../../../src/ContextMenu')).ContextMenu;
+    const vault = fakeVault({
+      files: [webp, png],
+      binaryContents: new Map([[webp.path, makeWebpBytes({ width: 720, height: 540 })], [png.path, pngBytes]]),
+    });
+    app = fakeApp({ vault });
+    const manifest = fakePluginManifest({ id: 'image-converter', name: 'Image Converter' });
+    plugin = new ImageConverterPlugin(app as any, manifest as any);
+    plugin.manifest = manifest as any;
+    plugin.settings = { enableContextMenu: true, isImageAlignmentEnabled: false } as any;
+    plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+    noticeMessages.length = 0;
+    write = vi.fn(async () => {});
+    writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { write, writeText }, configurable: true });
+    vi.stubGlobal('ClipboardItem', class {
+      constructor(public items: Record<string, Blob>) {}
+    });
+    setMockImageSize(720, 540);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as any);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback: BlobCallback) => callback(drawnPng));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // The menu, for an image whose vault path is `path`, right-clicked where Obsidian gives it an app:// address
+  function rightClicked(path: string | null) {
+    const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => path } as any, {} as any);
+    const img = document.createElement('img');
+    img.setAttribute('src', `app://86f1f89ae724/C:/Vault/${path ?? 'gone.webp'}?1796575619095`);
+    return { ctx, event: { target: img } as any };
+  }
+
+  it('14.21.1 Copy image puts a PNG of a WebP on the clipboard, drawn from the file\'s bytes', async () => {
+    const { ctx, event } = rightClicked(webp.path);
+
+    await ctx.copyImageToClipboard(event);
+
+    expect(app.vault.readBinary).toHaveBeenCalledWith(webp);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0][0].items).toEqual({ 'image/png': drawnPng });
+    expect(noticeMessages).toEqual(['Image copied to clipboard']);
+    ctx.onunload?.();
+  });
+
+  it('14.21.2 Copy as Base64 copies an <img> whose data is a PNG file\'s own bytes', async () => {
+    const { ctx, event } = rightClicked(png.path);
+
+    await ctx.copyImageAsBase64(event);
+
+    expect(writeText).toHaveBeenCalledWith(`<img src="data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}"/>`);
+    expect(noticeMessages).toEqual(['Image copied to clipboard as Base64']);
+    ctx.onunload?.();
+  });
+
+  it('14.21.3 an image that does not load: each item says so, and copies nothing', async () => {
+    const { ctx, event } = rightClicked(null);
+
+    failNextImageLoad();
+    await ctx.copyImageToClipboard(event);
+    failNextImageLoad();
+    await ctx.copyImageAsBase64(event);
+
+    expect(write).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(noticeMessages).toEqual(['Failed to load image for clipboard', 'Failed to load image for base64 copy']);
+    ctx.onunload?.();
+  });
+
+  it('14.21.4 a clipboard that refuses the image: Copy image says so', async () => {
+    write.mockRejectedValue(new DOMException('Document is not focused.', 'NotAllowedError'));
+    const { ctx, event } = rightClicked(webp.path);
+
+    await ctx.copyImageToClipboard(event);
+
+    expect(noticeMessages).toEqual(['Failed to copy image to clipboard']);
+    ctx.onunload?.();
   });
 });

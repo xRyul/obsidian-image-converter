@@ -93,6 +93,42 @@ function rebuild(bytes: Uint8Array, exif: Uint8Array | null): Uint8Array {
 }
 
 /**
+ * Ancillary chunks that change how a PNG looks: transparency, colour and HDR information, the
+ * pixels' aspect ratio, and an animated PNG's frames.
+ */
+const LOOK_CHUNKS = new Set(["tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "cICP", "mDCV", "cLLI", "sBIT", "pHYs", "acTL", "fcTL", "fdAT"]);
+
+/** A chunk whose type starts with a capital, such as IHDR, PLTE, IDAT or IEND, is critical: decoders need it. */
+const isCritical = (type: string) => (type.charCodeAt(0) & 0x20) === 0;
+
+/**
+ * A copy of a PNG with only the chunks that change how it looks: the critical ones and those in
+ * LOOK_CHUNKS. It leaves out text (tEXt, zTXt and iTXt, where apps write descriptions and AI image
+ * generators their prompts and workflows), EXIF, which can hold where a photo was taken, the time
+ * it was last changed, and every other chunk.
+ * @throws If the chunk walk never reaches IEND.
+ */
+export function withoutMetadata(bytes: Uint8Array): Uint8Array {
+    const parts: Uint8Array[] = [bytes.subarray(0, SIGNATURE.length)];
+    let reachedEnd = false;
+
+    for (const chunk of walkChunks(bytes)) {
+        if (isCritical(chunk.type) || LOOK_CHUNKS.has(chunk.type)) {
+            parts.push(bytes.subarray(chunk.start, chunk.end));
+        }
+        if (chunk.type === CHUNK_IEND) {
+            reachedEnd = true;
+        }
+    }
+
+    if (!reachedEnd) {
+        throw new Error("PNG has no IEND chunk");
+    }
+
+    return concat(parts);
+}
+
+/**
  * Reads dimensions from a PNG's IHDR chunk.
  * @returns The dimensions, or null if IHDR is missing or not valid.
  */

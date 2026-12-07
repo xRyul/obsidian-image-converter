@@ -593,6 +593,30 @@ export class MarkdownView extends View { editor: any = { getValue: () => '', set
 export class Editor {}
 
 // Utility functions
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  return Buffer.from(buffer).toString('base64');
+}
+
+export interface RequestUrlParam {
+  url: string;
+  method?: string;
+  contentType?: string;
+  body?: string | ArrayBuffer;
+  headers?: Record<string, string>;
+  throw?: boolean;
+}
+export interface RequestUrlResponse {
+  status: number;
+  headers: Record<string, string>;
+  arrayBuffer: ArrayBuffer;
+  text: string;
+  json: any;
+}
+// Tests have no network: a test that downloads gives the answer, e.g. vi.mocked(requestUrl).mockResolvedValue(…)
+export async function requestUrl(request: RequestUrlParam | string): Promise<RequestUrlResponse> {
+  throw new Error(`requestUrl has no network in tests (${typeof request === 'string' ? request : request.url})`);
+}
+
 export function normalizePath(pathname: string): string {
   if (!pathname) return '';
 
