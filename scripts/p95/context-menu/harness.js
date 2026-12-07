@@ -9,8 +9,13 @@
 //                  it, quickly. "Copy image" and "Copy as Base64 encoded image" copy the image. Neither
 //                  leaves anything in the plugin that it keeps until it is turned off
 //   popout window  a right-click on an image in a popout window opens the menu there, right-clicking
-//                  again leaves one menu, and one Escape closes it. Enter in the menu's width field
-//                  changes the link there too (#346)
+//                  again leaves one menu, and one Escape closes it. The copy items copy the image
+//                  there, with the popout window focused and the main window not. Enter in the menu's
+//                  width field changes the link there too (#346)
+//   copy           the two copy items copy a WebP from the vault, a PNG and a WebP while the window
+//                  refuses cross-origin requests for app:// addresses, as Arch Linux's Obsidian 1.11.4
+//                  to 1.12.7 did (#425), a web image whose server sends no CORS headers, and a PNG
+//                  whose EXIF turns it, as the note shows it, in Live Preview and Reading view
 //   cut and delete Cut and "Delete image and link" take the image's link out of the note as saved, in
 //                  Live Preview and Reading view, and leave the rest of it: also for an image linked
 //                  alone on two lines, and twice on one line, and for Markdown links whose path has
@@ -81,7 +86,7 @@
 
 	// ---------- fixtures and settings
 
-	async function drawPng(width, height) {
+	async function drawPng(width, height, type = "image/png") {
 		const canvas = document.createElement("canvas");
 		canvas.width = width;
 		canvas.height = height;
@@ -91,9 +96,44 @@
 		g.strokeStyle = "#1b1b1b";
 		g.lineWidth = 6;
 		g.strokeRect(3, 3, width - 6, height - 6);
-		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, type));
+		if (blob.type !== type) throw new Error(`this Obsidian cannot write ${type} (it wrote ${blob.type})`);
 		return blob.arrayBuffer();
 	}
+	// A PNG with an eXIf chunk holding only the Orientation tag, after IHDR, as the plugin's strip-all
+	// metadata mode can leave one. 6: a quarter turn clockwise, so the image shows taller than wide
+	function withExifOrientation(pngBuffer, orientation) {
+		const bytes = new Uint8Array(pngBuffer);
+		// TIFF, little-endian: header, then one IFD with one entry, Orientation (0x0112), a SHORT
+		const tiff = new Uint8Array(26);
+		const t = new DataView(tiff.buffer);
+		tiff.set([0x49, 0x49, 0x2a, 0x00], 0);
+		t.setUint32(4, 8, true);
+		t.setUint16(8, 1, true);
+		t.setUint16(10, 0x0112, true);
+		t.setUint16(12, 3, true);
+		t.setUint32(14, 1, true);
+		t.setUint16(18, orientation, true);
+		t.setUint32(22, 0, true);
+		const chunk = new Uint8Array(12 + tiff.length);
+		const c = new DataView(chunk.buffer);
+		c.setUint32(0, tiff.length);
+		chunk.set([0x65, 0x58, 0x49, 0x66], 4); // eXIf
+		chunk.set(tiff, 8);
+		let crc = 0xffffffff;
+		for (const byte of chunk.subarray(4, 8 + tiff.length)) {
+			crc ^= byte;
+			for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+		}
+		c.setUint32(8 + tiff.length, (crc ^ 0xffffffff) >>> 0);
+		const afterIhdr = 8 + 12 + new DataView(bytes.buffer).getUint32(8);
+		const out = new Uint8Array(bytes.length + chunk.length);
+		out.set(bytes.subarray(0, afterIhdr), 0);
+		out.set(chunk, afterIhdr);
+		out.set(bytes.subarray(afterIhdr), afterIhdr + chunk.length);
+		return out.buffer;
+	}
+
 	const ensureFolder = async (folderPath) => {
 		let current = "";
 		for (const part of folderPath.split("/").filter(Boolean)) {
@@ -232,23 +272,24 @@
 		return findImg(lf);
 	}
 	// A point on the image that no menu covers, away from its edges and the resize handles there: a
-	// right-click there reaches the image
+	// right-click there reaches the image. In Reading view a web image is a bare <img>, in no .image-embed
 	function freePoint(img) {
 		const doc = img.ownerDocument;
 		const r = img.getBoundingClientRect();
+		const box = img.closest(".image-embed") || img;
 		for (const fy of [0.2, 0.5, 0.8]) {
 			for (const fx of [0.15, 0.5, 0.85]) {
 				const x = Math.round(r.left + r.width * fx);
 				const y = Math.round(r.top + r.height * fy);
 				const hit = doc.elementFromPoint(x, y);
-				if (hit && !hit.closest(".menu, .image-resize-handle") && img.closest(".image-embed")?.contains(hit)) return { x, y };
+				if (hit && !hit.closest(".menu, .image-resize-handle") && box.contains(hit)) return { x, y };
 			}
 		}
 		return null;
 	}
-	// Right-clicks the image and waits for the plugin's menu
-	async function openMenu(w, lf) {
-		const img = findImg(lf);
+	// Right-clicks the image (by default the one in the note the main suite opens) and waits for the plugin's menu
+	async function openMenu(w, lf, imgOf = findImg) {
+		const img = imgOf(lf);
 		if (!img) return "the image is not drawn";
 		const p = freePoint(img);
 		if (!p) return "no point on the image is free of menus";
@@ -301,10 +342,32 @@
 		const { width, height } = image.getSize();
 		return `${width}×${height}`;
 	};
+	// What the run notices when a copy puts nothing on the clipboard: the plugin's notices, in either
+	// window, what it logs with console.error while copyChecks runs, such as "Document is not focused",
+	// and the cross-origin requests for app:// addresses the window refused (see refuseCorsToApp)
+	let refusedNow = null;
+	const consoleErrors = [];
+	// Call before a copy: returns what to add to what the check got, if it finds nothing
+	const watchWhy = () => {
+		const notices = () => [document, ...(popout ? [popout.win.document] : [])].flatMap((doc) => [...doc.querySelectorAll(".notice")]);
+		const before = new Set(notices());
+		const refusedBefore = refusedNow ? refusedNow.length : 0;
+		const errorsBefore = consoleErrors.length;
+		return () => {
+			const why = notices()
+				.filter((n) => !before.has(n))
+				.map((n) => `notice "${n.textContent}"`);
+			why.push(...consoleErrors.slice(errorsBefore).map((e) => `console.error ${JSON.stringify(e)}`));
+			const refused = refusedNow ? refusedNow.length - refusedBefore : 0;
+			if (refused) why.push(`${refused} cross-origin request${refused === 1 ? "" : "s"} for app:// refused`);
+			return why.length ? ` (${why.join(", ")})` : "";
+		};
+	};
+	const errorText = (x) => (x && typeof x === "object" && "message" in x ? `${x.name}: ${x.message}` : String(x));
 
 	// Opens the menu and clicks one of its items
-	async function chooseFromMenu(w, lf, title) {
-		const opened = await openMenu(w, lf);
+	async function chooseFromMenu(w, lf, title, imgOf = findImg) {
+		const opened = await openMenu(w, lf, imgOf);
 		if (opened !== true) return opened;
 		const doc = lf.view.containerEl.ownerDocument;
 		const item = menuItem(menusIn(doc).pop(), title);
@@ -312,6 +375,51 @@
 		const r = item.getBoundingClientRect();
 		await click(w, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
 		return true;
+	}
+
+	// "Copy image" puts the image on the clipboard at its file's size, and "Copy as Base64 encoded
+	// image" an <img> whose data is that image. size: the file's [width, height]. w: the window of the
+	// note, to click in
+	async function copyChecks(ctx, lf, imgOf, size, label, w = mainWc) {
+		const errorBefore = console.error;
+		console.error = function (...args) {
+			consoleErrors.push(args.map(errorText).join(" ").slice(0, 300));
+			return errorBefore.apply(this, args);
+		};
+		try {
+			await copyChecksIn(ctx, lf, imgOf, size, label, w);
+		} finally {
+			console.error = errorBefore;
+		}
+	}
+	async function copyChecksIn(ctx, lf, imgOf, size, label, w) {
+		const doc = lf.view.containerEl.ownerDocument;
+		const want = `${size[0]}×${size[1]}`;
+		setStatus(`${label} · Copy image`);
+		clipboard.clear();
+		let whyNothing = watchWhy();
+		const copied = await chooseFromMenu(w, lf, "Copy image", imgOf);
+		if (copied !== true) rec(ctx, "Copy image copies the image", false, copied, want);
+		else {
+			const image = await waitFor(() => (clipboard.readImage().isEmpty() ? null : clipboard.readImage()), 3000, 50);
+			rec(ctx, "Copy image copies the image", Boolean(image) && sizeText(image) === want, image ? `an image, ${sizeText(image)}` : `nothing on the clipboard${whyNothing()}`, `an image, ${want}`);
+		}
+		await closeMenus(w, doc);
+
+		setStatus(`${label} · Copy as Base64 encoded image`);
+		clipboard.clear();
+		whyNothing = watchWhy();
+		const prefix = '<img src="data:image/png;base64,';
+		const copiedBase64 = await chooseFromMenu(w, lf, "Copy as Base64 encoded image", imgOf);
+		if (copiedBase64 !== true) rec(ctx, "Copy as Base64 copies an <img> with the image", false, copiedBase64, want);
+		else {
+			const text = await waitFor(() => (clipboard.readText().startsWith(prefix) ? clipboard.readText() : null), 3000, 50);
+			const dataUrl = text ? /^<img src="([^"]+)"/.exec(text)?.[1] : null;
+			const image = dataUrl ? nativeImage.createFromDataURL(dataUrl) : null;
+			const got = !text ? `clipboard text: ${JSON.stringify(clipboard.readText().slice(0, 40))}${whyNothing()}` : image && !image.isEmpty() ? `an <img>, ${sizeText(image)}` : "an <img> with no image";
+			rec(ctx, "Copy as Base64 copies an <img> with the image", Boolean(image) && !image.isEmpty() && sizeText(image) === want, got, `an <img>, ${want}`);
+		}
+		await closeMenus(w, doc);
 	}
 
 	// ---------- suite: main window
@@ -355,30 +463,7 @@
 
 		// The copy items
 		const copy = { suite: "main window", case: "copy from the menu" };
-		const want = `${SIZE[0]}×${SIZE[1]}`;
-		setStatus("main window · Copy image");
-		clipboard.clear();
-		const copied = await chooseFromMenu(mainWc, testLeaf, "Copy image");
-		if (copied !== true) rec(copy, "Copy image copies the image", false, copied, want);
-		else {
-			const image = await waitFor(() => (clipboard.readImage().isEmpty() ? null : clipboard.readImage()), 3000, 50);
-			rec(copy, "Copy image copies the image", Boolean(image) && sizeText(image) === want, image ? `an image, ${sizeText(image)}` : "nothing on the clipboard", `an image, ${want}`);
-		}
-		await closeMenus(mainWc, document);
-
-		setStatus("main window · Copy as Base64 encoded image");
-		clipboard.clear();
-		const prefix = '<img src="data:image/png;base64,';
-		const copiedBase64 = await chooseFromMenu(mainWc, testLeaf, "Copy as Base64 encoded image");
-		if (copiedBase64 !== true) rec(copy, "Copy as Base64 copies an <img> with the image", false, copiedBase64, want);
-		else {
-			const text = await waitFor(() => (clipboard.readText().startsWith(prefix) ? clipboard.readText() : null), 3000, 50);
-			const dataUrl = text ? /^<img src="([^"]+)"/.exec(text)?.[1] : null;
-			const image = dataUrl ? nativeImage.createFromDataURL(dataUrl) : null;
-			const got = !text ? `clipboard text: ${JSON.stringify(clipboard.readText().slice(0, 40))}` : image && !image.isEmpty() ? `an <img>, ${sizeText(image)}` : "an <img> with no image";
-			rec(copy, "Copy as Base64 copies an <img> with the image", Boolean(image) && !image.isEmpty() && sizeText(image) === want, got, `an <img>, ${want}`);
-		}
-		await closeMenus(mainWc, document);
+		await copyChecks(copy, testLeaf, findImg, SIZE, "main window");
 		const keptAfterCopies = keptByPlugin();
 		if (keptAfterOpens === null || keptAfterCopies === null) rec(copy, "keeps nothing until the plugin is turned off", null, "this Obsidian keeps a component's cleanups elsewhere", "nothing added");
 		else rec(copy, "keeps nothing until the plugin is turned off", keptAfterCopies === keptAfterOpens, keptAfterCopies === keptAfterOpens ? "nothing added" : `${keptAfterCopies - keptAfterOpens} added`, "nothing added");
@@ -406,7 +491,7 @@
 		}
 		win.addEventListener("error", onError);
 		win.addEventListener("unhandledrejection", onError);
-		popout = { leaf: lf, win, wc: bw.webContents };
+		popout = { leaf: lf, win, bw, wc: bw.webContents };
 		await lf.setViewState({ ...viewState("lp"), active: true });
 		app.workspace.setActiveLeaf(lf, { focus: true });
 		await wait(700);
@@ -445,6 +530,19 @@
 		rec(ctx, "each right-click leaves one menu", !t.error && t.counts.every((n) => n === 1), t.error || countsText(t.counts), "1 after each of 3");
 		rec(ctx, "one Escape closes it", !t.error && t.closed, t.error || (t.closed ? `closed in ${t.hideMs}ms` : `${t.left} left open`), "closed");
 
+		// The copy items in the popout window. The plugin's code runs in the main window and writes with
+		// its navigator.clipboard, which Chromium refuses for a document that is not focused in some
+		// cases, while the popout window has the focus, as it does when one copies from it. The main
+		// window counts as focused while its debugger is attached (see cdp): this detaches it.
+		const copy = { suite: "popout window", case: "copy from the menu" };
+		setStatus("popout window · copy from the menu");
+		detach(mainWc);
+		p.bw.focus();
+		await wait(300);
+		const focused = !document.hasFocus() && p.win.document.hasFocus();
+		rec(copy, "the popout window has the focus, the main window not", focused, `popout: ${p.win.document.hasFocus()}, main window: ${document.hasFocus()}`, "popout: true, main window: false");
+		await copyChecks(copy, p.leaf, findImg, SIZE, "popout window · copy from the menu", p.wc);
+
 		// Each window has its own stack of key scopes: Enter in a field of the menu applies the panel in a
 		// popout window too (#346)
 		const enter = { suite: "popout window", case: "Enter in the width field" };
@@ -472,6 +570,176 @@
 		const saved = await waitForSaved(NOTE, want, 5000);
 		const linkOf = (text) => text.split("\n")[4];
 		rec(enter, "Enter changes the link, and saves it", saved === want, linkOf(saved), linkOf(want));
+	}
+
+	// ---------- suite: copy
+
+	// Arch Linux's Obsidian packages 1.11.4 to 1.12.7 (#425; Omarchy installs Arch's package) ran on
+	// Electron 39 and registered app://, the scheme of the vault's images, without corsEnabled. Chromium
+	// then refuses every CORS-mode request for an app:// address on another host than the page's
+	// (app://obsidian.md): an <img> with crossorigin set, or a fetch(). Its error names the schemes it allows: "Cross origin requests are only supported for
+	// protocol schemes: chrome, chrome-extension, chrome-untrusted, data, http, https." A scheme's
+	// privileges are fixed when Obsidian starts, so this makes the main window refuse those requests the
+	// same way until restore(). The plugin's code runs in the main window, for a popout window too.
+	function refuseCorsToApp() {
+		const proto = HTMLImageElement.prototype;
+		const src = Object.getOwnPropertyDescriptor(proto, "src");
+		const crossOrigin = Object.getOwnPropertyDescriptor(proto, "crossOrigin");
+		const { setAttribute } = Element.prototype;
+		const fetchBefore = window.fetch;
+		const refused = [];
+		const isCrossOriginApp = (url) => {
+			try {
+				const u = new URL(String(url), location.href);
+				return u.protocol === "app:" && u.host !== location.host;
+			} catch (error) {
+				return false;
+			}
+		};
+		// an address that is no image: the <img> fires error, as it does when its request is refused
+		const refuse = (img, url) => {
+			refused.push(String(url));
+			src.set.call(img, "data:,");
+		};
+		Object.defineProperty(proto, "src", {
+			configurable: true,
+			enumerable: src.enumerable,
+			get: src.get,
+			set(value) {
+				if (this.crossOrigin !== null && isCrossOriginApp(value)) refuse(this, value);
+				else src.set.call(this, value);
+			},
+		});
+		Object.defineProperty(proto, "crossOrigin", {
+			configurable: true,
+			enumerable: crossOrigin.enumerable,
+			get: crossOrigin.get,
+			set(value) {
+				crossOrigin.set.call(this, value);
+				const current = src.get.call(this);
+				if (value !== null && isCrossOriginApp(current)) refuse(this, current);
+			},
+		});
+		proto.setAttribute = function (name, value) {
+			const attr = String(name).toLowerCase();
+			if (attr === "src" && this.crossOrigin !== null && isCrossOriginApp(value)) return refuse(this, value);
+			setAttribute.call(this, name, value);
+			if (attr === "crossorigin" && isCrossOriginApp(src.get.call(this))) refuse(this, src.get.call(this));
+			return undefined;
+		};
+		window.fetch = function (input, init) {
+			const url = typeof input === "string" || input instanceof URL ? input : input?.url;
+			const mode = init?.mode ?? (input instanceof Request ? input.mode : "cors");
+			if (mode !== "no-cors" && isCrossOriginApp(url)) {
+				refused.push(String(url));
+				return Promise.reject(new TypeError("Failed to fetch"));
+			}
+			return fetchBefore.call(this, input, init);
+		};
+		return {
+			refused,
+			restore() {
+				Object.defineProperty(proto, "src", src);
+				Object.defineProperty(proto, "crossOrigin", crossOrigin);
+				delete proto.setAttribute;
+				window.fetch = fetchBefore;
+			},
+		};
+	}
+
+	// A web image from a server that sends no CORS headers, as many sites do
+	const WEB = { name: "web.png", size: [640, 480] };
+	let server = null;
+	let port = 0;
+	async function startWebServer(png) {
+		const http = require("http");
+		server = http.createServer((req, res) => {
+			if ((req.url || "").split("?")[0] !== `/${WEB.name}`) {
+				res.writeHead(404);
+				res.end();
+				return;
+			}
+			res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+			res.end(Buffer.from(png));
+		});
+		await new Promise((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", resolve);
+		});
+		port = server.address().port;
+	}
+	function stopWebServer() {
+		if (server) server.close();
+		server = null;
+	}
+
+	const COPY_NOTE = `${DIR}/Copy.md`;
+	// name: how the image's link or address ends. size: its [width, height] as the note shows it, each its own
+	const COPY_IMAGES = {
+		png: { name: `${KEY}.png`, size: SIZE },
+		webp: { name: "copy.webp", size: [720, 540] },
+		web: { name: WEB.name, size: WEB.size },
+		// 640×360 in the file, turned by its EXIF
+		turned: { name: "copy-turned.png", size: [360, 640] },
+	};
+	const copyNoteText = () =>
+		["# Copy from the menu", "", `![[${IMG}/${COPY_IMAGES.png.name}|240]]`, "", `![[${IMG}/${COPY_IMAGES.webp.name}|240]]`, "", `![[${IMG}/${COPY_IMAGES.turned.name}|240]]`, "", `![|240](http://127.0.0.1:${port}/${WEB.name})`, "", "Text after the images.", ""].join("\n");
+	const COPY_CASES = [
+		{ key: "webp", image: "webp", what: "a WebP from the vault" },
+		{ key: "png, app:// refuses CORS", image: "png", refuse: true, what: "a PNG from the vault, where app:// refuses cross-origin requests, as Arch Linux's Obsidian 1.11.4 to 1.12.7 did (#425)" },
+		{ key: "webp, app:// refuses CORS", image: "webp", refuse: true, what: "a WebP from the vault, where app:// refuses cross-origin requests, as Arch Linux's Obsidian 1.11.4 to 1.12.7 did (#425)" },
+		{ key: "web, no CORS headers", image: "web", what: "a web image whose server sends no CORS headers" },
+		{ key: "png, EXIF turns it", image: "turned", turned: true, what: "a 640×360 PNG whose EXIF Orientation (6) turns it a quarter turn, as the plugin's strip-all metadata mode can leave one: it is copied as the note shows it, 360×640" },
+	];
+
+	async function copySuite() {
+		setStatus("copy · setting up");
+		await ensureFolder(IMG);
+		await ensureBinary(`${IMG}/${COPY_IMAGES.webp.name}`, await drawPng(...COPY_IMAGES.webp.size, "image/webp"));
+		await ensureBinary(`${IMG}/${COPY_IMAGES.turned.name}`, withExifOrientation(await drawPng(640, 360), 6));
+		await startWebServer(await drawPng(...WEB.size));
+		try {
+			await ensureFile(COPY_NOTE, copyNoteText());
+			for (const mode of ["lp", "reading"]) {
+				const lf = app.workspace.getLeaf("tab");
+				try {
+					await lf.setViewState({ type: "markdown", state: { file: COPY_NOTE, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+					app.workspace.setActiveLeaf(lf, { focus: true });
+					for (const c of COPY_CASES) {
+						const ctx = { suite: "copy", mode: MODE_NAME[mode], case: c.key, what: c.what };
+						const { name, size } = COPY_IMAGES[c.image];
+						const imgOf = (leaf) => imagesOf(leaf, mode, name)[0] || null;
+						const img = await waitFor(() => {
+							const i = imgOf(lf);
+							return i && i.complete && i.naturalWidth ? i : null;
+						}, 4000);
+						if (!img) {
+							rec(ctx, "image drawn", false, "not drawn", "drawn");
+							continue;
+						}
+						img.scrollIntoView({ block: "center" });
+						await frames(2);
+						await wait(150);
+						if (c.turned) {
+							const r = img.getBoundingClientRect();
+							rec(ctx, "the note shows it turned", r.height > r.width, `shown ${Math.round(r.width)}×${Math.round(r.height)}, natural size ${img.naturalWidth}×${img.naturalHeight}`, "taller than wide");
+						}
+						const refusal = c.refuse ? refuseCorsToApp() : null;
+						refusedNow = refusal ? refusal.refused : null;
+						try {
+							await copyChecks(ctx, lf, imgOf, size, `copy · ${MODE_NAME[mode]} · ${c.key}`);
+						} finally {
+							if (refusal) refusal.restore();
+							refusedNow = null;
+						}
+					}
+				} finally {
+					lf.detach();
+				}
+			}
+		} finally {
+			stopWebServer();
+		}
 	}
 
 	// ---------- suite: cut and delete
@@ -706,6 +974,11 @@
 				rec({ suite: "popout window" }, "no error", false, String(error?.stack || error), "no error");
 			}
 			closePopout();
+			try {
+				await copySuite();
+			} catch (error) {
+				rec({ suite: "copy" }, "no error", false, String(error?.stack || error), "no error");
+			}
 			try {
 				await editSuite();
 			} catch (error) {

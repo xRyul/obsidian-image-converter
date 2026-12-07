@@ -3,7 +3,7 @@
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
-// what failed and what changed since the previous run. It takes about 35 seconds.
+// what failed and what changed since the previous run. It takes about a minute.
 //
 //   npm run test:context-menu
 //   npm run test:context-menu -- --skip-build
