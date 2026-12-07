@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unused-vars */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { MarkdownView, Platform } from 'obsidian';
 import ImageConverterPlugin from '../../../src/main';
-import { ImageCaptionManager, IMAGE_LOADED_CLASS, NO_CAPTION_CLASS } from '../../../src/ImageCaptionManager';
-import { fakeApp, fakePluginManifest } from '../../factories/obsidian';
+import { ImageCaptionManager, IMAGE_LOADED_CLASS, NO_CAPTION_CLASS, WEB_EMBED_CLASS, WEB_WRAPPER_ATTR, webImageCaption, withoutCode } from '../../../src/ImageCaptionManager';
+import { fakeApp, fakePluginManifest, makeObsidianAppResourcePath } from '../../factories/obsidian';
 
 function setupEmbed(alt: string, src: string, inCallout = false, presetEmbedAlt = !inCallout) {
   document.body.innerHTML = '';
@@ -526,6 +527,433 @@ describe('ImageCaptionManager (integration)', () => {
 
       expect(loadedOne.embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
       expect(loadingOne.embed.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
+    });
+  });
+
+  describe('15.15 Web images (#321): their links\' captions', () => {
+    const mutationsDelivered = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    /** A web image as Live Preview draws it: a div.image-embed without an alt or src, in the editor's lines */
+    function livePreviewWebImage(src: string, alt: string) {
+      const content = document.createElement('div');
+      content.className = 'cm-content';
+      const line = content.appendChild(document.createElement('div'));
+      line.className = 'cm-line';
+      const embed = line.appendChild(document.createElement('div'));
+      embed.className = 'image-embed';
+      const img = embed.appendChild(document.createElement('div')).appendChild(document.createElement('img'));
+      img.parentElement!.className = 'image-wrapper';
+      img.setAttribute('src', src);
+      img.setAttribute('alt', alt);
+      return { content, embed, img };
+    }
+
+    /** Rendered Markdown, as a post-processor gets it: a section whose paragraph holds the given images */
+    function renderedSection(...images: Array<{ src: string; alt?: string; cls?: string }>) {
+      const section = document.createElement('div');
+      const paragraph = section.appendChild(document.createElement('p'));
+      const imgs = images.map(({ src, alt, cls }) => {
+        const img = paragraph.appendChild(document.createElement('img'));
+        img.setAttribute('src', src);
+        if (alt !== undefined) img.setAttribute('alt', alt);
+        if (cls) img.className = cls;
+        return img;
+      });
+      return { section, paragraph, imgs };
+    }
+    /**
+     * A post-processor's context, whose section holds the given Markdown, or none, as for a callout or a
+     * table Live Preview renders
+     */
+    const contextFor = (markdown: string | null) => ({
+      sourcePath: 'Notes/note.md',
+      getSectionInfo: () => (markdown === null ? null : { text: markdown, lineStart: 0, lineEnd: markdown.split('\n').length - 1 }),
+    }) as any;
+    // A section of Markdown images, without HTML tags
+    const markdownSection = () => contextFor('![A](https://example.com/a.png) ![B](https://example.com/b.png)');
+    /** The note open in an editor, as when Live Preview renders a callout or a table of it */
+    const openInEditor = (path: string, text: string) => {
+      const view = new (MarkdownView as any)();
+      view.file = { path };
+      view.getViewData = () => text;
+      plugin.app.workspace.getLeavesOfType = vi.fn((type: string) => (type === 'markdown' ? [{ view }] : []));
+    };
+
+    beforeEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    describe('webImageCaption', () => {
+      const img = (src: string, alt: string | null) => {
+        const el = document.createElement('img');
+        el.setAttribute('src', src);
+        if (alt !== null) el.setAttribute('alt', alt);
+        return el;
+      };
+
+      it('gives the alt a link gives', () => {
+        expect(webImageCaption(img('https://example.com/a.png', 'A diagram'))).toBe('A diagram');
+      });
+
+      it('gives none for no alt, an empty one, or only spaces', () => {
+        expect(webImageCaption(img('https://example.com/a.png', null))).toBe('');
+        expect(webImageCaption(img('https://example.com/a.png', ''))).toBe('');
+        expect(webImageCaption(img('https://example.com/a.png', '  '))).toBe('');
+      });
+
+      it('gives none for the end of the address, which Live Preview gives a link without a caption', () => {
+        expect(webImageCaption(img('https://example.com/img/a.png', 'a.png'))).toBe('');
+        expect(webImageCaption(img('https://example.com/a.png?w=2', 'a.png?w=2'))).toBe('');
+        expect(webImageCaption(img('https://example.com/my%20photo.png', 'my photo.png'))).toBe('');
+        expect(webImageCaption(img('https://example.com/A.PNG', 'a.png'))).toBe('');
+      });
+
+      it('gives none for the whole address', () => {
+        expect(webImageCaption(img('https://example.com/a.png', 'https://example.com/a.png'))).toBe('');
+      });
+
+      it('reads an address that is not percent-encoded as it is', () => {
+        expect(webImageCaption(img('https://example.com/100%.png', 'A caption'))).toBe('A caption');
+        expect(webImageCaption(img('https://example.com/100%.png', '100%.png'))).toBe('');
+      });
+    });
+
+    describe('withoutCode: <img> tags written as code are text, not tags', () => {
+      const tag = '<img src="https://example.com/a.png" alt="A">';
+
+      it('leaves out a code block, and keeps the lines around it', () => {
+        expect(withoutCode(['before', '```html', tag, '```', 'after'].join('\n'))).toBe('before\nafter');
+      });
+
+      it('leaves out a ~~~ code block, and one in a callout', () => {
+        expect(withoutCode(['~~~', tag, '~~~', 'after'].join('\n'))).toBe('after');
+        expect(withoutCode(['> [!note]', '> ```', `> ${tag}`, '> ```', '> after'].join('\n'))).toBe('> [!note]\n> after');
+      });
+
+      it('ends a code block only at a fence as long as its own, or longer, of the same character', () => {
+        expect(withoutCode(['````', '```', tag, '~~~~', '`````', 'after'].join('\n'))).toBe('after');
+      });
+
+      it('leaves out inline code and %% comments', () => {
+        expect(withoutCode(`a \`${tag}\` b \`\`${tag}\`\` c %%${tag}%% d`)).toBe('a  b  c  d');
+      });
+
+      it('keeps a tag that is not code', () => {
+        expect(withoutCode(`text ${tag}`)).toBe(`text ${tag}`);
+      });
+    });
+
+    describe('Live Preview', () => {
+      it('gives the embed the caption as its alt, and leaves the image its own', () => {
+        const { content, embed, img } = livePreviewWebImage('https://example.com/a.png', 'Web caption');
+        document.body.appendChild(content);
+
+        makeManager().refresh();
+
+        expect(embed.getAttribute('alt')).toBe('Web caption');
+        expect(embed.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+        expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(false);
+        expect(img.getAttribute('alt')).toBe('Web caption');
+        expect(embed.hasAttribute('src')).toBe(false);
+      });
+
+      it('gives no alt to the embed of a link without a caption, whose image has the end of its address as its alt', () => {
+        const { content, embed, img } = livePreviewWebImage('https://example.com/photo.png', 'photo.png');
+        document.body.appendChild(content);
+
+        makeManager().refresh();
+
+        expect(embed.hasAttribute('alt')).toBe(false);
+        expect(img.getAttribute('alt')).toBe('photo.png');
+      });
+
+      it('processes a web image drawn after the note opened, and its caption when it changes', async () => {
+        const manager = makeManager();
+        const { content, embed, img } = livePreviewWebImage('https://example.com/a.png', 'First');
+        document.body.appendChild(content);
+        await mutationsDelivered();
+        expect(embed.getAttribute('alt')).toBe('First');
+
+        img.setAttribute('alt', 'Second');
+        await mutationsDelivered();
+        expect(embed.getAttribute('alt')).toBe('Second');
+
+        // the link's caption taken out: Live Preview gives the image the end of its address
+        img.setAttribute('alt', 'a.png');
+        await mutationsDelivered();
+        expect(embed.hasAttribute('alt')).toBe(false);
+        manager.cleanup();
+      });
+
+      it('hides the caption of a type in Skip caption extensions, also with a query, and keeps the alt', () => {
+        plugin.settings.skipCaptionExtensions = 'gif, png';
+        const { content, embed } = livePreviewWebImage('https://example.com/a.png?v=2', 'Web caption');
+        document.body.appendChild(content);
+
+        makeManager().refresh();
+
+        expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+        expect(embed.getAttribute('alt')).toBe('Web caption');
+      });
+
+      it('leaves an image embed without a src outside a note\'s lines, such as a canvas card\'s image', () => {
+        const card = document.createElement('div');
+        card.className = 'canvas-node-content media-embed image-embed';
+        const img = card.appendChild(document.createElement('img'));
+        img.setAttribute('src', 'app://local/vault/pic.png?123');
+        img.setAttribute('alt', 'pic.png');
+        document.body.appendChild(card);
+
+        makeManager().refresh();
+
+        expect(card.hasAttribute('alt')).toBe(false);
+        expect(card.classList.contains(WEB_EMBED_CLASS)).toBe(false);
+      });
+
+      it('cleanup takes the alt and the class away', () => {
+        const { content, embed, img } = livePreviewWebImage('https://example.com/a.png', 'Web caption');
+        document.body.appendChild(content);
+        const manager = makeManager();
+        manager.refresh();
+
+        manager.cleanup();
+
+        expect(embed.hasAttribute('alt')).toBe(false);
+        expect(embed.classList.contains(WEB_EMBED_CLASS)).toBe(false);
+        expect(img.getAttribute('alt')).toBe('Web caption');
+      });
+    });
+
+    describe('Reading view: the post-processor', () => {
+      it('puts a captioned web image in an embed with its caption', () => {
+        const { section, paragraph, imgs: [img] } = renderedSection({ src: 'https://example.com/a.png', alt: 'Web caption' });
+
+        makeManager().wrapWebImages(section, contextFor('![Web caption](https://example.com/a.png)'));
+
+        const embed = img.parentElement!;
+        expect(embed.tagName).toBe('SPAN');
+        expect(embed.parentElement).toBe(paragraph);
+        expect(embed.classList.contains('image-embed')).toBe(true);
+        expect(embed.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+        expect(embed.hasAttribute(WEB_WRAPPER_ATTR)).toBe(true);
+        expect(embed.getAttribute('alt')).toBe('Web caption');
+        expect(img.getAttribute('alt')).toBe('Web caption');
+      });
+
+      it('keeps two images on one line in their order, each in its own embed', () => {
+        const { section, paragraph, imgs } = renderedSection(
+          { src: 'https://example.com/a.png', alt: 'A' },
+          { src: 'https://example.com/b.png', alt: 'B' },
+        );
+
+        makeManager().wrapWebImages(section, markdownSection());
+
+        expect(Array.from(paragraph.children).map((el) => el.getAttribute('alt'))).toEqual(['A', 'B']);
+        expect(imgs.map((img) => img.parentElement!.parentElement)).toEqual([paragraph, paragraph]);
+      });
+
+      it('leaves images without a caption, emoji and images already in an embed as they are', () => {
+        const { section, paragraph, imgs } = renderedSection(
+          { src: 'https://example.com/a.png', alt: '' },
+          { src: 'https://example.com/b.png' },
+          { src: 'https://example.com/c.png', alt: 'c.png' },
+          { src: 'https://example.com/smile.svg', alt: '🙂', cls: 'emoji' },
+        );
+        const vaultEmbed = paragraph.appendChild(document.createElement('span'));
+        vaultEmbed.className = 'internal-embed media-embed image-embed';
+        const vaultImg = vaultEmbed.appendChild(document.createElement('img'));
+        vaultImg.setAttribute('alt', 'Vault caption');
+
+        makeManager().wrapWebImages(section, markdownSection());
+
+        imgs.forEach((img) => expect(img.parentElement).toBe(paragraph));
+        expect(vaultImg.parentElement).toBe(vaultEmbed);
+        expect(section.querySelectorAll(`.${WEB_EMBED_CLASS}`)).toHaveLength(0);
+      });
+
+      it('leaves an HTML <img> tag as it is, which Live Preview gives no caption either', () => {
+        const markdown = [
+          '<img src="https://example.com/h.png?a=1&amp;b=2" alt="HTML alt">',
+          '![Markdown caption](https://example.com/m.png)',
+        ].join('\n');
+        const { section, imgs: [html, md] } = renderedSection(
+          { src: 'https://example.com/h.png?a=1&b=2', alt: 'HTML alt' },
+          { src: 'https://example.com/m.png', alt: 'Markdown caption' },
+        );
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(html.parentElement!.tagName).toBe('P');
+        expect(md.parentElement!.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+      });
+
+      it('leaves an HTML <img> tag with a vault path, which Reading view has given the file\'s app:// address', () => {
+        const { section, paragraph, imgs: [img] } = renderedSection({ src: makeObsidianAppResourcePath('attachments/a.png'), alt: 'Diagram' });
+
+        makeManager().wrapWebImages(section, contextFor('<img src="attachments/a.png" alt="Diagram">'));
+
+        expect(img.parentElement).toBe(paragraph);
+      });
+
+      it('leaves an image of a vault file on a phone, whose address is the vault\'s own, and captions a web image', () => {
+        const vaultAddress = 'http://localhost/_capacitor_file_/storage/emulated/0/Vault';
+        plugin.app.vault.adapter.getResourcePath = vi.fn((path: string) => `${vaultAddress}/${path}?1700000000000`);
+        const platform = Platform as any;
+        const desktopPrefix = platform.resourcePathPrefix;
+        platform.resourcePathPrefix = 'file:///';
+        const { section, paragraph, imgs: [vaultImg, webImg] } = renderedSection(
+          { src: `${vaultAddress}/attachments/a.png?1700000000000`, alt: 'Diagram' },
+          { src: 'http://localhost:8080/b.png', alt: 'Web caption' },
+        );
+
+        try {
+          makeManager().wrapWebImages(section, contextFor('<img src="attachments/a.png" alt="Diagram"> ![Web caption](http://localhost:8080/b.png)'));
+        } finally {
+          platform.resourcePathPrefix = desktopPrefix;
+        }
+
+        expect(vaultImg.parentElement).toBe(paragraph);
+        expect(webImg.parentElement!.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+      });
+
+      it('gives a Markdown image a caption beside an HTML <img> tag with the same address', () => {
+        const markdown = '![Caption](https://example.com/a.png) <img src="https://example.com/a.png" alt="HTML alt">';
+        const { section, paragraph, imgs: [md, html] } = renderedSection(
+          { src: 'https://example.com/a.png', alt: 'Caption' },
+          { src: 'https://example.com/a.png', alt: 'HTML alt' },
+        );
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(md.parentElement!.getAttribute('alt')).toBe('Caption');
+        expect(html.parentElement).toBe(paragraph);
+      });
+
+      it('leaves one of a Markdown image and an HTML <img> tag with the same address and alt text, and captions the other', () => {
+        const markdown = '![Same](https://example.com/a.png) <img src="https://example.com/a.png" alt="Same">';
+        const { section, imgs } = renderedSection(
+          { src: 'https://example.com/a.png', alt: 'Same' },
+          { src: 'https://example.com/a.png', alt: 'Same' },
+        );
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(imgs.filter((img) => img.parentElement!.classList.contains(WEB_EMBED_CLASS))).toHaveLength(1);
+      });
+
+      it('gives a Markdown image its caption beside the same <img> tag written as inline code', () => {
+        const markdown = 'Write `<img src="https://example.com/a.png" alt="Logo">` or ![Logo](https://example.com/a.png)';
+        const { section, imgs: [img] } = renderedSection({ src: 'https://example.com/a.png', alt: 'Logo' });
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(img.parentElement!.getAttribute('alt')).toBe('Logo');
+      });
+
+      describe('without its section, as for a callout or a table Live Preview renders', () => {
+        it('reads past an <img> tag in a code block elsewhere in the note', () => {
+          openInEditor('Notes/note.md', [
+            '```html',
+            '<img src="https://example.com/md.png" alt="Callout caption">',
+            '```',
+            '',
+            '> [!note]',
+            '> ![Callout caption](https://example.com/md.png)',
+          ].join('\n'));
+          const { section, imgs: [img] } = renderedSection({ src: 'https://example.com/md.png', alt: 'Callout caption' });
+
+          makeManager().wrapWebImages(section, contextFor(null));
+
+          expect(img.parentElement!.getAttribute('alt')).toBe('Callout caption');
+        });
+
+        it('reads the note from the editor it is open in: the HTML <img> tag is left, the Markdown image gets a caption', () => {
+          openInEditor('Notes/note.md', [
+            '> [!note]',
+            '> ![Callout caption](https://example.com/md.png)',
+            '> <img src="https://example.com/html.png" alt="Callout HTML alt">',
+          ].join('\n'));
+          const { section, paragraph, imgs: [md, html] } = renderedSection(
+            { src: 'https://example.com/md.png', alt: 'Callout caption' },
+            { src: 'https://example.com/html.png', alt: 'Callout HTML alt' },
+          );
+
+          makeManager().wrapWebImages(section, contextFor(null));
+
+          expect(md.parentElement!.getAttribute('alt')).toBe('Callout caption');
+          expect(html.parentElement).toBe(paragraph);
+        });
+
+        it('wraps nothing when no editor has the note open: an HTML tag could not be told from a Markdown image', () => {
+          openInEditor('Notes/another note.md', '![Callout caption](https://example.com/md.png)');
+          const { section, paragraph, imgs: [img] } = renderedSection({ src: 'https://example.com/md.png', alt: 'Callout caption' });
+
+          makeManager().wrapWebImages(section, contextFor(null));
+
+          expect(img.parentElement).toBe(paragraph);
+        });
+      });
+
+      it('gives the embed an alignment the image already has', () => {
+        const { section, imgs: [img] } = renderedSection({ src: 'https://example.com/a.png', alt: 'Web caption' });
+        img.classList.add('image-converter-aligned', 'image-position-right', 'image-wrap');
+
+        makeManager().wrapWebImages(section, markdownSection());
+
+        const embed = img.parentElement!;
+        expect(['image-converter-aligned', 'image-position-right', 'image-wrap'].every((c) => embed.classList.contains(c))).toBe(true);
+        expect(embed.classList.contains('image-no-wrap')).toBe(false);
+      });
+
+      it('hides the caption of a type in Skip caption extensions', () => {
+        plugin.settings.skipCaptionExtensions = 'png';
+        const { section, imgs: [img] } = renderedSection({ src: 'https://example.com/a.png', alt: 'Web caption' });
+
+        makeManager().wrapWebImages(section, markdownSection());
+
+        expect(img.parentElement!.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+        expect(img.getAttribute('alt')).toBe('Web caption');
+      });
+
+      it('marks the embed once its image has loaded', () => {
+        const { section, imgs: [img] } = renderedSection({ src: 'https://example.com/a.png', alt: 'Web caption' });
+        let loaded = false;
+        Object.defineProperty(img, 'complete', { configurable: true, get: () => loaded });
+        Object.defineProperty(img, 'naturalWidth', { configurable: true, get: () => (loaded ? 800 : 0) });
+        document.body.appendChild(section);
+
+        makeManager().wrapWebImages(section, markdownSection());
+        expect(img.parentElement!.classList.contains(IMAGE_LOADED_CLASS)).toBe(false);
+        loaded = true;
+        img.dispatchEvent(new Event('load'));
+
+        expect(img.parentElement!.classList.contains(IMAGE_LOADED_CLASS)).toBe(true);
+      });
+
+      it('does nothing with captions off', () => {
+        plugin.settings.enableImageCaptions = false;
+        const { section, paragraph, imgs: [img] } = renderedSection({ src: 'https://example.com/a.png', alt: 'Web caption' });
+
+        makeManager().wrapWebImages(section, markdownSection());
+
+        expect(img.parentElement).toBe(paragraph);
+      });
+
+      it('cleanup takes the embed away and puts the image back where it was', () => {
+        const { section, paragraph, imgs: [img] } = renderedSection(
+          { src: 'https://example.com/a.png', alt: 'Web caption' },
+        );
+        const after = paragraph.appendChild(document.createTextNode(' text after'));
+        document.body.appendChild(section);
+        const manager = makeManager();
+        manager.wrapWebImages(section, markdownSection());
+
+        manager.cleanup();
+
+        expect(img.parentElement).toBe(paragraph);
+        expect(img.nextSibling).toBe(after);
+        expect(section.querySelectorAll(`[${WEB_WRAPPER_ATTR}], .${WEB_EMBED_CLASS}`)).toHaveLength(0);
+      });
     });
   });
 });

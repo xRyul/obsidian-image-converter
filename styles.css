@@ -1226,9 +1226,10 @@ button.image-converter-encoder-detected:hover,
    nothing to a selector's specificity, so the figures below are unchanged */
 /* Container styling for captioned images. Specific enough (0,7,0) to win over a theme's
    display: block on image embeds (0,5,1), and in a note tab (0,9,0) over the alignment rules
-   (0,8,0 in Live Preview, 0,6,0 in Reading view) */
-.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:where(:not(.image-converter-no-caption)),
-.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:where(:not(.image-converter-no-caption)) {
+   (0,8,0 in Live Preview, 0,6,0 in Reading view). A vault image's embed, or a web image's
+   (.image-converter-web-embed, #321): :is() counts as its most specific part, (0,2,0) either way */
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) :is(.internal-embed.media-embed, .image-converter-web-embed).image-embed[alt]:where(:not(.image-converter-no-caption)),
+.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) :is(.internal-embed.media-embed, .image-converter-web-embed).image-embed[alt]:where(:not(.image-converter-no-caption)) {
 	display: flex;
 	flex-direction: column;
 	align-items: var(--image-converter-caption-align-items);
@@ -1239,8 +1240,8 @@ button.image-converter-encoder-detected:hover,
 /* Two captioned images on one line sit side by side, as they do without captions (#283). An
    unaligned captioned embed is an inline flex box: (0,8,0), and (0,10,0) in a note tab, over the
    rule above. An aligned one stays a block box, which the alignment rules place, or floats */
-.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap):where(:not(.image-converter-no-caption)),
-.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) .internal-embed.media-embed.image-embed[alt]:not(.image-wrap, .image-no-wrap):where(:not(.image-converter-no-caption)) {
+.image-captions-enabled :is(.markdown-rendered, .markdown-source-view.mod-cm6) :is(.internal-embed.media-embed, .image-converter-web-embed).image-embed[alt]:not(.image-wrap, .image-no-wrap):where(:not(.image-converter-no-caption)),
+.image-captions-enabled .workspace-leaf-content[data-type="markdown"] :is(.markdown-rendered, .markdown-source-view.mod-cm6) :is(.internal-embed.media-embed, .image-converter-web-embed).image-embed[alt]:not(.image-wrap, .image-no-wrap):where(:not(.image-converter-no-caption)) {
 	display: inline-flex;
 }
 

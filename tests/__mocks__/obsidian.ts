@@ -57,6 +57,12 @@ export class Plugin {
   }
   registerInterval(_interval: number, _callback: () => void): number { return 0; }
   registerEditorExtension(_extension: unknown) {}
+  // The post-processors registered, which a test can run on rendered Markdown
+  markdownPostProcessors: Array<(el: HTMLElement, ctx: any) => unknown> = [];
+  registerMarkdownPostProcessor(postProcessor: (el: HTMLElement, ctx: any) => unknown) {
+    this.markdownPostProcessors.push(postProcessor);
+    return postProcessor;
+  }
   loadData(): Promise<any> { return Promise.resolve({}); }
   saveData(_data: any): Promise<void> { return Promise.resolve(); }
 }
@@ -519,7 +525,9 @@ export const Platform = {
   isMacOS: false,
   isWin: true,
   isLinux: false,
-  isSafari: false
+  isSafari: false,
+  // As on a desktop: makeObsidianAppResourcePath() in tests/factories/obsidian.ts gives such addresses
+  resourcePathPrefix: 'app://031dbfae41988efb7c10b75582fd510e00ae/'
 };
 
 // Menu and component primitives

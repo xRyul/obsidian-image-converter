@@ -164,6 +164,9 @@ export default class ImageConverterPlugin extends Plugin {
         if (this.settings.enableImageCaptions) {
             this.captionManager = new ImageCaptionManager(this);
             this.register(() => this.captionManager?.cleanup());
+            // Web images in Reading view, callouts and tables, which Obsidian draws without an embed (#321)
+            // Obsidian then draws open notes again, so they get it too, and again once it is unregistered
+            this.registerMarkdownPostProcessor((el, ctx) => this.captionManager?.wrapWebImages(el, ctx));
         }
 
 

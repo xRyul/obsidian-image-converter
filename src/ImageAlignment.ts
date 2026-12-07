@@ -7,17 +7,20 @@ export interface ImageAlignmentOptions {
     wrap: boolean;
 }
 
+/** The classes an aligned image and its embed have */
+export const ALIGNMENT_CLASSES: readonly string[] = [
+    'image-position-left',
+    'image-position-center',
+    'image-position-right',
+    'image-wrap',
+    'image-no-wrap',
+    'image-converter-aligned',
+];
+
 export class ImageAlignment extends Component {
     // Pending re-application timeout to handle stale DOM references
     private reapplyTimeout: number | null = null;
-    private static readonly appliedAlignmentClasses = [
-        'image-position-left',
-        'image-position-center',
-        'image-position-right',
-        'image-wrap',
-        'image-no-wrap',
-        'image-converter-aligned',
-    ];
+    private static readonly appliedAlignmentClasses = ALIGNMENT_CLASSES;
 
     constructor(
         private app: App,
