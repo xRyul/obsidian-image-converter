@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { COMMON_HELP, ID, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness } from "../lib/e2e.mjs";
+import { COMMON_HELP, ID, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness, suiteList } from "../lib/e2e.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/alignment";
@@ -140,9 +140,7 @@ async function main() {
 		return;
 	}
 	const themes = args.themes === "all" ? DEFAULT_THEMES : args.themes === "quick" ? QUICK_THEMES : args.themes.split(",").map((t) => t.trim()).map((t) => (/^default$/i.test(t) ? "" : t));
-	const suites = args.suites.split(",").map((s) => s.trim()).filter(Boolean);
-	const unknown = suites.filter((s) => !ALL_SUITES.includes(s));
-	if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}`);
+	const suites = suiteList(args.suites, ALL_SUITES);
 
 	const vault = await prepareVault(args, {
 		code: `Boolean(app.plugins.plugins['${ID}']?.ImageAlignmentManager)`,

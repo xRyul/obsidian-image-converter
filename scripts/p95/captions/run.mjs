@@ -19,7 +19,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { COMMON_HELP, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness } from "../lib/e2e.mjs";
+import { COMMON_HELP, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness, suiteList } from "../lib/e2e.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/captions";
@@ -34,11 +34,7 @@ function parseArgs(argv) {
 	return parseCommonArgs(argv, {
 		defaults: { timeoutMin: 10, suites: null },
 		extra: {
-			"--suites": (args, value) => {
-				args.suites = value.split(",").map((s) => s.trim()).filter(Boolean);
-				const unknown = args.suites.filter((s) => !SUITES.includes(s));
-				if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are ${SUITES.join(", ")}.`);
-			},
+			"--suites": (args, value) => (args.suites = suiteList(value, SUITES)),
 		},
 		help: `Usage: node scripts/p95/captions/run.mjs [options]
 
