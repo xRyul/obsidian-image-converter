@@ -71,6 +71,16 @@ export function parseArgs(argv, { defaults = {}, extra = {}, help = "" } = {}) {
 	return args;
 }
 
+// The value of --suites: names separated by commas, each one of `known`. An empty list would run no
+// suite and still report a pass, so it is refused too.
+export function suiteList(value, known) {
+	const suites = `${value ?? ""}`.split(",").map((s) => s.trim()).filter(Boolean);
+	if (!suites.length) throw new Error(`--suites needs at least one suite. The suites are ${known.join(", ")}.`);
+	const unknown = suites.filter((s) => !known.includes(s));
+	if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are ${known.join(", ")}.`);
+	return suites;
+}
+
 export const COMMON_HELP = `  --vault-dir <path>   Where to create the test vault (default: Obsidian's temp folder, image-converter-e2e)
   --vault <name>       Use an open vault instead of creating one. The build is copied into it, and the
                        plugin's settings are put back afterwards.

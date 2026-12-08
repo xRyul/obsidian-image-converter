@@ -1,5 +1,5 @@
 // ProcessSingleImageModal.ts
-import { App, Modal, Notice, TFile, Setting, MarkdownView } from "obsidian";
+import { App, Modal, Notice, TFile, Setting } from "obsidian";
 import ImageConverterPlugin from "./main";
 import { OutputFormat, ResizeMode, EnlargeReduce } from "./settings/types";
 import { ENCODER_CONFIGS, ImageProcessor } from "./ImageProcessor";
@@ -728,12 +728,10 @@ export class ProcessSingleImageModal extends Modal {
                 return;
             }
 
-            let keptOriginal = false;
             if (keepReason === "smallSaving") {
                 this.plugin.showSizeComparisonNotification(originalSize, processedImageBuffer.byteLength);
                 new Notice(`Using original image for "${this.imageFile.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`, 1000);
                 // The file keeps its name and its content, so the link in the note stays as it is.
-                keptOriginal = true;
             } else if (processedImageBuffer) {
                 this.plugin.showSizeComparisonNotification(originalSize, processedImageBuffer.byteLength);
 
@@ -757,25 +755,10 @@ export class ProcessSingleImageModal extends Modal {
 
             } // If there is no `processedImageBuffer` then only rename happened, so do nothing.
 
-
-            // --- Update Link in Active Note ---
-            const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-            if (activeView && !keptOriginal) {
-                const { editor } = activeView;
-                const fileContent = editor.getValue();
-
-                const escapedOriginalName = this.imageFile.name.replace(/[[\]]/g, '\\$&');
-                const linkRegex = new RegExp(`!\\[\\[${escapedOriginalName}(?:\\|[^\\]]+)?\\]\\[\\]|!\\[.*?\\]\\((${escapedOriginalName})(?:\\?[^)]*)?\\)`, 'g');
-
-                // Use the new filename for the link
-                const newLinkText = `![[${newFilename}]]`;
-
-                const newContent = fileContent.replace(linkRegex, newLinkText);
-                if (newContent !== fileContent) {
-                    editor.setValue(newContent);
-                    new Notice(`Link updated in "${activeView.file?.name}"`, 1000);
-                }
-            }
+            // The links to the image are left to Obsidian. An image that keeps its name needs none
+            // changed. A new name, from a new format, goes into every link to it through
+            // renameFile above, as the user's "Automatically update internal links" says: each
+            // link keeps its own form, Markdown or wikilink, with its caption and size (#432).
 
             try {
                 this.refreshActiveNote();

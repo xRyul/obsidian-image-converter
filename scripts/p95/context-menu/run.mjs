@@ -14,7 +14,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { COMMON_HELP, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness } from "../lib/e2e.mjs";
+import { COMMON_HELP, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness, suiteList } from "../lib/e2e.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/context-menu";
@@ -23,15 +23,22 @@ const DIR = "_pi/context-menu";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
+// main window, popout window, copy, cut and delete, convert
+const SUITES = ["main", "popout", "copy", "cut", "convert"];
+
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { timeoutMin: 10, trials: 5 },
-		extra: { "--trials": (args, v) => (args.trials = Number(v)) },
+		defaults: { timeoutMin: 10, trials: 5, suites: null },
+		extra: {
+			"--trials": (args, v) => (args.trials = Number(v)),
+			"--suites": (args, value) => (args.suites = suiteList(value, SUITES)),
+		},
 		help: `Usage: node scripts/p95/context-menu/run.mjs [options]
 
 Options:
   --trials <n>         Rounds of 10 right-clicks and one Escape in the main window (default: 5)
 ${COMMON_HELP}
+  --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all)
   --timeout-min <n>    Give up after this many minutes (default: 10)`,
 	});
 }
@@ -66,6 +73,7 @@ async function main() {
 		options: {
 			runId: `${Date.now()}`,
 			trials: args.trials,
+			suites: args.suites,
 			window: vault.own ? [1280, 860] : null,
 			collapseSidebars: vault.own,
 		},

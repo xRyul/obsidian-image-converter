@@ -20,7 +20,13 @@
 //                  Live Preview and Reading view, and leave the rest of it: also for an image linked
 //                  alone on two lines, and twice on one line, and for Markdown links whose path has
 //                  brackets (#377) or is in <…> (#447). Delete moves the image to the trash
+//   convert        "Convert/compress..." then Process leaves the image's links as written, in Live
+//                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
+//                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
+//                  link updates off, Obsidian's question is answered "Just once" and "Do not update"
 //   general        settings put back, no uncaught errors in either window
+//
+// options.suites runs only some of them: main, popout, copy, cut, convert
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
 // they run. The plugin's settings, Obsidian's menu setting, the theme and the clipboard are put back afterwards.
@@ -914,6 +920,239 @@
 		}
 	}
 
+	// ---------- suite: convert
+
+	// "Convert/compress..." then "Process" in the image's window. The image's links in the note stay as
+	// they were written: a Markdown link stays a Markdown link and keeps its caption and width, and takes
+	// the image's new name when a new format gives it one (#432). Each case is a note of its own, saved
+	// and closed, then read back from its file. ext: the image's extension. format: the window's output
+	// format. newExt: the extension that format gives the image. lines: the note's lines, given the
+	// image's name; afterwards they must be the same lines with the image's new name.
+	// With "Automatically update internal links" off (updateLinks: false), Obsidian asks whether to
+	// update the links while Process waits, and the case clicks answer. With "Do not update" the links
+	// keep the old name (keepsOldName), as for any rename in Obsidian, and as they did before #432 too
+	const CONVERT_DIR = `${DIR}/convert`;
+	const OTHER = "cv-other.png";
+	const CONVERT_CASES = [
+		{
+			key: "compress-markdown",
+			what: "Compress a JPEG as JPEG, linked with a Markdown link to its name alone, as in #432",
+			ext: "jpg",
+			format: "JPEG",
+			lines: (img) => [`![](${img})`, "", `![Other|200](${OTHER})`],
+		},
+		{
+			key: "compress-caption",
+			what: "Compress a JPEG as JPEG, whose Markdown link beside text gives a caption and a width",
+			ext: "jpg",
+			format: "JPEG",
+			lines: (img) => [`Before ![A caption|300](${img}) after`],
+		},
+		{
+			key: "convert-caption",
+			what: "Convert a PNG to WebP, whose Markdown link beside text gives a caption and a width",
+			ext: "png",
+			format: "WEBP",
+			newExt: "webp",
+			lines: (img) => [`Before ![A caption|300](${img}) after`],
+		},
+		{
+			key: "compress-wikilink",
+			what: "Compress a JPEG as JPEG, linked with a wikilink that gives a width",
+			ext: "jpg",
+			format: "JPEG",
+			lines: (img) => [`![[${img}|300]]`],
+		},
+		{
+			key: "convert-wikilink",
+			what: "Convert a PNG to WebP, linked with a wikilink that gives a width",
+			ext: "png",
+			format: "WEBP",
+			newExt: "webp",
+			lines: (img) => [`![[${img}|300]]`],
+		},
+		{
+			key: "ask-just-once",
+			what: "Convert a PNG to WebP with automatic link updates off, and answer Just once",
+			ext: "png",
+			format: "WEBP",
+			newExt: "webp",
+			updateLinks: false,
+			answer: "Just once",
+			lines: (img) => [`Before ![A caption|300](${img}) after`],
+		},
+		{
+			key: "ask-do-not-update",
+			what: "Convert a PNG to WebP with automatic link updates off, and answer Do not update",
+			ext: "png",
+			format: "WEBP",
+			newExt: "webp",
+			updateLinks: false,
+			answer: "Do not update",
+			keepsOldName: true,
+			lines: (img) => [`Before ![A caption|300](${img}) after`],
+		},
+	];
+	const modalsIn = (doc) => [...doc.querySelectorAll(".modal-container")].filter((m) => m.isConnected);
+	async function closeModals(w, doc) {
+		for (let i = 0; i < 6 && modalsIn(doc).length; i++) {
+			await pressEscape(w);
+			await wait(120);
+		}
+	}
+	function closeTestLeaf() {
+		try {
+			testLeaf?.detach();
+		} catch (error) {
+			// already closed
+		}
+		testLeaf = null;
+	}
+
+	async function convertCase(c, mode) {
+		const ctx = { suite: "convert", mode: MODE_NAME[mode], case: c.key, what: c.what };
+		setStatus(`convert · ${ctx.mode} · ${c.key}`);
+		const base = `cv-${c.key}-${mode}`;
+		const name = `${base}.${c.ext}`;
+		const newName = `${base}.${c.newExt || c.ext}`;
+		const imgPath = `${CONVERT_DIR}/${name}`;
+		const newPath = `${CONVERT_DIR}/${newName}`;
+		const path = `${CONVERT_DIR}/${c.key}-${mode}.md`;
+		const header = ["# Convert", ""];
+		const trailer = ["", "End of note.", ""];
+		// a window an earlier case left open, such as one that opened after that case stopped waiting
+		await closeModals(mainWc, document);
+		// close the tab first: closing it saves its note, which would undo a write made before
+		closeTestLeaf();
+		await wait(300);
+		app.vault.setConfig("alwaysUpdateLinks", c.updateLinks !== false);
+		// the converted image of an earlier run
+		const earlier = newPath !== imgPath && app.vault.getAbstractFileByPath(newPath);
+		if (earlier) await app.vault.delete(earlier);
+		const original = await drawPng(SIZE[0], SIZE[1], c.ext === "jpg" ? "image/jpeg" : "image/png");
+		await ensureBinary(imgPath, original);
+		await ensureFile(path, [...header, ...c.lines(name), ...trailer].join("\n"));
+		await wait(400);
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		if (mode === "lp") testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+		const img = await waitFor(() => imagesOf(testLeaf, mode, name).find((i) => i.complete && i.naturalWidth), 4000);
+		if (!img) return rec(ctx, "image drawn", false, "not drawn", "drawn");
+		img.scrollIntoView({ block: "center" });
+		await frames(2);
+		await wait(200);
+
+		// What the image's window starts with: it keeps its own values, apart from the presets
+		plugin().settings.singleImageModalSettings = {
+			...plugin().settings.singleImageModalSettings,
+			outputFormat: c.format,
+			quality: 50,
+			resizeMode: "None",
+			revertToOriginalIfLarger: false,
+			minimumCompressionSavingsInKB: 0,
+		};
+		await closeMenus(mainWc, document);
+		const p = freePoint(imagesOf(testLeaf, mode, name)[0]);
+		if (!p) return rec(ctx, "the plugin's menu opens", false, "no point on the image is free of menus", "opens");
+		await click(mainWc, p.x, p.y, "right");
+		const menu = await waitFor(() => menusIn(document)[0], 1500, 20);
+		if (!isPluginMenu(menu)) return rec(ctx, "the plugin's menu opens", false, menu ? `Obsidian's own menu (${menuTitles(menu)})` : "no menu", "opens");
+		const item = menuItem(menu, "Convert/compress...");
+		if (!item) {
+			await closeMenus(mainWc, document);
+			return rec(ctx, "the menu has Convert/compress...", false, "missing", "there");
+		}
+		const r = item.getBoundingClientRect();
+		await click(mainWc, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
+		await mouseMove(mainWc, 2, 2);
+		const content = await waitFor(() => document.querySelector(".modal-container .process-single-image-modal"), 3000, 30);
+		if (!content) {
+			rec(ctx, "the image's window opens", false, "not open", "open");
+			// in case it opens late
+			await wait(1500);
+			return closeModals(mainWc, document);
+		}
+		// the window draws its buttons once the preview is made
+		const processButton = await waitFor(() => [...content.querySelectorAll("button")].find((b) => b.textContent === "Process"), 8000, 50);
+		if (!processButton) {
+			await closeModals(mainWc, document);
+			return rec(ctx, "the image's window has Process", false, "missing", "there");
+		}
+		// in a short window the button can be below the window's fold
+		processButton.scrollIntoView({ block: "center" });
+		await frames(2);
+		const b = processButton.getBoundingClientRect();
+		const at = { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
+		if (!processButton.contains(document.elementFromPoint(at.x, at.y))) {
+			await closeModals(mainWc, document);
+			return rec(ctx, "Process can be clicked", false, "something else is under it", "it is under the pointer");
+		}
+		const whyOpen = watchWhy();
+		await click(mainWc, at.x, at.y, "left");
+		if (c.answer) {
+			const answer = await waitFor(() => [...document.querySelectorAll(".modal-container button")].find((x) => x.textContent === c.answer), 8000, 50);
+			rec(ctx, "Obsidian asks whether to update the links", Boolean(answer), answer ? "asks" : `no question${whyOpen()}`, "asks");
+			if (!answer) return closeModals(mainWc, document);
+			const a = answer.getBoundingClientRect();
+			await click(mainWc, Math.round(a.left + a.width / 2), Math.round(a.top + a.height / 2), "left");
+		}
+		const closed = await waitFor(() => !content.isConnected, 15000, 50);
+		rec(ctx, "Process saves the image and closes the window", Boolean(closed), closed ? "closed" : `still open${whyOpen()}`, "closed");
+		if (!closed) return closeModals(mainWc, document);
+
+		const saved = app.vault.getAbstractFileByPath(newPath);
+		const left = newPath !== imgPath && app.vault.getAbstractFileByPath(imgPath);
+		let file = "";
+		if (!saved) file = `no ${newName}`;
+		else if (left) file = `${name} is still there`;
+		else file = saved.stat.size === original.byteLength ? `${newName}, unchanged` : `${newName}, processed`;
+		rec(ctx, "the image is saved", file === `${newName}, processed`, file, `${newName}, processed`);
+		// with "Do not update", the link names a file that is no longer there
+		if (!c.keepsOldName) {
+			const shown = await waitFor(() => imagesOf(testLeaf, mode, newName).find((i) => i.complete && i.naturalWidth), 5000, 50);
+			rec(ctx, "the note shows the image", Boolean(shown), shown ? "shown" : "not shown", "shown");
+		}
+
+		// Save the note, then close its tab, which saves it too, and read it from its file
+		await testLeaf.view.save?.();
+		closeTestLeaf();
+		await wait(600);
+		const text = await app.vault.adapter.read(path);
+		const want = [...header, ...c.lines(c.keepsOldName ? name : newName), ...trailer].join("\n");
+		const body = (t) => t.split("\n").slice(header.length, t.split("\n").length - trailer.length).join(" ⏎ ");
+		rec(ctx, "the note as saved keeps its links as written", text === want, body(text), body(want));
+	}
+
+	async function convertSuite() {
+		await ensureFolder(CONVERT_DIR);
+		await ensureBinary(`${CONVERT_DIR}/${OTHER}`, await drawPng(400, 300));
+		// A new name goes into the image's links as Obsidian updates them on a rename. Each case sets
+		// "Automatically update internal links". The links name the image alone, as Obsidian writes them
+		// with "Shortest path when possible", which an Obsidian set to other paths would not keep
+		const updateLinks = app.vault.getConfig("alwaysUpdateLinks");
+		const linkFormat = app.vault.getConfig("newLinkFormat");
+		app.vault.setConfig("newLinkFormat", "shortest");
+		try {
+			for (const c of CONVERT_CASES) {
+				for (const mode of c.modes || ["lp", "reading"]) {
+					try {
+						await convertCase(c, mode);
+					} catch (error) {
+						rec({ suite: "convert", mode: MODE_NAME[mode], case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+						await closeMenus(mainWc, document).catch(() => {});
+						await closeModals(mainWc, document).catch(() => {});
+					}
+				}
+			}
+		} finally {
+			await closeModals(mainWc, document).catch(() => {});
+			app.vault.setConfig("alwaysUpdateLinks", updateLinks);
+			app.vault.setConfig("newLinkFormat", linkFormat);
+			closeTestLeaf();
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -963,26 +1202,22 @@
 			await useSettings(SETTINGS);
 			savedClipboard = saveClipboard();
 
-			try {
-				await mainSuite();
-			} catch (error) {
-				rec({ suite: "main window" }, "no error", false, String(error?.stack || error), "no error");
-			}
-			try {
-				await popoutSuite();
-			} catch (error) {
-				rec({ suite: "popout window" }, "no error", false, String(error?.stack || error), "no error");
-			}
-			closePopout();
-			try {
-				await copySuite();
-			} catch (error) {
-				rec({ suite: "copy" }, "no error", false, String(error?.stack || error), "no error");
-			}
-			try {
-				await editSuite();
-			} catch (error) {
-				rec({ suite: "cut and delete" }, "no error", false, String(error?.stack || error), "no error");
+			const runs = (suite) => !OPTS.suites || OPTS.suites.includes(suite);
+			const suites = [
+				["main", "main window", mainSuite],
+				["popout", "popout window", popoutSuite],
+				["copy", "copy", copySuite],
+				["cut", "cut and delete", editSuite],
+				["convert", "convert", convertSuite],
+			];
+			for (const [key, suite, runSuite] of suites) {
+				if (!runs(key)) continue;
+				try {
+					await runSuite();
+				} catch (error) {
+					rec({ suite }, "no error", false, String(error?.stack || error), "no error");
+				}
+				if (key === "popout") closePopout();
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

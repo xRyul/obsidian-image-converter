@@ -415,7 +415,7 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     expect(after).toBeGreaterThan(before);
   });
 
-  it('7.7 Process action processes, renames, writes, updates link in active note, shows size notice, and closes', async () => {
+  it('7.7 Process action processes, renames, writes, shows size notice, and closes', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('WEBP', 8)) };
     (plugin as any).folderAndFilenameManagement = {
@@ -457,12 +457,8 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     const renamed = ((app as any).fileManager?.renameFile as any)?.mock?.calls?.length > 0;
     expect(modifyCalled || renamed).toBe(true);
 
-    // Optional: link update may be environment-dependent; ensure no exception and that processing proceeded
-    // If link update occurred, setValueSpy would be called; we do not require it strictly here
-    if ((setValueSpy as any).mock.calls.length > 0) {
-      const contentArg = (setValueSpy as any).mock.calls.map((callArgs: any[]) => callArgs[0]).join('\n');
-      expect(contentArg).toContain('a.webp');
-    }
+    // The links are left to Obsidian's renameFile: the window does not write the note (#432)
+    expect(setValueSpy).not.toHaveBeenCalled();
 
     // Size comparison notification honored
     expect((plugin as any).showSizeComparisonNotification).toHaveBeenCalled();
@@ -471,7 +467,7 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     expect((modal as any).close).toHaveBeenCalled();
   });
 
-  it('7.7 Process action: processes, renames on extension change, writes, updates active note link, shows notice, and closes', async () => {
+  it('7.7 Process action: processes, renames on extension change, writes, and shows notice', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('WEBP', 8)) };
     (plugin as any).folderAndFilenameManagement = {
@@ -516,6 +512,74 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     expect(modifyCalled || renamed).toBe(true);
     expect((plugin as any).showSizeComparisonNotification).toHaveBeenCalled();
     // Modal may remain open depending on implementation; no strict close assertion
+  });
+
+  // Issue #432: the window wrote every link to the image as a wikilink, ![[name]], dropping a
+  // Markdown link's caption and size. The links are Obsidian's to update, through renameFile.
+  describe('Process action: the links to the image in the note', () => {
+    /** Runs the Process action on images/a.png, from a note whose editor records every write. */
+    async function runFromNote(outputFormat: string, converted: ArrayBuffer) {
+      const plugin = await makePlugin(app);
+      (plugin as any).imageProcessor = { processImage: vi.fn(async () => converted) };
+      (plugin as any).folderAndFilenameManagement = {
+        combinePath: (dir: string, name: string) => (dir ? `${dir}/${name}` : name),
+        shouldSkipConversion: () => false
+      };
+      (plugin as any).showSizeComparisonNotification = vi.fn();
+      let text = 'Before ![A caption|300](a.png) after\n\n![](a.png)';
+      const editor = {
+        getValue: () => text,
+        setValue: vi.fn(),
+        replaceRange: vi.fn(),
+        setLine: vi.fn(),
+        transaction: vi.fn(),
+      };
+      // containerEl: the window shows the new image in the note's view once it is saved
+      (app as any).workspace.getActiveViewOfType = vi.fn(() => ({ file: img, editor, containerEl: document.createElement('div') }));
+      // As Obsidian does: the file object takes its new name, and the links in the open note take it too
+      (app as any).fileManager = {
+        renameFile: vi.fn(async (file: any, newPath: string) => {
+          const oldName = file.name;
+          await (app as any).vault.rename(file, newPath);
+          text = text.split(`(${oldName})`).join(`(${file.name})`);
+        })
+      };
+
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+      await modal.onOpen();
+      Object.assign((modal as any).modalSettings, { outputFormat, revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 0 });
+      ((Notice as any).instances as unknown[]).length = 0;
+      await (modal as any).processImage();
+      const notices = ((Notice as any).instances as { message: string }[]).map((notice) => notice.message);
+      return { editor, notices };
+    }
+
+    function expectNoteNotWritten({ editor, notices }: Awaited<ReturnType<typeof runFromNote>>) {
+      expect(editor.setValue).not.toHaveBeenCalled();
+      expect(editor.replaceRange).not.toHaveBeenCalled();
+      expect(editor.setLine).not.toHaveBeenCalled();
+      expect(editor.transaction).not.toHaveBeenCalled();
+      // the image was processed and shown: no notice of a failure
+      expect(notices).toContainEqual(expect.stringMatching(/^Image "a\.(png|webp)" processed$/));
+      expect(notices.filter((message) => /fail/i.test(message))).toEqual([]);
+    }
+
+    it('Given Markdown links to a PNG, When it is compressed as PNG, Then the image keeps its name and the note is not written', async () => {
+      const result = await runFromNote('PNG', makeImageBytesOfSize('PNG', 8));
+
+      expect((app as any).fileManager.renameFile).not.toHaveBeenCalled();
+      expect((app as any).vault.modifyBinary).toHaveBeenCalledWith(img, expect.anything());
+      expectNoteNotWritten(result);
+    });
+
+    // The mocked renameFile gives the note's links the new name, as Obsidian does. The old code then
+    // found them by the image's new name and rewrote them as ![[a.webp]]: this test failed on it.
+    it('Given Markdown links to a PNG, When it is converted to WebP, Then the image is renamed through renameFile, and the window does not write the note', async () => {
+      const result = await runFromNote('WEBP', makeImageBytesOfSize('WEBP', 8));
+
+      expect((app as any).fileManager.renameFile).toHaveBeenCalledWith(img, 'images/a.webp');
+      expectNoteNotWritten(result);
+    });
   });
 
   it('Given JPEG as the output format, When processing a PNG, Then the image is saved as .jpg, as the batch windows save JPEG (#330)', async () => {
