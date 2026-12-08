@@ -23,7 +23,8 @@
 //   convert        "Convert/compress..." then Process leaves the image's links as written, in Live
 //                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
 //                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
-//                  link updates off, Obsidian's question is answered "Just once" and "Do not update"
+//                  link updates off, Obsidian's question is answered "Just once" and "Do not update".
+//                  A write that fails after the rename gives the image its old name back
 //   windows        Convert/compress, Crop/rotate/flip and Annotate image open the image right-clicked:
 //                  not an image of the same name beside the note, nor a vault image for a web image
 //   general        settings put back, no uncaught errors in either window
@@ -994,6 +995,18 @@
 			keepsOldName: true,
 			lines: (img) => [`Before ![A caption|300](${img}) after`],
 		},
+		// The window renames the image, then writes the converted one. The harness makes that write
+		// fail, as on a full disk: the image must get its old name and keep its data, and its link too
+		{
+			key: "write-fails",
+			what: "Convert a PNG to WebP when the converted image cannot be written",
+			ext: "png",
+			format: "WEBP",
+			newExt: "webp",
+			failWrite: true,
+			keepsOldName: true,
+			lines: (img) => [`Before ![A caption|300](${img}) after`],
+		},
 	];
 	const modalsIn = (doc) => [...doc.querySelectorAll(".modal-container")].filter((m) => m.isConnected);
 	// Escape, then the window's X: the annotation window keeps Escape for its tools
@@ -1095,7 +1108,36 @@
 			return rec(ctx, "Process can be clicked", false, "something else is under it", "it is under the pointer");
 		}
 		const whyOpen = watchWhy();
-		await click(mainWc, at.x, at.y, "left");
+		const { vault } = app;
+		const modifyBinary = vault.modifyBinary;
+		if (c.failWrite) {
+			vault.modifyBinary = function (file, ...rest) {
+				if (file?.path === newPath) return Promise.reject(new Error("ENOSPC: no space left on device (made by the e2e check)"));
+				return modifyBinary.call(this, file, ...rest);
+			};
+		}
+		try {
+			await click(mainWc, at.x, at.y, "left");
+			if (c.failWrite) {
+				const notice = await waitFor(() => [...document.querySelectorAll(".notice")].find((n) => /^Failed to process image/.test(n.textContent)), 10000, 50);
+				rec(ctx, "a notice says why", Boolean(notice), notice ? notice.textContent : `no notice${whyOpen()}`, "Failed to process image … ENOSPC …");
+			}
+		} finally {
+			vault.modifyBinary = modifyBinary;
+		}
+		if (c.failWrite) {
+			// as for any error, the window stays open, so another format can be tried
+			rec(ctx, "the window stays open", content.isConnected, content.isConnected ? "open" : "closed", "open");
+			await closeModals(mainWc, document);
+			const atOld = app.vault.getAbstractFileByPath(imgPath);
+			const atNew = app.vault.getAbstractFileByPath(newPath);
+			const kept = atOld ? (await app.vault.adapter.readBinary(imgPath)).byteLength === original.byteLength : false;
+			let file = "";
+			if (atNew) file = `${newName} is there`;
+			else if (!atOld) file = `no ${name}`;
+			else file = kept ? `${name}, with its data` : `${name}, with other data`;
+			rec(ctx, "the image keeps its name and its data", file === `${name}, with its data`, file, `${name}, with its data`);
+		}
 		if (c.answer) {
 			const answer = await waitFor(() => [...document.querySelectorAll(".modal-container button")].find((x) => x.textContent === c.answer), 8000, 50);
 			rec(ctx, "Obsidian asks whether to update the links", Boolean(answer), answer ? "asks" : `no question${whyOpen()}`, "asks");
@@ -1103,19 +1145,22 @@
 			const a = answer.getBoundingClientRect();
 			await click(mainWc, Math.round(a.left + a.width / 2), Math.round(a.top + a.height / 2), "left");
 		}
-		const closed = await waitFor(() => !content.isConnected, 15000, 50);
-		rec(ctx, "Process saves the image and closes the window", Boolean(closed), closed ? "closed" : `still open${whyOpen()}`, "closed");
+		const closed = c.failWrite || (await waitFor(() => !content.isConnected, 15000, 50));
+		if (!c.failWrite) rec(ctx, "Process saves the image and closes the window", Boolean(closed), closed ? "closed" : `still open${whyOpen()}`, "closed");
 		if (!closed) return closeModals(mainWc, document);
 
-		const saved = app.vault.getAbstractFileByPath(newPath);
+		const saved = !c.failWrite && app.vault.getAbstractFileByPath(newPath);
 		const left = newPath !== imgPath && app.vault.getAbstractFileByPath(imgPath);
 		let file = "";
 		if (!saved) file = `no ${newName}`;
 		else if (left) file = `${name} is still there`;
 		else file = saved.stat.size === original.byteLength ? `${newName}, unchanged` : `${newName}, processed`;
-		rec(ctx, "the image is saved", file === `${newName}, processed`, file, `${newName}, processed`);
+		if (!c.failWrite) rec(ctx, "the image is saved", file === `${newName}, processed`, file, `${newName}, processed`);
 		// with "Do not update", the link names a file that is no longer there
-		if (!c.keepsOldName) {
+		if (c.failWrite) {
+			const shown = await waitFor(() => imagesOf(testLeaf, mode, name).find((i) => i.complete && i.naturalWidth), 5000, 50);
+			rec(ctx, "the note shows the image", Boolean(shown), shown ? "shown" : "not shown", "shown");
+		} else if (!c.keepsOldName) {
 			const shown = await waitFor(() => imagesOf(testLeaf, mode, newName).find((i) => i.complete && i.naturalWidth), 5000, 50);
 			rec(ctx, "the note shows the image", Boolean(shown), shown ? "shown" : "not shown", "shown");
 		}

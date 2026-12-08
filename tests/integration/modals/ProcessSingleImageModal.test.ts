@@ -582,6 +582,61 @@ describe('ProcessSingleImageModal UI flows (Phase 7: 7.1–7.14 subset)', () => 
     });
   });
 
+  // The window renames the image before it writes the converted one, so that its name matches its
+  // data. When the write fails, as on a full disk, the image would keep the new name and its old data:
+  // a.webp holding a PNG. It gets its old name back, as the batch windows already do.
+  describe('Process action: the converted image cannot be written', () => {
+    async function runFailingWrite(renameBack: 'works' | 'fails') {
+      const plugin = await makePlugin(app);
+      (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('WEBP', 8)) };
+      (plugin as any).folderAndFilenameManagement = {
+        combinePath: (dir: string, name: string) => (dir ? `${dir}/${name}` : name),
+        shouldSkipConversion: () => false
+      };
+      (plugin as any).showSizeComparisonNotification = vi.fn();
+      (app as any).workspace.getActiveViewOfType = vi.fn(() => null);
+      let renames = 0;
+      (app as any).fileManager = {
+        renameFile: vi.fn(async (file: any, newPath: string) => {
+          renames += 1;
+          if (renames > 1 && renameBack === 'fails') throw new Error('EBUSY: resource busy or locked');
+          await (app as any).vault.rename(file, newPath);
+        })
+      };
+      (app as any).vault.modifyBinary = vi.fn(async () => { throw new Error('ENOSPC: no space left on device'); });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      ((Notice as any).instances as unknown[]).length = 0;
+
+      const modal = new ProcessSingleImageModal(app, plugin as any, img);
+      await modal.onOpen();
+      Object.assign((modal as any).modalSettings, { outputFormat: 'WEBP', revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 0 });
+      vi.spyOn(modal as any, 'close');
+      await (modal as any).processImage();
+
+      const notices = ((Notice as any).instances as { message: string }[]).map((notice) => notice.message);
+      return { modal, notices };
+    }
+
+    it('Given a conversion to WebP, When the converted image cannot be written, Then the image gets its old name back and a notice says why', async () => {
+      const { modal, notices } = await runFailingWrite('works');
+
+      expect((app as any).fileManager.renameFile).toHaveBeenCalledTimes(2);
+      expect(img.path).toBe('images/a.png');
+      expect(notices).toContainEqual(expect.stringMatching(/^Failed to process image "a\.png" \(target: WEBP\): ENOSPC/));
+      expect(notices.filter((message) => /processed$/.test(message))).toEqual([]);
+      // as for any error: the window stays open, so another format can be tried
+      expect((modal as any).close).not.toHaveBeenCalled();
+    });
+
+    it('Given the old name cannot be given back either, When the write fails, Then a notice says which file holds the original image', async () => {
+      const { notices } = await runFailingWrite('fails');
+
+      expect(img.path).toBe('images/a.webp');
+      expect(notices).toContainEqual('"images/a.webp" still holds the original image. Rename it to "a.png" so that its name matches its format.');
+      expect(notices).toContainEqual(expect.stringMatching(/^Failed to process image "a\.webp" \(target: WEBP\): ENOSPC/));
+    });
+  });
+
   it('Given JPEG as the output format, When processing a PNG, Then the image is saved as .jpg, as the batch windows save JPEG (#330)', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('JPEG', 8)) };

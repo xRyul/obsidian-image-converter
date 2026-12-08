@@ -737,13 +737,21 @@ export class ProcessSingleImageModal extends Modal {
 
                 // Check if the file needs renaming *before* modifying it
                 if (this.imageFile.path !== fullPath) {
+                    const originalPath = this.imageFile.path;
                     // File needs to be renamed. Use renameFile for atomic operation.
                     await this.app.fileManager.renameFile(this.imageFile, fullPath);
                     // Get a reference to the *renamed* file.
                     const renamedFile = this.app.vault.getAbstractFileByPath(fullPath);
                     if (renamedFile instanceof TFile) {
                         // Now modify the *renamed* file.
-                        await this.app.vault.modifyBinary(renamedFile, processedImageBuffer);
+                        try {
+                            await this.app.vault.modifyBinary(renamedFile, processedImageBuffer);
+                        } catch (writeError) {
+                            // The file has the new name and still its old data, as a.webp holding a
+                            // PNG. It gets its old name back, as in the batch windows.
+                            await this.giveNameBack(renamedFile, originalPath);
+                            throw writeError;
+                        }
                     } else {
                         new Notice(`Error: Could not find renamed file at ${fullPath}`);
                         return; // Exit if rename failed
@@ -776,6 +784,20 @@ export class ProcessSingleImageModal extends Modal {
                 `Failed to process image "${this.imageFile.name}" (target: ${this.modalSettings.outputFormat}): ${this.getErrorMessage(error)}`,
                 2000
             );
+        }
+    }
+
+    /**
+     * Gives an image its old name back after the converted image could not be written over it. When
+     * that fails too, a notice says which file holds the original image.
+     */
+    private async giveNameBack(file: TFile, originalPath: string): Promise<void> {
+        try {
+            await this.app.fileManager.renameFile(file, originalPath);
+        } catch (renameError) {
+            console.error("Could not give the image its old name back:", renameError);
+            const originalName = originalPath.split("/").pop() ?? originalPath;
+            new Notice(`"${file.path}" still holds the original image. Rename it to "${originalName}" so that its name matches its format.`);
         }
     }
 
