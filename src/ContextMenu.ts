@@ -78,6 +78,39 @@ export class ContextMenu extends Component {
 	}
 
 	/**
+	 * The vault file that an image in a note shows, for the items that open it in a window and save
+	 * over it: Convert/compress, Crop/rotate/flip and Annotate image. Shows a notice and gives null
+	 * when there is none, as for a web image.
+	 *
+	 * Obsidian gives a vault image its file's own address, on every platform, so the image's address
+	 * is compared with the addresses of the files of its name. An address that is a path, as an HTML
+	 * <img> tag's in Live Preview, is read as the other items read it. A file is never taken for its
+	 * name alone: another image of that name, beside the note or for a web image, would be opened and
+	 * then saved over.
+	 */
+	private imageFileOrNotice(img: HTMLImageElement): TFile | null {
+		const [address] = (img.currentSrc || img.src).split("?");
+		const lastSegment = address.split("/").pop() ?? "";
+		let name = lastSegment;
+		try {
+			name = decodeURIComponent(lastSegment);
+		} catch {
+			// a name with a % that is not an escape
+		}
+		const byAddress = this.app.vault.getFiles().find(
+			(file) => file.name === name && this.app.vault.getResourcePath(file).split("?")[0] === address
+		);
+		if (byAddress) return byAddress;
+
+		const imagePath = this.getImagePathSafe(img);
+		const byPath = imagePath ? this.app.vault.getAbstractFileByPath(imagePath) : null;
+		if (byPath instanceof TFile) return byPath;
+
+		new Notice(name ? `Unable to find "${name}" in the vault` : "Unable to find the image in the vault");
+		return null;
+	}
+
+	/**
 	 * Gets the file from a MarkdownView, handling the internal API.
 	 */
 	private getFileFromView(view: MarkdownView | null): TFile | null {
@@ -1981,75 +2014,15 @@ export class ContextMenu extends Component {
 							this.app.workspace.getActiveViewOfType(
 								MarkdownView
 							);
-					if (!activeView) {
-						new Notice("No active Markdown view");
-						return;
-					}
-
-					// Get the current note being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
+						if (!activeView) {
+							new Notice("No active Markdown view");
 							return;
 						}
 
-						// Extract the filename from the img's src attribute
-						const srcAttribute = img.getAttribute("src");
-						if (!srcAttribute) {
-							new Notice(
-								"No source attribute found on the image"
-							);
-							return;
+						const file = this.imageFileOrNotice(img);
+						if (file) {
+							new ProcessSingleImageModal(this.app, this.plugin, file).open();
 						}
-
-						// Decode the filename from the src attribute
-						const filename = decodeURIComponent(
-							srcAttribute.split("?")[0].split("/").pop() || ""
-						);
-						if (!filename) {
-							new Notice(
-								"Unable to extract filename from the image source"
-							);
-							return;
-						}
-
-						// Search for matching files in the vault
-						const matchingFiles = this.app.vault
-							.getFiles()
-							.filter((file) => file.name === filename);
-						if (matchingFiles.length === 0) {
-							console.error(
-								"No matching files found for:",
-								filename
-							);
-							new Notice(`Unable to find image: ${filename}`);
-							return;
-						}
-
-						// If multiple matches, prefer files in the same folder as the current note
-						const file =
-							matchingFiles.length === 1
-								? matchingFiles[0]
-								: matchingFiles.find((fileItem) => {
-										const parentPath =
-											currentFile.parent?.path;
-										return parentPath
-											? fileItem.path.startsWith(
-													parentPath
-											  )
-											: false;
-								  }) || matchingFiles[0];
-
-						// Process the found file
-						if (file instanceof TFile) {
-							new ProcessSingleImageModal(
-								this.app,
-								this.plugin,
-								file
-							).open();
-					} else {
-						new Notice("Not a valid image file");
-					}
 					} catch (error) {
 						console.error("Error processing image:", error);
 						new Notice("Error processing image");
@@ -2080,52 +2053,9 @@ export class ContextMenu extends Component {
 						return;
 					}
 
-					// Get the current file (note) being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
-						return;
-					}
-
-					// Get the filename from the src attribute
-					const srcAttribute = img.getAttribute("src");
-					if (!srcAttribute) {
-						new Notice("No source attribute found");
-						return;
-					}
-
-					// Extract just the filename
-					const filename = decodeURIComponent(
-						srcAttribute.split("?")[0].split("/").pop() || ""
-					);
-
-					// Search for the file in the vault
-					const matchingFiles = this.app.vault
-						.getFiles()
-						.filter((file) => file.name === filename);
-
-					if (matchingFiles.length === 0) {
-						console.error("No matching files found for:", filename);
-						new Notice(`Unable to find image: ${filename}`);
-						return;
-					}
-
-					// If multiple matches, try to find the one in the same folder as the current note
-					const file =
-						matchingFiles.length === 1
-							? matchingFiles[0]
-							: matchingFiles.find((fileItem) => {
-									// Get the parent folder of the current file
-									const parentPath = currentFile.parent?.path;
-									return parentPath
-										? fileItem.path.startsWith(parentPath)
-										: false;
-							  }) || matchingFiles[0];
-
-					if (file instanceof TFile) {
+					const file = this.imageFileOrNotice(img);
+					if (file) {
 						new Crop(this.app, file, this.plugin.settings.metadataMode).open();
-					} else {
-						new Notice("Unable to locate image file");
 					}
 				});
 		});
@@ -2143,72 +2073,17 @@ export class ContextMenu extends Component {
 					try {
 						// Get the active markdown view
 						const activeView =
-						this.app.workspace.getActiveViewOfType(
-							MarkdownView
-						);
-					if (!activeView) {
-						new Notice("No active Markdown view");
-						return;
-					}
-
-					// Get the current file (note) being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
-						return;
-					}
-
-					// Get the filename from the src attribute
-					const srcAttribute = img.getAttribute("src");
-					if (!srcAttribute) {
-						new Notice("No source attribute found");
-							return;
-						}
-
-						// Extract just the filename
-						const filename = decodeURIComponent(
-							srcAttribute.split("?")[0].split("/").pop() || ""
-						);
-						// console.log('Extracted filename:', filename);
-
-						// Search for the file in the vault
-						const matchingFiles = this.app.vault
-							.getFiles()
-							.filter((file) => file.name === filename);
-
-						if (matchingFiles.length === 0) {
-							console.error(
-								"No matching files found for:",
-								filename
+							this.app.workspace.getActiveViewOfType(
+								MarkdownView
 							);
-							new Notice(`Unable to find image: ${filename}`);
+						if (!activeView) {
+							new Notice("No active Markdown view");
 							return;
 						}
 
-						// If multiple matches, try to find the one in the same folder as the current note
-						const file =
-							matchingFiles.length === 1
-								? matchingFiles[0]
-								: matchingFiles.find((fileItem) => {
-										// Get the parent folder of the current file
-										const parentPath =
-											currentFile.parent?.path;
-										return parentPath
-											? fileItem.path.startsWith(
-													parentPath
-											  )
-											: false;
-								  }) || matchingFiles[0];
-
-						if (file instanceof TFile) {
-							// console.log('Found file:', file.path);
-							new ImageAnnotationModal(
-								this.app,
-								this.plugin,
-								file
-							).open();
-						} else {
-							new Notice("Unable to locate image file");
+						const file = this.imageFileOrNotice(img);
+						if (file) {
+							new ImageAnnotationModal(this.app, this.plugin, file).open();
 						}
 					} catch (error) {
 						console.error("Image location error:", error);

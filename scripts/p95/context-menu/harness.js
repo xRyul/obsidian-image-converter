@@ -24,9 +24,11 @@
 //                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
 //                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
 //                  link updates off, Obsidian's question is answered "Just once" and "Do not update"
+//   windows        Convert/compress, Crop/rotate/flip and Annotate image open the image right-clicked:
+//                  not an image of the same name beside the note, nor a vault image for a web image
 //   general        settings put back, no uncaught errors in either window
 //
-// options.suites runs only some of them: main, popout, copy, cut, convert
+// options.suites runs only some of them: main, popout, copy, cut, convert, windows
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
 // they run. The plugin's settings, Obsidian's menu setting, the theme and the clipboard are put back afterwards.
@@ -994,10 +996,14 @@
 		},
 	];
 	const modalsIn = (doc) => [...doc.querySelectorAll(".modal-container")].filter((m) => m.isConnected);
+	// Escape, then the window's X: the annotation window keeps Escape for its tools
 	async function closeModals(w, doc) {
 		for (let i = 0; i < 6 && modalsIn(doc).length; i++) {
-			await pressEscape(w);
-			await wait(120);
+			const x = i >= 2 ? modalsIn(doc).pop().querySelector(".modal-close-button, .modal-header-button") : null;
+			const r = x?.getBoundingClientRect();
+			if (r?.width) await click(w, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
+			else await pressEscape(w);
+			await wait(150);
 		}
 	}
 	function closeTestLeaf() {
@@ -1153,6 +1159,125 @@
 		}
 	}
 
+	// ---------- suite: windows
+
+	// "Convert/compress...", "Crop/rotate/flip" and "Annotate image" open the image that was right-clicked.
+	// They found it by its name alone, preferring one whose path starts with the note's folder: a note
+	// beside an image of the same name opened that one, and a web image a vault image of its name, which
+	// the window could then overwrite. Which file a window opened is the file it reads, through
+	// app.vault.readBinary, while it opens. Each case is a note of its own, in notes/.
+	const WIN_DIR = `${DIR}/windows`;
+	const WIN_ITEMS = [
+		{ key: "convert", title: "Convert/compress..." },
+		{ key: "crop", title: "Crop/rotate/flip" },
+		{ key: "annotate", title: "Annotate image" },
+	];
+	// image: the name the note's image shows. opens: the file the window must read, or null for none.
+	// decoy: a file of the same name that it must not read
+	const WIN_CASES = [
+		{
+			key: "beside",
+			what: "an image in assets/, linked by its path, with an image of the same name beside the note",
+			image: "win-beside.png",
+			lines: () => [`![[${WIN_DIR}/assets/win-beside.png|300]]`],
+			opens: `${WIN_DIR}/assets/win-beside.png`,
+			decoy: `${WIN_DIR}/notes/win-beside.png`,
+		},
+		{
+			key: "web",
+			what: "a web image, with a vault image of the same name",
+			image: WEB.name,
+			lines: () => [`![|300](http://127.0.0.1:${port}/${WEB.name})`],
+			opens: null,
+			decoy: `${WIN_DIR}/assets/${WEB.name}`,
+		},
+	];
+
+	async function windowCase(item, c, mode) {
+		const ctx = { suite: "windows", mode: MODE_NAME[mode], case: `${item.key} · ${c.key}`, what: `${item.title} on ${c.what}` };
+		setStatus(`windows · ${ctx.mode} · ${ctx.case}`);
+		await closeModals(mainWc, document);
+		closeTestLeaf();
+		await wait(300);
+		const path = `${WIN_DIR}/notes/${c.key}-${item.key}-${mode}.md`;
+		await ensureFile(path, ["# Windows", "", ...c.lines(), "", "End of note.", ""].join("\n"));
+		await wait(400);
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		if (mode === "lp") testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+		const img = await waitFor(() => imagesOf(testLeaf, mode, c.image).find((i) => i.complete && i.naturalWidth), 4000);
+		if (!img) return rec(ctx, "image drawn", false, "not drawn", "drawn");
+		img.scrollIntoView({ block: "center" });
+		await frames(2);
+		await wait(200);
+
+		await closeMenus(mainWc, document);
+		const p = freePoint(imagesOf(testLeaf, mode, c.image)[0]);
+		if (!p) return rec(ctx, "the plugin's menu opens", false, "no point on the image is free of menus", "opens");
+		await click(mainWc, p.x, p.y, "right");
+		const menu = await waitFor(() => menusIn(document)[0], 1500, 20);
+		if (!isPluginMenu(menu)) return rec(ctx, "the plugin's menu opens", false, menu ? `Obsidian's own menu (${menuTitles(menu)})` : "no menu", "opens");
+		const menuEntry = menuItem(menu, item.title);
+		if (!menuEntry) {
+			await closeMenus(mainWc, document);
+			return rec(ctx, `the menu has ${item.title}`, false, "missing", "there");
+		}
+		const reads = [];
+		const { vault } = app;
+		const readBinary = vault.readBinary;
+		vault.readBinary = function (file, ...rest) {
+			reads.push(file?.path ?? String(file));
+			return readBinary.call(this, file, ...rest);
+		};
+		let opened = null;
+		try {
+			const r = menuEntry.getBoundingClientRect();
+			await click(mainWc, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
+			await mouseMove(mainWc, 2, 2);
+			opened = await waitFor(() => modalsIn(document)[0], 2000, 30);
+			if (opened) await waitFor(() => reads.length, 3000, 30);
+			else await wait(500);
+		} finally {
+			vault.readBinary = readBinary;
+		}
+		await closeModals(mainWc, document);
+		const got = opened ? `a window that read ${reads.length ? reads.join(", ") : "nothing"}` : `no window${reads.length ? `, and read ${reads.join(", ")}` : ""}`;
+		const want = c.opens ? `a window that read ${c.opens}` : "no window";
+		const ok = c.opens ? Boolean(opened) && reads.length > 0 && reads.every((r) => r === c.opens) : !opened && !reads.length;
+		rec(ctx, c.opens ? "the window opens the image right-clicked" : "no vault image is opened", ok, got, want);
+		if (reads.includes(c.decoy)) rec(ctx, "the image of the same name is left alone", false, `read ${c.decoy}`, "not read");
+	}
+
+	async function windowsSuite() {
+		await ensureFolder(`${WIN_DIR}/assets`);
+		await ensureFolder(`${WIN_DIR}/notes`);
+		// each its own size, so the note's image is not mistaken for the other
+		await ensureBinary(`${WIN_DIR}/assets/win-beside.png`, await drawPng(640, 480));
+		await ensureBinary(`${WIN_DIR}/notes/win-beside.png`, await drawPng(320, 240));
+		await ensureBinary(`${WIN_DIR}/assets/${WEB.name}`, await drawPng(300, 200));
+		await startWebServer(await drawPng(WEB.size[0], WEB.size[1]));
+		try {
+			for (const c of WIN_CASES) {
+				for (const item of WIN_ITEMS) {
+					for (const mode of ["lp", "reading"]) {
+						try {
+							await windowCase(item, c, mode);
+						} catch (error) {
+							rec({ suite: "windows", mode: MODE_NAME[mode], case: `${item.key} · ${c.key}` }, "no error", false, String(error?.stack || error), "no error");
+							await closeMenus(mainWc, document).catch(() => {});
+							await closeModals(mainWc, document).catch(() => {});
+						}
+					}
+				}
+			}
+		} finally {
+			stopWebServer();
+			await closeModals(mainWc, document).catch(() => {});
+			closeTestLeaf();
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1209,6 +1334,7 @@
 				["copy", "copy", copySuite],
 				["cut", "cut and delete", editSuite],
 				["convert", "convert", convertSuite],
+				["windows", "windows", windowsSuite],
 			];
 			for (const [key, suite, runSuite] of suites) {
 				if (!runs(key)) continue;

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
-import { fakeApp, fakeTFile, fakeVault, fakePluginManifest } from '../../factories/obsidian';
+import { fakeApp, fakeTFile, fakeVault, fakePluginManifest, makeObsidianAppResourcePath } from '../../factories/obsidian';
 import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
 import { makePngBytes, makeWebpBytes } from '../../factories/image';
 import { failNextImageLoad, setMockImageSize } from '../../helpers/test-setup';
@@ -19,12 +19,16 @@ vi.mock('obsidian', async (importOriginal) => {
   return { ...actual, Notice: RecordingNotice };
 });
 
-// Mock modules that are constructed by ContextMenu actions
+// Mock modules that are constructed by ContextMenu actions. Each is given its implementation when it
+// is made, which mockReset keeps: one set with mockImplementation would be gone after the first test.
 vi.mock('../../../src/ProcessSingleImageModal.ts', () => ({
-  ProcessSingleImageModal: vi.fn().mockImplementation(() => ({ open: vi.fn() } as any))
+  ProcessSingleImageModal: vi.fn(function windowMock() { return { open: vi.fn() }; })
 }));
 vi.mock('../../../src/ImageAnnotation', () => ({
-  ImageAnnotationModal: vi.fn().mockImplementation(() => ({ open: vi.fn() } as any))
+  ImageAnnotationModal: vi.fn(function windowMock() { return { open: vi.fn() }; })
+}));
+vi.mock('../../../src/Crop', () => ({
+  Crop: vi.fn(function windowMock() { return { open: vi.fn() }; })
 }));
 
 let contextMenuCls: any;
@@ -244,7 +248,7 @@ const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } 
   });
 
   describe('14.3/14.4 Actions', () => {
-    it('Convert/compress opens ProcessSingleImageModal for resolved TFile with same-folder preference', async () => {
+    it('Convert/compress opens ProcessSingleImageModal for the file the image shows', async () => {
       const img = setupImg();
       (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({
         getViewType: () => 'markdown',
@@ -253,6 +257,8 @@ const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } 
       }));
       const file = fakeTFile({ path: 'imgs/pic.jpg', name: 'pic.jpg', extension: 'jpg' });
       ((app.vault as any).getFiles as any).mockReturnValue([file]);
+      (app.vault as any).getResourcePath = vi.fn((f: any) => makeObsidianAppResourcePath(f.path));
+      img.src = makeObsidianAppResourcePath('imgs/pic.jpg');
 
       const mod = await import('../../../src/ProcessSingleImageModal.ts');
       const openSpy = vi.spyOn(mod as any, 'ProcessSingleImageModal');
@@ -266,7 +272,7 @@ expect(openSpy).toHaveBeenCalled();
       (ctx as any).onunload?.();
     });
 
-    it('Annotate opens ImageAnnotationModal for resolved TFile', async () => {
+    it('Annotate opens ImageAnnotationModal for the file the image shows', async () => {
       const img = setupImg();
       (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({
         getViewType: () => 'markdown',
@@ -275,6 +281,8 @@ expect(openSpy).toHaveBeenCalled();
       }));
       const file = fakeTFile({ path: 'imgs/pic.jpg', name: 'pic.jpg', extension: 'jpg' });
       ((app.vault as any).getFiles as any).mockReturnValue([file]);
+      (app.vault as any).getResourcePath = vi.fn((f: any) => makeObsidianAppResourcePath(f.path));
+      img.src = makeObsidianAppResourcePath('imgs/pic.jpg');
 
       const mod = await import('../../../src/ImageAnnotation');
       const modalSpy = vi.spyOn(mod as any, 'ImageAnnotationModal');
@@ -285,6 +293,49 @@ expect(modalSpy).toHaveBeenCalled();
       const [[, , thirdArg]] = modalSpy.mock.calls as unknown[][];
       expect((thirdArg as any).path).toBe('imgs/pic.jpg');
       (ctx as any).onunload?.();
+    });
+  });
+
+  // The three items found the image's file by its name alone, preferring one whose path started with
+  // the note's folder: they opened, and could save over, another image of that name.
+  describe('The windows open the image that was right-clicked', () => {
+    const WINDOWS = [
+      { title: 'Convert/compress', module: '../../../src/ProcessSingleImageModal.ts', exportName: 'ProcessSingleImageModal' },
+      { title: 'Crop/rotate/flip', module: '../../../src/Crop', exportName: 'Crop' },
+      { title: 'Annotate image', module: '../../../src/ImageAnnotation', exportName: 'ImageAnnotationModal' },
+    ];
+
+    /** Right-clicks an image with this address in notes/n1.md, with these files in the vault. */
+    async function rightClick(window: typeof WINDOWS[number], address: string, paths: string[]) {
+      const img = setupImg();
+      img.src = address;
+      const note = fakeTFile({ path: 'notes/n1.md', name: 'n1.md', extension: 'md' });
+      (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({ getViewType: () => 'markdown', file: note, containerEl: document.body }));
+      const files = paths.map((path) => fakeTFile({ path, name: path.split('/').pop(), extension: 'png' }));
+      ((app.vault as any).getFiles as any).mockReturnValue(files);
+      (app.vault as any).getResourcePath = vi.fn((f: any) => makeObsidianAppResourcePath(f.path));
+      const mod = await import(window.module);
+      const opened = vi.spyOn(mod as any, window.exportName);
+      opened.mockClear();
+      noticeMessages.length = 0;
+      // the other items find nothing for a web address either
+      const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } as any, {} as any);
+      img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      (ctx as any).onunload?.();
+      return (opened.mock.calls as unknown[][]).map((args) => (args[1] as any)?.path ?? (args[2] as any)?.path);
+    }
+
+    it.each(WINDOWS)('Given an image in assets/ and one of the same name beside the note, When $title is chosen, Then it opens the one in assets/', async (window) => {
+      const opened = await rightClick(window, makeObsidianAppResourcePath('assets/pic.png'), ['notes/pic.png', 'assets/pic.png']);
+
+      expect(opened).toEqual(['assets/pic.png']);
+    });
+
+    it.each(WINDOWS)('Given a web image and a vault image of its name, When $title is chosen, Then no window opens and a notice says why', async (window) => {
+      const opened = await rightClick(window, 'https://example.com/photos/pic.png', ['imgs/pic.png']);
+
+      expect(opened).toEqual([]);
+      expect(noticeMessages).toContain('Unable to find "pic.png" in the vault');
     });
   });
 
