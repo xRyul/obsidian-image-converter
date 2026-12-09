@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { MarkdownView, Platform } from 'obsidian';
 import ImageConverterPlugin from '../../../src/main';
-import { ImageCaptionManager, IMAGE_LOADED_CLASS, NO_CAPTION_CLASS, WEB_EMBED_CLASS, WEB_WRAPPER_ATTR, webImageCaption, withoutCode } from '../../../src/ImageCaptionManager';
+import { ImageCaptionManager, IMAGE_LOADED_CLASS, NO_CAPTION_CLASS, WEB_EMBED_CLASS, WEB_WRAPPER_ATTR, webImageCaption } from '../../../src/ImageCaptionManager';
 import { fakeApp, fakePluginManifest, makeObsidianAppResourcePath } from '../../factories/obsidian';
 
 function setupEmbed(alt: string, src: string, inCallout = false, presetEmbedAlt = !inCallout) {
@@ -618,31 +618,6 @@ describe('ImageCaptionManager (integration)', () => {
       });
     });
 
-    describe('withoutCode: <img> tags written as code are text, not tags', () => {
-      const tag = '<img src="https://example.com/a.png" alt="A">';
-
-      it('leaves out a code block, and keeps the lines around it', () => {
-        expect(withoutCode(['before', '```html', tag, '```', 'after'].join('\n'))).toBe('before\nafter');
-      });
-
-      it('leaves out a ~~~ code block, and one in a callout', () => {
-        expect(withoutCode(['~~~', tag, '~~~', 'after'].join('\n'))).toBe('after');
-        expect(withoutCode(['> [!note]', '> ```', `> ${tag}`, '> ```', '> after'].join('\n'))).toBe('> [!note]\n> after');
-      });
-
-      it('ends a code block only at a fence as long as its own, or longer, of the same character', () => {
-        expect(withoutCode(['````', '```', tag, '~~~~', '`````', 'after'].join('\n'))).toBe('after');
-      });
-
-      it('leaves out inline code and %% comments', () => {
-        expect(withoutCode(`a \`${tag}\` b \`\`${tag}\`\` c %%${tag}%% d`)).toBe('a  b  c  d');
-      });
-
-      it('keeps a tag that is not code', () => {
-        expect(withoutCode(`text ${tag}`)).toBe(`text ${tag}`);
-      });
-    });
-
     describe('Live Preview', () => {
       it('gives the embed the caption as its alt, and leaves the image its own', () => {
         const { content, embed, img } = livePreviewWebImage('https://example.com/a.png', 'Web caption');
@@ -708,6 +683,34 @@ describe('ImageCaptionManager (integration)', () => {
 
         expect(card.hasAttribute('alt')).toBe(false);
         expect(card.classList.contains(WEB_EMBED_CLASS)).toBe(false);
+      });
+
+      it('hides the caption of a data: URL whose image type is in Skip caption extensions', () => {
+        plugin.settings.skipCaptionExtensions = 'png, jpg';
+        const { content, embed } = livePreviewWebImage('data:image/png;base64,iVBORw0KGgo/AAA+BBB.CCC', 'Data caption');
+        const jpeg = livePreviewWebImage('data:image/jpeg;base64,/9j/4AAQ', 'JPEG caption');
+        const gif = livePreviewWebImage('data:image/gif;base64,R0lGOD', 'GIF caption');
+        document.body.append(content, jpeg.content, gif.content);
+
+        makeManager().refresh();
+
+        expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+        expect(jpeg.embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
+        expect(gif.embed.classList.contains(NO_CAPTION_CLASS)).toBe(false);
+        expect(embed.getAttribute('alt')).toBe('Data caption');
+      });
+
+      it('gives a data: URL whose image type is the name of an object\'s property, as "constructor", its caption', () => {
+        plugin.settings.skipCaptionExtensions = 'png';
+        const images = ['constructor', '__proto__', 'toString'].map((type) => livePreviewWebImage(`data:image/${type};base64,AAAA`, `${type} caption`));
+        document.body.append(...images.map(({ content }) => content));
+
+        expect(() => makeManager().refresh()).not.toThrow();
+
+        images.forEach(({ embed }, i) => {
+          expect(embed.getAttribute('alt')).toBe(`${['constructor', '__proto__', 'toString'][i]} caption`);
+          expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(false);
+        });
       });
 
       it('cleanup takes the alt and the class away', () => {
@@ -829,16 +832,193 @@ describe('ImageCaptionManager (integration)', () => {
         expect(html.parentElement).toBe(paragraph);
       });
 
-      it('leaves one of a Markdown image and an HTML <img> tag with the same address and alt text, and captions the other', () => {
-        const markdown = '![Same](https://example.com/a.png) <img src="https://example.com/a.png" alt="Same">';
-        const { section, imgs } = renderedSection(
-          { src: 'https://example.com/a.png', alt: 'Same' },
-          { src: 'https://example.com/a.png', alt: 'Same' },
+      it('captions the Markdown image of a Markdown image and an HTML <img> tag with the same address and alt text, in either order', () => {
+        const md = '![Same](https://example.com/a.png)';
+        const html = '<img src="https://example.com/a.png" alt="Same">';
+        for (const [markdown, captioned] of [[`${md} ${html}`, 0], [`${html} ${md}`, 1]] as const) {
+          const { section, paragraph, imgs } = renderedSection(
+            { src: 'https://example.com/a.png', alt: 'Same' },
+            { src: 'https://example.com/a.png', alt: 'Same' },
+          );
+
+          makeManager().wrapWebImages(section, contextFor(markdown));
+
+          expect(imgs[captioned]!.parentElement!.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+          expect(imgs[1 - captioned]!.parentElement).toBe(paragraph);
+        }
+      });
+
+      it('captions the Markdown image after an image another plugin draws with its address and other alt text', () => {
+        const markdown = ['> [!example]', '> ```diagram', '> https://example.com/plot.png', '> ```', '> ![Plot](https://example.com/plot.png)'].join('\n');
+        const { section, paragraph, imgs: [diagram, md] } = renderedSection(
+          { src: 'https://example.com/plot.png', alt: 'Diagram' },
+          { src: 'https://example.com/plot.png', alt: 'Plot' },
         );
 
         makeManager().wrapWebImages(section, contextFor(markdown));
 
-        expect(imgs.filter((img) => img.parentElement!.classList.contains(WEB_EMBED_CLASS))).toHaveLength(1);
+        expect(diagram.parentElement).toBe(paragraph);
+        expect(md.parentElement!.getAttribute('alt')).toBe('Plot');
+      });
+
+      it('matches an image whose alt text differs from the Markdown\'s with the image of its address left', () => {
+        const markdown = '![A](https://example.com/a.png) ![B](https://example.com/a.png)';
+        const { section, imgs: [first, second] } = renderedSection(
+          { src: 'https://example.com/a.png', alt: 'Other' },
+          { src: 'https://example.com/a.png', alt: 'A' },
+        );
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(second.parentElement!.getAttribute('alt')).toBe('A');
+        expect(first.parentElement!.getAttribute('alt')).toBe('Other');
+      });
+
+      it('matches many images of one address, and of many addresses, in their order', () => {
+        const count = 300;
+        const markdown = Array.from({ length: count }, (_, n) => `| ![Row ${n}](https://example.com/${n % 2 ? 'same' : n}.png) |`).join('\n');
+        const { section, imgs } = renderedSection(...Array.from({ length: count }, (_, n) => ({ src: `https://example.com/${n % 2 ? 'same' : n}.png`, alt: `Row ${n}` })));
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(imgs.map((img) => img.parentElement!.getAttribute('alt'))).toEqual(Array.from({ length: count }, (_, n) => `Row ${n}`));
+      });
+
+      it('leaves an image the Markdown does not write, such as one another plugin draws for a code block', () => {
+        const markdown = ['```kroki', 'graph { a -- b }', '```'].join('\n');
+        const { section, paragraph, imgs: [img] } = renderedSection({ src: 'https://kroki.io/graphviz/svg/eNpLL', alt: 'Diagram' });
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(img.parentElement).toBe(paragraph);
+      });
+
+      it('captions an image of a file on this device outside the vault, which Reading view gives an app:// address, and leaves its HTML <img> tag', () => {
+        const markdown = '![Holiday](file:///C:/Users/Me/Pictures/pic%201.jpg) <img src="file:///C:/Users/Me/Pictures/pic%202.jpg" alt="HTML device">';
+        const { section, paragraph, imgs: [md, html] } = renderedSection(
+          { src: 'app://0123abcd/C:/Users/Me/Pictures/pic%201.jpg', alt: 'Holiday' },
+          { src: 'app://0123abcd/C:/Users/Me/Pictures/pic%202.jpg', alt: 'HTML device' },
+        );
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        expect(md.parentElement!.getAttribute('alt')).toBe('Holiday');
+        expect(html.parentElement).toBe(paragraph);
+      });
+
+      it('leaves an HTML <img> tag written on two lines of a callout, and one in a list item a code block ends before', () => {
+        const markdown = [
+          '> [!note]',
+          '> <img src="https://example.com/a.png"',
+          '> alt="Split">',
+          '',
+          '- item',
+          '  ```',
+          '  code',
+          '- <img src="https://example.com/b.png" alt="After">',
+        ].join('\n');
+        const { section, paragraph, imgs } = renderedSection(
+          { src: 'https://example.com/a.png', alt: 'Split' },
+          { src: 'https://example.com/b.png', alt: 'After' },
+        );
+
+        makeManager().wrapWebImages(section, contextFor(markdown));
+
+        imgs.forEach((img) => expect(img.parentElement).toBe(paragraph));
+      });
+
+      it('reads the whole note for the footnotes section, whose lines are not where its footnotes are written', () => {
+        const note = ['Text^[![Inline](https://example.com/i.png)] and[^1].', '', '[^1]: ![Defined](https://example.com/d.png) <img src="https://example.com/h.png" alt="HTML">', ''].join('\n');
+        const section = document.createElement('div');
+        const footnotes = section.appendChild(document.createElement('section'));
+        footnotes.className = 'footnotes';
+        const imgs = [['i.png', 'Inline'], ['d.png', 'Defined'], ['h.png', 'HTML']].map(([file, alt]) => {
+          const img = footnotes.appendChild(document.createElement('p')).appendChild(document.createElement('img'));
+          img.setAttribute('src', `https://example.com/${file}`);
+          img.setAttribute('alt', alt!);
+          return img;
+        });
+
+        makeManager().wrapWebImages(section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: note, lineStart: 3, lineEnd: 3 }) } as any);
+
+        expect(imgs.map((img) => img.parentElement!.classList.contains(WEB_EMBED_CLASS))).toEqual([true, true, false]);
+      });
+
+      it('reads only the section\'s own lines, not the whole note again for each section or each edit', () => {
+        const note = ['<img src="https://example.com/a.png" alt="A">', '', '![A](https://example.com/a.png)', '', '<img src="https://example.com/c.png" alt="C">'].join('\n');
+        const section = (lineStart: number) => ({ sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: note, lineStart, lineEnd: lineStart }) }) as any;
+        const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+        const manager = makeManager();
+        const html = renderedSection({ src: 'https://example.com/a.png', alt: 'A' });
+        const md = renderedSection({ src: 'https://example.com/a.png', alt: 'A' });
+
+        try {
+          manager.wrapWebImages(html.section, section(0));
+          manager.wrapWebImages(md.section, section(2));
+          expect(parse.mock.calls.map(([markup]) => (String(markup).match(/<img/g) ?? []).length)).toEqual([1, 1]);
+        } finally {
+          parse.mockRestore();
+        }
+        expect(html.imgs[0]!.parentElement).toBe(html.paragraph);
+        expect(md.imgs[0]!.parentElement!.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+      });
+
+      it('reads a section drawn again only once for each version of the note', () => {
+        const note = ['Text', '', '![A](https://example.com/a.png) <img src="https://example.com/b.png" alt="B">'].join('\n');
+        const ctx = (text: string) => ({ sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text, lineStart: 2, lineEnd: 2 }) }) as any;
+        const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+        const manager = makeManager();
+        const drawn = () => renderedSection({ src: 'https://example.com/a.png', alt: 'A' }, { src: 'https://example.com/b.png', alt: 'B' });
+        const [first, again, edited] = [drawn(), drawn(), drawn()];
+
+        try {
+          manager.wrapWebImages(first.section, ctx(note));
+          manager.wrapWebImages(again.section, ctx(note));
+          expect(parse).toHaveBeenCalledTimes(1);
+          // An edit elsewhere: another version of the note, whose section is read again
+          manager.wrapWebImages(edited.section, ctx(`${note}\n`));
+          expect(parse).toHaveBeenCalledTimes(2);
+        } finally {
+          parse.mockRestore();
+        }
+        for (const { imgs: [md, html], paragraph } of [first, again, edited]) {
+          expect(md!.parentElement!.classList.contains(WEB_EMBED_CLASS)).toBe(true);
+          expect(html!.parentElement).toBe(paragraph);
+        }
+      });
+
+      it('keeps only the latest version of a note edited again and again, not its text for each edit', () => {
+        const manager = makeManager();
+        for (let edit = 1; edit <= 50; edit++) {
+          const note = ['Text', '', `![A](https://example.com/a.png) typed ${edit}`].join('\n');
+          const { section } = renderedSection({ src: 'https://example.com/a.png', alt: 'A' });
+          manager.wrapWebImages(section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: note, lineStart: 2, lineEnd: 2 }) } as any);
+        }
+
+        // Each section read was once kept by its text, a slice of the note, which keeps the note's whole text
+        const notes = (manager as any).notes as Map<string, { text: string; sections: Map<string, unknown> }>;
+        expect([...notes.values()].map(({ text, sections }) => [text.endsWith('typed 50'), sections.size])).toEqual([[true, 1]]);
+      });
+
+      it('gives a section\'s reference-style image the address of its definition in each version of the note', () => {
+        const note = (file: string) => ['![Logo][logo]', '', `[logo]: https://example.com/${file}`].join('\n');
+        const manager = makeManager();
+        const before = renderedSection({ src: 'https://example.com/old.png', alt: 'Logo' });
+        const after = renderedSection({ src: 'https://example.com/new.png', alt: 'Logo' });
+
+        manager.wrapWebImages(before.section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: note('old.png'), lineStart: 0, lineEnd: 0 }) } as any);
+        manager.wrapWebImages(after.section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: note('new.png'), lineStart: 0, lineEnd: 0 }) } as any);
+
+        expect([before, after].map(({ imgs: [img] }) => img!.parentElement!.getAttribute('alt'))).toEqual(['Logo', 'Logo']);
+      });
+
+      it('gives a section\'s reference-style image the address its definition elsewhere in the note gives', () => {
+        const note = ['![Logo][logo]', '', '[logo]: https://example.com/logo.png'].join('\n');
+        const { section, imgs: [img] } = renderedSection({ src: 'https://example.com/logo.png', alt: 'Logo' });
+
+        makeManager().wrapWebImages(section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: note, lineStart: 0, lineEnd: 0 }) } as any);
+
+        expect(img.parentElement!.getAttribute('alt')).toBe('Logo');
       });
 
       it('gives a Markdown image its caption beside the same <img> tag written as inline code', () => {
@@ -882,6 +1062,171 @@ describe('ImageCaptionManager (integration)', () => {
 
           expect(md.parentElement!.getAttribute('alt')).toBe('Callout caption');
           expect(html.parentElement).toBe(paragraph);
+        });
+
+        it('reads past a backtick with no partner elsewhere in the note: the HTML <img> tag after it is left', () => {
+          openInEditor('Notes/note.md', [
+            'Press the ` key.',
+            '',
+            '> [!note]',
+            '> <img src="https://example.com/html.png" alt="Callout HTML alt">',
+            '',
+            'Run `npm test`.',
+          ].join('\n'));
+          const { section, paragraph, imgs: [img] } = renderedSection({ src: 'https://example.com/html.png', alt: 'Callout HTML alt' });
+
+          makeManager().wrapWebImages(section, contextFor(null));
+
+          expect(img.parentElement).toBe(paragraph);
+        });
+
+        it('reads the note from its editor for a first line\'s section that comes without the note\'s text', () => {
+          openInEditor('Notes/note.md', ['![Caption](https://example.com/md.png)', '', '<img src="https://example.com/html.png" alt="HTML">'].join('\n'));
+          const md = renderedSection({ src: 'https://example.com/md.png', alt: 'Caption' });
+          const html = renderedSection({ src: 'https://example.com/html.png', alt: 'HTML' });
+          const manager = makeManager();
+
+          manager.wrapWebImages(md.section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: '', lineStart: 0, lineEnd: 0 }) } as any);
+          manager.wrapWebImages(html.section, { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: '', lineStart: 2, lineEnd: 2 }) } as any);
+
+          expect(md.imgs[0]!.parentElement!.getAttribute('alt')).toBe('Caption');
+          expect(html.imgs[0]!.parentElement).toBe(html.paragraph);
+        });
+
+        it('reads the note from its editor when the section comes without the note\'s text, as once a plugin is turned on', () => {
+          openInEditor('Notes/note.md', ['# Note', '', '![Caption](https://example.com/md.png)', '', '<img src="https://example.com/html.png" alt="HTML">'].join('\n'));
+          const ctx = { sourcePath: 'Notes/note.md', getSectionInfo: () => ({ text: '', lineStart: 2, lineEnd: 2 }) } as any;
+          const md = renderedSection({ src: 'https://example.com/md.png', alt: 'Caption' });
+          const html = renderedSection({ src: 'https://example.com/html.png', alt: 'HTML' });
+          const manager = makeManager();
+
+          manager.wrapWebImages(md.section, ctx);
+          manager.wrapWebImages(html.section, { ...ctx, getSectionInfo: () => ({ text: '', lineStart: 4, lineEnd: 4 }) });
+
+          expect(md.imgs[0]!.parentElement!.getAttribute('alt')).toBe('Caption');
+          expect(html.imgs[0]!.parentElement).toBe(html.paragraph);
+        });
+
+        it('reads the note again only once the editor\'s document has changed', () => {
+          const text = ['> [!note]', '> ![Callout caption](https://example.com/md.png)'].join('\n');
+          openInEditor('Notes/note.md', text);
+          const view = (plugin.app.workspace.getLeavesOfType('markdown')[0] as any).view;
+          view.editor = { cm: { state: { doc: { version: 1 } } } };
+          const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+          const manager = makeManager();
+          const render = () => manager.wrapWebImages(renderedSection({ src: 'https://example.com/md.png', alt: 'Callout caption' }).section, contextFor(null));
+
+          try {
+            render();
+            render();
+            expect(parse).toHaveBeenCalledTimes(1);
+            view.editor = { cm: { state: { doc: { version: 2 } } } };
+            render();
+            expect(parse).toHaveBeenCalledTimes(2);
+          } finally {
+            parse.mockRestore();
+          }
+        });
+
+        it('reads past an indented code block, and a code block a callout closes, elsewhere in the note', () => {
+          openInEditor('Notes/note.md', [
+            '    <img src="https://example.com/md.png" alt="Callout caption">',
+            '',
+            '> [!note]',
+            '> ```',
+            '> code',
+            '',
+            '> [!note]',
+            '> ![Callout caption](https://example.com/md.png) <img src="https://example.com/html.png" alt="HTML alt">',
+          ].join('\n'));
+          const { section, paragraph, imgs: [md, html] } = renderedSection(
+            { src: 'https://example.com/md.png', alt: 'Callout caption' },
+            { src: 'https://example.com/html.png', alt: 'HTML alt' },
+          );
+
+          makeManager().wrapWebImages(section, contextFor(null));
+
+          expect(md.parentElement!.getAttribute('alt')).toBe('Callout caption');
+          expect(html.parentElement).toBe(paragraph);
+        });
+
+        /**
+         * The note open in a Live Preview editor whose CodeMirror view places the rendered block at
+         * `blockLine`, and an element of that editor to put the rendered block in
+         */
+        function openInLivePreview(text: string, blockLine: number) {
+          openInEditor('Notes/note.md', text);
+          const view = (plugin.app.workspace.getLeavesOfType('markdown')[0] as any).view;
+          const lines = text.split('\n');
+          const starts = lines.map((_, i) => lines.slice(0, i).reduce((sum, line) => sum + line.length + 1, 0));
+          const doc = {
+            lines: lines.length,
+            line: (n: number) => ({ number: n, text: lines[n - 1] }),
+            lineAt: (pos: number) => {
+              let i = starts.length - 1;
+              while (starts[i]! > pos) i--;
+              return { number: i + 1, text: lines[i] };
+            },
+          };
+          view.editor = { cm: { state: { doc }, posAtDOM: () => starts[blockLine] } };
+          view.contentEl = document.body.appendChild(document.createElement('div'));
+          const block = view.contentEl.appendChild(document.createElement('div'));
+          block.className = 'cm-embed-block cm-callout';
+          return { view, block };
+        }
+        const LOGO = 'https://example.com/logo.png';
+        const SAME_IMAGE = [
+          `![Logo](${LOGO})`,
+          '',
+          '> [!note]',
+          `> <img src="${LOGO}" alt="Logo">`,
+          '',
+          `<img src="${LOGO}" alt="Logo">`,
+          '',
+          '> [!note]',
+          `> ![Logo](${LOGO})`,
+        ].join('\n');
+
+        it('matches a block\'s images with those written on its lines, where the editor has the block', () => {
+          for (const [blockLine, captioned] of [[2, false], [7, true]] as const) {
+            const { block } = openInLivePreview(SAME_IMAGE, blockLine);
+            const { section, paragraph, imgs: [img] } = renderedSection({ src: LOGO, alt: 'Logo' });
+            block.appendChild(section);
+
+            makeManager().wrapWebImages(section, contextFor(null));
+
+            expect(img!.parentElement === paragraph).toBe(!captioned);
+          }
+        });
+
+        it('waits for Live Preview to put the block in the editor, which tells its lines', () => {
+          const { block } = openInLivePreview(SAME_IMAGE, 2);
+          const { section, paragraph, imgs: [img] } = renderedSection({ src: LOGO, alt: 'Logo' });
+          const frames: FrameRequestCallback[] = [];
+          const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+
+          try {
+            makeManager().wrapWebImages(section, contextFor(null));
+            block.appendChild(section);
+            frames.splice(0).forEach((callback) => callback(0));
+          } finally {
+            raf.mockRestore();
+          }
+
+          expect(img!.parentElement).toBe(paragraph);
+        });
+
+        it('leaves an image both a Markdown image and an HTML tag of the note could be, when where the block is cannot be told', () => {
+          openInEditor('Notes/note.md', SAME_IMAGE);
+          const html = renderedSection({ src: LOGO, alt: 'Logo' });
+          const other = renderedSection({ src: 'https://example.com/md.png', alt: 'Callout caption' });
+          openInEditor('Notes/note.md', `${SAME_IMAGE}\n\n> ![Callout caption](https://example.com/md.png)`);
+
+          makeManager().wrapWebImages(html.section, contextFor(null));
+          makeManager().wrapWebImages(other.section, contextFor(null));
+
+          expect(html.imgs[0]!.parentElement).toBe(html.paragraph);
+          expect(other.imgs[0]!.parentElement!.getAttribute('alt')).toBe('Callout caption');
         });
 
         it('wraps nothing when no editor has the note open: an HTML tag could not be told from a Markdown image', () => {

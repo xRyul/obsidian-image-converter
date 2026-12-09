@@ -52,8 +52,14 @@ function unescapePunctuation(text: string): string {
 	return result;
 }
 
-function skipSpaces(text: string, from: number): number {
+/** Skips spaces and tabs, and with `lineBreak` one line break among them */
+function skipSpaces(text: string, from: number, lineBreak = false): number {
 	let index = from;
+	while (isSpaceOrTab(text[index])) index++;
+	if (!lineBreak) return index;
+	const nextLine = text.startsWith("\r\n", index) ? index + 2 : index + (text[index] === "\n" || text[index] === "\r" ? 1 : 0);
+	if (nextLine === index) return index;
+	index = nextLine;
 	while (isSpaceOrTab(text[index])) index++;
 	return index;
 }
@@ -112,22 +118,23 @@ function readTitle(text: string, start: number): number {
 
 /**
  * What follows "](" at start, as CommonMark reads it: the path and any title, up to the link's ")".
- * Null when it is not a link Obsidian reads.
+ * Null when it is not a link Obsidian reads. With `lineBreaks`, as Obsidian draws an image whose link goes on
+ * to the next line: a line break before the path, after it and after the title.
  */
-function readTarget(text: string, start: number): { close: number; path: string } | null {
-	let index = skipSpaces(text, start);
+export function readTarget(text: string, start: number, lineBreaks = false): { close: number; path: string } | null {
+	let index = skipSpaces(text, start, lineBreaks);
 	const angled = text[index] === "<";
 	const read = angled ? readAngledPath(text, index) : readBarePath(text, index);
 	if (!read || (!angled && read.raw === "")) return null;
 	index = read.end;
 
-	const afterPath = skipSpaces(text, index);
+	const afterPath = skipSpaces(text, index, lineBreaks);
 	const opensTitle = text[afterPath] === '"' || text[afterPath] === "'" || text[afterPath] === "(";
 	// a title must be set apart from the path by a space
 	if (opensTitle && afterPath > index) {
 		const titleEnd = readTitle(text, afterPath);
 		if (titleEnd < 0) return null;
-		index = skipSpaces(text, titleEnd);
+		index = skipSpaces(text, titleEnd, lineBreaks);
 	} else {
 		index = afterPath;
 	}

@@ -1,6 +1,8 @@
-import { App, MarkdownPostProcessorContext, MarkdownView, Platform } from "obsidian"
+import { MarkdownPostProcessorContext, MarkdownSectionInformation, MarkdownView } from "obsidian"
+import type { EditorView } from "@codemirror/view";
 import ImageConverterPlugin from "./main";
 import { ALIGNMENT_CLASSES } from "./ImageAlignment";
+import { WrittenImage, decodedAddress, drawnPath, referenceDefinitions, samePath, writtenImages } from "./ImageCaptionSource";
 
 /**
  * Marks an image embed whose caption is hidden: one whose type is in "Skip caption extensions", or
@@ -58,96 +60,178 @@ function isWebEmbed(embed: Element): boolean {
         && embed.closest('.cm-content') !== null;
 }
 
-/** The file extension of an image's address, without its query or fragment */
-function extensionOf(src: string): string {
+// A data: URL's image type, and the file extensions it goes by where they differ from it
+const DATA_IMAGE_TYPE = /^data:image\/([\w.+-]+)/i;
+const TYPE_EXTENSIONS = new Map([['jpeg', ['jpeg', 'jpg']], ['svg+xml', ['svg']], ['x-icon', ['ico']], ['vnd.microsoft.icon', ['ico']]]);
+
+/**
+ * The file extension of an image's address, without its query or fragment, or for a data: URL, which has
+ * none, the extensions its image type goes by: data:image/png is "png", data:image/jpeg "jpeg" and "jpg"
+ */
+function extensionsOf(src: string): string[] {
+    const dataType = DATA_IMAGE_TYPE.exec(src)?.[1]?.toLowerCase();
+    if (dataType) return TYPE_EXTENSIONS.get(dataType) ?? [dataType];
+    if (/^data:/i.test(src)) return [];
     const path = src.split(/[?#]/)[0] ?? '';
     const name = path.slice(path.lastIndexOf('/') + 1);
-    return name.includes('.') ? (name.split('.').pop() ?? '').toLowerCase() : '';
+    return name.includes('.') ? [(name.split('.').pop() ?? '').toLowerCase()] : [];
 }
 
 const skippedExtensions = (setting: string) => setting.split(',').map(ext => ext.trim().toLowerCase());
 
-/**
- * The Markdown a post-processor renders: its section of the note. Live Preview renders a callout or a
- * table without saying where in the note it is (getSectionInfo() gives null), but the note is open in
- * an editor then, whose text is used. Null when neither is known.
- */
-function markdownSourceOf(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext): string | null {
-    const info = ctx.getSectionInfo(el);
-    if (info) {
-        // info.text is the whole note: most have no <img> tag, and their lines are not split
-        if (!/<img\b/i.test(info.text)) return '';
-        return info.text.split('\n').slice(info.lineStart, info.lineEnd + 1).join('\n');
-    }
-    for (const leaf of app.workspace.getLeavesOfType('markdown')) {
-        const { view } = leaf;
-        if (view instanceof MarkdownView && view.file?.path === ctx.sourcePath) return view.getViewData();
-    }
-    return null;
+/** The CodeMirror view of a note's editor */
+const editorViewOf = (view: MarkdownView): EditorView | undefined =>
+    (view.editor as unknown as { cm?: EditorView } | undefined)?.cm;
+
+/** The web images of rendered Markdown that may get a caption: bare, not emoji, with a caption */
+const captionedImagesIn = (el: HTMLElement) => Array.from(el.querySelectorAll('img')).filter((img) =>
+    !img.closest('.image-embed') && !img.classList.contains('emoji') && webImageCaption(img) !== '');
+
+/** The images a version of a note writes */
+interface WrittenNote {
+    version: unknown;
+    images: WrittenImage[];
 }
 
 /**
- * Whether an image shows a file on this device: the vault's, or on a desktop any other. Obsidian draws a
- * Markdown link to a vault image as its own embed, so a bare <img> that shows a file is an HTML <img> tag.
- * Reading view has given it the file's address by then (app://… on a desktop), which the path in the
- * Markdown, as `<img src="attachments/a.png">`, no longer matches.
+ * A version of a note's text, as Reading view gives it, and what has been read of it. Only the note's
+ * latest version is kept: a section of an earlier one, kept as a key, would keep its whole text, one for
+ * each edit.
  */
-function showsDeviceFile(app: App, src: string): boolean {
-    const { resourcePathPrefix } = Platform;
-    if (resourcePathPrefix && src.startsWith(resourcePathPrefix)) return true;
-    // On a phone the vault's files have addresses of their own, as http://localhost/_capacitor_file_/…
-    const vaultAddress = (app.vault.adapter.getResourcePath('').split('?')[0] ?? '').replace(/\/+$/, '');
-    return vaultAddress !== '' && src.startsWith(`${vaultAddress}/`);
+interface NoteVersion {
+    text: string;
+    /** Where each line starts */
+    starts: number[];
+    /** Its link reference definitions, once a section's reference-style image needs them */
+    definitions?: Map<string, string>;
+    /** All its images, once the footnotes need them */
+    images?: WrittenImage[];
+    /** The images of each section read, by its first and last line */
+    sections: Map<string, WrittenImage[]>;
 }
 
-// A code fence (``` or ~~~), also in a quote or a callout ("> ```"), and one that ends a code block
-const CODE_FENCE = /^(?:\s*>)*\s{0,3}(`{3,}|~{3,})/;
-const CLOSING_CODE_FENCE = /^(?:\s*>)*\s{0,3}(`{3,}|~{3,})\s*$/;
+/**
+ * The images the Markdown drawn writes: exactly, or, when where it is in the note is not known, all the
+ * note's, which a drawn image is then matched with only when it is not a toss-up
+ */
+interface WrittenThere {
+    images: WrittenImage[];
+    exact: boolean;
+}
 
 /**
- * Markdown without its code blocks, inline code and %% comments. Obsidian shows an `<img …>` written
- * there as text, or not at all, and never draws it as an image.
+ * Keeps a value for the last few keys used: for notes, a few, as one is often open in two panes, or
+ * embedded in another
  */
-export function withoutCode(markdown: string): string {
-    const kept: string[] = [];
-    let fence = '';
-    for (const line of markdown.split('\n')) {
-        if (fence) {
-            const closing = CLOSING_CODE_FENCE.exec(line)?.[1];
-            if (closing && closing[0] === fence[0] && closing.length >= fence.length) fence = '';
-            continue;
+function remember<V>(cache: Map<string, V>, key: string, value: V): V {
+    cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > 8) cache.delete(cache.keys().next().value as string);
+    return value;
+}
+
+/** The first of a sorted list's images on `line` or after it */
+function firstFrom(images: WrittenImage[], line: number): number {
+    let low = 0;
+    let high = images.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if ((images[middle]?.line ?? 0) < line) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+
+/** Written images with one key, in the Markdown's order, and how many of each kind are not taken yet */
+interface Group {
+    images: WrittenImage[];
+    // Where the first not taken yet may be: those before it are taken
+    next: number;
+    left: Record<WrittenImage['kind'], number>;
+}
+
+function groupsBy(images: WrittenImage[], keyOf: (image: WrittenImage) => string): Map<string, Group> {
+    const groups = new Map<string, Group>();
+    for (const image of images) {
+        const key = keyOf(image);
+        let group = groups.get(key);
+        if (!group) {
+            group = { images: [], next: 0, left: { markdown: 0, html: 0 } };
+            groups.set(key, group);
         }
-        const opening = CODE_FENCE.exec(line)?.[1];
-        if (opening) fence = opening;
-        else kept.push(line);
+        group.images.push(image);
+        group.left[image.kind]++;
     }
-    return kept.join('\n')
-        .replace(/(`+)[\s\S]*?\1/g, '')
-        .replace(/%%[\s\S]*?%%/g, '');
+    return groups;
 }
 
-/** An image's address and alt text, as one key */
-const imageKey = (img: Element) => JSON.stringify([img.getAttribute('src') ?? '', img.getAttribute('alt')]);
+const addressAndAlt = (address: string, alt: string) => JSON.stringify([address, alt]);
 
 /**
- * The HTML <img> tags in some Markdown, counted by address and alt text. Reading view draws
- * `<img src="…" alt="…">` as it draws a Markdown image link, and Live Preview gives it no caption.
+ * The image the Markdown writes for each drawn image, in their order: the first not taken yet with its
+ * address and alt text, and then, for each drawn image still without one, the first with its address. An
+ * image of a file on this device has the file's own address by then (app://… on a desktop), which a path
+ * or file: address in the Markdown is compared with. Undefined for an image the Markdown does not write,
+ * such as one another plugin draws, and, unless `exact`, for one both a Markdown image and an HTML <img>
+ * tag could be: an image of the note elsewhere may be the one that matches.
  */
-function htmlImageTags(markdown: string): Map<string, number> {
-    const tags = new Map<string, number>();
-    if (!/<img\b/i.test(markdown)) return tags;
-    // As the browser reads the tags: entities decoded, any quotes
-    new DOMParser().parseFromString(withoutCode(markdown), 'text/html').querySelectorAll('img').forEach((img) => {
-        const key = imageKey(img);
-        tags.set(key, (tags.get(key) ?? 0) + 1);
+function writtenForEach(drawn: HTMLImageElement[], written: WrittenImage[], exact: boolean): Array<WrittenImage | undefined> {
+    const taken = new Set<WrittenImage>();
+    const byAddress = groupsBy(written, (image) => image.address);
+    const byAlt = groupsBy(written, (image) => addressAndAlt(image.address, image.alt));
+    const onDevice = written.filter((image) => image.localPath !== null);
+    const firstLeft = (group: Group | undefined): WrittenImage | undefined => {
+        if (!group) return undefined;
+        while (group.next < group.images.length && taken.has(group.images[group.next])) group.next++;
+        return group.images[group.next];
+    };
+    const take = (image: WrittenImage) => {
+        taken.add(image);
+        for (const group of [byAddress.get(image.address), byAlt.get(addressAndAlt(image.address, image.alt))]) {
+            if (group) group.left[image.kind]--;
+        }
+        return image;
+    };
+
+    const drawnImages = drawn.map((img) => {
+        const src = img.getAttribute('src') ?? '';
+        return { src, alt: img.getAttribute('alt') ?? '', address: decodedAddress(src) };
     });
-    return tags;
+    /** The images a drawn image may be: of its address, or else of the file it shows; with `sameAlt` its alt text's */
+    const candidatesFor = ({ src, alt, address }: typeof drawnImages[number], sameAlt: boolean): Group | undefined => {
+        if (firstLeft(byAddress.get(address))) return sameAlt ? byAlt.get(addressAndAlt(address, alt)) : byAddress.get(address);
+        const path = drawnPath(src);
+        if (path === '') return undefined;
+        const left = onDevice.filter((image) => !taken.has(image) && samePath(path, image.localPath ?? '') && (!sameAlt || image.alt === alt));
+        return groupsBy(left, () => '').get('');
+    };
+
+    const matches: Array<WrittenImage | undefined> = drawn.map(() => undefined);
+    const decided = drawn.map(() => false);
+    for (const sameAlt of [true, false]) {
+        drawnImages.forEach((image, i) => {
+            if (decided[i]) return;
+            const candidates = candidatesFor(image, sameAlt);
+            const first = firstLeft(candidates);
+            if (!candidates || !first) return;
+            decided[i] = true;
+            if (!exact && candidates.left.markdown > 0 && candidates.left.html > 0) return;
+            matches[i] = take(first);
+        });
+    }
+    return matches;
 }
 
 export class ImageCaptionManager {
     private observer: MutationObserver | null = null;
     // Images with a load listener, so an image processed again before it loads does not get another
     private awaitingLoad = new WeakSet<HTMLImageElement>();
+    // The images each note open in an editor writes, read once for each version of the note: Live Preview
+    // renders each callout and table of a long note as it comes into view, and the note changes with each key
+    private written = new Map<string, WrittenNote>();
+    // What has been read of the text Reading view gives for each note, its latest version: Reading view
+    // draws a section again as it comes back into view, and after an edit, the edited section
+    private notes = new Map<string, NoteVersion>();
 
     constructor(private plugin: ImageConverterPlugin) {
         this.initializeObserver();
@@ -296,39 +380,42 @@ export class ImageCaptionManager {
         const caption = webImageCaption(img);
         if (!caption) embed.removeAttribute('alt');
         else if (embed.getAttribute('alt') !== caption) embed.setAttribute('alt', caption);
-        const extension = extensionOf(img.getAttribute('src') ?? '');
-        embed.classList.toggle(NO_CAPTION_CLASS, extension !== '' && skippedExtensions(skipCaptionExtensions).includes(extension));
+        const skipped = skippedExtensions(skipCaptionExtensions);
+        embed.classList.toggle(NO_CAPTION_CLASS, extensionsOf(img.getAttribute('src') ?? '').some((extension) => skipped.includes(extension)));
     }
 
     /**
      * A Markdown post-processor: puts each web image of the rendered Markdown whose link gives a caption
      * in a span.image-embed, as Obsidian does a vault image, so the caption styles apply to it. Reading
      * view, and Markdown that Live Preview renders as Reading view does (a callout, a table), draw a web
-     * image as a bare <img>. An image without a caption, an HTML <img> tag, and an image of a file on
-     * this device (which only an HTML tag shows as a bare <img>) are left as they are.
+     * image as a bare <img>, as they do an HTML <img> tag and an image another plugin draws, which are
+     * left as they are: only an image the Markdown writes as a Markdown image link is put in an embed.
      */
     public wrapWebImages(el: HTMLElement, ctx: MarkdownPostProcessorContext) {
-        const { enableImageCaptions, skipCaptionExtensions } = this.plugin.settings;
-        if (!enableImageCaptions) return;
-
-        const images = Array.from(el.querySelectorAll('img')).filter((img) =>
-            !img.closest('.image-embed') && !img.classList.contains('emoji') && webImageCaption(img) !== ''
-            && !showsDeviceFile(this.plugin.app, img.getAttribute('src') ?? ''));
+        if (!this.plugin.settings.enableImageCaptions) return;
+        const images = captionedImagesIn(el);
         if (images.length === 0) return;
+        const info = ctx.getSectionInfo(el);
+        // Live Preview renders a callout or a table without saying where in the note it is, and before it
+        // puts it in the editor, which tells
+        if (info === null && !el.isConnected) this.onceInPage(el, () => this.wrapImages(el, ctx, null, captionedImagesIn(el)));
+        else this.wrapImages(el, ctx, info, images);
+    }
 
-        const source = markdownSourceOf(this.plugin.app, el, ctx);
-        // Without it, an HTML <img> tag cannot be told from a Markdown image: none gets a caption
-        if (source === null) return;
-        const htmlTags = htmlImageTags(source);
-        for (const img of images) {
-            // An image the Markdown holds as an HTML tag with the same address and alt text. A Markdown
-            // image with the same address keeps its caption; with the same alt text too, the first is left
-            const key = imageKey(img);
-            const tagsLeft = htmlTags.get(key) ?? 0;
-            if (tagsLeft > 0) {
-                htmlTags.set(key, tagsLeft - 1);
-                continue;
-            }
+    private wrapImages(el: HTMLElement, ctx: MarkdownPostProcessorContext, info: MarkdownSectionInformation | null, images: HTMLImageElement[]) {
+        const { enableImageCaptions, skipCaptionExtensions } = this.plugin.settings;
+        if (!enableImageCaptions || images.length === 0) return;
+
+        // Reading view draws footnotes in a section of their own, whose lines are not theirs: they are
+        // written where they are referred to (^[…]) or defined ([^1]: …), anywhere in the note
+        const inFootnotes = images.some((img) => img.closest('.footnotes') !== null);
+        const written = this.writtenImagesOf(el, ctx.sourcePath, info, inFootnotes);
+        // Without them, a Markdown image cannot be told from an HTML <img> tag: none gets a caption
+        if (written === null) return;
+        // Images in the Markdown's order: the first image written with its address is the first drawn
+        const matches = writtenForEach(images, written.images, written.exact);
+        for (const [i, img] of images.entries()) {
+            if (matches[i]?.kind !== 'markdown') continue;
             const wrapper = img.ownerDocument.createElement('span');
             wrapper.classList.add('image-embed', WEB_EMBED_CLASS);
             wrapper.setAttribute(WEB_WRAPPER_ATTR, '');
@@ -339,6 +426,119 @@ export class ImageCaptionManager {
             this.processWebEmbed(wrapper, img, skipCaptionExtensions);
             this.markWhenLoaded(wrapper, img);
         }
+    }
+
+    /**
+     * Runs `then` once the element is in the page, before the frame that shows it, or after a few frames
+     * if it never is. Not once the plugin or its captions are off.
+     */
+    private onceInPage(el: HTMLElement, then: () => void, framesLeft = 10) {
+        (el.ownerDocument.defaultView ?? activeWindow).requestAnimationFrame(() => {
+            if (!this.observer) return;
+            if (el.isConnected || framesLeft <= 0) then();
+            else this.onceInPage(el, then, framesLeft - 1);
+        });
+    }
+
+    /**
+     * The images the Markdown a post-processor renders writes: those of its section of the note, or with
+     * `wholeNote` all the note's. Live Preview renders a callout or a table without saying where in the
+     * note it is (getSectionInfo() gives null), but the note is open in an editor then, which tells where
+     * the block drawn is. Null when neither is known.
+     */
+    private writtenImagesOf(el: HTMLElement, path: string, info: MarkdownSectionInformation | null, wholeNote: boolean): WrittenThere | null {
+        if (!info) return this.writtenInBlock(el, path);
+        const { text, lineStart, lineEnd } = info;
+        // info.text is the whole note. Obsidian may give the section's lines without it: as it draws an
+        // open note again once a plugin is turned on
+        const note = text === '' ? null : this.versionOf(path, text);
+        if (note && note.starts.length > lineEnd) {
+            if (wholeNote) return { images: (note.images ??= writtenImages(text)), exact: false };
+            return { images: this.writtenInSection(note, lineStart, lineEnd), exact: true };
+        }
+        const view = this.editorOf(path);
+        if (!view) return null;
+        const { images } = this.writtenInView(view);
+        return wholeNote ? { images, exact: false } : { images: images.slice(firstFrom(images, lineStart), firstFrom(images, lineEnd + 1)), exact: true };
+    }
+
+    /**
+     * The images of a block of a note that Live Preview renders as Reading view does, a callout or a table:
+     * those written on its lines, from where the block is in the editor to the next blank line. When that
+     * cannot be told, all the note's images, as an approximate match.
+     */
+    private writtenInBlock(el: HTMLElement, path: string): WrittenThere | null {
+        const view = this.editorOf(path, el) ?? this.editorOf(path);
+        if (!view) return null;
+        const { images } = this.writtenInView(view);
+        const lines = view.contentEl?.contains(el) ? this.blockLines(view, el) : null;
+        if (!lines) return { images, exact: false };
+        return { images: images.slice(firstFrom(images, lines.start), firstFrom(images, lines.end + 1)), exact: true };
+    }
+
+    /** The lines of the block an element of a Live Preview editor draws, counted from 0, or null */
+    private blockLines(view: MarkdownView, el: HTMLElement): { start: number; end: number } | null {
+        const editor = editorViewOf(view);
+        if (typeof editor?.posAtDOM !== 'function') return null;
+        try {
+            const { doc } = editor.state;
+            const first = doc.lineAt(editor.posAtDOM(el.closest('.cm-embed-block') ?? el)).number;
+            let last = first;
+            while (last < doc.lines && doc.line(last + 1).text.trim() !== '') last++;
+            return { start: first - 1, end: last - 1 };
+        } catch {
+            return null;
+        }
+    }
+
+    /** An editor that has the note open, and with `el` the one that holds it */
+    private editorOf(path: string, el?: HTMLElement): MarkdownView | null {
+        for (const leaf of this.plugin.app.workspace.getLeavesOfType('markdown')) {
+            const { view } = leaf;
+            if (view instanceof MarkdownView && view.file?.path === path && (!el || view.contentEl?.contains(el))) return view;
+        }
+        return null;
+    }
+
+    /** What has been read of a note's text: nothing yet, when it is not the text last given */
+    private versionOf(path: string, text: string): NoteVersion {
+        const cached = this.notes.get(path);
+        if (cached?.text === text) return cached;
+        const starts = [0];
+        for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+        return remember(this.notes, path, { text, starts, sections: new Map() });
+    }
+
+    /**
+     * The images a section of a version of a note writes, read once. A section is a whole block of the note,
+     * never in another block's code: it is read on its own, with the note's link reference definitions.
+     */
+    private writtenInSection(note: NoteVersion, lineStart: number, lineEnd: number): WrittenImage[] {
+        const key = `${lineStart}:${lineEnd}`;
+        const cached = note.sections.get(key);
+        if (cached) return cached;
+        const { text, starts } = note;
+        const end = lineEnd + 1 < starts.length ? (starts[lineEnd + 1] ?? text.length) - 1 : text.length;
+        const images = writtenImages(text.slice(starts[lineStart] ?? 0, end), () => (note.definitions ??= referenceDefinitions(text)));
+        note.sections.set(key, images);
+        return images;
+    }
+
+    /** The images of a note open in an editor */
+    private writtenInView(view: MarkdownView): WrittenNote {
+        const path = view.file?.path ?? '';
+        // The editor's document, which changes with each edit, is the version; or else its text
+        const doc = editorViewOf(view)?.state?.doc;
+        if (doc !== undefined) return this.writtenIn(`editor:${path}`, doc, () => view.getViewData());
+        const text = view.getViewData();
+        return this.writtenIn(`editor:${path}`, text, () => text);
+    }
+
+    /** The images a note's Markdown writes, read again only when `version` is another */
+    private writtenIn(key: string, version: unknown, read: () => string): WrittenNote {
+        const cached = this.written.get(key);
+        if (cached && cached.version === version) return cached;
+        return remember(this.written, key, { version, images: writtenImages(read()) });
     }
 
     /**
@@ -461,6 +661,8 @@ export class ImageCaptionManager {
             this.observer.disconnect();
             this.observer = null;
         }
+        this.written.clear();
+        this.notes.clear();
 
         document.querySelectorAll(`.${NO_CAPTION_CLASS}, .${IMAGE_LOADED_CLASS}`)
             .forEach((embed) => embed.classList.remove(NO_CAPTION_CLASS, IMAGE_LOADED_CLASS));
