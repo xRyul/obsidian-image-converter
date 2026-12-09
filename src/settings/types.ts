@@ -146,6 +146,7 @@ export interface ImageConverterSettings {
     ProcessCurrentNoteEnlargeOrReduce: 'Always' | 'Reduce' | 'Enlarge';
     ProcessCurrentNoteSkipFormats: string;
     ProcessCurrentNoteIgnoreFolders: string;
+    ProcessCurrentNoteApplyPathPresets: boolean;
     // The note, canvas and folder windows share these, as they share the values above
     ProcessCurrentNoteRevertToOriginalIfLarger: boolean;
     ProcessCurrentNoteMinimumCompressionSavingsInKB: number;
