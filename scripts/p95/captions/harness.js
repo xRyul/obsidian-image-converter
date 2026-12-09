@@ -26,11 +26,22 @@
 //             Live Preview renders without telling where in the note it is), in an embedded note, with a
 //             vault image's path (which Reading view turns into the file's app:// address), or with the
 //             same address as a Markdown image beside it, which keeps its caption. An <img> tag written as
-//             code, inline or in a code block, takes no Markdown image's caption away. Neither does a web
-//             image whose type is in "Skip caption
+//             code, inline or in a code block, takes no Markdown image's caption away. A backtick with no
+//             partner in its paragraph is no inline code: the HTML tags after it, in the note or in its
+//             callout, show no caption, and a tag in inline code after it takes no caption away. Neither
+//             does a web image whose type is in "Skip caption
 //             extensions", or any image with captions turned off, and those images keep their alt text.
-//             Turning the plugin off leaves the web images as Obsidian draws them, and turning it on again
-//             shows their captions without opening the note again
+//             A Markdown link to a file outside the vault (file:///…) shows its caption in Reading view
+//             too; <img> tags in indented code, after a code block that a list item or callout ends, or on
+//             two lines of a callout, are told from Markdown images; of a Markdown image and an <img> tag
+//             with the same address and alt text, the first gets the caption; an image another plugin draws
+//             for a code block gets none; a data: URL's type counts for "Skip caption extensions".
+//             Turning the plugin off leaves the web images as Obsidian draws them, also those scrolled out
+//             of view, and turning it on again shows their captions without opening the note again
+//   perf      (only when named) the post-processor's calls and time, long tasks and frame times while a
+//             long note of callouts and tables is opened and scrolled, in both views, captions on and off,
+//             and while keys are typed in Live Preview: in text, beside a web image, in a table's cell, and
+//             with the note open in Reading view beside it, with the time from each key to its frame
 //   general   settings put back, no uncaught errors
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
@@ -247,7 +258,21 @@
 	const modeRoot = (mode) => testLeaf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-preview-view" : ".markdown-source-view");
 	// A vault image's embed, not the embed of a note an image is in (![[note]])
 	const vaultEmbedOf = (img) => img.closest(".internal-embed:not(.markdown-embed)");
-	const fileOf = (img) => decodeURIComponent((vaultEmbedOf(img)?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
+	// A data: URL has no file name: the name it was made for
+	const dataNames = new Map();
+	// A path decoded, but for a "%" that encodes nothing, which an address may have of its own
+	const decodedPath = (path) => path.replace(/(?:%[\da-f]{2})+/gi, (encoded) => {
+		try {
+			return decodeURIComponent(encoded);
+		} catch {
+			return encoded;
+		}
+	});
+	const fileOf = (img) => {
+		const src = img.getAttribute("src") || "";
+		if (src.startsWith("data:")) return dataNames.get(src) || "";
+		return decodedPath((vaultEmbedOf(img)?.getAttribute("src") || src).split("?")[0]).split("/").pop();
+	};
 	// Obsidian may draw a Markdown link's image without an embed around it
 	const holder = (img) => img.closest(".image-embed") || vaultEmbedOf(img) || img;
 	// not CodeMirror's spacers beside each widget, which are <img> elements too
@@ -337,8 +362,9 @@
 		if (server) return;
 		const http = require("http");
 		server = http.createServer((req, res) => {
-			const match = /^\/([\w.-]+\.png)/.exec(req.url || "");
-			const data = match && webImages[match[1]];
+			// By its file name, decoded: an address may have folders, brackets, spaces and a "%" of its own
+			const name = decodedPath((req.url || "").split("?")[0]).split("/").pop();
+			const data = name && webImages[name];
 			if (!data) {
 				res.writeHead(404);
 				res.end();
@@ -353,8 +379,29 @@
 		});
 		port = server.address().port;
 	}
-	// A case's lines name a web image's address as {web}
-	const withWeb = (line) => line.replaceAll("{web}", `http://127.0.0.1:${port}`);
+	// Files on this device outside the vault, which a note links to with a file:/// address
+	const nodePath = require("path");
+	const OUTSIDE_DIR = nodePath.join(require("os").tmpdir(), "image-converter-e2e-outside");
+	const OUTSIDE_URL = require("url").pathToFileURL(OUTSIDE_DIR).href;
+	function writeOutside(file, buffer) {
+		const fs = require("fs");
+		fs.mkdirSync(OUTSIDE_DIR, { recursive: true });
+		fs.writeFileSync(nodePath.join(OUTSIDE_DIR, file), Buffer.from(buffer));
+	}
+	// Images written into the note as data: URLs, by name
+	const dataUrls = {};
+	function makeDataUrl(file, buffer) {
+		const url = `data:image/png;base64,${Buffer.from(buffer).toString("base64")}`;
+		dataUrls[file] = url;
+		dataNames.set(url, file);
+	}
+	// A case's lines name a web image's address as {web}, the folder outside the vault as {device}, and an
+	// image's data: URL as {data:name}
+	const withWeb = (line) =>
+		line
+			.replaceAll("{web}", `http://127.0.0.1:${port}`)
+			.replaceAll("{device}", OUTSIDE_URL)
+			.replace(/\{data:([\w.-]+)\}/g, (_, file) => dataUrls[file] || "");
 
 	// ---------- the cases
 
@@ -1083,7 +1130,349 @@
 		{ file: "cap-web-embedded.png", caption: "Embedded caption", width: 120 },
 		{ file: "cap-web-embedded-html.png", caption: "", width: 120, keepsAlt: "Embedded HTML alt", untouched: true },
 	];
+	// A backtick with no partner in its paragraph is a backtick, not inline code: inline code ends with its
+	// paragraph. Live Preview reads the whole note for a callout's images, and Reading view the callout's
+	// lines, so one stray backtick there once paired with the next backtick anywhere after it. The tags
+	// between were not counted, and got the caption an HTML tag never has: in the callout after it, and,
+	// as each pairing after it was shifted, between two ordinary code spans. A tag written in inline code
+	// was counted instead, which took its Markdown image's caption away. Its own note: the note above has
+	// code spans of its own
+	const STRAY_NOTE = [
+		"Press the ` key to open the console.",
+		"",
+		"> [!note] After a stray backtick",
+		'> <img src="{web}/cap-web-stray-html.png" alt="Stray HTML alt" width="120">',
+		"",
+		"Run `npm test` afterwards, then `x`.",
+		"",
+		"> [!note] Between two code spans",
+		'> <img src="{web}/cap-web-between-html.png" alt="Between HTML alt" width="120">',
+		"",
+		"And `y` after it.",
+		"",
+		"> [!note] Inline code after a stray backtick",
+		'> Inline code `<img src="{web}/cap-web-stray-code.png" alt="Stray code caption">` beside ![Stray code caption|120]({web}/cap-web-stray-code.png)',
+		"",
+		"> [!note] A stray backtick in the callout",
+		"> Press the ` key.",
+		">",
+		'> <img src="{web}/cap-web-stray-callout-html.png" alt="Stray callout HTML alt" width="120">',
+		">",
+		"> Run `npm test` afterwards.",
+	];
+	const STRAY_IMAGES = [
+		{ file: "cap-web-stray-html.png", caption: "", width: 120, keepsAlt: "Stray HTML alt", untouched: true },
+		{ file: "cap-web-between-html.png", caption: "", width: 120, keepsAlt: "Between HTML alt", untouched: true },
+		{ file: "cap-web-stray-code.png", caption: "Stray code caption", width: 120 },
+		{ file: "cap-web-stray-callout-html.png", caption: "", width: 120, keepsAlt: "Stray callout HTML alt", untouched: true },
+	];
+	// An image of a file on this device outside the vault, as `![caption](file:///…)`. Live Preview draws it
+	// as it draws a web image, and gives it its caption; Reading view gives it an app:// address, as it does
+	// an HTML <img> tag of the same file, which shows no caption
+	const DEVICE_NOTE = [
+		"![Device caption|120]({device}/cap-web-device.png)",
+		"",
+		'<img src="{device}/cap-web-device-html.png" alt="Device HTML alt" width="120">',
+		"",
+		"> [!note] In a callout",
+		"> ![Device callout caption|120]({device}/cap-web-device-callout.png)",
+		'> <img src="{device}/cap-web-device-callout-html.png" alt="Device callout HTML alt" width="120">',
+	];
+	const DEVICE_IMAGES = [
+		{ file: "cap-web-device.png", caption: "Device caption", width: 120, device: true },
+		{ file: "cap-web-device-html.png", caption: "", width: 120, keepsAlt: "Device HTML alt", untouched: true, device: true },
+		{ file: "cap-web-device-callout.png", caption: "Device callout caption", width: 120, device: true },
+		{ file: "cap-web-device-callout-html.png", caption: "", width: 120, keepsAlt: "Device callout HTML alt", untouched: true, device: true },
+	];
+	// <img> tags in code blocks that are not fenced, or whose fence is never closed: an indented code block,
+	// in a callout and in the note; a code block in a list item, which the next item ends; and one in a
+	// callout, which the callout's end closes. Obsidian shows the first ones as text, and draws the tags
+	// after the last ones. Live Preview reads the whole note for a callout's images. Notes of their own: an
+	// unclosed code block once hid every line after it
+	const INDENTED_NOTE = [
+		"> [!note] Indented code in a callout",
+		"> ![Indented caption|120]({web}/cap-web-indented.png)",
+		">",
+		'>     <img src="{web}/cap-web-indented.png" alt="Indented caption">',
+		"",
+		"Indented code in the note:",
+		"",
+		'    <img src="{web}/cap-web-indented-note.png" alt="Indented note caption">',
+		"",
+		"> [!note] The same image in a callout",
+		"> ![Indented note caption|120]({web}/cap-web-indented-note.png)",
+	];
+	const INDENTED_IMAGES = [
+		{ file: "cap-web-indented.png", caption: "Indented caption", width: 120 },
+		{ file: "cap-web-indented-note.png", caption: "Indented note caption", width: 120 },
+	];
+	const LIST_FENCE_NOTE = [
+		"- A list item with a code block",
+		"  ```html",
+		'  <img src="{web}/cap-web-list-code.png" alt="List code">',
+		'- The next item ends it: <img src="{web}/cap-web-list-html.png" alt="List HTML alt" width="120">',
+	];
+	const LIST_FENCE_IMAGES = [{ file: "cap-web-list-html.png", caption: "", width: 120, keepsAlt: "List HTML alt", untouched: true }];
+	const CALLOUT_FENCE_NOTE = [
+		"> [!note] A code block the callout's end closes",
+		"> ```",
+		"> code",
+		"",
+		"> [!note] After it",
+		'> <img src="{web}/cap-web-after-fence-html.png" alt="After fence HTML alt" width="120">',
+	];
+	const CALLOUT_FENCE_IMAGES = [{ file: "cap-web-after-fence-html.png", caption: "", width: 120, keepsAlt: "After fence HTML alt", untouched: true }];
+	// HTML that reading the note as one HTML document gets wrong: an <img> tag on two lines of a callout,
+	// whose second line starts with the callout's ">", and a <textarea> left open, after which an HTML
+	// document is text to its end
+	const SPLIT_TAG_NOTE = ["> [!note] A tag on two lines", '> <img src="{web}/cap-web-split-html.png"', '> alt="Split HTML alt" width="120">'];
+	const SPLIT_TAG_IMAGES = [{ file: "cap-web-split-html.png", caption: "", width: 120, keepsAlt: "Split HTML alt", untouched: true }];
+	const TEXTAREA_NOTE = ["A <textarea> left open, which Obsidian draws as a text box.", "", "> [!note] After it", '> <img src="{web}/cap-web-after-textarea-html.png" alt="After textarea HTML alt" width="120">'];
+	const TEXTAREA_IMAGES = [{ file: "cap-web-after-textarea-html.png", caption: "", width: 120, keepsAlt: "After textarea HTML alt", untouched: true }];
+	const TEXTAREA_CALLOUT_NOTE = [
+		"> [!note] A textarea left open in a callout",
+		"> Type here: <textarea>",
+		"",
+		"> [!note] After it",
+		'> <img src="{web}/cap-web-after-callout-textarea-html.png" alt="After callout textarea HTML alt" width="120">',
+		"",
+		"| A table | |",
+		"| --- | --- |",
+		"| <style> | text |",
+		"",
+		"> [!note] After a style tag in a table",
+		'> <img src="{web}/cap-web-after-style-html.png" alt="After style HTML alt" width="120">',
+	];
+	const TEXTAREA_CALLOUT_IMAGES = [
+		{ file: "cap-web-after-callout-textarea-html.png", caption: "", width: 120, keepsAlt: "After callout textarea HTML alt", untouched: true },
+		{ file: "cap-web-after-style-html.png", caption: "", width: 120, keepsAlt: "After style HTML alt", untouched: true },
+	];
+	// A Markdown image, then an HTML <img> tag with the same address and alt text: the first one is the
+	// Markdown image, which gets the caption. In a paragraph and in a callout
+	const SAME_NOTE = [
+		'![Same both|120]({web}/cap-web-same-both.png) <img src="{web}/cap-web-same-both.png" alt="Same both" width="120">',
+		"",
+		"> [!note] In a callout",
+		'> ![Same callout|120]({web}/cap-web-same-callout.png) <img src="{web}/cap-web-same-callout.png" alt="Same callout" width="120">',
+	];
+	const SAME_IMAGES = [
+		{ file: "cap-web-same-both.png", nth: 0, caption: "Same both", width: 120 },
+		{ file: "cap-web-same-both.png", nth: 1, caption: "", width: 120, keepsAlt: "Same both", untouched: true },
+		{ file: "cap-web-same-callout.png", nth: 0, caption: "Same callout", width: 120 },
+		{ file: "cap-web-same-callout.png", nth: 1, caption: "", width: 120, keepsAlt: "Same callout", untouched: true },
+	];
+	// The same image, address and alt text, as a Markdown image in a paragraph and an HTML <img> tag in a
+	// later callout, and the other way round. Live Preview renders a callout without saying where in the
+	// note it is: the callout's image was once matched with the paragraph's, the first in the note
+	const BLOCK_NOTE = [
+		"![Logo|80]({web}/cap-web-logo.png)",
+		"",
+		"> [!note] The logo as an HTML tag",
+		'> <img src="{web}/cap-web-logo.png" alt="Logo" width="80">',
+		"",
+		'<img src="{web}/cap-web-badge.png" alt="Badge" width="80">',
+		"",
+		"> [!note] The badge as a Markdown image",
+		"> ![Badge|80]({web}/cap-web-badge.png)",
+	];
+	const BLOCK_IMAGES = [
+		{ file: "cap-web-logo.png", nth: 0, caption: "Logo", width: 80 },
+		{ file: "cap-web-logo.png", nth: 1, caption: "", width: 80, keepsAlt: "Logo", untouched: true },
+		{ file: "cap-web-badge.png", nth: 0, caption: "", width: 80, keepsAlt: "Badge", untouched: true },
+		{ file: "cap-web-badge.png", nth: 1, caption: "Badge", width: 80 },
+	];
+	// An image another plugin draws for a code block, as a diagram plugin (Kroki, PlantUML) does: its alt
+	// text is no caption a link gives
+	const DIAGRAM_PLUGIN = "ic-e2e-diagram";
+	const DIAGRAM_NOTE = ["```ic-e2e-diagram", "{web}/cap-web-diagram.png", "```", "", "> [!note] In a callout", "> ```ic-e2e-diagram", "> {web}/cap-web-diagram-callout.png", "> ```"];
+	const DIAGRAM_IMAGES = [
+		{ file: "cap-web-diagram.png", caption: "", width: 120, keepsAlt: "Diagram alt", untouched: true },
+		{ file: "cap-web-diagram-callout.png", caption: "", width: 120, keepsAlt: "Diagram alt", untouched: true },
+	];
+	async function enableDiagramPlugin() {
+		const dir = `${app.vault.configDir}/plugins/${DIAGRAM_PLUGIN}`;
+		const { adapter } = app.vault;
+		if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+		const manifest = { id: DIAGRAM_PLUGIN, name: "Image converter e2e diagram", version: "1.0.0", minAppVersion: "1.0.0", description: "Draws an image for an ic-e2e-diagram code block, for the caption checks.", author: "e2e", isDesktopOnly: false };
+		await adapter.write(`${dir}/manifest.json`, JSON.stringify(manifest, null, 2));
+		await adapter.write(
+			`${dir}/main.js`,
+			[
+				'const { Plugin } = require("obsidian");',
+				"module.exports = class extends Plugin {",
+				"\tonload() {",
+				`\t\tthis.registerMarkdownCodeBlockProcessor("${DIAGRAM_PLUGIN}", (source, el) => {`,
+				'\t\t\tel.createEl("img", { attr: { src: source.trim(), alt: "Diagram alt", width: "120" } });',
+				"\t\t});",
+				"\t}",
+				"};",
+				"",
+			].join("\n")
+		);
+		await app.plugins.loadManifests();
+		// not saved: the vault's list of plugins stays as it was
+		await app.plugins.enablePlugin(DIAGRAM_PLUGIN);
+		await waitFor(() => app.plugins.plugins[DIAGRAM_PLUGIN], 4000);
+		// This plugin loaded again after it, as when the other plugin loads first: its code block
+		// processor then draws the image before this plugin's post-processor runs
+		await useSettings(SETTINGS);
+	}
+	async function disableDiagramPlugin() {
+		if (app.plugins.plugins[DIAGRAM_PLUGIN]) await app.plugins.disablePlugin(DIAGRAM_PLUGIN);
+	}
+	// data: URLs, whose type is in the URL, not in a file extension: "png" in Skip caption extensions hides
+	// their captions too
+	const DATA_NOTE = ["![Data caption|120]({data:cap-web-data.png})", "", "> [!note] In a callout", "> ![Data callout caption|120]({data:cap-web-data-callout.png})"];
+	const DATA_IMAGES = [
+		{ file: "cap-web-data.png", caption: "Data caption", width: 120, data: true },
+		{ file: "cap-web-data-callout.png", caption: "Data callout caption", width: 120, data: true },
+	];
+	// Footnotes, which Reading view draws in a section of their own at the end of the note, away from the
+	// lines they are written on: an inline one (^[…]) and a defined one ([^1]: …), and an HTML tag in one
+	const FOOTNOTE_NOTE = [
+		"Text with an inline footnote^[![Inline footnote caption|80]({web}/cap-web-foot-inline.png)] and a defined one[^1], and another[^2].",
+		"",
+		"[^1]: ![Footnote caption|80]({web}/cap-web-foot.png)",
+		'[^2]: <img src="{web}/cap-web-foot-html.png" alt="Footnote HTML alt" width="80">',
+	];
+	const FOOTNOTE_IMAGES = [
+		{ file: "cap-web-foot-inline.png", caption: "Inline footnote caption", width: 80 },
+		{ file: "cap-web-foot.png", caption: "Footnote caption", width: 80 },
+		{ file: "cap-web-foot-html.png", caption: "", width: 80, keepsAlt: "Footnote HTML alt", untouched: true },
+	];
+	// Markdown images Obsidian draws, as CommonMark reads them, which the plugin once did not read: an
+	// address with brackets in brackets, on the next line, and one with a "%" of its own, which Obsidian
+	// gives as "%25". In callouts, whose images Live Preview finds in the note
+	const FORMS_NOTE = [
+		"> [!note] An address with brackets in brackets",
+		"> ![Nested brackets caption|120]({web}/cap-web-fig(a(b)).png)",
+		"",
+		"> [!note] An address on the next line",
+		"> ![Next line caption|120](",
+		"> {web}/cap-web-next-line.png",
+		"> )",
+		"",
+		"> [!note] An address with a percent sign of its own",
+		"> ![Percent caption|120]({web}/100%/cap-web-percent%20sign.png)",
+	];
+	const FORMS_IMAGES = [
+		{ file: "cap-web-fig(a(b)).png", caption: "Nested brackets caption", width: 120 },
+		{ file: "cap-web-next-line.png", caption: "Next line caption", width: 120 },
+		{ file: "cap-web-percent sign.png", caption: "Percent caption", width: 120 },
+	];
+	// A reference-style image whose definition has its address on the next line. Obsidian reads no size
+	// in a reference-style image's alt text: the image is drawn as wide as it is
+	const REFERENCE_NOTE = ["> [!note] A reference whose address is on the next line of its definition", "> ![Reference caption][next-line-ref]", "", "[next-line-ref]:", "  {web}/cap-web-ref-next-line.png"];
+	const REFERENCE_IMAGES = [{ file: "cap-web-ref-next-line.png", caption: "Reference caption", width: 120, size: [120, 90] }];
+	// Code that once hid a Markdown image after it, which then got no caption: a stray backtick in a list
+	// item, which ends with its item, in a table cell, in a heading underlined with "===", and before a
+	// thematic break, in a callout and after one (which no line of the callout's goes on into); inline
+	// code ending in a backslash, which escapes nothing there; and a code block's line of backticks
+	// indented four spaces, which is code, not its end. And a Markdown image a backslash escapes, which is
+	// text, before an HTML <img> tag of its address and alt text. Live Preview reads the whole note for a
+	// callout's or a table's images
+	const CODE_NOTE = [
+		"> [!note] A stray backtick in a list item",
+		"> - Press ` to toggle",
+		"> - ![List item caption|120]({web}/cap-web-list-item.png)",
+		"> - Run `npm test`",
+		"",
+		"> [!note] A Windows path in inline code",
+		"> Root is `C:\\` and ![Windows path caption|120]({web}/cap-web-windows-path.png) then `x`.",
+		"",
+		"| Key | Image |",
+		"| --- | --- |",
+		"| ` | ![Table cell caption\\|120]({web}/cap-web-table-cell.png) |",
+		"| `x` | b |",
+		"",
+		"```markdown",
+		"- item",
+		"    ```js",
+		"    code",
+		"    ```",
+		"```",
+		"",
+		"> [!note] After a code block with an indented line of backticks",
+		"> ![After fence caption|120]({web}/cap-web-after-indented-fence.png)",
+		"",
+		"> [!note] A stray backtick in a heading",
+		"> Press the ` key",
+		"> ===",
+		"> ![After heading caption|120]({web}/cap-web-after-heading.png) then `x`.",
+		"",
+		"> [!note] A stray backtick before a thematic break",
+		"> Press the ` key",
+		"> ***",
+		"> ![After rule caption|120]({web}/cap-web-after-rule.png) then `x`.",
+		"",
+		"> [!note] A stray backtick before a thematic break after the callout",
+		"> Press the ` key",
+		"---",
+		"> [!note] After it",
+		"> ![After the callout's rule caption|120]({web}/cap-web-after-callout-rule.png) then `x`.",
+		"",
+		"> [!note] An escaped image, then an HTML tag of the same image",
+		'> \\![Escaped alt]({web}/cap-web-escaped.png) <img src="{web}/cap-web-escaped.png" alt="Escaped alt" width="120">',
+	];
+	const CODE_IMAGES = [
+		{ file: "cap-web-list-item.png", caption: "List item caption", width: 120 },
+		{ file: "cap-web-windows-path.png", caption: "Windows path caption", width: 120 },
+		{ file: "cap-web-table-cell.png", caption: "Table cell caption", width: 120 },
+		{ file: "cap-web-after-indented-fence.png", caption: "After fence caption", width: 120 },
+		{ file: "cap-web-after-heading.png", caption: "After heading caption", width: 120 },
+		{ file: "cap-web-after-rule.png", caption: "After rule caption", width: 120 },
+		{ file: "cap-web-after-callout-rule.png", caption: "After the callout's rule caption", width: 120 },
+		{ file: "cap-web-escaped.png", caption: "", width: 120, keepsAlt: "Escaped alt", untouched: true },
+	];
+	// An image another plugin draws before a Markdown image of its address, whose alt text is another:
+	// the first image of that address once took the Markdown image's caption
+	const DIAGRAM_SAME_NOTE = [
+		"> [!note] A diagram and a Markdown image of one address",
+		"> ```ic-e2e-diagram",
+		"> {web}/cap-web-plot.png",
+		"> ```",
+		"> ![Plot caption|120]({web}/cap-web-plot.png)",
+	];
+	const DIAGRAM_SAME_IMAGES = [
+		{ file: "cap-web-plot.png", nth: 0, caption: "", width: 120, keepsAlt: "Diagram alt", untouched: true },
+		{ file: "cap-web-plot.png", nth: 1, caption: "Plot caption", width: 120 },
+	];
+	const REVIEW_CASES = [
+		{ key: "web-footnotes", what: "web images in footnotes, inline and defined, and an HTML img tag in one", note: FOOTNOTE_NOTE, images: FOOTNOTE_IMAGES },
+		{ key: "web-device-file", what: "images of files on this device outside the vault, a Markdown link's and an HTML tag's", note: DEVICE_NOTE, images: DEVICE_IMAGES },
+		{ key: "web-indented-code", what: "HTML img tags in indented code, in a callout and in the note", note: INDENTED_NOTE, images: INDENTED_IMAGES },
+		// Live Preview shows the next item as code too, and draws no image there
+		{ key: "web-list-fence", what: "an HTML img tag in the list item after one whose code block it ends", note: LIST_FENCE_NOTE, images: LIST_FENCE_IMAGES, modes: ["reading"] },
+		{ key: "web-callout-fence", what: "an HTML img tag after a callout whose code block its end closes", note: CALLOUT_FENCE_NOTE, images: CALLOUT_FENCE_IMAGES },
+		{ key: "web-split-tag", what: "an HTML img tag on two lines of a callout", note: SPLIT_TAG_NOTE, images: SPLIT_TAG_IMAGES },
+		// Live Preview draws no image after a textarea or a style tag left open
+		{ key: "web-textarea", what: "an HTML img tag after a textarea left open", note: TEXTAREA_NOTE, images: TEXTAREA_IMAGES, modes: ["reading"] },
+		{ key: "web-textarea-callout", what: "HTML img tags after a textarea left open in a callout, and a style tag in a table", note: TEXTAREA_CALLOUT_NOTE, images: TEXTAREA_CALLOUT_IMAGES, modes: ["reading"] },
+		{ key: "web-same-in-paragraph-and-callout", what: "the same image as a Markdown image in a paragraph and an HTML img tag in a callout, and the other way round", note: BLOCK_NOTE, images: BLOCK_IMAGES },
+		{ key: "web-same-address-alt", what: "a Markdown image, then an HTML img tag with the same address and alt text", note: SAME_NOTE, images: SAME_IMAGES },
+		{ key: "web-other-plugin", what: "an image another plugin draws for a code block", note: DIAGRAM_NOTE, images: DIAGRAM_IMAGES, setup: enableDiagramPlugin, teardown: disableDiagramPlugin },
+		{ key: "web-other-plugin-same-address", what: "an image another plugin draws, then a Markdown image of its address with other alt text", note: DIAGRAM_SAME_NOTE, images: DIAGRAM_SAME_IMAGES, setup: enableDiagramPlugin, teardown: disableDiagramPlugin },
+		{ key: "web-markdown-forms", what: "Markdown images whose address has brackets in brackets, is on the next line, or has a percent sign of its own", note: FORMS_NOTE, images: FORMS_IMAGES },
+		// Live Preview draws no image for it
+		{ key: "web-reference-next-line", what: "a reference-style image whose definition has its address on the next line", note: REFERENCE_NOTE, images: REFERENCE_IMAGES, modes: ["reading"] },
+		{ key: "web-code-boundaries", what: "Markdown images after code that ends with its list item, table cell, heading, thematic break or backslash, or an indented line of backticks, and an escaped image", note: CODE_NOTE, images: CODE_IMAGES },
+		{ key: "web-data-url", what: "web images written as data: URLs", note: DATA_NOTE, images: DATA_IMAGES },
+		{
+			key: "web-data-url-skipped",
+			what: "png in Skip caption extensions: data: URL images of PNG files show no caption",
+			settings: { skipCaptionExtensions: "icns, png" },
+			note: DATA_NOTE,
+			images: DATA_IMAGES.map((i) => ({ ...i, caption: "", keepsAlt: i.caption })),
+		},
+	];
 	const WEB_CASES = [
+		...REVIEW_CASES,
+		{
+			key: "web-stray-backtick",
+			what: "a backtick with no partner, before HTML img tags and inline code",
+			note: STRAY_NOTE,
+			images: STRAY_IMAGES,
+		},
 		{
 			key: "web-captions",
 			what: "web images with and without a caption, beside a vault image",
@@ -1107,17 +1496,31 @@
 	async function webCase(c, mode) {
 		const ctx = { suite: "web", mode: modeName(mode), case: c.key, what: c.what };
 		setStatus(`web · ${ctx.mode} · ${c.key}`);
-		for (const i of WEB_IMAGES.filter((x) => x.vault)) await ensureBinary(`${IMG}/${i.file}`, await drawPng(800, 600, 200));
+		for (const i of c.images.filter((x) => x.vault)) await ensureBinary(`${IMG}/${i.file}`, await drawPng(800, 600, 200));
 		await startWebServer();
 		let hue = 30;
-		for (const i of WEB_IMAGES.filter((x) => !x.vault)) {
-			webImages[i.file] = await drawPng(...(i.size || [800, 600]), hue);
+		for (const i of c.images.filter((x) => !x.vault)) {
+			// data: URLs are written into the note: small ones
+			const png = await drawPng(...(i.size || (i.data ? [240, 180] : [800, 600])), hue);
+			if (i.device) writeOutside(i.file, png);
+			else if (i.data) makeDataUrl(i.file, png);
+			else webImages[i.file] = png;
 			hue += 41;
 		}
 		await writeEmbeddedNote();
-		const path = `${DIR}/${c.key}.md`;
-		await openNote(path, ["# Web image captions", "", `${c.what}.`, "", ...WEB_NOTE.map(withWeb), "", "Text after the images.", ""].join("\n"), mode);
+		if (c.setup) await c.setup();
+		try {
+			const path = `${DIR}/${c.key}.md`;
+			await openNote(path, ["# Web image captions", "", `${c.what}.`, "", ...(c.note || WEB_NOTE).map(withWeb), "", "Text after the images.", ""].join("\n"), mode);
+			await checkWebImages(c, mode, ctx);
+			const percent = findImg(mode, "cap-web-percent sign.png");
+			if (percent) REPORT.notes.push(`${c.key} (${ctx.mode}): the percent sign's image is drawn as ${percent.getAttribute("src")}`);
+		} finally {
+			if (c.teardown) await c.teardown();
+		}
+	}
 
+	async function checkWebImages(c, mode, ctx) {
 		for (const i of c.images) {
 			const ictx = { ...ctx, case: `${c.key} · ${i.file}${i.nth ? ` (#${i.nth + 1})` : ""}` };
 			const img = await imageReady(mode, i.file, i.nth || 0);
@@ -1143,7 +1546,10 @@
 				rec(ictx, "the image keeps its alt text", alt === wantAlt, alt, wantAlt);
 			}
 			if (i.caption) {
-				const after = getComputedStyle(holder(el), "::after");
+				// Once the image has loaded: before, the caption keeps its own width (#372). Obsidian may
+				// have drawn the image again meanwhile, which loads again
+				await waitFor(() => now()?.closest(".image-converter-image-loaded"), 2500, 50);
+				const after = getComputedStyle(holder(now() || el), "::after");
 				const captionW = R1(parseFloat(after.width));
 				rec(ictx, "the caption is as wide as the image", Math.abs(captionW - imageW) <= 1, `${captionW}px`, `${imageW}px`);
 				const below = R1(holder(el).getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
@@ -1169,15 +1575,23 @@
 
 	// Reading view, with the note open: turning the plugin off leaves its web images as Obsidian draws
 	// them, and turning it on again shows their captions, without the note being opened again
-	async function webOffAndOnCase() {
+	// With `firstLine`, the image is on the note's first line: a section of no text there once looked like
+	// the note's, and the image's caption was not drawn
+	async function webOffAndOnCase(firstLine = false) {
 		const mode = "reading";
 		const file = "cap-web-shown.png";
-		const ctx = { suite: "web", mode: modeName(mode), case: "web-plugin-off-and-on", what: "the plugin turned off, then on again, with the note open" };
+		const ctx = {
+			suite: "web",
+			mode: modeName(mode),
+			case: firstLine ? "web-plugin-off-and-on-first-line" : "web-plugin-off-and-on",
+			what: `the plugin turned off, then on again, with the note open${firstLine ? ", its image on the note's first line" : ""}`,
+		};
 		setStatus(`web · ${ctx.mode} · ${ctx.case}`);
 		await useSettings(SETTINGS);
 		await startWebServer();
 		await writeEmbeddedNote();
-		await openNote(`${DIR}/web-off-and-on.md`, ["# Web image captions", "", `${ctx.what}.`, "", ...WEB_NOTE.map(withWeb), ""].join("\n"), mode);
+		const header = firstLine ? [] : ["# Web image captions", "", `${ctx.what}.`, ""];
+		await openNote(`${DIR}/${ctx.case}.md`, [...header, ...WEB_NOTE.map(withWeb), ""].join("\n"), mode);
 		const captionOf = () => {
 			const img = findImg(mode, file);
 			return img ? drawnCaption(img) : "(no image)";
@@ -1203,11 +1617,58 @@
 		rec(ctx, "turned on again, the caption drawn without opening the note again", after === "Web caption", after || "none", "Web caption");
 	}
 
+	// Reading view keeps the sections of a long note that are out of view, but not in the page. The plugin
+	// turned off while its captioned web image is scrolled away: scrolled back, the image is as Obsidian
+	// draws it, with nothing the plugin added
+	async function webOffScrolledCase() {
+		const mode = "reading";
+		const file = "cap-web-shown.png";
+		const ctx = { suite: "web", mode: modeName(mode), case: "web-plugin-off-scrolled", what: "the plugin turned off while its captioned web image is scrolled out of view" };
+		setStatus(`web · ${ctx.mode} · ${ctx.case}`);
+		await useSettings(SETTINGS);
+		await startWebServer();
+		webImages[file] = webImages[file] || (await drawPng(800, 600, 30));
+		const filler = Array.from({ length: 400 }, (_, n) => [`Paragraph ${n + 1} of the text after the image, long enough to be a line of its own in the note.`, ""]).flat();
+		await openNote(`${DIR}/web-off-scrolled.md`, ["# Web image captions", "", `${ctx.what}.`, "", "![Web caption|200]({web}/cap-web-shown.png)", "", ...filler, "The end."].map(withWeb).join("\n"), mode);
+		const captionOf = () => {
+			const img = findImg(mode, file);
+			return img ? drawnCaption(img) : "(no image)";
+		};
+		await imageReady(mode, file);
+		const before = (await waitFor(() => captionOf() === "Web caption", 2500, 50)) ? "Web caption" : captionOf();
+		rec(ctx, "the caption drawn, with the plugin on", before === "Web caption", before || "none", "Web caption");
+		const drawn = findImg(mode, file);
+		const scroller = scrollerOf(mode);
+		scroller.scrollTop = scroller.scrollHeight;
+		await settle();
+		const away = await waitFor(() => !drawn?.isConnected, 2000);
+		REPORT.notes.push(`web-plugin-off-scrolled: scrolled to the end, the image ${away ? "is out of the page" : "is still in the page"}`);
+
+		await app.plugins.disablePlugin(ID);
+		await wait(300);
+		scroller.scrollTop = 0;
+		await settle();
+		await imageReady(mode, file);
+		const left = modeRoot(mode)?.querySelectorAll("[data-image-converter-caption-wrapper], .image-converter-web-embed").length ?? 0;
+		rec(ctx, "scrolled back with the plugin off, nothing it added is left", left === 0, left ? `${left} elements` : "nothing", "nothing");
+		const img = findImg(mode, file);
+		const parent = img ? img.parentElement?.tagName.toLowerCase() : "no image";
+		rec(ctx, "scrolled back with the plugin off, the image is as Obsidian draws it", parent === "p", parent === "p" ? "in its paragraph" : `in ${parent}`, "in its paragraph");
+
+		await app.plugins.enablePlugin(ID);
+		await waitFor(() => plugin()?.contextMenu, 8000);
+		await imageReady(mode, file);
+		const after = (await waitFor(() => captionOf() === "Web caption", 3000, 50)) ? "Web caption" : captionOf();
+		rec(ctx, "turned on again, the caption drawn", after === "Web caption", after || "none", "Web caption");
+	}
+
 	async function webSuite() {
 		await ensureFolder(IMG);
 		let current = null;
-		for (const c of WEB_CASES) {
-			for (const mode of ["lp", "reading"]) {
+		// --cases: only the cases named
+		const chosen = (key) => !OPTS.cases || OPTS.cases.includes(key);
+		for (const c of WEB_CASES.filter((x) => chosen(x.key))) {
+			for (const mode of c.modes || ["lp", "reading"]) {
 				try {
 					const settings = { ...SETTINGS, ...(c.settings || {}) };
 					if (JSON.stringify(settings) !== JSON.stringify(current)) {
@@ -1222,10 +1683,312 @@
 				}
 			}
 		}
+		for (const [key, run] of [
+			["web-plugin-off-and-on", () => webOffAndOnCase()],
+			["web-plugin-off-and-on-first-line", () => webOffAndOnCase(true)],
+			["web-plugin-off-scrolled", webOffScrolledCase],
+		].filter(([key]) => chosen(key))) {
+			try {
+				await run();
+			} catch (error) {
+				rec({ suite: "web", mode: "Reading view", case: key }, "no error", false, String(error?.stack || error), "no error");
+			}
+		}
+		await useSettings(SETTINGS);
+	}
+
+	// ---------- speed: a long note of callouts and tables with captioned web images
+	//
+	// Live Preview renders a callout or a table, and Reading view each section, through the post-processor,
+	// which reads the note to tell a Markdown image from an HTML <img> tag. Each note is opened, then
+	// scrolled from top to bottom, in each view, with captions on and off. The figures: the post-processor's
+	// calls and time, the caption observer's, tasks of 50ms or more, and frame times while scrolling. Not
+	// checks: compare them before and after a change.
+
+	const PERF_FILLER = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.";
+	function perfNote(parts) {
+		const lines = ["# Caption speed", ""];
+		for (let n = 1; n <= parts; n++) {
+			lines.push(
+				`## Part ${n}`,
+				"",
+				PERF_FILLER,
+				PERF_FILLER,
+				PERF_FILLER,
+				"",
+				`> [!note] Callout ${n}`,
+				`> ![Perf caption ${n}|120]({web}/cap-perf.png?n=${n})`,
+				`> <img src="{web}/cap-perf-html.png?n=${n}" alt="Perf HTML ${n}" width="120">`,
+				"",
+				"| Image | Text |",
+				"| --- | --- |",
+				`| ![Perf table ${n}\\|80]({web}/cap-perf.png?t=${n}) | ${PERF_FILLER.slice(0, 60)} |`,
+				"",
+				`Some \`inline code\`, a %%comment%% and a ![Perf inline ${n}|80]({web}/cap-perf.png?p=${n}) in a paragraph.`,
+				""
+			);
+		}
+		return lines;
+	}
+
+	const median = (values) => {
+		const sorted = [...values].sort((a, b) => a - b);
+		return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : 0;
+	};
+	const pct = (values, p) => {
+		const sorted = [...values].sort((a, b) => a - b);
+		return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : 0;
+	};
+
+	// Measures what happens while `action` runs: the caption manager's calls, long tasks and frames
+	async function measure(action) {
+		const stats = { wrapCalls: 0, wrapMs: 0, wrapMaxMs: 0, observerCalls: 0, observerMs: 0, longTasks: 0, longTaskMs: 0, longTaskMaxMs: 0 };
+		const manager = plugin()?.captionManager;
+		const restore = [];
+		const timed = (name, onCall, enter = () => {}, leave = () => {}) => {
+			if (!manager || typeof manager[name] !== "function") return;
+			const original = manager[name];
+			manager[name] = function (...args) {
+				const t = performance.now();
+				enter();
+				try {
+					return original.apply(this, args);
+				} finally {
+					leave();
+					onCall(performance.now() - t);
+				}
+			};
+			restore.push(() => delete manager[name]);
+		};
+		// The post-processor, and the work it leaves for the next frame in Live Preview (wrapImages, once the
+		// block is in the editor), which runs inside it in Reading view and is counted there
+		let inside = 0;
+		timed("wrapWebImages", (ms) => {
+			stats.wrapCalls++;
+			stats.wrapMs += ms;
+			stats.wrapMaxMs = Math.max(stats.wrapMaxMs, ms);
+		}, () => inside++, () => inside--);
+		timed("wrapImages", (ms) => {
+			if (inside > 0) return;
+			stats.wrapMs += ms;
+			stats.wrapMaxMs = Math.max(stats.wrapMaxMs, ms);
+		});
+		timed("handleMutations", (ms) => {
+			stats.observerCalls++;
+			stats.observerMs += ms;
+		});
+		const observer = new PerformanceObserver((list) => {
+			for (const entry of list.getEntries()) {
+				stats.longTasks++;
+				stats.longTaskMs += entry.duration;
+				stats.longTaskMaxMs = Math.max(stats.longTaskMaxMs, entry.duration);
+			}
+		});
+		observer.observe({ entryTypes: ["longtask"] });
+		// Each key's events, from the key press to the frame that shows it, as Chromium measures them
+		stats.keyEvents = 0;
+		stats.keyEventMaxMs = 0;
+		stats.keyEventsOver50 = 0;
+		const events = new PerformanceObserver((list) => {
+			for (const entry of list.getEntries()) {
+				if (!/^key|input/.test(entry.name)) continue;
+				stats.keyEvents++;
+				stats.keyEventMaxMs = Math.max(stats.keyEventMaxMs, entry.duration);
+				if (entry.duration > 50) stats.keyEventsOver50++;
+			}
+		});
+		events.observe({ type: "event", durationThreshold: 16 });
+		const frameTimes = [];
+		let last = performance.now();
+		let framing = true;
+		const onFrame = (t) => {
+			if (!framing) return;
+			frameTimes.push(t - last);
+			last = t;
+			requestAnimationFrame(onFrame);
+		};
+		requestAnimationFrame(onFrame);
+		const t0 = performance.now();
+		let latencies = [];
 		try {
-			await webOffAndOnCase();
-		} catch (error) {
-			rec({ suite: "web", mode: "Reading view", case: "web-plugin-off-and-on" }, "no error", false, String(error?.stack || error), "no error");
+			const done = await action();
+			if (typeof done === "object" && done) {
+				stats.steps = done.steps;
+				latencies = done.latencies || [];
+			} else stats.steps = done;
+		} finally {
+			stats.wallMs = performance.now() - t0;
+			framing = false;
+			await wait(50);
+			events.takeRecords?.();
+			events.disconnect();
+			observer.takeRecords().forEach((entry) => {
+				stats.longTasks++;
+				stats.longTaskMs += entry.duration;
+				stats.longTaskMaxMs = Math.max(stats.longTaskMaxMs, entry.duration);
+			});
+			observer.disconnect();
+			restore.forEach((undo) => undo());
+		}
+		stats.frames = frameTimes.length;
+		stats.frameP95Ms = pct(frameTimes, 0.95);
+		stats.frameMaxMs = frameTimes.length ? Math.max(...frameTimes) : 0;
+		stats.slowFrames = frameTimes.filter((ms) => ms > 50).length;
+		// Typing: from each key sent to the next frame drawn
+		stats.keyP95Ms = pct(latencies, 0.95);
+		stats.keyMaxMs = latencies.length ? Math.max(...latencies) : 0;
+		return stats;
+	}
+
+	// ---------- typing, in Live Preview: keys sent as the keyboard sends them, a fast typist's pace
+	const PERF_TYPED = "quick brown fox jumps over the lazy dog ";
+	async function typeKey(char) {
+		const code = char === " " ? "Space" : `Key${char.toUpperCase()}`;
+		const keyCode = char === " " ? 32 : char.toUpperCase().charCodeAt(0);
+		await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: char, code, text: char, unmodifiedText: char, windowsVirtualKeyCode: keyCode });
+		await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: char, code, windowsVirtualKeyCode: keyCode });
+	}
+	async function typeText(text) {
+		const latencies = [];
+		for (const char of text) {
+			const t0 = performance.now();
+			await typeKey(char);
+			await frames(1);
+			latencies.push(performance.now() - t0);
+			await wait(40);
+		}
+		// What typing sets off afterwards: Obsidian's save, a Reading view beside it drawn again
+		await wait(2500);
+		return { steps: text.length, latencies };
+	}
+	// The perf note's lines: two lines of title, then 16 lines a part
+	const PART_LINES = 16;
+	const perfLine = (part, offset) => 2 + (part - 1) * PART_LINES + offset;
+	// The text cursor at the end of a line, the line in the middle of the view
+	async function cursorAtEnd(line) {
+		const { editor } = testLeaf.view;
+		const ch = editor.getLine(line).length;
+		editor.setCursor({ line, ch });
+		editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch } }, true);
+		editor.focus();
+		await frames(3);
+		await wait(400);
+	}
+	// Types, then checks the note holds what was typed on that line
+	async function typeOnLine(line, label) {
+		const typed = await typeText(PERF_TYPED);
+		const got = testLeaf.view.editor.getLine(line);
+		if (!got.includes(PERF_TYPED.trim())) REPORT.notes.push(`perf ${label}: the typing did not reach line ${line + 1}: ${JSON.stringify(got.slice(0, 80))}`);
+		return typed;
+	}
+	// Each a function of the note's middle part: makes ready, then types
+	const TYPING = {
+		// at the end of a line of text, a callout and a table below it in view
+		type: async (part) => {
+			const line = perfLine(part, 4);
+			await cursorAtEnd(line);
+			return () => typeOnLine(line, "type");
+		},
+		// at the end of a line with a web image on it
+		"type-img": async (part) => {
+			const line = perfLine(part, 14);
+			await cursorAtEnd(line);
+			return () => typeOnLine(line, "type-img");
+		},
+		// in a table's cell, beside a cell with a web image
+		"type-table": async (part) => {
+			const line = perfLine(part, 12);
+			await cursorAtEnd(perfLine(part, 4));
+			const cell = [...(modeRoot("lp")?.querySelectorAll("img") || [])].find((img) => img.getAttribute("alt") === `Perf table ${part}`)?.closest("tr")?.querySelectorAll("td")[1];
+			if (!cell) {
+				REPORT.notes.push(`perf type-table: no table cell for part ${part}`);
+				return null;
+			}
+			cell.scrollIntoView({ block: "center" });
+			await frames(2);
+			await clickEl(cell);
+			await wait(400);
+			return () => typeOnLine(line, "type-table");
+		},
+		// at the end of a line with a web image, the same note open in Reading view beside, at that line
+		"type-split": async (part, path) => {
+			const line = perfLine(part, 14);
+			const beside = app.workspace.createLeafBySplit(testLeaf, "vertical");
+			await beside.setViewState({ type: "markdown", state: { file: path, mode: "preview" } });
+			await wait(1500);
+			beside.view.previewMode?.applyScroll?.(line - 6);
+			await wait(800);
+			app.workspace.setActiveLeaf(testLeaf, { focus: true });
+			await cursorAtEnd(line);
+			return async () => {
+				try {
+					return await typeOnLine(line, "type-split");
+				} finally {
+					beside.detach();
+				}
+			};
+		},
+	};
+
+	// From top to bottom, half a screen a step, as a quick scroll does
+	async function scrollThrough(mode) {
+		const scroller = scrollerOf(mode);
+		scroller.scrollTop = 0;
+		await frames(3);
+		let steps = 0;
+		let stuck = 0;
+		while (steps < 3000 && stuck < 5) {
+			const before = scroller.scrollTop;
+			scroller.scrollTop = before + Math.round(scroller.clientHeight * 0.5);
+			await frames(2);
+			steps++;
+			stuck = scroller.scrollTop <= before + 1 ? stuck + 1 : 0;
+		}
+		await frames(3);
+		return steps;
+	}
+
+	async function perfSuite() {
+		await ensureFolder(DIR);
+		await startWebServer();
+		webImages["cap-perf.png"] = await drawPng(240, 180, 90);
+		webImages["cap-perf-html.png"] = await drawPng(240, 180, 250);
+		const parts = OPTS.perfParts || 150;
+		const text = perfNote(parts).map(withWeb).join("\n");
+		const runs = OPTS.perfRuns || 3;
+		// --perf-scenarios: open, scroll, type (each typing scenario), or one typing scenario by name
+		const wanted = OPTS.perfScenarios || ["open", "scroll", "type"];
+		const typing = Object.keys(TYPING).filter((name) => wanted.includes(name) || wanted.includes("type"));
+		const path = `${DIR}/perf.md`;
+		const middle = Math.ceil(parts / 2);
+		REPORT.perf = { parts, noteChars: text.length, noteLines: text.split("\n").length, runs, results: [] };
+		for (const captions of [true, false]) {
+			await useSettings({ ...SETTINGS, enableImageCaptions: captions });
+			for (const mode of ["lp", "reading"]) {
+				const scenarios = [...["open", "scroll"].filter((name) => wanted.includes(name)), ...(mode === "lp" ? typing : [])];
+				if (scenarios.length === 0) continue;
+				const samples = Object.fromEntries(scenarios.map((name) => [name, []]));
+				for (let run = 0; run < runs; run++) {
+					setStatus(`perf · ${modeName(mode)} · captions ${captions ? "on" : "off"} · run ${run + 1}`);
+					const opened = await measure(() => openNote(path, text, mode));
+					if (samples.open) samples.open.push(opened);
+					await wait(300);
+					if (samples.scroll) samples.scroll.push(await measure(() => scrollThrough(mode)));
+					for (const name of typing.filter(() => mode === "lp")) {
+						setStatus(`perf · ${modeName(mode)} · captions ${captions ? "on" : "off"} · run ${run + 1} · ${name}`);
+						// Each on a note as written: the typing before it is gone
+						await openNote(path, text, mode);
+						const type = await TYPING[name](middle, path);
+						if (type) samples[name].push(await measure(type));
+					}
+				}
+				for (const [scenario, list] of Object.entries(samples)) {
+					if (list.length === 0) continue;
+					const keys = Object.keys(list[0]);
+					const med = Object.fromEntries(keys.map((key) => [key, Math.round(median(list.map((s) => s[key])) * 10) / 10]));
+					REPORT.perf.results.push({ mode: modeName(mode), captions: captions ? "on" : "off", scenario, median: med, samples: list });
+				}
+			}
 		}
 		await useSettings(SETTINGS);
 	}
@@ -1273,11 +2036,13 @@
 			}
 			app.customCss.setTheme("");
 			await useSettings(SETTINGS);
-			const runs = (suite) => !OPTS.suites || OPTS.suites.includes(suite);
+			// perf only when asked for: it takes longer than the others together
+			const runs = (suite) => (OPTS.suites ? OPTS.suites.includes(suite) : suite !== "perf");
 			if (runs("menu")) await menuSuite();
 			if (runs("keys")) await keysSuite();
 			if (runs("width")) await widthSuite();
 			if (runs("web")) await webSuite();
+			if (runs("perf")) await perfSuite();
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {
