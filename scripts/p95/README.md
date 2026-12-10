@@ -4,7 +4,7 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Five checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Six checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
@@ -12,6 +12,7 @@ npm run test:image-resizer   # the image resizer (about two minutes)
 npm run test:context-menu    # the right-click menu (about a minute)
 npm run test:variables       # the folder variables, {counter}, the drop/paste dialogs and names that start with a dot (about two minutes)
 npm run test:captions        # the right-click menu's caption and size fields, captioned images' width, and web images' captions (about three minutes)
+npm run test:drop-paste      # "Convert images" and the drop/paste commands (about half a minute)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -163,6 +164,26 @@ npm run test:variables -- --plugin-dir /tmp/ic-1.5.7 --no-fail
 | `general` | The plugin's settings put back, and no uncaught errors. |
 
 The folder variables depend on where the note is, so the test notes are in the vault root and in top-level folders, all named `IC Variables …`, and the counter's are in `IC Counter`. Each run deletes them and the folders it saves to (`IC Attachments`, `IC Out`, `IC Counter Images`) first, and leaves them afterwards to look at. The presets it uses are added to the plugin's settings in memory only, and the settings and the clipboard are put back afterwards. Each run writes `_pi/variables/report.json` in the test vault and keeps the one before as `report.previous.json`.
+
+## Drop/paste, end to end
+
+`drop-paste/run.mjs` checks, in a real Obsidian, the **Convert images** setting and the plugin's three drop/paste commands: **Toggle drop/paste**, **Toggle conversion on drop/paste** and **Skip conversion for next drop/paste**. It pastes as the variables checks do, with the system clipboard and `webContents.paste()`, drops files with the DevTools protocol, and runs the commands as the command palette does. The pasted or dropped image is a PNG 320 pixels wide, and the conversion preset makes it a WEBP 100 pixels wide, so whether an image was converted shows in its format and its width. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`.
+
+```bash
+npm run test:drop-paste
+npm run test:drop-paste -- --skip-build
+npm run test:drop-paste -- --suites skip,window --skip-build
+```
+
+| Suite | What it checks |
+|---|---|
+| `convert` | With **Convert images** on, a pasted image is saved as a WEBP 100 pixels wide. **Toggle conversion on drop/paste** says conversion is off, saves the setting, and the settings tab then shows **Convert images** off. A pasted image is then saved as a PNG 320 pixels wide, a dropped one byte for byte, in the folder preset's folder, under the filename preset's name, and the note links it. The command then says conversion is on. |
+| `skip` | **Skip conversion for next drop/paste** says the next drop or paste is skipped. Both images of the next drop are saved as they are, byte for byte, the drop says it was skipped, and the paste after it is converted. |
+| `window` | **Show window** set to always, with **Convert images** off: the preset window's format and quality are disabled and its link is not, the format's heading says conversion is off, and so does the summary. **Apply** saves the image as it is. |
+| `off` | **Toggle drop/paste** says drop/paste is off. A paste is then left to Obsidian, which saves it as `Pasted image <date>.png` outside the plugin's folder. The command then turns drop/paste on again. |
+| `general` | The plugin's settings put back, and no uncaught errors. |
+
+The test notes are in `IC Drop Paste`, and their images go to `IC Drop Paste Images`. Each run deletes both first, and leaves them afterwards to look at, but deletes the image Obsidian saves itself. Each case turns the plugin off and on first, so it starts as Obsidian does. A dialog left open is closed first, as it would take the first paste. The presets it uses are added to the plugin's settings in memory only, and the settings and the clipboard are put back afterwards. Each run writes `_pi/drop-paste/report.json` in the test vault and keeps the one before as `report.previous.json`. Against 1.5.12, which has neither the setting nor the commands, every case fails except the first, a converted paste.
 
 ## Captions, end to end
 
