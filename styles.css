@@ -2343,10 +2343,13 @@ button.image-converter-encoder-detected:hover,
 	position: fixed;
 	display: flex;
 	flex-direction: column;
-	/* Centred; Crop.ts sets the width and height */
+	/* Centred, and the same size for every image: the largest dialog Obsidian
+	   allows. The image is scaled to fit inside it */
 	top: 50%;
 	left: 50%;
 	transform: translate(-50%, -50%);
+	width: var(--dialog-max-width, 80vw);
+	height: var(--dialog-max-height, 85vh);
 	border-radius: var(--radius-m);
 	padding: 0;
 	overflow: hidden;
@@ -2388,6 +2391,8 @@ button.image-converter-encoder-detected:hover,
 	display: grid;
 	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 	place-items: center;
+	/* For the cqw and cqh below */
+	container-type: size;
 }
 
 .crop-tool-modal .crop-original-image {
@@ -2395,6 +2400,13 @@ button.image-converter-encoder-detected:hover,
 	max-height: 100%;
 	object-fit: contain;
 	display: block;
+}
+
+/* Turned a quarter, the image shows as tall as it is wide: its width must fit
+   the crop area's height, and its height the area's width */
+.crop-tool-modal .crop-original-image.is-quarter-turned {
+	max-width: 100cqh;
+	max-height: 100cqw;
 }
 
 /* Remove the separate overlay div since we're using box-shadow */
@@ -2781,11 +2793,12 @@ button.image-converter-encoder-detected:hover,
 
 /* Mobile-specific styles */
 @media screen and (max-width: 768px) {
+	/* The whole window, but for a margin */
 	.crop-tool-modal .modal {
-		width: calc(100% - var(--size-4-4));
-		height: calc(100% - var(--size-4-4));
-		max-height: 90vh;
-		margin: var(--size-4-2);
+		width: calc(100vw - var(--size-4-4));
+		height: calc(100vh - var(--size-4-4));
+		max-width: none;
+		max-height: none;
 	}
 
 	.crop-tool-modal .crop-modal-header {

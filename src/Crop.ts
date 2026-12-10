@@ -25,21 +25,7 @@ type SupportedImageFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 export class Crop extends Modal {
 	private componentContainer = new Component();
 
-	private readonly MODAL_PADDING = 16;
-	private readonly HEADER_HEIGHT = 60;
-	private readonly FOOTER_HEIGHT = 60;
-	private readonly ASPECT_RATIO_HEIGHT = 80;
-	
-	// Calculate total chrome height (all UI elements except image)
-	private readonly CHROME_HEIGHT = this.HEADER_HEIGHT + this.FOOTER_HEIGHT + this.ASPECT_RATIO_HEIGHT;
-	
-	// Minimum dimensions
-	private readonly MIN_WIDTH = 320;
-	private readonly MIN_HEIGHT = 400;
-
-	private readonly STATIC_DESKTOP_WIDTH_RATIO = 0.9; // 80% of window width
-	private readonly STATIC_DESKTOP_HEIGHT_RATIO = 0.9; // 80% of window height
-
+	// The dialog is the same size for every image (styles.css): the image is scaled to fit inside it.
 
     private imageFile: TFile;
     private originalArrayBuffer: ArrayBuffer | null = null;
@@ -340,7 +326,6 @@ export class Crop extends Modal {
         
         return new Promise<void>((resolve, reject) => {
             this.originalImage.onload = () => {
-				this.adjustModalSize();
 				this.currentPanX = 0;
 				this.currentPanY = 0;
 
@@ -354,60 +339,7 @@ export class Crop extends Modal {
         });
     }
 
-	private adjustModalSize() {
-		if (!this.originalImage) return;
-	
-		const modalElement = this.containerEl.querySelector('.modal') as HTMLElement;
-		if (!modalElement) return;
-	
-		const isMobile = window.innerWidth <= 768;
-		
-		// Get image dimensions
-		const imgWidth = this.originalImage.naturalWidth;
-		const imgHeight = this.originalImage.naturalHeight;
-		const imgAspectRatio = imgWidth / imgHeight;
-	
-		let modalWidth, modalHeight;
-	
-		if (isMobile) {
-			// Mobile layout: full width with padding
-			modalWidth = window.innerWidth - (this.MODAL_PADDING * 2);
-			modalHeight = Math.min(
-				window.innerHeight - (this.MODAL_PADDING * 2),
-				modalWidth / imgAspectRatio + this.CHROME_HEIGHT
-			);
-		} else {
-			// Desktop layout: static size at 80% of window
-			modalWidth = window.innerWidth * this.STATIC_DESKTOP_WIDTH_RATIO;
-			modalHeight = window.innerHeight * this.STATIC_DESKTOP_HEIGHT_RATIO;
-	
-			// Ensure the image container maintains aspect ratio within these bounds
-			const availableImageHeight = modalHeight - this.CHROME_HEIGHT;
-			const availableImageWidth = modalWidth;
-	
-			// Adjust container size to maintain aspect ratio
-			if (imgAspectRatio > availableImageWidth / availableImageHeight) {
-				// Image is wider than available space
-				modalHeight = (modalWidth / imgAspectRatio) + this.CHROME_HEIGHT;
-			} else {
-				// Image is taller than available space
-				modalWidth = (availableImageHeight * imgAspectRatio);
-			}
-		}
-	
-		// Apply minimum dimensions
-		modalWidth = Math.max(this.MIN_WIDTH, modalWidth);
-		modalHeight = Math.max(this.MIN_HEIGHT, modalHeight);
-	
-		// Apply styles
-		// Centring comes from styles.css (.crop-tool-modal .modal)
-		modalElement.setCssStyles({
-			width: `${modalWidth}px`,
-			height: `${modalHeight}px`
-		});
-	}
-
-   // Flip/ Rotate 
+   // Flip/ Rotate
 	private createTransformControls(modalHeader: HTMLElement) {
 		const transformControls = modalHeader.createDiv({ cls: 'transform-controls' });
 		
@@ -600,16 +532,11 @@ export class Crop extends Modal {
 		}
 		
 		this.originalImage.setCssStyles({ transform: transforms.join(' ') });
+		// Turned a quarter, the image is as tall as it was wide: styles.css fits it to the crop area that way
+		this.originalImage.toggleClass('is-quarter-turned', Math.abs(this.currentRotation) % 180 === 90);
 
 		if (this.perspectiveMode) {
 			this.updatePerspectivePreview();
-		}
-
-		// Adjust container size if needed
-		if (Math.abs(this.currentRotation) === 90 ||
-			Math.abs(this.currentRotation) === 270 ||
-			this.zoom !== 1) {
-			this.adjustModalSize();
 		}
 	}
 
@@ -651,13 +578,11 @@ export class Crop extends Modal {
 			let newLeft = initialLeft + deltaX;
 			let newTop = initialTop + deltaY;
 	
-			// Get container boundaries
-			const containerRect = this.cropContainer.getBoundingClientRect();
+			// Keep it over the image
+			const bounds = this.selectionBounds();
 			const selectionRect = this.selectionArea.getBoundingClientRect();
-	
-			// Constrain to container boundaries
-			newLeft = Math.max(0, Math.min(newLeft, containerRect.width - selectionRect.width));
-			newTop = Math.max(0, Math.min(newTop, containerRect.height - selectionRect.height));
+			newLeft = Math.max(bounds.left, Math.min(newLeft, bounds.right - selectionRect.width));
+			newTop = Math.max(bounds.top, Math.min(newTop, bounds.bottom - selectionRect.height));
 	
 			// Apply new position
 			this.selectionArea.setCssStyles({
@@ -672,7 +597,10 @@ export class Crop extends Modal {
 	}
 
 	// Add this method to handle aspect ratio constraints during drawing
-	private updateSelectionSize(currentX: number, currentY: number) {
+	private updateSelectionSize(pointerX: number, pointerY: number) {
+		const bounds = this.selectionBounds();
+		const currentX = Math.max(bounds.left, Math.min(pointerX, bounds.right));
+		const currentY = Math.max(bounds.top, Math.min(pointerY, bounds.bottom));
 		let width = currentX - this.startX;
 		let height = currentY - this.startY;
 
@@ -788,9 +716,16 @@ export class Crop extends Modal {
 				return;
 			}
 	
-			const deltaX = e.clientX - startX;
-			const deltaY = e.clientY - startY;
-			
+			// The edges the handle moves stop at the image's edges
+			const bounds = this.selectionBounds();
+			const handle = currentHandle ?? '';
+			let deltaX = e.clientX - startX;
+			let deltaY = e.clientY - startY;
+			if (handle.includes('w')) deltaX = Math.max(deltaX, bounds.left - startLeft);
+			if (handle.includes('e')) deltaX = Math.min(deltaX, bounds.right - (startLeft + startWidth));
+			if (handle.includes('n')) deltaY = Math.max(deltaY, bounds.top - startTop);
+			if (handle.includes('s')) deltaY = Math.min(deltaY, bounds.bottom - (startTop + startHeight));
+
 			let newWidth = startWidth;
 			let newHeight = startHeight;
 			let newLeft = startLeft;
@@ -858,12 +793,11 @@ export class Crop extends Modal {
 					break;
 			}
 	
-			// Constrain to container boundaries
-			const containerRect = this.cropContainer.getBoundingClientRect();
-			newWidth = Math.max(20, Math.min(newWidth, containerRect.width - newLeft));
-			newHeight = Math.max(20, Math.min(newHeight, containerRect.height - newTop));
-			newLeft = Math.max(0, Math.min(newLeft, containerRect.width - newWidth));
-			newTop = Math.max(0, Math.min(newTop, containerRect.height - newHeight));
+			// Keep it over the image: an aspect ratio can take the other side past an edge
+			newWidth = Math.max(20, Math.min(newWidth, bounds.right - newLeft));
+			newHeight = Math.max(20, Math.min(newHeight, bounds.bottom - newTop));
+			newLeft = Math.max(bounds.left, Math.min(newLeft, bounds.right - newWidth));
+			newTop = Math.max(bounds.top, Math.min(newTop, bounds.bottom - newHeight));
 	
 			// Apply new dimensions
 			this.selectionArea.setCssStyles({
@@ -880,6 +814,24 @@ export class Crop extends Modal {
 		}, true);
 	}
 
+
+	/**
+	 * Where a selection may be, in pixels inside the crop container: over the
+	 * image as shown, and inside the container. The crop area around a narrow
+	 * image is empty, and a selection reaching into it would save an empty margin.
+	 */
+	private selectionBounds() {
+		const container = this.cropContainer.getBoundingClientRect();
+		const image = this.originalImage.getBoundingClientRect();
+		const left = Math.max(0, image.left - container.left);
+		const top = Math.max(0, image.top - container.top);
+		return {
+			left,
+			top,
+			right: Math.max(left, Math.min(container.width, image.right - container.left)),
+			bottom: Math.max(top, Math.min(container.height, image.bottom - container.top)),
+		};
+	}
 
     /** Positions and sizes the crop selection, in pixels inside the crop container. */
     private setSelectionBox(box: { left?: number; top?: number; width?: number; height?: number }) {
@@ -1174,7 +1126,6 @@ export class Crop extends Modal {
 			// image), clears the pan and re-applies the now-identity transform.
 			this.resetSelection();
 
-			this.adjustModalSize();
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
 			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
 			new Notice('Perspective corrected');
@@ -1226,7 +1177,6 @@ export class Crop extends Modal {
 		const oldUrl = this.originalImage.src;
 		const imageUrl = URL.createObjectURL(new Blob([this.originalArrayBuffer]));
 		this.originalImage.onload = () => {
-			this.adjustModalSize();
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
 			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
 			URL.revokeObjectURL(oldUrl);

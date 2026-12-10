@@ -272,8 +272,6 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     setRect(container, { left: 0, top: 0, width: 1000, height: 500 });
     setRect(originalImg, { left: 0, top: 0, width: 1000, height: 500 });
 
-    const adjustSpy = vi.spyOn(crop as any, 'adjustModalSize');
-
     // Act — zoom in one step via wheel
     container.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
 
@@ -281,7 +279,6 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     const zoomValue = root.querySelector('.zoom-value') as HTMLElement;
     expect(zoomValue?.textContent).toBe('110%');
     expect(originalImg.style.transform).toContain('scale(1.1)');
-    expect(adjustSpy).toHaveBeenCalled();
 
     // And Save still works (no crop selection)
     const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
@@ -593,6 +590,122 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     const panXBefore = (crop as any).currentPanX;
     cropContainer.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: 300, bubbles: true }));
     expect((crop as any).currentPanX).toBe(panXBefore);
+  });
+});
+
+describe('Crop in a dialog of one size for every image', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  // A tall image in a wide crop area: 200 x 500 pixels shown in the middle of 1000 x 500,
+  // with empty crop area on either side of it.
+  async function openTallImage() {
+    const { crop } = openCropWithImage();
+    crop.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const root = (crop as any).contentEl as HTMLElement;
+    const container = root.querySelector('.crop-container') as HTMLDivElement;
+    const originalImg = root.querySelector('.crop-original-image') as HTMLImageElement;
+    const selection = root.querySelector('.selection-area') as HTMLDivElement;
+    setRect(container, { left: 0, top: 0, width: 1000, height: 500 });
+    setRect(originalImg, { left: 400, top: 0, width: 200, height: 500 });
+    return { crop, root, container, originalImg, selection };
+  }
+
+  // happy-dom does no layout: the resize handles read the selection's box from these.
+  function giveOffsets(selection: HTMLDivElement) {
+    const px = (name: string) => () => parseFloat((selection.style as any)[name] || '0');
+    Object.defineProperty(selection, 'offsetLeft', { get: px('left'), configurable: true });
+    Object.defineProperty(selection, 'offsetTop', { get: px('top'), configurable: true });
+    Object.defineProperty(selection, 'offsetWidth', { get: px('width'), configurable: true });
+    Object.defineProperty(selection, 'offsetHeight', { get: px('height'), configurable: true });
+  }
+
+  function drawSelection(container: HTMLDivElement, originalImg: HTMLImageElement, from: [number, number], to: [number, number]) {
+    originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from[0], clientY: from[1], bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+  }
+
+  const boxOf = (selection: HTMLDivElement) => ({
+    left: parseFloat(selection.style.left),
+    top: parseFloat(selection.style.top),
+    width: parseFloat(selection.style.width),
+    height: parseFloat(selection.style.height),
+  });
+
+  it('A quarter turn marks the image, so styles.css fits it to the crop area turned', async () => {
+    const { root, originalImg } = await openTallImage();
+    const turnRight = root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement;
+    const turnLeft = root.querySelector('button[title="90° counter clockwise"]') as HTMLButtonElement;
+
+    turnRight.click();
+    expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
+    turnRight.click();
+    expect(originalImg.classList.contains('is-quarter-turned')).toBe(false);
+    turnLeft.click();
+    turnLeft.click();
+    turnLeft.click();
+    // -90 degrees
+    expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
+
+    const slider = root.querySelector('.rotation-slider') as HTMLInputElement;
+    slider.value = '45';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(originalImg.classList.contains('is-quarter-turned')).toBe(false);
+    slider.value = '270';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
+  });
+
+  it('A selection drawn past the image stops at its edge', async () => {
+    const { container, originalImg, selection } = await openTallImage();
+
+    // From inside the image to the empty crop area right of it and below the area
+    drawSelection(container, originalImg, [450, 100], [900, 700]);
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 400 });
+
+    // And from inside it to the empty area left of it
+    drawSelection(container, originalImg, [500, 300], [100, 200]);
+    expect(boxOf(selection)).toEqual({ left: 400, top: 200, width: 100, height: 100 });
+  });
+
+  it('A selection moved past the image stops at its edge', async () => {
+    const { container, originalImg, selection } = await openTallImage();
+    drawSelection(container, originalImg, [450, 100], [500, 200]);
+    setRect(selection, { width: 50, height: 100 });
+
+    selection.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 470, clientY: 150, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 900, clientY: 150, buttons: 1, bubbles: true }));
+    expect(selection.style.left).toBe('550px');
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 0, clientY: 150, buttons: 1, bubbles: true }));
+    expect(selection.style.left).toBe('400px');
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+
+  it('A resize handle dragged past the image stops at its edge, and the other side stays', async () => {
+    const { container, originalImg, selection } = await openTallImage();
+    drawSelection(container, originalImg, [450, 100], [550, 200]);
+    giveOffsets(selection);
+
+    const drag = (handle: string, to: [number, number], from: [number, number]) => {
+      const el = selection.querySelector(`.${handle}-resize`) as HTMLDivElement;
+      el.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from[0], clientY: from[1], bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], buttons: 1, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    };
+
+    // The right side to the empty area right of the image
+    drag('e', [900, 150], [550, 150]);
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 100 });
+
+    // The left side to the empty area left of it: the right side stays at 600
+    drag('w', [100, 150], [450, 150]);
+    expect(boxOf(selection)).toEqual({ left: 400, top: 100, width: 200, height: 100 });
+
+    // The top-left corner past the image's top: the bottom stays at 200
+    drag('nw', [300, -80], [400, 100]);
+    expect(boxOf(selection)).toEqual({ left: 400, top: 0, width: 200, height: 200 });
   });
 });
 
