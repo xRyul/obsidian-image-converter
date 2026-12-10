@@ -29,6 +29,9 @@
 //   snap     a side of the selection dragged near a side of the image snaps to it, and dragged further
 //            goes past it: Save keeps that margin, transparent in a PNG, white in a JPEG. With Ctrl
 //            held nothing snaps. The dialog has no "Constrain to image" checkbox
+//   handles  a handle dragged past the side across from it stops 20 pixels short of it, and that side
+//            stays. With 1:1, a side handle and a corner dragged out past the crop area keep the
+//            selection square and in the crop area, and Save keeps a square
 //   slider   turned 30° with the rotation slider, Save with the selection untouched keeps the whole
 //            turned image, its four corners too, transparent around it. A selection around a corner
 //            the turn takes past the image's old box keeps that corner
@@ -38,7 +41,8 @@
 //            an AVIF turned a quarter saves as an AVIF, turned
 //   general  settings put back, no uncaught errors
 //
-// options.suites runs only some of them: size, narrow, popout, save, select, start, snap, slider, formats
+// options.suites runs only some of them: size, narrow, popout, save, select, start, snap, handles, slider,
+// formats
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -1225,6 +1229,109 @@
 		}
 	}
 
+	// ---------- the resize handles
+
+	async function handlesSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "handles";
+		const key = "landscape";
+		const [nw, nh] = shape(key).size;
+		const what = `${nw} × ${nh} pixels`;
+		const buttonCalled = (d, text) => [...d.el.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+		const handleAt = (d, name) => {
+			const hb = box(d.selection.querySelector(`.${name}-resize`));
+			return { x: R(hb.left + hb.width / 2), y: R(hb.top + hb.height / 2) };
+		};
+		// Drags a handle so the side it moves goes to x or y, by the handle's own offset from that side
+		async function dragHandle(d, name, to) {
+			const from = handleAt(d, name);
+			const sel = box(d.selection);
+			const offX = name.includes("w") ? from.x - sel.left : from.x - sel.right;
+			const offY = name.includes("n") ? from.y - sel.top : from.y - sel.bottom;
+			await drag(d.w, from, { x: to.x === undefined ? from.x : R(to.x + offX), y: to.y === undefined ? from.y : R(to.y + offY) }, 10);
+			return box(d.selection);
+		}
+		// The selection's size as set, without its border
+		const setSize = (d) => ({ width: parseFloat(d.selection.style.width), height: parseFloat(d.selection.style.height) });
+		const off = (sel, img) => `${R(sel.left - img.left)}, ${R(sel.top - img.top)}, ${R(sel.width)} × ${R(sel.height)} from the image's top left`;
+		try {
+			// The left handle past the right side, and the top handle past the bottom: the side across
+			// stays, and the selection stops at its smallest. They used to slide on with the mouse
+			const past = { suite, case: `${key} · a handle dragged past the side across from it`, what };
+			setStatus(`${suite} · ${past.case}`);
+			let d = null;
+			try {
+				await writeImage(key);
+				d = await openCrop(mainWc, leaf, key);
+				if (typeof d === "string") {
+					rec(past, "the dialog opens", false, d, "opens");
+					d = null;
+				} else {
+					const img = box(d.image);
+					const inRight = await dragHandle(d, "e", { x: img.left + img.width * 0.6 });
+					const pastRight = await dragHandle(d, "w", { x: inRight.right + 120 });
+					rec(past, "the left handle past the right side: the right side stays", near(pastRight.right, inRight.right), `${R(pastRight.right - inRight.right)} px from where it was`, "0 px");
+					rec(past, "the selection stops at 20 pixels wide", setSize(d).width === 20, `${setSize(d).width} px`, "20 px");
+
+					await clickEl(d.w, buttonCalled(d, "Reset"));
+					await wait(100);
+					const upBottom = await dragHandle(d, "s", { y: img.top + img.height * 0.5 });
+					const pastBottom = await dragHandle(d, "n", { y: upBottom.bottom + 100 });
+					rec(past, "the top handle past the bottom: the bottom stays", near(pastBottom.bottom, upBottom.bottom), `${R(pastBottom.bottom - upBottom.bottom)} px from where it was`, "0 px");
+					rec(past, "the selection stops at 20 pixels high", setSize(d).height === 20, `${setSize(d).height} px`, "20 px");
+				}
+			} catch (error) {
+				rec(past, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
+			}
+
+			// 1:1, then a side handle and a corner dragged far out, past the crop area: the selection stays
+			// square and in the crop area, and Save keeps a square. It used to grow past the crop area's
+			// bottom, wider than high
+			const ratio = { suite, case: `${key} · 1:1, a side and a corner dragged out past the crop area`, what };
+			setStatus(`${suite} · ${ratio.case}`);
+			d = null;
+			try {
+				await writeImage(key);
+				d = await openCrop(mainWc, leaf, key);
+				if (typeof d === "string") {
+					rec(ratio, "the dialog opens", false, d, "opens");
+					d = null;
+				} else {
+					const img = box(d.image);
+					const area = box(d.area);
+					await clickEl(d.w, buttonCalled(d, "1:1"));
+					await wait(100);
+					const square = box(d.selection);
+					const isSquare = (s) => near(s.width, s.height, 1);
+					const inArea = (s) => inside(s, area, 1);
+					const smaller = await dragHandle(d, "e", { x: square.right - 200 });
+					rec(ratio, "the right handle dragged in: a smaller square", isSquare(smaller) && near(smaller.left, square.left), off(smaller, img), "square, its left side kept");
+					const wide = await dragHandle(d, "e", { x: area.right + 60 });
+					rec(ratio, "the right handle dragged out past the crop area: still square, in the crop area", isSquare(wide) && inArea(wide) && near(wide.left, square.left), `${off(wide, img)}; ${R(wide.bottom - area.bottom)} px from the crop area's bottom`, "square, in the crop area, its left side kept");
+
+					const again = await dragHandle(d, "e", { x: square.right - 200 });
+					const corner = await dragHandle(d, "se", { x: area.right + 60, y: area.bottom + 60 });
+					const keptCorner = near(corner.left, again.left) && near(corner.top, again.top);
+					rec(ratio, "the bottom-right corner dragged out past the crop area: still square, in the crop area", isSquare(corner) && inArea(corner) && keptCorner, `${off(corner, img)}; ${R(corner.bottom - area.bottom)} px from the crop area's bottom`, "square, in the crop area, its top-left corner kept");
+
+					const after = await saveFrom(ratio, d, key);
+					if (after) {
+						const want = corner.width * (nw / img.width);
+						rec(ratio, "Save keeps a square", Math.abs(after.width - after.height) <= 2 && near(after.width, want, 3), `${after.width} × ${after.height}`, `${R(want)} × ${R(want)}`);
+					}
+				}
+			} catch (error) {
+				rec(ratio, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
+			}
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	// FFmpeg on this computer: options.ffmpeg, else the first on the PATH
 	function findFfmpeg() {
 		if (OPTS.ffmpeg) return OPTS.ffmpeg;
@@ -1364,7 +1471,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, slider: sliderSuite, formats: formatsSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
