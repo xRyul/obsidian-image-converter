@@ -1,0 +1,140 @@
+/**
+ * Unit tests for what a resize handle does to the crop dialog's selection.
+ *
+ * The crop area is 1000 x 500, as a wide crop area in the dialog. The handles used to move the
+ * side across from the one dragged, once dragged past it, and with an aspect ratio to break the
+ * ratio and take the selection past the crop area.
+ */
+
+import { describe, it, expect } from 'vitest';
+
+import { ResizeHandle, SelectionBox, resizeSelection } from '../../../src/utils/cropSelection';
+
+const AREA = { left: 0, top: 0, right: 1000, bottom: 500 };
+const MIN = 20;
+
+function resize(start: SelectionBox, handle: ResizeHandle, to: { x?: number; y?: number }, ratio: number | null = null) {
+	return resizeSelection(start, handle, { to: { x: to.x ?? 0, y: to.y ?? 0 }, ratio, area: AREA, minSize: MIN });
+}
+
+const right = (box: SelectionBox) => box.left + box.width;
+const bottom = (box: SelectionBox) => box.top + box.height;
+
+describe('resizeSelection, any shape', () => {
+	const BOX = { left: 300, top: 100, width: 400, height: 200 };
+
+	it('moves only the sides of the handle dragged', () => {
+		expect(resize(BOX, 'e', { x: 800 })).toEqual({ left: 300, top: 100, width: 500, height: 200 });
+		expect(resize(BOX, 'w', { x: 100 })).toEqual({ left: 100, top: 100, width: 600, height: 200 });
+		expect(resize(BOX, 'n', { y: 50 })).toEqual({ left: 300, top: 50, width: 400, height: 250 });
+		expect(resize(BOX, 's', { y: 450 })).toEqual({ left: 300, top: 100, width: 400, height: 350 });
+		expect(resize(BOX, 'nw', { x: 200, y: 50 })).toEqual({ left: 200, top: 50, width: 500, height: 250 });
+		expect(resize(BOX, 'se', { x: 900, y: 400 })).toEqual({ left: 300, top: 100, width: 600, height: 300 });
+	});
+
+	it('stops a side short of the side across from it, which stays, when dragged past it', () => {
+		// The left side dragged past the right side at 700: the right side stays
+		expect(resize(BOX, 'w', { x: 900 })).toEqual({ left: 680, top: 100, width: MIN, height: 200 });
+		expect(resize(BOX, 'e', { x: 100 })).toEqual({ left: 300, top: 100, width: MIN, height: 200 });
+		// The top dragged past the bottom at 300: the bottom stays
+		expect(resize(BOX, 'n', { y: 450 })).toEqual({ left: 300, top: 280, width: 400, height: MIN });
+		expect(resize(BOX, 's', { y: 0 })).toEqual({ left: 300, top: 100, width: 400, height: MIN });
+		// A corner past the one across from it: that corner stays
+		expect(resize(BOX, 'nw', { x: 950, y: 480 })).toEqual({ left: 680, top: 280, width: MIN, height: MIN });
+		expect(resize(BOX, 'ne', { x: 0, y: 480 })).toEqual({ left: 300, top: 280, width: MIN, height: MIN });
+		expect(resize(BOX, 'sw', { x: 950, y: 0 })).toEqual({ left: 680, top: 100, width: MIN, height: MIN });
+	});
+
+	it('stops a side at the crop area', () => {
+		expect(resize(BOX, 'se', { x: 1500, y: 900 })).toEqual({ left: 300, top: 100, width: 700, height: 400 });
+		expect(resize(BOX, 'nw', { x: -50, y: -50 })).toEqual({ left: 0, top: 0, width: 700, height: 300 });
+	});
+
+	it('brings a selection past the crop area back inside it, as the whole image zoomed in', () => {
+		const zoomed = { left: -200, top: -100, width: 1400, height: 700 };
+		expect(resize(zoomed, 'e', { x: 800 })).toEqual({ left: 0, top: 0, width: 800, height: 500 });
+	});
+
+	it('keeps the selection in the crop area where the area has no room for the smallest size', () => {
+		const atEdge = { left: 990, top: 100, width: 10, height: 100 };
+		const box = resize(atEdge, 'e', { x: 900 });
+		expect(box.left).toBe(990);
+		expect(right(box)).toBe(1000);
+	});
+});
+
+describe('resizeSelection, with an aspect ratio', () => {
+	// The largest square in a 1000 x 500 crop area, in its middle
+	const SQUARE = { left: 250, top: 0, width: 500, height: 500 };
+
+	it('keeps the largest square as it is when a side handle is dragged out: it fills the crop area from top to bottom', () => {
+		expect(resize(SQUARE, 'e', { x: 1000 }, 1)).toEqual(SQUARE);
+		expect(resize(SQUARE, 'w', { x: 0 }, 1)).toEqual(SQUARE);
+	});
+
+	it('keeps the largest square when its corner is dragged out', () => {
+		expect(resize(SQUARE, 'se', { x: 1000, y: 500 }, 1)).toEqual(SQUARE);
+		expect(resize(SQUARE, 'nw', { x: 0, y: 0 }, 1)).toEqual(SQUARE);
+	});
+
+	it('grows a square by a side handle about the middle of the other two sides, slid into the crop area', () => {
+		// Its middle is 50 from the top: grown to 300, it slides down to the top of the crop area
+		expect(resize({ left: 100, top: 0, width: 100, height: 100 }, 'e', { x: 400 }, 1))
+			.toEqual({ left: 100, top: 0, width: 300, height: 300 });
+		// Its middle is at 250: grown to 300, it keeps it
+		expect(resize({ left: 100, top: 200, width: 100, height: 100 }, 'e', { x: 400 }, 1))
+			.toEqual({ left: 100, top: 100, width: 300, height: 300 });
+		// The top handle: wider about its middle, the bottom staying
+		expect(resize({ left: 450, top: 300, width: 100, height: 100 }, 'n', { y: 100 }, 1))
+			.toEqual({ left: 350, top: 100, width: 300, height: 300 });
+	});
+
+	it('keeps the corner across from the one dragged, and grows only as far as the crop area lets it keep the ratio', () => {
+		// 16:9 from the top left at (100, 100): the bottom stops it at 400 high
+		const wide = resize({ left: 100, top: 100, width: 160, height: 90 }, 'se', { x: 1000, y: 500 }, 16 / 9);
+		expect(wide.left).toBe(100);
+		expect(wide.top).toBe(100);
+		expect(wide.height).toBeCloseTo(400);
+		expect(wide.width).toBeCloseTo(400 * 16 / 9);
+		// From the bottom right at (900, 400): the top stops it
+		const up = resize({ left: 740, top: 310, width: 160, height: 90 }, 'nw', { x: 0, y: 0 }, 16 / 9);
+		expect(right(up)).toBe(900);
+		expect(bottom(up)).toBeCloseTo(400);
+		expect(up.height).toBeCloseTo(400);
+	});
+
+	it('stops at the smallest size when dragged past the side across', () => {
+		expect(resize({ left: 300, top: 100, width: 200, height: 200 }, 'w', { x: 900 }, 1))
+			.toEqual({ left: 480, top: 190, width: MIN, height: MIN });
+		// 16:9: 20 high at least, so 35.6 wide
+		const tiny = resize({ left: 300, top: 100, width: 160, height: 90 }, 'se', { x: 0, y: 0 }, 16 / 9);
+		expect(tiny.height).toBeCloseTo(MIN);
+		expect(tiny.left).toBe(300);
+		expect(tiny.top).toBe(100);
+	});
+
+	it('keeps the ratio, the crop area and the sides that stay, for every handle and wherever it is dragged', () => {
+		const handles: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+		const start = { left: 400, top: 150, width: 200, height: 150 };
+		const points = [-300, 0, 120, 380, 520, 760, 1000, 1600];
+		for (const ratio of [1, 16 / 9, 4 / 3, 3 / 4, 0.25]) {
+			for (const handle of handles) {
+				for (const x of points) {
+					for (const y of points) {
+						const box = resize(start, handle, { x, y }, ratio);
+						const where = `${handle} to (${x}, ${y}) at ${ratio}`;
+						expect(box.width / box.height, where).toBeCloseTo(ratio, 6);
+						expect(box.left, where).toBeGreaterThanOrEqual(AREA.left - 1e-9);
+						expect(box.top, where).toBeGreaterThanOrEqual(AREA.top - 1e-9);
+						expect(right(box), where).toBeLessThanOrEqual(AREA.right + 1e-9);
+						expect(bottom(box), where).toBeLessThanOrEqual(AREA.bottom + 1e-9);
+						if (handle.includes('e')) expect(box.left, where).toBe(start.left);
+						if (handle.includes('w')) expect(right(box), where).toBeCloseTo(right(start));
+						if (handle.includes('s')) expect(box.top, where).toBe(start.top);
+						if (handle.includes('n')) expect(bottom(box), where).toBeCloseTo(bottom(start));
+					}
+				}
+			}
+		}
+	});
+});

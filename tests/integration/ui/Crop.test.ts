@@ -798,6 +798,48 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(boxOf(selection)).toEqual({ left: 300, top: 0, width: 304, height: 200 });
   });
 
+  // The handles moved the side across from the one dragged once dragged past it, and with an
+  // aspect ratio broke the ratio and took the selection past the crop area
+  const dragHandle = (selection: HTMLDivElement, handle: string, from: [number, number], to: [number, number]) => {
+    const el = selection.querySelector(`.${handle}-resize`) as HTMLDivElement;
+    el.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from[0], clientY: from[1], bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], buttons: 1, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  };
+
+  it('A handle dragged past the side across from it stops 20 pixels short of it, and that side stays', async () => {
+    const { container, originalImg, selection } = await openTallImage();
+    drawSelection(container, originalImg, [450, 100], [550, 200]);
+    giveOffsets(selection);
+
+    // The left side past the right side at 550: the right side stays
+    dragHandle(selection, 'w', [450, 150], [700, 150]);
+    expect(boxOf(selection)).toEqual({ left: 530, top: 100, width: 20, height: 100 });
+
+    // The top past the bottom at 200: the bottom stays
+    dragHandle(selection, 'n', [540, 100], [540, 450]);
+    expect(boxOf(selection)).toEqual({ left: 530, top: 180, width: 20, height: 20 });
+  });
+
+  it('With 1:1, a handle dragged out keeps the selection square and in the crop area', async () => {
+    const { root, originalImg, selection } = await openTallImage();
+    await loaded(originalImg);
+    giveOffsets(selection);
+    (root.querySelector('.aspect-ratio-button:nth-child(2)') as HTMLButtonElement).click();
+    expect(boxOf(selection)).toEqual({ left: 400, top: 150, width: 200, height: 200 });
+
+    // The right side to the crop area's right: as high as the crop area, it stops there
+    dragHandle(selection, 'e', [600, 250], [1000, 250]);
+    expect(boxOf(selection)).toEqual({ left: 400, top: 0, width: 500, height: 500 });
+
+    // Reset gives the square again; its bottom-right corner dragged out stops at the crop area's bottom
+    const reset = [...root.querySelectorAll('.crop-modal-buttons button')].find((b) => b.textContent === 'Reset') as HTMLButtonElement;
+    reset.click();
+    expect(boxOf(selection)).toEqual({ left: 400, top: 150, width: 200, height: 200 });
+    dragHandle(selection, 'se', [600, 350], [1000, 600]);
+    expect(boxOf(selection)).toEqual({ left: 400, top: 150, width: 350, height: 350 });
+  });
+
   it('A selection started in the crop area near the image starts on its side, and further away where it is pressed', async () => {
     const { container, selection } = await openTallImage();
     drawSelection(container, container, [393, 100], [500, 300]);

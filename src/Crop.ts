@@ -1,5 +1,6 @@
 import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
 import { transformCanvas } from './utils/canvasTransform';
+import { ResizeHandle, resizeSelection } from './utils/cropSelection';
 import {
 	Mat3,
 	PerspectiveQuad,
@@ -74,6 +75,8 @@ export class Crop extends Modal {
 	// How near, in pixels on screen, a side of the selection must come to a side of the image to snap
 	// to it. Dragged further, it goes past: Save keeps that margin. With Ctrl or Cmd held, nothing snaps
 	private readonly SNAP_DISTANCE = 8;
+	// The smallest width and height a resize handle leaves the selection, in pixels on screen
+	private readonly MIN_SELECTION = 20;
     private startX = 0;
     private startY = 0;
     private originalImage!: HTMLImageElement;
@@ -848,100 +851,27 @@ export class Crop extends Modal {
 				return;
 			}
 	
-			// The sides the handle moves snap to the image's sides, and stop at the crop area's
-			const area = this.areaBounds();
-			const sides = this.imageSides();
+			// The sides the handle moves snap to the image's sides. resizeSelection keeps the sides it
+			// does not move, the ratio, and the selection in the crop area
 			const snap = this.snaps(e);
-			const handle = currentHandle ?? '';
-			const moveSide = (from: number, by: number, to: number[], min: number, max: number) =>
-				Math.max(min, Math.min(this.snapTo(from + by, to, snap), max)) - from;
-			let deltaX = e.clientX - startX;
-			let deltaY = e.clientY - startY;
-			if (handle.includes('w')) deltaX = moveSide(startLeft, deltaX, sides.x, area.left, area.right);
-			if (handle.includes('e')) deltaX = moveSide(startLeft + startWidth, deltaX, sides.x, area.left, area.right);
-			if (handle.includes('n')) deltaY = moveSide(startTop, deltaY, sides.y, area.top, area.bottom);
-			if (handle.includes('s')) deltaY = moveSide(startTop + startHeight, deltaY, sides.y, area.top, area.bottom);
-
-			let newWidth = startWidth;
-			let newHeight = startHeight;
-			let newLeft = startLeft;
-			let newTop = startTop;
-	
-			// Calculate new dimensions based on which handle is being dragged
-			switch (currentHandle) {
-				case 'se':
-					newWidth = startWidth + deltaX;
-					newHeight = this.currentAspectRatio 
-						? newWidth / this.currentAspectRatio 
-						: startHeight + deltaY;
-					break;
-				case 'sw':
-					newWidth = startWidth - deltaX;
-					newHeight = this.currentAspectRatio 
-						? newWidth / this.currentAspectRatio 
-						: startHeight + deltaY;
-					newLeft = startLeft + deltaX;
-					break;
-				case 'ne':
-					newWidth = startWidth + deltaX;
-					newHeight = this.currentAspectRatio 
-						? newWidth / this.currentAspectRatio 
-						: startHeight - deltaY;
-					newTop = startTop + (startHeight - newHeight);
-					break;
-				case 'nw':
-					newWidth = startWidth - deltaX;
-					newHeight = this.currentAspectRatio 
-						? newWidth / this.currentAspectRatio 
-						: startHeight - deltaY;
-					newLeft = startLeft + deltaX;
-					newTop = startTop + (startHeight - newHeight);
-					break;
-				case 'n':
-					newHeight = startHeight - deltaY;
-					if (this.currentAspectRatio) {
-						newWidth = newHeight * this.currentAspectRatio;
-						newLeft = startLeft + (startWidth - newWidth) / 2;
-					}
-					newTop = startTop + deltaY;
-					break;
-				case 's':
-					newHeight = startHeight + deltaY;
-					if (this.currentAspectRatio) {
-						newWidth = newHeight * this.currentAspectRatio;
-						newLeft = startLeft + (startWidth - newWidth) / 2;
-					}
-					break;
-				case 'e':
-					newWidth = startWidth + deltaX;
-					if (this.currentAspectRatio) {
-						newHeight = newWidth / this.currentAspectRatio;
-						newTop = startTop + (startHeight - newHeight) / 2;
-					}
-					break;
-				case 'w':
-					newWidth = startWidth - deltaX;
-					if (this.currentAspectRatio) {
-						newHeight = newWidth / this.currentAspectRatio;
-						newTop = startTop + (startHeight - newHeight) / 2;
-					}
-					newLeft = startLeft + deltaX;
-					break;
-			}
-	
-			// Keep it in the crop area: an aspect ratio can take the other side past its edge
-			newWidth = Math.max(20, Math.min(newWidth, area.right - newLeft));
-			newHeight = Math.max(20, Math.min(newHeight, area.bottom - newTop));
-			newLeft = Math.max(area.left, Math.min(newLeft, area.right - newWidth));
-			newTop = Math.max(area.top, Math.min(newTop, area.bottom - newHeight));
-	
-			// Apply new dimensions
-			this.selectionArea.setCssStyles({
-				width: `${newWidth}px`,
-				height: `${newHeight}px`,
-				left: `${newLeft}px`,
-				top: `${newTop}px`
-			});
+			const sides = this.imageSides();
+			const handle = (currentHandle ?? 'se') as ResizeHandle;
+			const dx = e.clientX - startX;
+			const dy = e.clientY - startY;
+			const box = resizeSelection(
+				{ left: startLeft, top: startTop, width: startWidth, height: startHeight },
+				handle,
+				{
+					to: {
+						x: this.snapTo((handle.includes('w') ? startLeft : startLeft + startWidth) + dx, sides.x, snap),
+						y: this.snapTo((handle.includes('n') ? startTop : startTop + startHeight) + dy, sides.y, snap),
+					},
+					ratio: this.currentAspectRatio,
+					area: this.areaBounds(),
+					minSize: this.MIN_SELECTION,
+				},
+			);
+			this.setSelectionBox(box);
 		});
 	
 		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => {
