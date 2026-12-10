@@ -13,7 +13,7 @@ npm run test:context-menu    # the right-click menu (about a minute)
 npm run test:variables       # the folder variables, {counter}, the drop/paste dialogs and names that start with a dot (about two minutes)
 npm run test:captions        # the right-click menu's caption and size fields, captioned images' width, and web images' captions (about three minutes)
 npm run test:drop-paste      # the drop/paste commands, and conversion turned off (about half a minute)
-npm run test:crop            # the crop dialog's size, the image in it, and what Save keeps (about half a minute)
+npm run test:crop            # the crop dialog: its size, selections, "Constrain to image" and what Save keeps (about 40 seconds)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -188,12 +188,12 @@ The test notes are in `IC Drop Paste`, and their images go to `IC Drop Paste Ima
 
 ## Crop dialog, end to end
 
-`crop/run.mjs` checks the **Crop/rotate/flip** dialog in a real Obsidian. Each case opens it as people do: it right-clicks an image in a note, in Live Preview, and picks **Crop/rotate/flip**. The images are PNGs of 10 coloured bands along their longer side: tall (300 × 2000), wide (2000 × 300), square, landscape, portrait and tiny (120 × 80). It sends real clicks, drags and wheel turns through the DevTools protocol, so leave the test window alone while it runs. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`. Besides what failed, it prints the dialog's size for each image.
+`crop/run.mjs` checks the **Crop/rotate/flip** dialog in a real Obsidian. Each case opens it as people do: it right-clicks an image in a note, in Live Preview, and picks **Crop/rotate/flip**. The images are PNGs of 10 coloured bands along their longer side, each band labelled: tall (300 × 2000), wide (2000 × 300), square, landscape, portrait and tiny (120 × 80), and a JPEG (1200 × 300). It sends real clicks, drags and wheel turns through the DevTools protocol, so leave the test window alone while it runs. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`. Besides what failed, it prints the dialog's size for each image.
 
 ```bash
 npm run test:crop
 npm run test:crop -- --skip-build
-npm run test:crop -- --suites size,save --skip-build
+npm run test:crop -- --suites save,select,constrain --skip-build
 ```
 
 | Suite | What it checks |
@@ -201,10 +201,12 @@ npm run test:crop -- --suites size,save --skip-build
 | `size` | For each image: the dialog fits in the window and is the same size as for the other images. The image fits in the crop area, keeps its shape and is centred there: as large as the area allows, or at its own size when it is smaller. Save, Cancel and Reset are in the dialog. Turned a quarter with the dialog's button, the image still fits in the crop area, as large as it allows, and the dialog keeps its size; zoomed with the wheel, the dialog keeps its size. The dialog once took its size from the image: 320 pixels wide for the tall one, 400 high for the wide one. |
 | `narrow` | The same for the tall, wide, square and tiny images, with the window 700 pixels wide (by the DevTools protocol), where the dialog takes the whole window but for a margin. |
 | `popout` | The same for the tall, wide and square images in a popout window 900 × 700. The dialog opens in that window, and once took its size from the main window's. |
-| `save` | On the tall image and the wide one: a selection drawn inside the image, then Save, keeps what it covers, at the image's own pixels. A selection dragged past the image's edge, into the crop area around it, stops at the edge, and Save keeps no empty margin (it once kept the selection's part outside the image as transparent pixels). |
+| `save` | On the tall image and the wide one: a selection drawn inside the image, then Save, keeps what it covers, to a pixel, and the bands it covers. The same with the wide image turned a quarter clockwise, the tall one turned anticlockwise, and the wide one flipped: Save keeps what the selection covers as shown (turned a quarter, it once kept another part of the image, of another shape). A selection dragged past the image's edge, into the crop area around it, stops at the edge, and Save keeps no empty margin (it once kept the selection's part outside the image as transparent pixels). |
+| `select` | A selection started in the crop area beside the tall image, or above the wide one, starts at the image's edge, and ends where the mouse lets go (a press there once did nothing). A selection dragged out of the crop area, onto the bar of the dialog's buttons, keeps following the mouse, stopped at the image's bottom edge; then it has its eight resize handles, no longer follows the mouse, and can be moved (it once stopped where the mouse left the crop area, with no handles, and could not be moved). |
+| `constrain` | The **Constrain to image** checkbox is ticked. Unticked, which the plugin's settings keep, a selection reaches past the tall image's edge, and Save keeps it, margin and all: the margin transparent, the image's part as it was. The next time, on the JPEG, the checkbox is still unticked, and Save keeps a margin past the image's bottom edge, white. Ticked again, which is kept too, a selection past the image's edge is cut back to it. |
 | `general` | The plugin's settings put back, and no uncaught errors. |
 
-The test notes and images are in `IC Crop`. Each run deletes it first, and leaves it afterwards to look at; the `save` suite crops the tall and wide images. Every feature of the plugin is on for the run, and its settings are put back afterwards. Each run writes `_pi/crop/report.json` in the test vault, with the dialog's sizes, and keeps the one before as `report.previous.json`. Against the build before the dialog got one size, every image but the first fails `the dialog is the same size as for the other images`, four fail `turned a quarter, the image fits in the crop area`, and both images fail the `save` checks past the edge.
+The test notes and images are in `IC Crop`. Each run deletes it first, and leaves it afterwards to look at; the `save` suite crops the tall and wide images. Every feature of the plugin is on for the run, and its settings are put back afterwards. Each run writes `_pi/crop/report.json` in the test vault, with the dialog's sizes, and keeps the one before as `report.previous.json`. Against the build before the dialog got one size, every image but the first fails `the dialog is the same size as for the other images`, four fail `turned a quarter, the image fits in the crop area`, and both images fail the `save` checks past the edge. Against the build after it, the turned images fail `save`, and `select` and `constrain` fail.
 
 ## Captions, end to end
 
