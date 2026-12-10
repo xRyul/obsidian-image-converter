@@ -20,7 +20,42 @@ import { MetadataMode } from './metadata/types';
 import { refreshImageInView } from './utils/refreshImageInView';
 
 
-type SupportedImageFormat = 'jpeg' | 'png' | 'webp' | 'avif';
+/** A format Crop/rotate/flip saves an image in: always the image's own. */
+export type CropSaveFormat = 'jpeg' | 'png' | 'webp' | 'avif';
+
+/**
+ * The format Crop/rotate/flip saves an image with this extension in, or null
+ * for one it cannot save, such as SVG, GIF or BMP: a canvas writes JPEG, PNG
+ * and WebP alone, and AVIF goes through FFmpeg. Saved as PNG under their own
+ * names, an SVG would no longer open, and a GIF would lose its animation.
+ */
+export function cropSaveFormat(extension: string): CropSaveFormat | null {
+	switch (extension.toLowerCase()) {
+		case 'jpg':
+		case 'jpeg':
+			return 'jpeg';
+		case 'png':
+			return 'png';
+		case 'webp':
+			return 'webp';
+		case 'avif':
+			return 'avif';
+		default:
+			return null;
+	}
+}
+
+/** Whether these bytes are an AVIF image: an ISO BMFF file whose major brand is avif or avis. */
+function isAvif(bytes: ArrayBuffer): boolean {
+	const header = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 12));
+	const text = String.fromCharCode(...header);
+	return text.slice(4, 8) === 'ftyp' && ['avif', 'avis'].includes(text.slice(8, 12));
+}
+
+export interface CropOptions {
+	/** Encodes the saved image, as a PNG, into AVIF: with FFmpeg. Without it, AVIF images are not saved. */
+	encodeAvif?: (png: Blob) => Promise<ArrayBuffer>;
+}
 
 export class Crop extends Modal {
 	private componentContainer = new Component();
@@ -76,7 +111,7 @@ export class Crop extends Modal {
 	private imageBaked = false;
 	private perspectiveScope: Scope | null = null;
 
-	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode) {
+	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode, private options: CropOptions = {}) {
 		super(app);
 		this.imageFile = imageFile;
 		this.componentContainer.load();
@@ -1413,6 +1448,11 @@ export class Crop extends Modal {
 			return;
 		}
 		try {
+			// Before any work: an image it cannot save in its own format stays as it is
+			const format = cropSaveFormat(this.imageFile.extension);
+			if (!format) {
+				throw new Error(`Crop/rotate/flip cannot save .${this.imageFile.extension} images`);
+			}
 			const originalCanvas = createEl('canvas');
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
@@ -1446,7 +1486,7 @@ export class Crop extends Modal {
 				// which has no transparency
 				const pastImage = crop.left < 0 || crop.top < 0
 					|| crop.left + crop.width > rotatedCanvas.width || crop.top + crop.height > rotatedCanvas.height;
-				if (pastImage && /^jpe?g$/i.test(this.imageFile.extension)) {
+				if (pastImage && format === 'jpeg') {
 					finalCtx.fillStyle = '#ffffff';
 					finalCtx.fillRect(0, 0, crop.width, crop.height);
 				}
@@ -1459,53 +1499,7 @@ export class Crop extends Modal {
 				finalCtx.drawImage(rotatedCanvas, 0, 0);
 			}
 	
-			// --- Rest of the saveImage function (determining format and saving) ---
-			const extension = this.imageFile.extension.toLowerCase();
-			let outputFormat: SupportedImageFormat = 'png';
-			let quality = 1.0;
-	
-			switch (extension) {
-				case 'jpg':
-				case 'jpeg':
-					outputFormat = 'jpeg';
-					quality = 0.92;
-					break;
-				case 'webp':
-					outputFormat = 'webp';
-					quality = 0.92;
-					break;
-				case 'avif':
-					outputFormat = 'avif';
-					quality = 0.85;
-					break;
-				case 'png':
-					outputFormat = 'png';
-					break;
-			}
-	
-			const blob = await new Promise<Blob>((resolve, reject) => {
-				finalCanvas.toBlob(
-					(result) => {
-						if (result) {
-							resolve(result);
-						} else {
-							reject(new Error('Failed to create blob from canvas'));
-						}
-					},
-					`image/${outputFormat}`,
-					quality
-				);
-			});
-	
-			if (!blob) {
-				throw new Error('Failed to create image blob');
-			}
-	
-			const arrayBuffer = await blob.arrayBuffer();
-	
-			if (!arrayBuffer) {
-				throw new Error('Failed to create array buffer from blob');
-			}
+			const arrayBuffer = await this.encode(finalCanvas, format);
 			const withMetadata = await transferMetadata(new Blob([this.originalArrayBuffer!]), arrayBuffer, true, this.metadataMode);
 			await this.app.vault.modifyBinary(this.imageFile, withMetadata);
 	
@@ -1520,6 +1514,42 @@ export class Crop extends Modal {
 			const message = error instanceof Error ? error.message : String(error);
 			new Notice(`Error saving image: ${message}`);
 		}
+	}
+
+	/**
+	 * Encodes the saved image in the format of the image's file.
+	 * @throws If it cannot be made in that format: a canvas makes PNG of a
+	 *         type it cannot write, and the image must not be saved as that.
+	 */
+	private async encode(canvas: HTMLCanvasElement, format: CropSaveFormat): Promise<ArrayBuffer> {
+		if (format === 'avif') {
+			if (!this.options.encodeAvif) {
+				throw new Error('Saving an AVIF image needs FFmpeg');
+			}
+			// PNG keeps every pixel for FFmpeg to encode
+			const avif = await this.options.encodeAvif(await this.canvasBlob(canvas, 'image/png', 1));
+			if (!isAvif(avif)) {
+				throw new Error('FFmpeg did not make an AVIF image');
+			}
+			return avif;
+		}
+
+		const quality = format === 'png' ? 1 : 0.92;
+		const blob = await this.canvasBlob(canvas, `image/${format}`, quality);
+		if (blob.type !== `image/${format}`) {
+			throw new Error(`Could not make a ${format.toUpperCase()} image`);
+		}
+		return blob.arrayBuffer();
+	}
+
+	private canvasBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob> {
+		return new Promise<Blob>((resolve, reject) => {
+			canvas.toBlob(
+				(result) => (result ? resolve(result) : reject(new Error('Failed to create blob from canvas'))),
+				type,
+				quality
+			);
+		});
 	}
 
 	// Add these cleanup methods

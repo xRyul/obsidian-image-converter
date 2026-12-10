@@ -27,7 +27,9 @@ vi.mock('../../../src/ProcessSingleImageModal.ts', () => ({
 vi.mock('../../../src/ImageAnnotation', () => ({
   ImageAnnotationModal: vi.fn(function windowMock() { return { open: vi.fn() }; })
 }));
-vi.mock('../../../src/Crop', () => ({
+// The menu asks the real cropSaveFormat which images Crop/rotate/flip can save
+vi.mock('../../../src/Crop', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/Crop')>()),
   Crop: vi.fn(function windowMock() { return { open: vi.fn() }; })
 }));
 
@@ -336,6 +338,90 @@ expect(modalSpy).toHaveBeenCalled();
 
       expect(opened).toEqual([]);
       expect(noticeMessages).toContain('Unable to find "pic.png" in the vault');
+    });
+  });
+
+  // Save wrote PNG under the image's own name for a format a canvas cannot write: an SVG no
+  // longer opened, a GIF lost its animation, and an AVIF became a much larger PNG.
+  describe('Crop/rotate/flip is offered only for images it can save in their own format', () => {
+    const wasMobile = Platform.isMobile;
+    afterEach(() => { Platform.isMobile = wasMobile; });
+
+    /** Right-clicks the vault image at this path, picks every item, and tells what Crop/rotate/flip did. */
+    async function rightClick(path: string, settings: Record<string, unknown> = {}) {
+      const img = setupImg();
+      img.src = makeObsidianAppResourcePath(path);
+      const note = fakeTFile({ path: 'notes/n1.md', name: 'n1.md', extension: 'md' });
+      (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({ getViewType: () => 'markdown', file: note, containerEl: document.body }));
+      const name = path.split('/').pop()!;
+      ((app.vault as any).getFiles as any).mockReturnValue([fakeTFile({ path, name, extension: name.split('.').pop() })]);
+      (app.vault as any).getResourcePath = vi.fn((f: any) => makeObsidianAppResourcePath(f.path));
+      Object.assign(plugin.settings, settings);
+      const mod = await import('../../../src/Crop');
+      const opened = vi.spyOn(mod as any, 'Crop');
+      opened.mockClear();
+      noticeMessages.length = 0;
+      const shown = vi.spyOn(Menu.prototype, 'showAtMouseEvent');
+      const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } as any, {} as any);
+      img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      (ctx as any).onunload?.();
+      const menu = shown.mock.contexts[0] as unknown as Menu;
+      shown.mockRestore();
+      return {
+        offered: (menu as any).items.some((item: any) => item.title === 'Crop/rotate/flip'),
+        opened: opened.mock.calls as unknown[][],
+        notices: [...noticeMessages],
+      };
+    }
+
+    it.each(['pic.svg', 'pic.gif', 'pic.bmp', 'pic.tiff'])('Given %s, When right-clicked, Then the menu has no Crop/rotate/flip', async (name) => {
+      const { offered, opened } = await rightClick(`imgs/${name}`);
+
+      expect(offered).toBe(false);
+      expect(opened).toEqual([]);
+    });
+
+    it.each(['pic.png', 'pic.jpg', 'pic.JPEG', 'pic.webp'])('Given %s, When Crop/rotate/flip is chosen, Then it opens', async (name) => {
+      const { offered, opened } = await rightClick(`imgs/${name}`);
+
+      expect(offered).toBe(true);
+      expect(opened.map((args) => (args[1] as any).path)).toEqual([`imgs/${name}`]);
+    });
+
+    it('Given an AVIF image and no FFmpeg path, When Crop/rotate/flip is chosen, Then it does not open, and a notice says to set FFmpeg first', async () => {
+      const { offered, opened, notices } = await rightClick('imgs/pic.avif', { ffmpegExecutablePath: '' });
+
+      expect(offered).toBe(true);
+      expect(opened).toEqual([]);
+      expect(notices.some((notice) => notice.includes('saves AVIF images with FFmpeg'))).toBe(true);
+    });
+
+    it('Given an AVIF image and FFmpeg set in Convert/compress, When the dialog saves it, Then it is encoded with that FFmpeg and its AVIF settings', async () => {
+      const processImage = vi.fn(async () => new ArrayBuffer(4));
+      plugin.imageProcessor = { processImage };
+
+      const { opened } = await rightClick('imgs/pic.avif', {
+        ffmpegExecutablePath: '',
+        ffmpegCrf: 23,
+        singleImageModalSettings: { ffmpegExecutablePath: '/usr/bin/ffmpeg', ffmpegCrf: 30, ffmpegPreset: 'slow' },
+      });
+      expect(opened).toHaveLength(1);
+      const png = new Blob([new Uint8Array([1])], { type: 'image/png' });
+      await (opened[0][3] as any).encodeAvif(png);
+
+      const [file, format, , , resizeMode, , , , , , preset] = (processImage.mock.calls[0] as unknown[]);
+      expect((file as File).type).toBe('image/png');
+      expect(format).toBe('AVIF');
+      expect(resizeMode).toBe('None');
+      expect(preset).toMatchObject({ outputFormat: 'AVIF', ffmpegExecutablePath: '/usr/bin/ffmpeg', ffmpegCrf: 30, ffmpegPreset: 'slow' });
+    });
+
+    it('Given an AVIF image on mobile, which has no FFmpeg, When right-clicked, Then the menu has no Crop/rotate/flip', async () => {
+      Platform.isMobile = true;
+
+      const { offered } = await rightClick('imgs/pic.avif', { ffmpegExecutablePath: '/usr/bin/ffmpeg' });
+
+      expect(offered).toBe(false);
     });
   });
 

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/no-deprecated, prefer-destructuring */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Notice } from 'obsidian';
-import { Crop } from '../../../src/Crop';
+import { Crop, CropOptions } from '../../../src/Crop';
 import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
@@ -19,12 +19,12 @@ function setRect(el: Element, rect: Partial<DOMRect>) {
   } as DOMRect);
 }
 
-function openCropWithImage(bytesLen = 32, { name = 'pic.jpg' }: { name?: string } = {}) {
+function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?: string; options?: CropOptions } = {}) {
   const bytes = new ArrayBuffer(bytesLen);
   const files = [fakeTFile({ path: `imgs/${name}`, name, extension: name.split('.').pop() })];
   const vault = fakeVault({ files, binaryContents: new Map([[files[0].path, bytes]]) });
   const app = fakeApp({ vault });
-  const crop = new Crop(app as any, files[0], 'keep-all');
+  const crop = new Crop(app as any, files[0], 'keep-all', options);
   return { crop, app };
 }
 
@@ -1024,6 +1024,99 @@ describe('Crop in a dialog of one size for every image', () => {
   it('There is no "Constrain to image" checkbox: the selection snaps instead', async () => {
     const { root } = await openTallImage();
     expect(root.querySelector('input[type="checkbox"]')).toBeNull();
+  });
+});
+
+// A canvas writes JPEG, PNG and WebP alone, and gives PNG for a type it cannot write. Save wrote
+// that PNG under the image's own name: an SVG no longer opened, a GIF lost its animation, and an
+// AVIF became a much larger PNG.
+describe('Crop saves an image in its own format, or not at all', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  const ascii = (text: string) => Array.from(text, (char) => char.charCodeAt(0));
+  const AVIF_BYTES = new Uint8Array([0, 0, 0, 28, ...ascii('ftypavif'), 0, 0, 0, 0]);
+  const PNG_BYTES = new Uint8Array([0x89, ...ascii('PNG'), 13, 10, 26, 10]);
+
+  /** Saves the image of this name. `canvasType` is the type the canvas makes, whatever is asked of it. */
+  async function save(name: string, { options, canvasType }: { options?: CropOptions; canvasType?: string } = {}) {
+    const { crop, app } = openCropWithImage(32, { name, options });
+    crop.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const asked: string[] = [];
+    const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
+    const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
+    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type: string) {
+      asked.push(type);
+      const made = canvasType ?? type;
+      cb(new Blob([made === 'image/png' ? PNG_BYTES : new Uint8Array([1, 2, 3, 4])], { type: made }));
+    };
+    (HTMLCanvasElement.prototype as any).getContext = () => ({ drawImage: vi.fn(), translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), fillRect: vi.fn() });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await (crop as any).saveImage();
+    } finally {
+      (HTMLCanvasElement.prototype as any).toBlob = realToBlob;
+      (HTMLCanvasElement.prototype as any).getContext = realGetContext;
+    }
+    const logged = String(errorSpy.mock.calls[0]?.[1] ?? '');
+    errorSpy.mockRestore();
+    const [call] = (app.vault as any).modifyBinary.mock.calls;
+    return { written: call ? new Uint8Array(call[1]) : null, asked, logged };
+  }
+
+  it.each([
+    ['pic.jpg', 'image/jpeg'],
+    ['pic.JPEG', 'image/jpeg'],
+    ['pic.png', 'image/png'],
+    ['pic.webp', 'image/webp'],
+  ])('Given %s, When saved, Then it is written as %s', async (name, type) => {
+    const { written, asked } = await save(name);
+
+    expect(asked).toEqual([type]);
+    expect(written).not.toBeNull();
+  });
+
+  it.each(['svg', 'gif', 'bmp', 'tif'])('Given a .%s image, When saved, Then nothing is written', async (extension) => {
+    const { written, asked, logged } = await save(`pic.${extension}`);
+
+    expect(written).toBeNull();
+    expect(asked).toEqual([]);
+    expect(logged).toContain(`cannot save .${extension} images`);
+  });
+
+  it('Given a JPEG the canvas makes PNG of, When saved, Then nothing is written', async () => {
+    const { written, logged } = await save('pic.jpg', { canvasType: 'image/png' });
+
+    expect(written).toBeNull();
+    expect(logged).toContain('Could not make a JPEG image');
+  });
+
+  it('Given an AVIF image, When saved, Then the image goes to FFmpeg as a PNG and what FFmpeg makes is written', async () => {
+    const encodeAvif = vi.fn(async (_png: Blob) => AVIF_BYTES.slice().buffer);
+
+    const { written, asked } = await save('pic.avif', { options: { encodeAvif } });
+
+    expect(asked).toEqual(['image/png']);
+    expect(encodeAvif).toHaveBeenCalledTimes(1);
+    expect(encodeAvif.mock.calls[0][0].type).toBe('image/png');
+    expect(written).toEqual(AVIF_BYTES);
+  });
+
+  it('Given an AVIF image and FFmpeg giving back the PNG, as the image processor does when it fails, When saved, Then nothing is written', async () => {
+    const encodeAvif = vi.fn(async (png: Blob) => png.arrayBuffer());
+
+    const { written, logged } = await save('pic.avif', { options: { encodeAvif } });
+
+    expect(written).toBeNull();
+    expect(logged).toContain('FFmpeg did not make an AVIF image');
+  });
+
+  it('Given an AVIF image and no FFmpeg, When saved, Then nothing is written', async () => {
+    const { written, logged } = await save('pic.avif');
+
+    expect(written).toBeNull();
+    expect(logged).toContain('needs FFmpeg');
   });
 });
 

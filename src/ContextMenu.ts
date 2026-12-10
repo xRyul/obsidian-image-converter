@@ -21,7 +21,7 @@ import { FolderAndFilenameManagement, hasCounter } from "./FolderAndFilenameMana
 import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { ImageAnnotationModal } from "./ImageAnnotation";
-import { Crop } from "./Crop";
+import { Crop, cropSaveFormat } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 import { isNoteImage } from "./utils/noteImage";
@@ -2041,6 +2041,12 @@ export class ContextMenu extends Component {
 	 * @param img - The HTMLImageElement that was right-clicked.
 	 */
 	addCropRotateFlipMenuItem(menu: Menu, img: HTMLImageElement) {
+		// Not for an image it cannot save in its own format, such as an SVG or a GIF, nor for an
+		// AVIF image on mobile, which has no FFmpeg
+		const format = cropSaveFormat(this.addressExtension(img));
+		if (!format || (format === "avif" && Platform.isMobile)) {
+			return;
+		}
 		menu.addItem((item) => {
 			item.setTitle("Crop/rotate/flip")
 				.setIcon("scissors")
@@ -2054,11 +2060,67 @@ export class ContextMenu extends Component {
 					}
 
 					const file = this.imageFileOrNotice(img);
-					if (file) {
-						new Crop(this.app, file, this.plugin.settings.metadataMode).open();
+					if (!file) {
+						return;
 					}
+					const fileFormat = cropSaveFormat(file.extension);
+					if (!fileFormat) {
+						new Notice(`Crop/rotate/flip cannot save .${file.extension} images`);
+						return;
+					}
+					// Before any work in the dialog that Save could not keep
+					if (fileFormat === "avif" && !this.ffmpegSettings().ffmpegExecutablePath) {
+						new Notice("Crop/rotate/flip saves AVIF images with FFmpeg. Set where FFmpeg is first: in Convert/compress, with AVIF chosen, or in an AVIF conversion preset.");
+						return;
+					}
+					new Crop(this.app, file, this.plugin.settings.metadataMode, {
+						encodeAvif: (png) => this.encodeAvif(png),
+					}).open();
 				});
 		});
+	}
+
+	/** The extension of the file an image's address names, lowercase, or "" if it names none. */
+	private addressExtension(img: HTMLImageElement): string {
+		const [address] = (img.currentSrc || img.src).split("?");
+		const name = address.split("/").pop() ?? "";
+		const dotIndex = name.lastIndexOf(".");
+		return dotIndex > -1 ? name.substring(dotIndex + 1).toLowerCase() : "";
+	}
+
+	/** FFmpeg's path and AVIF settings, as the Convert/compress window starts from them. */
+	private ffmpegSettings() {
+		const { settings } = this.plugin;
+		const fromWindow = settings.singleImageModalSettings ?? {};
+		return {
+			ffmpegExecutablePath: fromWindow.ffmpegExecutablePath || settings.ffmpegExecutablePath || "",
+			ffmpegCrf: fromWindow.ffmpegCrf ?? settings.ffmpegCrf ?? 23,
+			ffmpegPreset: fromWindow.ffmpegPreset || settings.ffmpegPreset || "medium",
+			detectedEncoder: fromWindow.detectedEncoder ?? settings.detectedEncoder,
+		};
+	}
+
+	/** Encodes a cropped image, given as a PNG, into AVIF with FFmpeg, as Convert/compress does. */
+	private encodeAvif(png: Blob): Promise<ArrayBuffer> {
+		return this.plugin.imageProcessor.processImage(
+			new File([png], "crop.png", { type: "image/png" }),
+			"AVIF", 1, 1, "None", 0, 0, 0, "Auto", true,
+			{
+				name: "Crop/rotate/flip",
+				outputFormat: "AVIF",
+				quality: 100,
+				colorDepth: 1,
+				resizeMode: "None",
+				desiredWidth: 0,
+				desiredHeight: 0,
+				desiredLongestEdge: 0,
+				enlargeOrReduce: "Auto",
+				allowLargerFiles: true,
+				skipConversionPatterns: "",
+				...this.ffmpegSettings(),
+			},
+			this.plugin.settings
+		);
 	}
 
 	/*-----------------------------------------------------------------*/
