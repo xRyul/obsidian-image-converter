@@ -19,7 +19,8 @@
 		"test:image-resizer": "node scripts/p95/image-resizer/run.mjs",
 		"test:context-menu": "node scripts/p95/context-menu/run.mjs",
 		"test:variables": "node scripts/p95/variables/run.mjs",
-		"test:captions": "node scripts/p95/captions/run.mjs"
+		"test:captions": "node scripts/p95/captions/run.mjs",
+		"test:drop-paste": "node scripts/p95/drop-paste/run.mjs"
 	},
 	"keywords": [],
 	"author": "",

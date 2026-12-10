@@ -64,7 +64,12 @@ export class PresetSelectionModal extends Modal {
         private plugin: ImageConverterPlugin,
         variableProcessor: VariableProcessor,
         /** Called when the window closes without Apply: Escape, its close button or Edit presets. */
-        private onCancel?: () => void
+        private onCancel?: () => void,
+        /**
+         * Whether the image is saved without conversion: "Toggle conversion on drop/paste" has it off,
+         * or "Skip conversion for next drop/paste" skips its drop or paste. The format and quality are then greyed out.
+         */
+        private conversionOff = false
     ) {
         super(app);
         this.variableProcessor = variableProcessor;
@@ -374,7 +379,7 @@ export class PresetSelectionModal extends Modal {
         
         // Column Header Row 1: Format and Link
         const headerRow1 = this.processingCardContent.createDiv("image-converter-grid-header-row");
-        headerRow1.createDiv({ text: "Format", cls: "image-converter-grid-header" });
+        headerRow1.createDiv({ text: this.conversionOff ? "Format (conversion is off)" : "Format", cls: "image-converter-grid-header" });
         headerRow1.createDiv({ text: "Link", cls: "image-converter-grid-header" });
         
         // Component Row 1: Format dropdown and Link dropdown
@@ -382,12 +387,14 @@ export class PresetSelectionModal extends Modal {
 
         // Format dropdown
         const formatDiv = componentRow1.createDiv("image-converter-grid-component");
+        if (this.conversionOff) formatDiv.addClass("image-converter-conversion-off");
         this.conversionPresetDropdown = new Setting(formatDiv)
             .addDropdown((dropdown) => {
                 this.settings.conversionPresets.forEach((preset) => {
                     dropdown.addOption(preset.name, preset.name);
                 });
                 dropdown.setValue(this.selectedConversionPreset.name);
+                dropdown.setDisabled(this.conversionOff);
                 dropdown.onChange((value) => {
                     this.selectedConversionPreset = this.settings.conversionPresets.find(preset => preset.name === value) || this.settings.conversionPresets[0];
                     this.updateConversionSettings(card);
@@ -424,6 +431,7 @@ export class PresetSelectionModal extends Modal {
             text: `Quality ${this.selectedConversionPreset.quality}%`, 
             cls: "image-converter-grid-header image-converter-quality-header" 
         });
+        if (this.conversionOff) qualityHeader.addClass("image-converter-conversion-off");
         
         // Component Row 2: Resize dropdown and Quality slider
         const componentRow2 = this.processingCardContent.createDiv("image-converter-grid-component-row");
@@ -448,11 +456,13 @@ export class PresetSelectionModal extends Modal {
 
         // Quality slider
         const qualityDiv = componentRow2.createDiv("image-converter-grid-component");
+        if (this.conversionOff) qualityDiv.addClass("image-converter-conversion-off");
         this.conversionQualitySetting = new Setting(qualityDiv)
             .addSlider((slider) => {
                 slider
                     .setLimits(0, 100, 1)
                     .setValue(this.selectedConversionPreset.quality)
+                    .setDisabled(this.conversionOff)
                     .onChange((value) => {
                         this.selectedConversionPreset.quality = value;
                         // Update the quality header text
@@ -743,13 +753,14 @@ export class PresetSelectionModal extends Modal {
         if (!this.processingCardPreview) return;
 
         // Generate preview text with current settings
-        const formatText = this.selectedConversionPreset.name;
-        const qualityText = `${this.selectedConversionPreset.quality}%`;
+        const conversionText = this.conversionOff
+            ? "Conversion is off"
+            : `${this.selectedConversionPreset.name} ${this.selectedConversionPreset.quality}%`;
         const linkText = this.selectedLinkFormatPreset.name;
         const resizeText = this.selectedResizePreset.name;
 
         // Create compact preview display
-        const previewText = `${formatText} ${qualityText} • ${linkText} • ${resizeText}`;
+        const previewText = `${conversionText} • ${linkText} • ${resizeText}`;
         
         // Update the text content of the preview div
         this.processingCardPreview.textContent = previewText;

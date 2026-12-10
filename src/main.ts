@@ -43,6 +43,7 @@ import { ImageConverterSettingTab } from "./settings/ImageConverterSettingTab";
 import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
 import { PresetSelectionModal } from "./PresetSelectionModal";
+import { ConversionSkip } from "./ConversionSkip";
 
 /** The presets a dropped or pasted image is saved with. */
 interface ChosenPresets {
@@ -89,6 +90,8 @@ export default class ImageConverterPlugin extends Plugin {
     
     private processedImage: ArrayBuffer | null = null;
     private temporaryBuffers: (ArrayBuffer | Blob | null)[] = [];
+    /** "Skip conversion for next drop/paste", armed until the next drop or paste uses it. */
+    private conversionSkip = new ConversionSkip();
 
     private updateBodyStateClasses() {
         activeDocument.body.classList.toggle(
@@ -340,6 +343,24 @@ export default class ImageConverterPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'toggle-drop-paste',
+            name: 'Toggle drop/paste',
+            callback: () => this.toggleDropPaste()
+        });
+
+        this.addCommand({
+            id: 'toggle-drop-paste-conversion',
+            name: 'Toggle conversion on drop/paste',
+            callback: () => this.toggleDropPasteConversion()
+        });
+
+        this.addCommand({
+            id: 'skip-conversion-next-drop-paste',
+            name: 'Skip conversion for next drop/paste',
+            callback: () => this.toggleConversionSkip()
+        });
+
+        this.addCommand({
             id: 'process-all-images-current-note',
             name: 'Process all images in current note',
             callback: () => {
@@ -573,6 +594,72 @@ export default class ImageConverterPlugin extends Plugin {
         return null;
     }
 
+    /** "Toggle drop/paste": turns "Enable drop/paste" off or on. Off, Obsidian adds dropped and pasted images itself. */
+    private async toggleDropPaste(): Promise<void> {
+        this.settings.enableDropPaste = !this.settings.enableDropPaste;
+        await this.saveSettings();
+        new Notice(this.settings.enableDropPaste
+            ? "Drop/paste turned on."
+            : "Drop/paste turned off. Obsidian will handle dropped and pasted images.");
+    }
+
+    /** "Toggle conversion on drop/paste": turns conversion of dropped and pasted images off or on. */
+    private async toggleDropPasteConversion(): Promise<void> {
+        this.settings.enableDropPasteConversion = !this.settings.enableDropPasteConversion;
+        await this.saveSettings();
+        new Notice(this.settings.enableDropPasteConversion
+            ? "Conversion turned on."
+            : "Conversion turned off. Dropped and pasted images are saved as they are. Folder, filename and link presets still apply.");
+    }
+
+    /** "Skip conversion for next drop/paste": arms the skip, or cancels it when it is armed. */
+    private toggleConversionSkip(): void {
+        if (!this.conversionSkip.isArmed) {
+            if (!this.settings.enableDropPaste) {
+                new Notice("Drop/paste is off.");
+                return;
+            }
+            if (!this.settings.enableDropPasteConversion) {
+                new Notice("Conversion is already off.");
+                return;
+            }
+        }
+        new Notice(this.conversionSkip.toggle()
+            ? "The next drop or paste will be saved without conversion."
+            : "Skip cancelled.");
+    }
+
+    /**
+     * Uses up "Skip conversion for next drop/paste" for a drop or paste the plugin takes, when it
+     * is armed and the drop or paste holds an image that will be saved. Text, tables, files that
+     * "Never process these filenames" names and empty images leave it armed. The handlers call it
+     * before their first await, so two drops or pastes close together cannot both take it.
+     */
+    private takeConversionSkip(files: { type: string; file: File }[]): boolean {
+        if (!this.conversionSkip.isArmed) return false;
+        const savesAnImage = files.some(({ type, file }) =>
+            file.size > 0 &&
+            this.supportedImageFormats.isSupported(type, file.name) &&
+            !this.folderAndFilenameManagement.matchesPatterns(file.name, this.settings.neverProcessFilenames)
+        );
+        if (!savesAnImage) return false;
+        this.conversionSkip.consume();
+        new Notice("Conversion skipped for this drop/paste.");
+        return true;
+    }
+
+    /**
+     * Whether a dropped or pasted image is converted, compressed and resized. Not while "Toggle
+     * conversion on drop/paste" has conversion off, nor for a drop or paste that "Skip conversion
+     * for next drop/paste" skips, nor when the conversion preset's skip patterns name the image.
+     * The name the image is saved under and the bytes saved both follow this answer, so its
+     * extension always fits.
+     */
+    private convertsImage(file: File, conversionPreset: ConversionPreset | undefined, skipConversion: boolean): boolean {
+        if (!this.settings.enableDropPasteConversion || skipConversion) return false;
+        return !(conversionPreset && this.folderAndFilenameManagement.shouldSkipConversion(file.name, conversionPreset));
+    }
+
     private dropPasteRegisterEvents() {
         // On mobile DROP events are not supported, but lets still check as a precaution
         if (Platform.isMobile) return;
@@ -585,13 +672,6 @@ export default class ImageConverterPlugin extends Plugin {
 
                 if (!evt.dataTransfer) {
                     console.warn("DataTransfer object is null initially. Cannot process drop event.");
-                    return;
-                }
-
-                // Get the actual drop position from the mouse event
-                const pos = editor.posAtMouse(evt);
-                if (!pos) {
-                    console.warn("Could not determine drop position");
                     return;
                 }
 
@@ -608,10 +688,16 @@ export default class ImageConverterPlugin extends Plugin {
                 );
 
                 if (hasSupportedFiles) {
+                    const pos = editor.posAtMouse(evt);
+                    if (!pos) {
+                        console.warn("Could not determine drop position");
+                        return;
+                    }
                     evt.preventDefault(); // Prevent default behavior
 
                     // We don't need setTimeout anymore since we're using the drop position
-                    await this.handleDrop(fileData, editor, evt, pos);
+                    const skipConversion = this.takeConversionSkip(fileData);
+                    await this.handleDrop(fileData, editor, evt, pos, skipConversion);
                 }
             })
         );
@@ -625,8 +711,6 @@ export default class ImageConverterPlugin extends Plugin {
                     console.warn("ClipboardData object is null. Cannot process paste event.");
                     return;
                 }
-
-                const cursor = editor.getCursor();
 
                 // Extract Clipboard Item Information
                 const itemData: { kind: string, type: string, file: File | null }[] = [];
@@ -653,8 +737,12 @@ export default class ImageConverterPlugin extends Plugin {
                     const hasTableContent = html.includes("<table") || plainText.includes("\t");
 
                     if (!hasTableContent) {
+                        const cursor = editor.getCursor();
                         evt.preventDefault();
-                        await this.handlePaste(itemData, editor, cursor);
+                        const skipConversion = this.takeConversionSkip(
+                            itemData.flatMap(({ kind, type, file }) => (kind === "file" && file ? [{ type, file }] : []))
+                        );
+                        await this.handlePaste(itemData, editor, cursor, skipConversion);
                     }
                 }
             })
@@ -684,8 +772,11 @@ export default class ImageConverterPlugin extends Plugin {
      * when "Show window" shows it, else the selected ones. Null when the image's question or preset
      * window closes without going on (Cancel, Escape, or the window closed without Apply): the
      * image is then not saved, and its drop or paste goes on with its other images.
+     *
+     * @param conversionOff - Whether the image is saved without conversion, so the preset window
+     * shows its conversion choices greyed out.
      */
-    private async choosePresets(): Promise<ChosenPresets | null> {
+    private async choosePresets(conversionOff = false): Promise<ChosenPresets | null> {
         const { modalBehavior } = this.settings;
         let showModal = modalBehavior === "always";
 
@@ -719,7 +810,8 @@ export default class ImageConverterPlugin extends Plugin {
                     },
                     this,
                     this.variableProcessor,
-                    () => resolve(null)
+                    () => resolve(null),
+                    conversionOff
                 ).open();
             });
         }
@@ -754,7 +846,8 @@ export default class ImageConverterPlugin extends Plugin {
         };
     }
 
-    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition) {
+    /** @param skipConversion - Whether "Skip conversion for next drop/paste" skips this drop. */
+    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition, skipConversion = false) {
 
         // Step 1: Filter Supported Files
         // - Filter the incoming `fileData` to keep only the files that are supported by the plugin (using `isSupported`).
@@ -786,7 +879,7 @@ export default class ImageConverterPlugin extends Plugin {
             try {
                 // The presets this image is saved with. Without any, its question or preset window was
                 // closed without going on, and the image is not saved.
-                const presets = await this.choosePresets();
+                const presets = await this.choosePresets(!this.settings.enableDropPasteConversion || skipConversion);
                 if (!presets) return;
                 const {
                     selectedConversionPreset,
@@ -795,6 +888,7 @@ export default class ImageConverterPlugin extends Plugin {
                     selectedLinkFormatPreset,
                     selectedResizePreset,
                 } = presets;
+                const convert = this.convertsImage(file, selectedConversionPreset, skipConversion);
 
                 // Step 3.2: Determine Destination and Filename
                 // - Use the `determineDestination` function to calculate the destination path and new filename for the current file.
@@ -807,7 +901,8 @@ export default class ImageConverterPlugin extends Plugin {
                         activeFile,
                         selectedConversionPreset,
                         selectedFilenamePreset,
-                        selectedFolderPreset
+                        selectedFolderPreset,
+                        convert
                     ));
                 } catch (error) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -882,12 +977,13 @@ export default class ImageConverterPlugin extends Plugin {
                     }
 
 
-                    // Step 3.5.2: Check for Skipped Conversion BEFORE Processing
-                    // - Check if the current file matches a skip pattern defined in the selected conversion preset.
-                    // - If it matches, skip the image processing step entirely.
-                    if (selectedConversionPreset && this.folderAndFilenameManagement.shouldSkipConversion(file.name, selectedConversionPreset)) {
-                        new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
-
+                    // Step 3.5.2: Save the image as it is when it is not converted: conversion is off,
+                    // "Skip conversion for next drop/paste" skips this drop, or a skip pattern of the
+                    // conversion preset names the image.
+                    if (!convert) {
+                        if (this.settings.enableDropPasteConversion && !skipConversion) {
+                            new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
+                        }
 
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
@@ -1043,7 +1139,8 @@ export default class ImageConverterPlugin extends Plugin {
         }
     }
 
-    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition) {
+    /** @param skipConversion - Whether "Skip conversion for next drop/paste" skips this paste. */
+    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false) {
         // Step 1: Filter Supported Image Files
         // - Filter the pasted `itemData` to keep only supported image files.
         const supportedFiles = itemData
@@ -1071,7 +1168,7 @@ export default class ImageConverterPlugin extends Plugin {
             let counterName: string | undefined;
             // The presets this image is saved with. Without any, its question or preset window was
             // closed without going on, and the image is not saved.
-            const presets = await this.choosePresets();
+            const presets = await this.choosePresets(!this.settings.enableDropPasteConversion || skipConversion);
             if (!presets) return;
             const {
                 selectedConversionPreset,
@@ -1080,6 +1177,7 @@ export default class ImageConverterPlugin extends Plugin {
                 selectedLinkFormatPreset,
                 selectedResizePreset,
             } = presets;
+            const convert = this.convertsImage(file, selectedConversionPreset, skipConversion);
             // Step 3.2: Determine Destination and Filename
             // - Calculate the destination path and new filename for the current file.
             try {
@@ -1092,7 +1190,8 @@ export default class ImageConverterPlugin extends Plugin {
                         activeFile,
                         selectedConversionPreset,
                         selectedFilenamePreset,
-                        selectedFolderPreset
+                        selectedFolderPreset,
+                        convert
                     ));
                 } catch (error) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -1172,11 +1271,13 @@ export default class ImageConverterPlugin extends Plugin {
                         return;
                     }
 
-                    // Step 3.5.2: Check for Skipped Conversion BEFORE Processing
-                    // - Check if the current file matches a skip pattern in the conversion preset.
-                    // - If it matches, skip image processing entirely.
-                    if (selectedConversionPreset && this.folderAndFilenameManagement.shouldSkipConversion(file.name, selectedConversionPreset)) {
-                        new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
+                    // Step 3.5.2: Save the image as it is when it is not converted: conversion is off,
+                    // "Skip conversion for next drop/paste" skips this paste, or a skip pattern of the
+                    // conversion preset names the image.
+                    if (!convert) {
+                        if (this.settings.enableDropPasteConversion && !skipConversion) {
+                            new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
+                        }
 
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
