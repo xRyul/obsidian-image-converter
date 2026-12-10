@@ -4,7 +4,7 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Six checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Seven checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
@@ -13,6 +13,7 @@ npm run test:context-menu    # the right-click menu (about a minute)
 npm run test:variables       # the folder variables, {counter}, the drop/paste dialogs and names that start with a dot (about two minutes)
 npm run test:captions        # the right-click menu's caption and size fields, captioned images' width, and web images' captions (about three minutes)
 npm run test:drop-paste      # the drop/paste commands, and conversion turned off (about half a minute)
+npm run test:crop            # the crop dialog's size, the image in it, and what Save keeps (about half a minute)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -184,6 +185,26 @@ npm run test:drop-paste -- --suites skip,window --skip-build
 | `general` | The plugin's settings put back, and no uncaught errors. |
 
 The test notes are in `IC Drop Paste`, and their images go to `IC Drop Paste Images`. Each run deletes both first, and leaves them afterwards to look at, but deletes the image Obsidian saves itself. Each case turns the plugin off and on first, so it starts as Obsidian does. A dialog left open is closed first, as it would take the first paste. The presets it uses are added to the plugin's settings in memory only, and the settings and the clipboard are put back afterwards. Each run writes `_pi/drop-paste/report.json` in the test vault and keeps the one before as `report.previous.json`. Against 1.5.12, which has none of the commands, every case fails except the first, a converted paste.
+
+## Crop dialog, end to end
+
+`crop/run.mjs` checks the **Crop/rotate/flip** dialog in a real Obsidian. Each case opens it as people do: it right-clicks an image in a note, in Live Preview, and picks **Crop/rotate/flip**. The images are PNGs of 10 coloured bands along their longer side: tall (300 × 2000), wide (2000 × 300), square, landscape, portrait and tiny (120 × 80). It sends real clicks, drags and wheel turns through the DevTools protocol, so leave the test window alone while it runs. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`. Besides what failed, it prints the dialog's size for each image.
+
+```bash
+npm run test:crop
+npm run test:crop -- --skip-build
+npm run test:crop -- --suites size,save --skip-build
+```
+
+| Suite | What it checks |
+|---|---|
+| `size` | For each image: the dialog fits in the window and is the same size as for the other images. The image fits in the crop area, keeps its shape and is centred there: as large as the area allows, or at its own size when it is smaller. Save, Cancel and Reset are in the dialog. Turned a quarter with the dialog's button, the image still fits in the crop area, as large as it allows, and the dialog keeps its size; zoomed with the wheel, the dialog keeps its size. The dialog once took its size from the image: 320 pixels wide for the tall one, 400 high for the wide one. |
+| `narrow` | The same for the tall, wide, square and tiny images, with the window 700 pixels wide (by the DevTools protocol), where the dialog takes the whole window but for a margin. |
+| `popout` | The same for the tall, wide and square images in a popout window 900 × 700. The dialog opens in that window, and once took its size from the main window's. |
+| `save` | On the tall image and the wide one: a selection drawn inside the image, then Save, keeps what it covers, at the image's own pixels. A selection dragged past the image's edge, into the crop area around it, stops at the edge, and Save keeps no empty margin (it once kept the selection's part outside the image as transparent pixels). |
+| `general` | The plugin's settings put back, and no uncaught errors. |
+
+The test notes and images are in `IC Crop`. Each run deletes it first, and leaves it afterwards to look at; the `save` suite crops the tall and wide images. Every feature of the plugin is on for the run, and its settings are put back afterwards. Each run writes `_pi/crop/report.json` in the test vault, with the dialog's sizes, and keeps the one before as `report.previous.json`. Against the build before the dialog got one size, every image but the first fails `the dialog is the same size as for the other images`, four fail `turned a quarter, the image fits in the crop area`, and both images fail the `save` checks past the edge.
 
 ## Captions, end to end
 
