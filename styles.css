@@ -3993,12 +3993,14 @@ button.image-converter-encoder-detected:hover,
 	padding-top: 0;
 	padding-bottom: 0;
 	overflow: hidden;
+	visibility: hidden;
 }
 
 .image-converter-processing-card-content.image-converter-expanded {
 	max-height: 500px;
 	opacity: 1;
 	padding: 10px;
+	visibility: visible;
 }
 
 /* .image-converter-preview-header-compact - margin adjustable as needed */
