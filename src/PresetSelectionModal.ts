@@ -4,12 +4,13 @@ import {
     ConversionPreset,
     FilenamePreset,
     FolderPreset,
-    GlobalPreset,
-    AvailableVariablesModal
-} from "./ImageConverterSettings";
-import { LinkFormatPreset } from "./LinkFormatSettings";
-import { NonDestructiveResizePreset } from "./NonDestructiveResizeSettings";
+    GlobalPreset
+} from "./settings/types";
+import { AvailableVariablesModal } from "./settings/modals/AvailableVariablesModal";
+import { LinkFormatPreset } from "./settings/LinkFormatSettings";
+import { NonDestructiveResizePreset } from "./settings/NonDestructiveResizeSettings";
 import { VariableProcessor } from "./VariableProcessor";
+import { hasCounter, validateFolderTemplate } from "./FolderAndFilenameManagement";
 import ImageConverterPlugin from "./main";
 
 export class PresetSelectionModal extends Modal {
@@ -48,6 +49,7 @@ export class PresetSelectionModal extends Modal {
     // without modifying the original preset objects stored in settings
     private temporaryCustomFolderOverride = "";      // Custom folder path typed by user this session
     private temporaryCustomFilenameOverride = "";    // Custom filename template typed by user this session
+    private applied = false;
 
     constructor(
         app: App,
@@ -60,7 +62,9 @@ export class PresetSelectionModal extends Modal {
             resizePreset: NonDestructiveResizePreset
         ) => void,
         private plugin: ImageConverterPlugin,
-        variableProcessor: VariableProcessor
+        variableProcessor: VariableProcessor,
+        /** Called when the window closes without Apply: Escape, its close button or Edit presets. */
+        private onCancel?: () => void
     ) {
         super(app);
         this.variableProcessor = variableProcessor;
@@ -175,7 +179,7 @@ export class PresetSelectionModal extends Modal {
         void this.updatePreviews();
 
         // Focus the filename input field after a short delay to ensure DOM is ready
-        setTimeout(() => {
+        window.setTimeout(() => {
             if (this.customFilenameText && this.customFilenameText.inputEl) {
                 this.customFilenameText.inputEl.focus();
                 this.customFilenameText.inputEl.select(); // Optional: select all text for easy replacement
@@ -271,7 +275,7 @@ export class PresetSelectionModal extends Modal {
         const labelRow = group.createDiv("image-converter-label-dropdown-row");
         
         // Label on the left
-        labelRow.createEl("div", {
+        labelRow.createDiv({
             text: label,
             cls: "image-converter-group-label"
         });
@@ -356,7 +360,7 @@ export class PresetSelectionModal extends Modal {
         this.processingCardPreview = headerContent.createDiv("image-converter-processing-preview-text");
         
         // Chevron icon (moved to the right)
-        this.processingCardChevron = headerContent.createEl("span", {
+        this.processingCardChevron = headerContent.createSpan({
             text: "▶",
             cls: "image-converter-processing-card-chevron"
         });
@@ -370,8 +374,8 @@ export class PresetSelectionModal extends Modal {
         
         // Column Header Row 1: Format and Link
         const headerRow1 = this.processingCardContent.createDiv("image-converter-grid-header-row");
-        headerRow1.createEl("div", { text: "Format", cls: "image-converter-grid-header" });
-        headerRow1.createEl("div", { text: "Link", cls: "image-converter-grid-header" });
+        headerRow1.createDiv({ text: "Format", cls: "image-converter-grid-header" });
+        headerRow1.createDiv({ text: "Link", cls: "image-converter-grid-header" });
         
         // Component Row 1: Format dropdown and Link dropdown
         const componentRow1 = this.processingCardContent.createDiv("image-converter-grid-component-row");
@@ -415,8 +419,8 @@ export class PresetSelectionModal extends Modal {
 
         // Column Header Row 2: Resize and Quality
         const headerRow2 = this.processingCardContent.createDiv("image-converter-grid-header-row");
-        headerRow2.createEl("div", { text: "Resize", cls: "image-converter-grid-header" });
-        const qualityHeader = headerRow2.createEl("div", { 
+        headerRow2.createDiv({ text: "Resize", cls: "image-converter-grid-header" });
+        const qualityHeader = headerRow2.createDiv({ 
             text: `Quality ${this.selectedConversionPreset.quality}%`, 
             cls: "image-converter-grid-header image-converter-quality-header" 
         });
@@ -449,7 +453,6 @@ export class PresetSelectionModal extends Modal {
                 slider
                     .setLimits(0, 100, 1)
                     .setValue(this.selectedConversionPreset.quality)
-                    .setDynamicTooltip()
                     .onChange((value) => {
                         this.selectedConversionPreset.quality = value;
                         // Update the quality header text
@@ -471,7 +474,7 @@ export class PresetSelectionModal extends Modal {
         const previewSection = container.createDiv("image-converter-compact-preview");
         
         const previewHeader = previewSection.createDiv("image-converter-preview-header-compact");
-        previewHeader.createEl("span", { text: "Preview", cls: "image-converter-preview-title-compact" });
+        previewHeader.createSpan({ text: "Preview", cls: "image-converter-preview-title-compact" });
         
         this.previewContainer = previewSection.createDiv("image-converter-preview-content-compact");
     }
@@ -524,6 +527,7 @@ export class PresetSelectionModal extends Modal {
                             folderPresetCopy.type = "CUSTOM";
                         }
 
+                        this.applied = true;
                         this.onApply(
                             this.selectedConversionPreset,
                             filenamePresetCopy,
@@ -643,6 +647,14 @@ export class PresetSelectionModal extends Modal {
             void (async () => {
             if (!this.previewContainer) return;
 
+            // Use session overrides instead of text component values for preview
+            const folderTemplate = this.temporaryCustomFolderOverride || "";
+            const filenameTemplate = this.temporaryCustomFilenameOverride || "";
+            // A later update may have run while this one waited on a slow template, such as
+            // {MD5:image} of a large image: it shows the templates as they are now
+            const stillCurrent = () => folderTemplate === (this.temporaryCustomFolderOverride || "")
+                && filenameTemplate === (this.temporaryCustomFilenameOverride || "");
+
             try {
                 const activeFile = this.app.workspace.getActiveFile();
                 const firstImage = this.app.vault
@@ -651,50 +663,69 @@ export class PresetSelectionModal extends Modal {
 
                 const fileToUse = activeFile?.extension.match(/^(jpg|jpeg|png|gif|webp)$/i) ? activeFile : firstImage;
 
-                // Use session overrides instead of text component values for preview
-                const folderTemplate = this.temporaryCustomFolderOverride || "";
-                const filenameTemplate = this.temporaryCustomFilenameOverride || "";
+                const newContent = createDiv();
 
-                const newContent = document.createElement("div");
+                const context = { file: fileToUse || this.app.vault.getFiles()[0], activeFile: activeFile || this.app.vault.getFiles()[0] };
+                // What saving would refuse. Apply saves the one-off folder as a custom folder.
+                const errors = [
+                    ...(folderTemplate ? validateFolderTemplate(this.variableProcessor, folderTemplate, context, "vault").errors : []),
+                    ...(filenameTemplate ? this.variableProcessor.validateTemplate(filenameTemplate, context).errors : []),
+                ];
 
-                if (folderTemplate || filenameTemplate) {
+                if (errors.length) {
+                    newContent.createDiv({
+                        text: errors.join(" "),
+                        cls: "image-converter-preview-error-compact"
+                    });
+                } else if (folderTemplate || filenameTemplate) {
+                    // An error shown for the templates before would stay on screen while these load
+                    if (this.previewContainer.querySelector(".image-converter-preview-error-compact")) {
+                        this.previewContainer.empty();
+                        this.previewContainer.createDiv({ text: "…", cls: "image-converter-preview-path-compact" });
+                    }
                     const folderPath = folderTemplate
                         ? await this.variableProcessor.processTemplate(
                             folderTemplate,
-                            { file: fileToUse || this.app.vault.getFiles()[0], activeFile: activeFile || this.app.vault.getFiles()[0] }
+                            context
                         )
                         : "";
 
+                    // {counter:N} shows the number the image gets in the folder it is saved to
+                    const counterFolder = folderTemplate
+                        ? { type: "CUSTOM" as const, name: "", customTemplate: folderTemplate }
+                        : this.selectedFolderPreset;
+                    const counter = hasCounter(filenameTemplate)
+                        ? await this.plugin.folderAndFilenameManagement.previewCounter(filenameTemplate, context, counterFolder)
+                        : undefined;
                     const filename = filenameTemplate
-                        ? await this.variableProcessor.processTemplate(
-                            filenameTemplate,
-                            { file: fileToUse || this.app.vault.getFiles()[0], activeFile: activeFile || this.app.vault.getFiles()[0] }
-                        )
+                        ? await this.variableProcessor.processTemplate(filenameTemplate, { ...context, counter })
                         : "";
 
                     const fullPath = [folderPath, filename].filter(Boolean).join("/");
 
-                    newContent.createEl("div", {
+                    newContent.createDiv({
                         text: fullPath || "No path specified",
                         cls: "image-converter-preview-path-compact"
                     });
                 } else {
-                    newContent.createEl("div", {
+                    newContent.createDiv({
                         text: "Enter templates to see preview",
                         cls: "image-converter-preview-empty-compact"
                     });
                 }
 
-                if (this.previewContainer) {
+                if (this.previewContainer && stillCurrent()) {
                     this.previewContainer.empty();
                     this.previewContainer.append(newContent);
                 }
 
             } catch (error) {
                 console.error("Preview generation error:", error);
+                // Logged even when a later update has replaced this one, which then shows nothing of it
+                if (!stillCurrent()) return;
                 if (this.previewContainer) {
                     this.previewContainer.empty();
-                    this.previewContainer.createEl("div", {
+                    this.previewContainer.createDiv({
                         text: "Error generating preview",
                         cls: "image-converter-preview-error-compact"
                     });
@@ -755,5 +786,6 @@ export class PresetSelectionModal extends Modal {
 
         const { contentEl } = this;
         contentEl.empty();
+        if (!this.applied) this.onCancel?.();
     }
 }

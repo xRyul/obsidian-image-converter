@@ -231,6 +231,8 @@ describe('Unit: ImageProcessor AVIF Encoder Detection', () => {
 
       // Act
       const detectionPromise = (processor as any).detectAvifEncoder('/usr/bin/ffmpeg');
+      // detectAvifEncoder loads Node's modules with import() before it spawns
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
       mockProcess.emit('error', new Error('Process error'));
 
       const encoder = await detectionPromise;
@@ -252,6 +254,8 @@ describe('Unit: ImageProcessor AVIF Encoder Detection', () => {
       // Act
       vi.useFakeTimers();
       const detectionPromise = (processor as any).detectAvifEncoder('/usr/bin/ffmpeg');
+      // detectAvifEncoder loads Node's modules with import() before it spawns
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
       
       // Fast-forward time
       vi.advanceTimersByTime(3000);

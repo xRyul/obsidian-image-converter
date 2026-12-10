@@ -1,0 +1,102 @@
+name: Bug report
+description: Something in Image Converter doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for something that doesn't work as it should. For an idea or a question, use [Discussions](https://github.com/xRyul/obsidian-image-converter/discussions) instead.
+
+        On phones and tablets, Image Converter doesn't convert images as you paste or drop them, because Obsidian gives plugins no way to do that on mobile yet. You can still convert an image there: long-press it and choose **Convert/compress...**.
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Image Converter version
+      description: Settings → Community plugins shows it under Image Converter.
+      placeholder: "1.5.7"
+    validations:
+      required: true
+
+  - type: input
+    id: obsidian-version
+    attributes:
+      label: Obsidian version
+      description: Settings → General shows it.
+      placeholder: "1.15.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device
+      description: Choose every one it happens on.
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+        - iPhone or iPad
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: Starting from opening a note, so someone else can make it happen too.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected to happen
+    validations:
+      required: true
+
+  - type: dropdown
+    id: isolated
+    attributes:
+      label: Does it still happen in the default theme, with your other community plugins turned off?
+      options:
+        - "Yes"
+        - No, only with a theme, CSS snippet or other plugin (say which below)
+        - I haven't tried
+    validations:
+      required: true
+
+  - type: textarea
+    id: setup
+    attributes:
+      label: Theme, CSS snippets and other plugins
+      description: |
+        Needed for problems with alignment, resizing, captions or how images look. Run **Show debug info** from the command palette, click **Copy to clipboard** and paste it here. If a CSS snippet is involved, paste the snippet or link to it.
+      render: text
+
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots, recordings or example images
+      description: Drag them in here. For a problem with one image, attaching that image helps.
+
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open issues and this hasn't been reported
+          required: true

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/naming-convention, prefer-destructuring, obsidianmd/hardcoded-config-path */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ImageAlignmentManager } from '../../../src/ImageAlignmentManager';
 import { ImageAlignment } from '../../../src/ImageAlignment';
@@ -36,6 +36,39 @@ function setupDomWithImages(srcs: string[]) {
     container.appendChild(embed);
   });
   document.body.appendChild(container);
+}
+
+/**
+ * A workspace with one leaf per note, each drawing its note's images in Live Preview's .cm-content.
+ * Returns the workspace root and leaves shaped as iterateAllLeaves passes them.
+ */
+function setupWorkspaceDom(notes: { notePath: string; srcs: string[] }[]) {
+  document.body.innerHTML = '';
+  const root = document.createElement('div');
+  root.className = 'workspace';
+  const leaves = notes.map(({ notePath, srcs }) => {
+    const viewEl = document.createElement('div');
+    viewEl.className = 'workspace-leaf-content';
+    viewEl.setAttribute('data-type', 'markdown');
+    const content = document.createElement('div');
+    content.className = 'cm-content';
+    for (const src of srcs) content.appendChild(makeEmbed(src).embed);
+    viewEl.appendChild(content);
+    root.appendChild(viewEl);
+    return { view: { containerEl: viewEl, file: fakeTFile({ path: notePath }) }, content };
+  });
+  document.body.appendChild(root);
+  return { root, leaves };
+}
+
+function makeEmbed(src: string) {
+  const embed = document.createElement('div');
+  embed.className = 'internal-embed image-embed';
+  embed.setAttribute('src', src);
+  const img = document.createElement('img');
+  img.setAttribute('src', src);
+  embed.appendChild(img);
+  return { embed, img };
 }
 
 describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
@@ -199,7 +232,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
   });
 
   // ========== 12.5 Apply on note open/layout ==========
-  it('12.5 applyAlignmentsToNote: applies classes and size to both image and parent embed', async () => {
+  it('12.5 applyAlignmentsToNote: applies classes to both image and parent embed, and leaves the size to the link', async () => {
     const note = 'Notes/n1.md';
     const src = 'imgs/pic.png';
     await manager.saveImageAlignmentToCache(note, src, 'center', '200px', '100px', false);
@@ -212,8 +245,9 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     expect(img.classList.contains('image-converter-aligned')).toBe(true);
     expect(img.classList.contains('image-position-center')).toBe(true);
     expect(img.classList.contains('image-no-wrap')).toBe(true);
-    expect((img as any).style.width).toBe('200px');
-    expect((img as any).style.height).toBe('100px');
+    // a size saved with the alignment differs from the link's only when it is stale
+    expect((img as any).style.width).toBe('');
+    expect((img as any).style.height).toBe('');
 
     expect(embed.classList.contains('image-position-center')).toBe(true);
     expect(embed.classList.contains('image-no-wrap')).toBe(true);
@@ -235,8 +269,36 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     expect(embed.classList.contains('image-position-right')).toBe(true);
     expect(img.classList.contains('image-wrap')).toBe(true);
     expect(embed.classList.contains('image-wrap')).toBe(true);
-    expect((img as any).style.width).toBe('111px');
-    expect((img as any).style.height).toBe('77px');
+    expect((img as any).style.width).toBe('');
+    expect((img as any).style.height).toBe('');
+  });
+
+  // ========== 12.6.a External images ==========
+  it('12.6.a External image: classes go on its embed too, which Live Preview renders without internal-embed', async () => {
+    const notePath = 'Notes/n1.md';
+    const src = 'https://example.com/pic.png';
+    document.body.innerHTML = '';
+    const container = document.createElement('div');
+    container.className = 'markdown-source-view mod-cm6';
+    const embed = container.createDiv({ cls: 'image-embed' });
+    const img = embed.createDiv({ cls: 'image-wrapper' }).createEl('img');
+    img.setAttribute('src', src);
+    document.body.appendChild(container);
+
+    // Applied from the cache, as when the note opens
+    await manager.saveImageAlignmentToCache(notePath, src, 'center', '', '', false);
+    await manager.applyAlignmentsToNote(notePath);
+    expect(embed.classList.contains('image-position-center')).toBe(true);
+    expect(embed.classList.contains('image-no-wrap')).toBe(true);
+
+    // Applied from the context menu
+    (app.workspace.getActiveFile as any) = vi.fn(() => fakeTFile({ path: notePath }));
+    plugin.ImageAlignmentManager = manager;
+    const alignment = new ImageAlignment(app as any, plugin, manager);
+    await alignment.updateImageAlignment(img, { align: 'right', wrap: true });
+    expect(embed.classList.contains('image-position-right')).toBe(true);
+    expect(embed.classList.contains('image-wrap')).toBe(true);
+    expect(embed.classList.contains('image-position-center')).toBe(false);
   });
 
   // ========== 12.7 Multiple images ==========
@@ -252,9 +314,9 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
 
     const [imgA, imgB] = Array.from(document.querySelectorAll('img')) as HTMLImageElement[];
     expect(imgA.classList.contains('image-position-left')).toBe(true);
-    expect((imgA as any).style.width).toBe('50px');
+    expect((imgA as any).style.width).toBe('');
     expect(imgB.classList.contains('image-position-center')).toBe(true);
-    expect((imgB as any).style.width).toBe('60px');
+    expect((imgB as any).style.width).toBe('');
   });
 
   // ========== 12.8 Rename/delete consistency ==========
@@ -471,7 +533,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       expect(img.classList.contains('image-position-left')).toBe(true);
       expect(img.classList.contains('image-position-center')).toBe(false);
       expect(img.classList.contains('image-wrap')).toBe(true);
-      expect((img as any).style.width).toBe('100px');
+      expect((img as any).style.width).toBe('');
     });
 
     it('12.18 applies different alignments to multiple images: cached and default', async () => {
@@ -492,7 +554,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       const [imgCached, imgNew] = Array.from(document.querySelectorAll('img')) as HTMLImageElement[];
 
       expect(imgCached.classList.contains('image-position-left')).toBe(true);
-      expect((imgCached as any).style.width).toBe('80px');
+      expect((imgCached as any).style.width).toBe('');
 
       expect(imgNew.classList.contains('image-position-right')).toBe(true);
       const hashNew = manager.getImageHash(notePath, srcNew);
@@ -545,16 +607,12 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
 
   // ========== 12.22 initialize error handling ==========
   describe('12.22 initialize error handling', () => {
-    it('12.22 when applyAlignmentsToNote throws, error is caught and logged, initialization completes', async () => {
+    it('12.22 when aligning a drawn image throws, the error is logged and initialization completes', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      
       const note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
-      const vault = fakeVault({ files: [note] });
-      const testApp = fakeApp({ vault });
-      
-      // Mock getActiveFile to return a file so applyAlignmentsToNote will be called
-      (testApp.workspace!.getActiveFile as any) = vi.fn(() => note);
-      
+      const testApp = fakeApp({ vault: fakeVault({ files: [note] }) });
+      const { root, leaves } = setupWorkspaceDom([{ notePath: 'Notes/n1.md', srcs: ['imgs/a.png', 'imgs/b.png'] }]);
+      Object.assign(testApp.workspace as any, { containerEl: root, iterateAllLeaves: (cb: any) => leaves.forEach(cb) });
       const testPlugin = new ImageConverterPlugin(testApp as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
       testPlugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
       testPlugin.settings = {
@@ -563,23 +621,18 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
         imageAlignmentCacheLocation: 'plugin',
         imageAlignmentCacheCleanupInterval: 0,
       } as any;
-      
-      const testSupported = new SupportedImageFormats(testApp as any);
-      const testManager = new ImageAlignmentManager(testApp as any, testPlugin, testSupported);
-      
-      // Mock applyAlignmentsToNote to throw an error
+      const testManager = new ImageAlignmentManager(testApp as any, testPlugin, new SupportedImageFormats(testApp as any));
       const testError = new Error('Test alignment error');
-      vi.spyOn(testManager, 'applyAlignmentsToNote').mockRejectedValue(testError);
-      
-      // initialize() should complete without throwing due to .catch() pattern
+      const align = vi.spyOn(testManager, 'alignImage').mockImplementationOnce(() => {
+        throw testError;
+      });
+
       await expect(testManager.initialize()).resolves.toBeUndefined();
-      
-      // Give the promise a chance to settle and log
-      await new Promise(resolve => setTimeout(resolve, 10));
-      
-      // Verify the error was logged
-      expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to apply alignments:', testError);
-      
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to align image:', testError);
+      // the second image is still aligned
+      expect(align).toHaveBeenCalledTimes(2);
+      testManager.onunload();
       consoleErrorSpy.mockRestore();
     });
   });
@@ -786,6 +839,12 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       vault.offref = vi.fn();
 
       const testApp = fakeApp({ vault });
+      const workspaceEventRefs: any[] = [];
+      (testApp.workspace as any).on = vi.fn((eventName: string, callback: (...args: any[]) => void) => {
+        const eventRef = { eventName, callback };
+        workspaceEventRefs.push(eventRef);
+        return eventRef;
+      });
       (testApp.workspace as any).offref = vi.fn();
 
       const testPlugin = new ImageConverterPlugin(testApp as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
@@ -808,7 +867,9 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       expect(vault.offref).toHaveBeenCalledTimes(2);
       expect(vault.offref).toHaveBeenNthCalledWith(1, vaultEventRefs[0]);
       expect(vault.offref).toHaveBeenNthCalledWith(2, vaultEventRefs[1]);
-      expect((testApp.workspace as any).offref).not.toHaveBeenCalled();
+      // The pop-out window events are the workspace's, and go back to it
+      expect(workspaceEventRefs.map((eventRef) => eventRef.eventName)).toEqual(['window-open', 'window-close']);
+      expect((testApp.workspace as any).offref.mock.calls).toEqual(workspaceEventRefs.map((eventRef) => [eventRef]));
       expect((testManager as any).eventRefs).toEqual([]);
     });
   });
@@ -1257,5 +1318,142 @@ describe('ImageAlignmentManager — Windows vault keys', () => {
     expect(manager.cache[notePath]).toEqual({
       [manager.getImageHash(notePath, 'images/b.png')]: { position: 'right', wrap: true },
     });
+  });
+});
+
+describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web images', () => {
+  const imgA = 'images/a.png';
+  const imgB = 'images/sub/b.png';
+  const web = 'https://example.com/pic.png';
+  let app: any;
+  let manager: ImageAlignmentManager;
+  let note: any;
+  let contents: Map<string, string>;
+  let renameHandler: (file: any, oldPath: string) => Promise<void>;
+
+  beforeEach(async () => {
+    note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
+    contents = new Map([['Notes/n1.md', `![[${imgA}|200]]\n![](${web})\n![[b.png#part|100]]\n`]]);
+    const vault: any = fakeVault({ files: [note, fakeTFile({ path: imgA }), fakeTFile({ path: imgB })] });
+    vault.cachedRead = vi.fn(async (file: any) => contents.get(file.path) ?? '');
+    app = fakeApp({ vault });
+    // Obsidian resolves a link from the note: here by file name or full path
+    app.metadataCache.getFirstLinkpathDest = vi.fn((linkpath: string) =>
+      vault.getFiles().find((file: any) => file.path === linkpath || file.name === linkpath) ?? null
+    );
+    const plugin: any = new ImageConverterPlugin(app as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
+    plugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
+    plugin.settings = {
+      isImageAlignmentEnabled: true,
+      imageAlignmentDefaultAlignment: 'none',
+      imageAlignmentCacheLocation: 'plugin',
+      imageAlignmentCacheCleanupInterval: 0,
+    } as any;
+    manager = new ImageAlignmentManager(app as any, plugin, new SupportedImageFormats(app as any));
+    await manager.initialize();
+    renameHandler = app.vault.on.mock.calls.find((callArgs: any[]) => callArgs[0] === 'rename')[1];
+    await manager.saveImageAlignmentToCache('Notes/n1.md', imgA, 'right', '', '', true);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', web, 'center', '', '', false);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', imgB, 'left', '', '', true);
+  });
+
+  afterEach(() => manager.onunload());
+
+  const positions = (notePath: string) => [imgA, web, imgB].map((src) => manager.getImageAlignment(notePath, src)?.position ?? 'gone');
+
+  it('keeps the alignments of a renamed note (#254)', async () => {
+    note.path = 'Notes/renamed.md';
+    contents.set('Notes/renamed.md', contents.get('Notes/n1.md')!);
+
+    await renameHandler(note, 'Notes/n1.md');
+
+    expect(positions('Notes/renamed.md')).toEqual(['right', 'center', 'left']);
+    expect(manager.cache['Notes/n1.md']).toBeUndefined();
+  });
+
+  it('keeps the alignments of a note moved to another folder, after the saved alignments are checked (#254)', async () => {
+    note.path = 'Archive/2024/n1.md';
+    contents.set('Archive/2024/n1.md', contents.get('Notes/n1.md')!);
+    (app.workspace.getActiveFile as any) = vi.fn(() => note);
+
+    await renameHandler(note, 'Notes/n1.md');
+    await manager.validateNoteCache(note.path, contents.get(note.path)!);
+
+    expect(positions('Archive/2024/n1.md')).toEqual(['right', 'center', 'left']);
+  });
+
+  it('finds a vault image\'s alignment under the new path before the note text is read', async () => {
+    note.path = 'Notes/renamed.md';
+    let release!: () => void;
+    app.vault.cachedRead = vi.fn(() => new Promise<string>((resolve) => {
+      release = () => resolve(contents.get('Notes/n1.md')!);
+    }));
+
+    const renaming = renameHandler(note, 'Notes/n1.md');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(manager.getImageAlignment('Notes/renamed.md', imgA)?.position).toBe('right');
+    release();
+    await renaming;
+    expect(positions('Notes/renamed.md')).toEqual(['right', 'center', 'left']);
+  });
+
+  it('drops alignments of images the renamed note no longer has, as cleanup would', async () => {
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/removed.png', 'left', '', '', false);
+    note.path = 'Notes/renamed.md';
+    contents.set('Notes/renamed.md', contents.get('Notes/n1.md')!);
+
+    await renameHandler(note, 'Notes/n1.md');
+
+    expect(Object.keys(manager.cache['Notes/renamed.md'])).toHaveLength(3);
+  });
+
+  it('keeps the alignment of a link with a #subpath when the saved alignments are checked (#325)', async () => {
+    await manager.validateNoteCache('Notes/n1.md', contents.get('Notes/n1.md')!);
+
+    expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+  });
+
+  it('keeps the alignment of a markdown link with an encoded space or a link in a table', async () => {
+    const spaced = fakeTFile({ path: 'images/my pic.png' });
+    app.vault.getFiles().push(spaced);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'images/my pic.png', 'right', '', '', false);
+
+    await manager.validateNoteCache('Notes/n1.md', `![](images/my%20pic.png)\n| ![[${imgA}\\|200]] |`);
+
+    expect(manager.getImageAlignment('Notes/n1.md', 'images/my pic.png')?.position).toBe('right');
+    expect(manager.getImageAlignment('Notes/n1.md', imgA)?.position).toBe('right');
+  });
+
+  it('still drops the alignment of an image the note no longer links to', async () => {
+    await manager.validateNoteCache('Notes/n1.md', `![[${imgA}]]`);
+
+    expect(positions('Notes/n1.md')).toEqual(['right', 'gone', 'gone']);
+  });
+
+  it('keeps the alignment of a web image the note links to through cleanup', async () => {
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/unlinked.png', 'left', '', '', false);
+
+    await manager.cleanCache();
+
+    expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+    expect(manager.getImageAlignment('Notes/n1.md', 'https://example.com/unlinked.png')).toBeNull();
+  });
+
+  it('keeps an alignment saved while cleanup reads the notes', async () => {
+    let release!: () => void;
+    app.vault.cachedRead = vi.fn(() => new Promise<string>((resolve) => {
+      release = () => resolve(contents.get('Notes/n1.md')!);
+    }));
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/gone.png', 'left', '', '', false);
+
+    const cleaning = manager.cleanCache();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await manager.saveImageAlignmentToCache('Notes/n1.md', 'https://example.com/new.png', 'right', '', '', false);
+    release();
+    await cleaning;
+
+    expect(manager.getImageAlignment('Notes/n1.md', 'https://example.com/new.png')?.position).toBe('right');
+    expect(manager.getImageAlignment('Notes/n1.md', 'https://example.com/gone.png')).toBeNull();
+    expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
   });
 });

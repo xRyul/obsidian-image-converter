@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { type App } from 'obsidian';
 import { LinkFormatter } from '../../../src/LinkFormatter';
-import type { NonDestructiveResizePreset } from '../../../src/NonDestructiveResizeSettings';
+import type { NonDestructiveResizePreset } from '../../../src/settings/NonDestructiveResizeSettings';
 import { fakeAppWithResourcePath, fakeTFile } from '../../factories/obsidian';
 import { setMockImageSize } from '../../helpers/test-setup';
 

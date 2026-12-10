@@ -39,7 +39,13 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 /** A structurally valid PNG with correct chunk CRCs. */
-export function buildPng(options: { width?: number; height?: number; exif?: Uint8Array } = {}): Uint8Array {
+/**
+ * A small PNG. beforeIdat and afterIdat: more chunks, as [type, data], between IHDR and IDAT and
+ * between IDAT and IEND.
+ */
+export function buildPng(
+  options: { width?: number; height?: number; exif?: Uint8Array; beforeIdat?: [string, Uint8Array][]; afterIdat?: [string, Uint8Array][] } = {}
+): Uint8Array {
   const width = options.width ?? 100;
   const height = options.height ?? 80;
 
@@ -58,8 +64,10 @@ export function buildPng(options: { width?: number; height?: number; exif?: Uint
   if (options.exif) {
     parts.push(pngChunk('eXIf', options.exif));
   }
+  for (const [type, data] of options.beforeIdat ?? []) parts.push(pngChunk(type, data));
 
   parts.push(pngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x62, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01])));
+  for (const [type, data] of options.afterIdat ?? []) parts.push(pngChunk(type, data));
   parts.push(pngChunk('IEND', new Uint8Array(0)));
 
   return concat(parts);

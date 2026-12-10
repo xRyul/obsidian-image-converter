@@ -5,7 +5,8 @@ import { FileSystemAdapter, type TFile } from 'obsidian';
 import { FolderAndFilenameManagement } from '../../../src/FolderAndFilenameManagement';
 import { VariableProcessor } from '../../../src/VariableProcessor';
 import { SupportedImageFormats } from '../../../src/SupportedImageFormats';
-import { DEFAULT_SETTINGS, type FolderPreset, type FilenamePreset, type ConversionPreset } from '../../../src/ImageConverterSettings';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import type { FolderPreset, FilenamePreset, ConversionPreset } from '../../../src/settings/types';
 import {
   fakeApp,
   fakeVault,
@@ -219,6 +220,19 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     expect(res.newFilename).toBe('Pasted image.webp');
   });
 
+  it('3.6b Given a JPEG conversion preset, When an image is pasted, Then it is saved as .jpg, as the batch windows save JPEG (#330)', async () => {
+    const { app, ffm } = makeDepsDest({ attachmentFolderPath: 'attachments' });
+    const getAvailablePathForAttachment = vi.fn(async () => 'Notes/Topic/Active.assets/Pasted image 1.jpg');
+    app.fileManager.getAvailablePathForAttachment = getAvailablePathForAttachment;
+    const file = new File([new Uint8Array([1])], 'Pasted image.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'JPEG' } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'reuse' };
+    const folder: FolderPreset = { type: 'DEFAULT', name: 'Default' };
+    const res = await ffm.determineDestination(file, active as any, conv, fname, folder);
+    expect(getAvailablePathForAttachment).toHaveBeenCalledWith('Pasted image.jpg', 'Notes/Topic/Active.md');
+    expect(res.newFilename).toBe('Pasted image.jpg');
+  });
+
   it('3.7 DEFAULT maps an API answer in the vault root to "/"', async () => {
     const { app, ffm } = makeDepsDest({ attachmentFolderPath: 'attachments' });
     app.fileManager.getAvailablePathForAttachment = vi.fn(async () => 'img.png');
@@ -244,11 +258,484 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     warn.mockRestore();
   });
 
+  it('3.10 CUSTOM {grandparentfolder}/Pictures saves every note under a topic to that topic\'s Pictures folder (#244)', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const topic = fakeTFolder({ path: 'Topic 1', parent: root });
+    const subtopic = fakeTFolder({ path: 'Topic 1/Subtopic 1', parent: topic });
+    const inSubtopic = fakeTFile({ path: 'Topic 1/Subtopic 1/Item 1.md', parent: subtopic });
+    const inTopic = fakeTFile({ path: 'Topic 1/Item 3.md', parent: topic });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const folder: FolderPreset = { type: 'CUSTOM', name: 'Pictures', customTemplate: '{grandparentfolder}/Pictures' };
+
+    const fromSubtopic = await ffm.determineDestination(file, inSubtopic as any, conv, fname, folder);
+    const fromTopic = await ffm.determineDestination(file, inTopic as any, conv, fname, folder);
+    expect(fromSubtopic.destinationPath).toBe('Topic 1/Pictures');
+    expect(fromTopic.destinationPath).toBe('Topic 1/Pictures');
+  });
+
+  it('3.11 CUSTOM Attachments/{directory} mirrors the note\'s folder, and is Attachments for a note in the vault root (#214, #265, #380)', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const vacation = fakeTFolder({ path: 'Documents/Photos/Vacation', parent: fakeTFolder({ path: 'Documents/Photos', parent: fakeTFolder({ path: 'Documents', parent: root }) }) });
+    const deep = fakeTFile({ path: 'Documents/Photos/Vacation/MyNote.md', parent: vacation });
+    const inRoot = fakeTFile({ path: 'MyNote.md', parent: root });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const folder: FolderPreset = { type: 'CUSTOM', name: 'Mirror', customTemplate: 'Attachments/{directory}' };
+
+    expect((await ffm.determineDestination(file, deep as any, conv, fname, folder)).destinationPath).toBe('Attachments/Documents/Photos/Vacation');
+    expect((await ffm.determineDestination(file, inRoot as any, conv, fname, folder)).destinationPath).toBe('Attachments');
+  });
+
+  it('3.11a CUSTOM {directory:2}/images and _images/{folder:2} save every note in a project to one folder, however deep (#310)', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const gaming = fakeTFolder({ path: 'gaming', parent: root });
+    const game1 = fakeTFolder({ path: 'gaming/game1', parent: gaming });
+    const rooms = fakeTFolder({ path: 'gaming/game1/rooms', parent: game1 });
+    const secret = fakeTFolder({ path: 'gaming/game1/rooms/secret', parent: rooms });
+    const notes = [
+      fakeTFile({ path: 'gaming/game1/Overview.md', parent: game1 }),
+      fakeTFile({ path: 'gaming/game1/rooms/Room.md', parent: rooms }),
+      fakeTFile({ path: 'gaming/game1/rooms/secret/Secret.md', parent: secret }),
+    ];
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const inProject: FolderPreset = { type: 'CUSTOM', name: 'In project', customTemplate: '{directory:2}/images' };
+    const byProject: FolderPreset = { type: 'CUSTOM', name: 'By project', customTemplate: '_images/{folder:2}' };
+
+    for (const note of notes) {
+      expect((await ffm.determineDestination(file, note as any, conv, fname, inProject)).destinationPath).toBe('gaming/game1/images');
+      expect((await ffm.determineDestination(file, note as any, conv, fname, byProject)).destinationPath).toBe('_images/game1');
+    }
+    // A note in the vault root has no folders, so its images go to the vault root's images folder
+    const inRoot = fakeTFile({ path: 'Home.md', parent: root });
+    expect((await ffm.determineDestination(file, inRoot as any, conv, fname, inProject)).destinationPath).toBe('images');
+    await expect(ffm.determineDestination(file, inRoot as any, conv, fname, byProject)).rejects.toThrow('{folder:2}');
+  });
+
+  it('3.11b a "." or ".." folder in a folder template is refused, not cleaned out of the path', async () => {
+    const { ffm, settings } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const rooms = fakeTFolder({ path: 'gaming/game1/rooms', parent: fakeTFolder({ path: 'gaming/game1', parent: fakeTFolder({ path: 'gaming', parent: root }) }) });
+    const note = fakeTFile({ path: 'gaming/game1/rooms/Room.md', parent: rooms });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+    const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const custom = (customTemplate: string): FolderPreset => ({ type: 'CUSTOM', name: 'Custom', customTemplate });
+
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('../images'))).rejects.toThrow('Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.');
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('./images'))).rejects.toThrow('Cannot use "." in a folder template - it starts at the vault root. For the note\'s folder, use {directory}.');
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('a/ .. /b'))).rejects.toThrow('".."');
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('{notname}/images'))).rejects.toThrow('Cannot use {notname} - it is not a variable.');
+    // A brace left open would otherwise make a folder named "{notename", and hide a ".." after it
+    await expect(ffm.determineDestination(file, note as any, conv, fname, custom('{notename/../images'))).rejects.toThrow('Cannot use "{" without a "}" after it.');
+
+    (settings as any).subfolderTemplate = '../images';
+    const subfolder: FolderPreset = { type: 'SUBFOLDER', name: 'Sub' };
+    await expect(ffm.determineDestination(file, note as any, conv, fname, subfolder)).rejects.toThrow('Cannot use ".." in a subfolder template. For a folder above the note, use a custom folder with {directory:N}.');
+
+    // Dots inside a name, or inside a variable, are not folders of their own
+    expect((await ffm.determineDestination(file, note as any, conv, fname, custom('v1.2/{date:YYYY.MM}'))).destinationPath).toMatch(/^v1\.2\/\d{4}\.\d{2}$/);
+  });
+
+  it('3.11c the folder card shows why a template is refused', async () => {
+    const { ffm } = makeDepsDest();
+    const root = fakeTFolder({ path: '/', name: '' });
+    const note = fakeTFile({ path: 'gaming/Ideas.md', parent: fakeTFolder({ path: 'gaming', parent: root }) });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const preview = await ffm.previewDestinationDirectory({ type: 'CUSTOM', name: 'Up', customTemplate: '../images' }, file, note as any);
+    expect(preview).toEqual({ error: 'Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.' });
+  });
+
   it('3.12 combinePath normalizes and handles root base', () => {
     const { ffm } = makeDepsDest();
     expect(ffm.combinePath('/', 'file.png')).toBe('file.png');
     expect(ffm.combinePath('Folder', 'file.png')).toBe('Folder/file.png');
   });
+
+  describe('previewDestinationDirectory, for the folder cards', () => {
+    const image = () => new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const noteFolder = { text: 'Notes/Topic', source: "the note's folder" };
+
+    it('3.13 DEFAULT reads the attachment setting and never asks Obsidian, which would create the folder', async () => {
+      const { app, ffm } = makeDepsDest({ attachmentFolderPath: './assets' });
+      app.fileManager.getAvailablePathForAttachment = vi.fn();
+      const preview = await ffm.previewDestinationDirectory({ type: 'DEFAULT', name: 'Default' }, image(), active);
+      expect(preview).toEqual({ parts: [noteFolder, { text: 'assets' }] });
+      expect(app.fileManager.getAvailablePathForAttachment).not.toHaveBeenCalled();
+    });
+
+    it('3.14 DEFAULT with a fixed attachment folder shows it as it is', async () => {
+      const { ffm } = makeDepsDest({ attachmentFolderPath: 'Attachments/Images' });
+      const preview = await ffm.previewDestinationDirectory({ type: 'DEFAULT', name: 'Default' }, image(), active);
+      expect(preview).toEqual({ parts: [{ text: 'Attachments/Images' }] });
+    });
+
+    it('3.15 ROOT has no pieces, and CURRENT is the note\'s folder, not a folder named after the note', async () => {
+      const { ffm } = makeDepsDest();
+      expect(await ffm.previewDestinationDirectory({ type: 'ROOT', name: 'Root' }, image(), active)).toEqual({ parts: [] });
+      expect(await ffm.previewDestinationDirectory({ type: 'CURRENT', name: 'Current' }, image(), active)).toEqual({ parts: [noteFolder] });
+    });
+
+    it('3.16 CUSTOM marks the pieces that come from variables', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewDestinationDirectory(
+        { type: 'CUSTOM', name: 'Per note', customTemplate: 'Attachments/{notename}' }, image(), active
+      );
+      expect(preview).toEqual({ parts: [{ text: 'Attachments' }, { text: 'Active', source: '{notename}' }] });
+    });
+
+    it('3.17 CUSTOM keeps a slash inside a variable in one piece', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewDestinationDirectory(
+        { type: 'CUSTOM', name: 'Dated', customTemplate: 'Archive/{date:YYYY/MM}' }, image(), active
+      ) as any;
+      expect(preview.parts).toHaveLength(2);
+      expect(preview.parts[1].source).toBe('{date:YYYY/MM}');
+    });
+
+    it.each([
+      ['CUSTOM', { type: 'CUSTOM', name: 'Custom', customTemplate: '{notename}/pics:*?' }],
+      ['SUBFOLDER', { type: 'SUBFOLDER', name: 'Sub' }],
+    ] as const)('3.18 %s pieces add up to the folder that saving uses', async (_type, preset) => {
+      const { ffm, settings } = makeDepsDest();
+      settings.subfolderTemplate = '{notename}/pics:*?';
+      const conv: ConversionPreset = { ...DEFAULT_SETTINGS.conversionPresets[0] } as any;
+      const fname: FilenamePreset = { name: 'Custom', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+      const saved = await ffm.determineDestination(image(), active, conv, fname, preset as FolderPreset);
+      const preview = await ffm.previewDestinationDirectory(preset as FolderPreset, image(), active) as any;
+      expect(preview.parts.map((part: any) => part.text).join('/')).toBe(saved.destinationPath);
+    });
+
+    it('3.19 a template that saving would refuse shows why, and an empty one says it is missing', async () => {
+      const { ffm } = makeDepsDest();
+      const rootNote = fakeTFile({ path: 'Root.md', name: 'Root.md', basename: 'Root', parent: { path: '/', name: '/', parent: null, children: [] } as any });
+      const refused = await ffm.previewDestinationDirectory(
+        { type: 'CUSTOM', name: 'Parent', customTemplate: '{parentfolder}/img' }, image(), rootNote
+      );
+      expect((refused as any).error).toContain('{parentfolder}');
+      expect(await ffm.previewDestinationDirectory({ type: 'CUSTOM', name: 'Empty' }, image(), active)).toEqual({ error: 'No folder template' });
+    });
+  });
+
+  describe('previewFilename, for the filename cards', () => {
+    const image = () => new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const webp = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'WEBP' } as ConversionPreset;
+    const preset = (customTemplate: string, extra: Partial<FilenamePreset> = {}): FilenamePreset => (
+      { name: 'Preset', customTemplate, skipRenamePatterns: '', conflictResolution: 'increment', ...extra }
+    );
+
+    it('3.20 marks the pieces that come from variables, and adds the conversion preset\'s extension', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewFilename(preset('{notename}-{imagename}'), image(), active, webp);
+      expect(preview).toEqual({
+        parts: [{ text: 'Active', source: '{notename}' }, { text: '-' }, { text: 'img', source: '{imagename}' }],
+        extension: '.webp',
+      });
+    });
+
+    it('3.21 keeps the original extension without conversion, and the original name for a skip pattern', async () => {
+      const { ffm } = makeDepsDest();
+      const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
+      expect(await ffm.previewFilename(preset('{notename}', { skipRenamePatterns: '*.png' }), image(), active, none))
+        .toEqual({ parts: [{ text: 'img' }], extension: '.png', keptOriginal: true });
+    });
+
+    it('3.21b shows .jpg for a JPEG conversion preset, the extension saving gives (#330)', async () => {
+      const { ffm } = makeDepsDest();
+      const jpeg = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'JPEG' } as ConversionPreset;
+      expect(await ffm.previewFilename(preset('{imagename}'), image(), active, jpeg))
+        .toEqual({ parts: [{ text: 'img', source: '{imagename}' }], extension: '.jpg' });
+    });
+
+    it('3.22 shows a name that saving makes safe whole, since its pieces no longer match', async () => {
+      const { ffm } = makeDepsDest();
+      const preview = await ffm.previewFilename(preset('a:b-{notename}'), image(), active, webp);
+      expect(preview).toEqual({ parts: [{ text: 'a_b-Active' }], extension: '.webp' });
+    });
+
+    it.each(['{notename}-{imagename}', 'a:b-{notename}', 'shot.png'])(
+      '3.23 the name for %s is the one saving gives',
+      async (template) => {
+        const { ffm } = makeDepsDest();
+        const filenamePreset = preset(template, { conflictResolution: 'reuse' });
+        const folder: FolderPreset = { type: 'ROOT', name: 'Root' };
+        const saved = await ffm.determineDestination(image(), active, webp, filenamePreset, folder);
+        const preview = await ffm.previewFilename(filenamePreset, image(), active, webp) as any;
+        expect(preview.parts.map((part: any) => part.text).join('') + preview.extension).toBe(saved.newFilename);
+      }
+    );
+
+    it('3.24 a template that saving would refuse shows why', async () => {
+      const { ffm } = makeDepsDest();
+      const rootNote = fakeTFile({ path: 'Root.md', name: 'Root.md', basename: 'Root', parent: { path: '/', name: '/', parent: null, children: [] } as any });
+      const preview = await ffm.previewFilename(preset('{parentfolder}-img'), image(), rootNote, webp);
+      expect((preview as any).error).toContain('{parentfolder}');
+    });
+  });
+});
+
+// -----------------------------------------------------------------------------
+// 1b) {counter:N}: the next number for a name, from the files in the folder (#389, #211)
+// -----------------------------------------------------------------------------
+describe('FolderAndFilenameManagement {counter:N}', () => {
+  const note = () => fakeTFile({ path: 'Notes/Note.md', name: 'Note.md', basename: 'Note' });
+  const image = () => new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+  const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
+  const webp = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'WEBP' } as ConversionPreset;
+  const counterPreset = (customTemplate = '{notename}-{counter:001}', conflictResolution: 'reuse' | 'increment' = 'reuse'): FilenamePreset => (
+    { name: 'Counter', customTemplate, skipRenamePatterns: '', conflictResolution }
+  );
+  const imagesFolder: FolderPreset = { type: 'CUSTOM', name: 'Images', customTemplate: 'Images' };
+
+  // A vault with these files in Images/, and the Images folder preset selected
+  function makeCounterDeps(names: string[] = []) {
+    const folder = fakeTFolder({ path: 'Images' });
+    const files = names.map(name => fakeTFile({ path: `Images/${name}`, parent: folder }));
+    (folder as any).children = [...files];
+    const vault = fakeVault({ files, folders: [folder] });
+    const app = fakeApp({ vault }) as any;
+    const settings = { ...DEFAULT_SETTINGS, folderPresets: [imagesFolder], selectedFolderPreset: 'Images' } as any;
+    const vp = new VariableProcessor(app, settings);
+    const ffm = new FolderAndFilenameManagement(app, settings, new SupportedImageFormats(app), vp);
+    const add = (name: string) => (folder as any).children.push(fakeTFile({ path: `Images/${name}`, parent: folder }));
+    return { ffm, vp, add };
+  }
+  const next = (ffm: FolderAndFilenameManagement, template = '{notename}-{counter:001}') => ffm.nextCounter(template, { file: image(), activeFile: note() }, 'Images');
+  const save = async (ffm: FolderAndFilenameManagement, preset = counterPreset(), conversion = none) => (
+    await ffm.determineDestination(image(), note(), conversion, preset, imagesFolder)
+  );
+
+  it('3.30 an empty folder starts at 1, padded as the template says', async () => {
+    const { ffm } = makeCounterDeps();
+    expect(await next(ffm)).toBe(1);
+    expect((await save(ffm)).newFilename).toBe('Note-001.png');
+  });
+
+  it('3.31 goes on from the highest number the name has in the folder, after a restart too', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png', 'Note-002.png']);
+    expect(await next(ffm)).toBe(3);
+    // the next image is never given a name an image already has, whatever the conflict setting
+    for (const conflict of ['reuse', 'increment'] as const) {
+      const saved = await save(ffm, counterPreset(undefined, conflict));
+      expect(saved.newFilename).toBe('Note-003.png');
+      ffm.releaseCounterName(saved.counterName!);
+    }
+  });
+
+  it('3.32 counts each name on its own, so each note numbers its own images (#211)', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png', 'Other-007.png', 'Note-photo-009.png', 'Note-01.png']);
+    expect(await next(ffm)).toBe(2);
+    expect(await next(ffm, '{notename}-photo-{counter:001}')).toBe(10);
+  });
+
+  it('3.33 does not give a deleted image\'s number again while higher ones are there', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png', 'Note-005.png']);
+    expect(await next(ffm)).toBe(6);
+  });
+
+  it('3.34 compares names whatever their extension and case, and past the padding', async () => {
+    const { ffm } = makeCounterDeps(['note-001.WEBP', 'Note-002.jpg', 'Note-1000.png']);
+    expect(await next(ffm)).toBe(1001);
+    expect((await save(ffm, counterPreset(), webp)).newFilename).toBe('Note-1001.webp');
+  });
+
+  it('3.35 showing the name takes no number: previews and nextCounter change nothing (#389)', async () => {
+    const { ffm, vp } = makeCounterDeps(['Note-001.png']);
+    const context = { file: image(), activeFile: note() };
+    for (let i = 0; i < 3; i++) {
+      expect(await next(ffm)).toBe(2);
+      expect(await ffm.previewCounter('{notename}-{counter:001}', context)).toBe(2);
+      const preview = await ffm.previewFilename(counterPreset(), image(), note(), none) as any;
+      expect(preview.parts).toEqual([{ text: 'Note', source: '{notename}' }, { text: '-' }, { text: '002', source: '{counter:001}' }]);
+      expect(await vp.processTemplate('{counter:001}', context)).toBe('001');
+    }
+    expect((await save(ffm)).newFilename).toBe('Note-002.png');
+  });
+
+  it('3.36 images saved at the same time each take a number, until their names are freed', async () => {
+    const { ffm, add } = makeCounterDeps(['Note-001.png']);
+    const [first, second] = await Promise.all([save(ffm), save(ffm)]);
+    expect([first.newFilename, second.newFilename].sort()).toEqual(['Note-002.png', 'Note-003.png']);
+    expect(first.counterName).toBe(`images/${first.newFilename.replace('.png', '').toLowerCase()}`);
+    // one is saved, the other failed: its number is free again
+    add(first.newFilename);
+    ffm.releaseCounterName(first.counterName!);
+    ffm.releaseCounterName(second.counterName!);
+    expect(await next(ffm)).toBe(first.newFilename === 'Note-002.png' ? 3 : 2);
+  });
+
+  it('3.37 the other variables are worked out once for every number tried', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png']);
+    const { newFilename } = await save(ffm, counterPreset('{randomHex:6}-{counter:01}'));
+    expect(newFilename).toMatch(/^[0-9a-f]{6}-01\.png$/);
+  });
+
+  it('3.38 an extension typed in the template is taken off, as for other names', async () => {
+    const { ffm } = makeCounterDeps(['Note-001.png']);
+    expect((await save(ffm, counterPreset('{notename}-{counter:001}.png'))).newFilename).toBe('Note-002.png');
+  });
+
+  it('3.39 a template without {counter:N} has no number and reserves nothing', async () => {
+    const { ffm } = makeCounterDeps();
+    expect(await next(ffm, '{notename}')).toBeUndefined();
+    expect((await save(ffm, counterPreset('{notename}'))).counterName).toBeUndefined();
+  });
+
+  it('3.41 a name cut to 250 characters before its counter is used as it is, without a search that never ends', async () => {
+    // sanitizeFilename cuts a name to 250 characters, and here the counter with it, so every
+    // number gives the same name, which the folder has already
+    const cut = 'a'.repeat(250);
+    const template = `${'a'.repeat(260)}-{counter:001}`;
+    const { ffm } = makeCounterDeps([`${cut}.png`]);
+    expect(await next(ffm, template)).toBe(1);
+    expect(await ffm.previewCounter(template, { file: image(), activeFile: note() })).toBe(1);
+    // two images saved at the same time, one of them holding the name while the other looks
+    const [first, second] = await Promise.all([save(ffm, counterPreset(template)), save(ffm, counterPreset(template))]);
+    expect([first.newFilename, second.newFilename]).toEqual([`${cut}.png`, `${cut}.png`]);
+  });
+
+  it('3.42 a name cut to 250 characters after its first digits ends the search too, on a name that is taken', async () => {
+    // 249 characters, then one digit: 1 to 9 fit, and from 10 on the cut leaves only the first
+    // digit, so every number gives one of the names 1 to 9, which the folder has
+    const fixed = 'b'.repeat(249);
+    const template = `${fixed}{counter:1}`;
+    const { ffm } = makeCounterDeps(Array.from({ length: 9 }, (_, i) => `${fixed}${i + 1}.png`));
+    const counter = await next(ffm, template);
+    // one more than the 9 images, then one try for each of them, at most
+    expect(counter).toBeLessThanOrEqual(19);
+    // saving then handles the taken name as for any other template
+    expect((await save(ffm, counterPreset(template, 'increment'))).newFilename).toMatch(new RegExp(`^${fixed}\\d\\.png$`));
+  });
+
+  it('3.43 a name cut after its first digits still gets a free number while there is one', async () => {
+    const fixed = 'b'.repeat(249);
+    const { ffm } = makeCounterDeps(Array.from({ length: 8 }, (_, i) => `${fixed}${i + 1}.png`));
+    expect(await next(ffm, `${fixed}{counter:1}`)).toBe(9);
+  });
+
+  it('3.44 a name is freed again when working out the destination fails after reserving it', async () => {
+    const { ffm } = makeCounterDeps();
+    // "Add number suffix" asks the vault whether the name is taken, and here that fails
+    (ffm as any).app.vault.adapter.exists = vi.fn(async () => { throw new Error('disk gone'); });
+    await expect(save(ffm, counterPreset(undefined, 'increment'))).rejects.toThrow('disk gone');
+    expect(await next(ffm)).toBe(1);
+  });
+
+  it.each([
+    ['CUSTOM', { type: 'CUSTOM', name: 'C', customTemplate: 'Images/{counter:001}' }],
+    ['SUBFOLDER', { type: 'SUBFOLDER', name: 'S' }],
+  ] as const)('3.40 a %s folder template with {counter:N} is refused', async (_type, folder) => {
+    const { ffm } = makeCounterDeps();
+    (ffm as any).settings.subfolderTemplate = 'shots-{counter:01}';
+    const result = ffm.validateFolderTemplate((folder as any).customTemplate ?? 'shots-{counter:01}', { file: image(), activeFile: note() }, folder.type === 'SUBFOLDER' ? 'note' : 'vault');
+    expect(result.errors.join(' ')).toMatch(/Cannot use \{counter:0*1\} in a folder template/);
+    await expect(ffm.determineDestination(image(), note(), none, counterPreset('{notename}'), folder as FolderPreset)).rejects.toThrow(/validation failed/i);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// 1c) A name that starts with a dot (#395): Google Photos names a photo in its trash
+// ".trashed-…", and Obsidian hides a file whose name starts with a dot
+// -----------------------------------------------------------------------------
+describe('FolderAndFilenameManagement names that start with a dot (#395)', () => {
+  const note = () => fakeTFile({ path: 'Notes/Note.md', name: 'Note.md', basename: 'Note' });
+  const trashed = (name = '.trashed-1767225600-IMG_0001.jpg') => new File([new Uint8Array([1])], name, { type: 'image/jpeg' });
+  const none = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'NONE' } as ConversionPreset;
+  const webp = { ...DEFAULT_SETTINGS.conversionPresets[0], outputFormat: 'WEBP' } as ConversionPreset;
+  const preset = (customTemplate: string, extra: Partial<FilenamePreset> = {}): FilenamePreset => (
+    { name: 'Preset', customTemplate, skipRenamePatterns: '', conflictResolution: 'increment', ...extra }
+  );
+  const images: FolderPreset = { type: 'CUSTOM', name: 'Images', customTemplate: 'Images' };
+  const deps = () => {
+    const app = fakeApp({ vault: fakeVault() }) as any;
+    const settings = { ...DEFAULT_SETTINGS, folderPresets: [images], selectedFolderPreset: 'Images' } as any;
+    const vp = new VariableProcessor(app, settings);
+    return new FolderAndFilenameManagement(app, settings, new SupportedImageFormats(app), vp);
+  };
+
+  beforeEach(() => installMomentStub());
+
+  it.each([
+    [webp, 'trashed-1767225600-IMG_0001.webp'],
+    [none, 'trashed-1767225600-IMG_0001.jpg'],
+  ])('3.50 {imagename} saves it without the dot (%#)', async (conversion, want) => {
+    const saved = await deps().determineDestination(trashed(), note(), conversion, preset('{imagename}'), images);
+    expect(saved).toEqual({ destinationPath: 'Images', newFilename: want });
+  });
+
+  it('3.51 the name Google Photos gives, with no number in it, as in the report', async () => {
+    const saved = await deps().determineDestination(trashed('.trashed-test.jpg'), note(), webp, preset('{imagename}'), images);
+    expect(saved.newFilename).toBe('trashed-test.webp');
+  });
+
+  it('3.52 "Skip rename" keeps its name without the dot', async () => {
+    const saved = await deps().determineDestination(trashed(), note(), none, preset('x-{imagename}', { skipRenamePatterns: '.trashed-*' }), images);
+    expect(saved.newFilename).toBe('trashed-1767225600-IMG_0001.jpg');
+  });
+
+  it('3.53 {counter:N} numbers it without the dot', async () => {
+    const ffm = deps();
+    const saved = await ffm.determineDestination(trashed('.trashed-test.jpg'), note(), none, preset('{imagename}-{counter:01}'), images);
+    expect(saved.newFilename).toBe('trashed-test-01.jpg');
+    ffm.releaseCounterName(saved.counterName!);
+  });
+
+  it('3.54 a dot inside the template keeps the name it gives', async () => {
+    const saved = await deps().determineDestination(trashed(), note(), webp, preset('{notename}-{imagename}'), images);
+    expect(saved.newFilename).toBe('Note-.trashed-1767225600-IMG_0001.webp');
+  });
+
+  // #305: Obsidian hides a folder whose name starts with a dot, but plugins such as Unhide show
+  // it, and people save their images there on purpose: a folder keeps the dots it is given
+  it.each([
+    ['.image', '.image'],
+    ['Attachments/.{notename}.assets', 'Attachments/.Note.assets'],
+    ['..hidden/images', '..hidden/images'],
+  ])('3.56 the folder %s keeps its leading dots, and the image loses its own', async (customTemplate, want) => {
+    const folder: FolderPreset = { type: 'CUSTOM', name: 'Hidden', customTemplate };
+    const saved = await deps().determineDestination(trashed(), note(), webp, preset('{imagename}'), folder);
+    expect(saved).toEqual({ destinationPath: want, newFilename: 'trashed-1767225600-IMG_0001.webp' });
+  });
+
+  it('3.57 a subfolder template keeps its leading dot, and the folder card shows it', async () => {
+    const ffm = deps();
+    (ffm as any).settings.subfolderTemplate = '.assets';
+    const subfolder: FolderPreset = { type: 'SUBFOLDER', name: 'Sub' };
+    expect((await ffm.determineDestination(trashed(), note(), webp, preset('{imagename}'), subfolder)).destinationPath).toBe('Notes/.assets');
+    const custom: FolderPreset = { type: 'CUSTOM', name: 'Hidden', customTemplate: '.image/{notename}' };
+    const preview = await ffm.previewDestinationDirectory(custom, trashed(), note()) as any;
+    expect(preview.parts.map((part: any) => part.text).join('/')).toBe('.image/Note');
+  });
+
+  it('3.58 in a filename template, a folder keeps its dot and the image\'s name loses it', async () => {
+    const saved = await deps().determineDestination(trashed(), note(), none, preset('.shots/.{imagename}'), images);
+    expect(saved.newFilename).toBe('.shots/trashed-1767225600-IMG_0001.jpg');
+  });
+
+  it('3.59 a folder of dots alone is taken out of the path, not followed', async () => {
+    // followed, "sub/.." would leave no "sub" in the name
+    const saved = await deps().determineDestination(trashed(), note(), none, preset('sub/../{imagename}'), images);
+    expect(saved).toEqual({ destinationPath: 'Images', newFilename: 'sub/trashed-1767225600-IMG_0001.jpg' });
+  });
+
+  it.each(['{imagename}', '{notename}-{imagename}', 'x-{imagename}'])(
+    '3.55 the filename card shows the name saving gives, for %s',
+    async (template) => {
+      const ffm = deps();
+      const skip = template === 'x-{imagename}' ? { skipRenamePatterns: '.trashed-*' } : {};
+      const filenamePreset = preset(template, { conflictResolution: 'reuse', ...skip });
+      const saved = await ffm.determineDestination(trashed(), note(), webp, filenamePreset, images);
+      const preview = await ffm.previewFilename(filenamePreset, trashed(), note(), webp) as any;
+      expect(preview.parts.map((part: any) => part.text).join('') + preview.extension).toBe(saved.newFilename);
+    }
+  );
 });
 
 // -----------------------------------------------------------------------------
@@ -522,6 +1009,14 @@ describe('FolderAndFilenameManagement.sanitizeFilename additional cases', () => 
     const { ffm } = makeFFMGeneric();
     expect(ffm.sanitizeFilename('  file.png  ')).toBe('file.png');
     expect(ffm.sanitizeFilename('.hiddenfile.png')).toBe('hiddenfile.png');
+    // #395: a leading dot does not start an extension, so a name with no other dot loses it too
+    expect(ffm.sanitizeFilename('.hiddenfile')).toBe('hiddenfile');
+    expect(ffm.sanitizeFilename('.trashed-test')).toBe('trashed-test');
+    expect(ffm.sanitizeFilename('..png')).toBe('png');
+    // nothing is left of a name of dots
+    expect(ffm.sanitizeFilename('.')).toBe('');
+    expect(ffm.sanitizeFilename('..')).toBe('');
+    expect(ffm.sanitizeFilename('...')).toBe('');
     expect(ffm.sanitizeFilename('file..png')).toBe('file.png'); // trailing dots in base are trimmed, resulting in file.png
   });
 

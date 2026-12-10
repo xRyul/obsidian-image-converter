@@ -16,7 +16,7 @@ function makeAppWithNote() {
 function makePluginForDropPaste() {
   const { app } = makeAppWithNote();
   const plugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
-  (plugin as any).settings = { neverProcessFilenames: [] };
+  (plugin as any).settings = { enableDropPaste: true, neverProcessFilenames: [] };
   (plugin as any).supportedImageFormats = { isSupported: vi.fn(() => true) };
   (plugin as any).folderAndFilenameManagement = { matchesPatterns: vi.fn(() => false) };
   return { app, plugin };
@@ -359,6 +359,78 @@ describe('editor-drop/editor-paste defaultPrevented guard', () => {
     vi.spyOn(reloadedPlugin as any, 'loadData').mockImplementation(async () => savedData);
     await reloadedPlugin.loadSettings();
     expect((reloadedPlugin as any).settings.autoImageProcessingPaused).toBe(true);
+  });
+});
+
+describe('Enable drop/paste setting', () => {
+  let originalMobile: boolean;
+
+  beforeEach(() => {
+    originalMobile = Platform.isMobile;
+    Platform.isMobile = false;
+  });
+
+  afterEach(() => {
+    Platform.isMobile = originalMobile;
+  });
+
+  function makeDropEvent() {
+    return { defaultPrevented: false, dataTransfer: { files: [makeImageFile()] }, preventDefault: vi.fn() };
+  }
+
+  function makePasteEvent() {
+    const imageFile = makeImageFile();
+    return {
+      defaultPrevented: false,
+      clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => imageFile }], getData: () => '' },
+      preventDefault: vi.fn(),
+    };
+  }
+
+  it('Given drop/paste is off, When an image is dropped, Then the plugin leaves the drop to Obsidian', async () => {
+    const { app, plugin } = makePluginForDropPaste();
+    (plugin as any).settings.enableDropPaste = false;
+    const handleDrop = vi.fn().mockResolvedValue(undefined);
+    (plugin as any).handleDrop = handleDrop;
+    (plugin as any).dropPasteRegisterEvents();
+    const event = makeDropEvent();
+
+    await getRegisteredWorkspaceHandler(app, 'editor-drop')(event, { posAtMouse: vi.fn(() => ({ line: 0, ch: 0 })) });
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(handleDrop).not.toHaveBeenCalled();
+  });
+
+  it('Given drop/paste is off, When an image is pasted, Then the plugin leaves the paste to Obsidian', async () => {
+    const { app, plugin } = makePluginForDropPaste();
+    (plugin as any).settings.enableDropPaste = false;
+    const handlePaste = vi.fn().mockResolvedValue(undefined);
+    (plugin as any).handlePaste = handlePaste;
+    (plugin as any).dropPasteRegisterEvents();
+    const event = makePasteEvent();
+
+    await getRegisteredWorkspaceHandler(app, 'editor-paste')(event, { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) });
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(handlePaste).not.toHaveBeenCalled();
+  });
+
+  it('Given drop/paste was off, When it is turned on, Then the next paste is processed without a reload', async () => {
+    const { app, plugin } = makePluginForDropPaste();
+    (plugin as any).settings.enableDropPaste = false;
+    const handlePaste = vi.fn().mockResolvedValue(undefined);
+    (plugin as any).handlePaste = handlePaste;
+    (plugin as any).dropPasteRegisterEvents();
+    const handler = getRegisteredWorkspaceHandler(app, 'editor-paste');
+    const editor = { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) };
+
+    await handler(makePasteEvent(), editor);
+    (plugin as any).settings.enableDropPaste = true;
+    const event = makePasteEvent();
+    await handler(event, editor);
+
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(handlePaste).toHaveBeenCalledTimes(1);
   });
 });
 

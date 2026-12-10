@@ -1,6 +1,6 @@
 // VariableProcessor.ts
-import { App, FileSystemAdapter, TFile, moment as obsidianMomentModule } from "obsidian";
-import { ImageConverterSettings } from "./ImageConverterSettings";
+import { App, FileSystemAdapter, Platform, TFile, moment as obsidianMomentModule } from "obsidian";
+import { ImageConverterSettings } from "./settings/types";
 
 type MomentModule = typeof import('moment');
 // Obsidian exports `moment`, but the upstream typings can treat it as non-callable in TS5.9.
@@ -10,6 +10,21 @@ const moment: MomentModule = obsidianMomentModule as unknown as MomentModule;
 export interface VariableContext {
     file: TFile | File;
     activeFile: TFile;
+    /**
+     * The number `{counter:N}` gives. FolderAndFilenameManagement works it out from the files
+     * already in the image's folder (see its `nextCounter`); without one, `{counter:N}` gives 1.
+     */
+    counter?: number;
+}
+
+/** `{counter:N}`, the zeros or digits after the colon setting how many digits the number has. */
+export const COUNTER_PATTERN = /\{counter:(\d+)\}/g;
+
+/** A piece of a processed template: text from the template, or the value of one of its variables. */
+export interface TemplatePiece {
+    text: string;
+    /** The variable the text is the value of, such as `{notename}`. */
+    variable?: string;
 }
 
 // --- Variable List ---
@@ -19,9 +34,50 @@ export interface VariableInfo {
     example: string;
 }
 
-export class VariableProcessor {
+/** `{directory:N}` and `{folder:N}`, N counted from 1. */
+const FOLDER_LEVEL_PATTERN = /\{(directory|folder):([1-9]\d*)\}/g;
 
-    private counters: Map<string, number> = new Map();
+/** A `{…}` in a template, as {@link VariableProcessor.resolveTemplatePieces} finds them. */
+const TOKEN_PATTERN = /\{[^{}]*\}/g;
+
+/**
+ * What follows `MD5:` or `sha256:`: a type such as `filename`, or any text without braces or
+ * colons, such as `my project`, then how many characters of the hash to keep.
+ */
+const HASH_ARGUMENT = String.raw`([^{}:]+?)(?::(\d+))?`;
+
+/** The variables with a value after a colon, each as getAvailableVariables matches it. */
+const VARIABLES_WITH_VALUES = [
+    /^\{randomHex:\d+\}$/,
+    /^\{counter:\d+\}$/,
+    /^\{date:.+\}$/,
+    /^\{size:(MB|KB|B):\d+\}$/,
+    new RegExp(String.raw`^\{MD5:${HASH_ARGUMENT}\}$`),
+    new RegExp(String.raw`^\{sha256:${HASH_ARGUMENT}\}$`),
+    /^\{(directory|folder):[1-9]\d*\}$/,
+];
+
+/** Variables that work but are not in the list the settings show. */
+const UNLISTED_VARIABLES = ["{timezone}", "{locale}", "{platform}"];
+
+/** The folders the note is in, from the vault root down. None for a note in the vault root. */
+function noteFolders(activeFile: TFile): string[] {
+    const folder = activeFile.parent?.path;
+    return !folder || folder === "/" ? [] : folder.split("/").filter(Boolean);
+}
+
+/** The operating system Obsidian runs on, for the {platform} variable. */
+export function getPlatformName(): string {
+    // Check the mobile apps first: Platform.isMacOS is also true on iPhone and iPad.
+    if (Platform.isIosApp) return "iOS";
+    if (Platform.isAndroidApp) return "Android";
+    if (Platform.isMacOS) return "macOS";
+    if (Platform.isWin) return "Windows";
+    if (Platform.isLinux) return "Linux";
+    return "Unknown";
+}
+
+export class VariableProcessor {
 
     // Image-content MD5 by file. A paste runs the folder and filename templates separately,
     // and the settings preview reruns on every keystroke, so without this the same image
@@ -302,23 +358,38 @@ export class VariableProcessor {
         },
         {
             name: "{parentfolder}",
-            description: "The name of the immediate parent folder of the note.",
+            description: "The name of the folder the note is in, the same as {notefolder}.",
             example: "Project",
         },
-		{
-			name: "{grandparentfolder}",
-			description: "Parent of the parent folder of the note, but not the vault root",
-			example: "ParentOfProject"
-		},
+        {
+            name: "{grandparentfolder}",
+            description: "The name of the folder above the note's folder. For a note one folder below the vault root, the note's own folder.",
+            example: "ParentOfProject",
+        },
         {
             name: "{notefolder}",
-            description: "The name of the immediate parent folder of the note.",
+            description: "The name of the folder the note is in.",
             example: "Project",
         },
         {
             name: "{notepath}",
-            description: "The full path of the current note.",
+            description: "The path of the current note, without .md.",
             example: "Project/MeetingNotes",
+        },
+        {
+            name: "{directory}",
+            description: "The path of the folder the note is in. Empty for a note in the vault root.",
+            example: "Work/Project",
+        },
+        {
+            name: "{directory:N}",
+            description: "The path of the note's first N folders, counted from the vault root, so every note under a folder gets the same path however deep it is. A note fewer than N folders deep gets its own folder's path; a note in the vault root, nothing.",
+            example: "{directory:2} -> Work/Project, for Work/Project/Meetings/Note.md",
+        },
+        {
+            name: "{folder:N}",
+            description: "The name of the note's Nth folder, counted from the vault root. Can't be used for a note fewer than N folders deep.",
+            example: "{folder:2} -> Project, for Work/Project/Meetings/Note.md",
         },
 
         // Image Metadata
@@ -448,8 +519,8 @@ export class VariableProcessor {
         },
         {
             name: "{counter:00X}",
-            description: "An auto-incrementing counter (padded with zeros) for the folder. X determines the padding.",
-            example: "{counter:001} -> 005 (if it's the fifth image in the folder)",
+            description: "The next number for this name in the image's folder: one more than the highest number an image with this name has there, so each name counts from 1. The number of digits after the colon sets the padding with zeros. Use it in a filename template.",
+            example: "{counter:001} -> 003 (in {notename}-{counter:001}, when MyNote-001 and MyNote-002 are there)",
         },
         {
             name: "{MD5:image}",
@@ -468,8 +539,8 @@ export class VariableProcessor {
         },
         {
             name: "{MD5:custom text}",
-            description: "The full MD5 hash of a custom text.",
-            example: "{MD5:MyCustomText} -> 5f9e2b8a3c7d1f6a4e8b2c9d",
+            description: "The full MD5 hash of a custom text: any text without braces or colons.",
+            example: "{MD5:my project} -> cc656bea4a978d8320fb9147a52c74b3",
         },
         {
             name: "{size:UNIT:DECIMALS}",
@@ -490,6 +561,11 @@ export class VariableProcessor {
             name: "{sha256:type:X}",
             description: "The first X characters of the SHA-256 hash of the specified type. Supports the same types as {sha256:type}.",
             example: "{sha256:fullpath:10} -> e3b0c44298",
+        },
+        {
+            name: "{sha256:custom text}",
+            description: "The SHA-256 hash of a custom text: any text without braces or colons.",
+            example: "{sha256:my project:8} -> dff9bd4a",
         },
         {
             name: "{uuid}",
@@ -515,6 +591,29 @@ export class VariableProcessor {
     }
 
     /**
+     * A template split into its text and its variables, each variable with the value that
+     * {@link processTemplate} puts in its place, so the settings can show which part of a name
+     * came from which variable. Joined, the pieces are the processed template. Each variable is
+     * worked out once, so a piece such as `{timestamp}` agrees with the whole.
+     */
+    async resolveTemplatePieces(template: string, context: VariableContext): Promise<TemplatePiece[]> {
+        const variables = await this.getAvailableVariables(context, template);
+        const pieces: TemplatePiece[] = [];
+        let textStart = 0;
+        for (const match of template.matchAll(TOKEN_PATTERN)) {
+            const [token] = match;
+            const value = Object.prototype.hasOwnProperty.call(variables, token) ? variables[token] : undefined;
+            // An unknown {token} stays as text, as processTemplate leaves it
+            if (value === undefined) continue;
+            if (match.index > textStart) pieces.push({ text: template.slice(textStart, match.index) });
+            pieces.push({ text: value, variable: token });
+            textStart = match.index + token.length;
+        }
+        if (textStart < template.length) pieces.push({ text: template.slice(textStart) });
+        return pieces;
+    }
+
+    /**
      * Validates a template to ensure variables won't resolve to empty strings that would cause issues
      * @param template The template string to validate
      * @param context The variable context containing file and activeFile
@@ -524,14 +623,13 @@ export class VariableProcessor {
         const { activeFile } = context;
         const errors: string[] = [];
 
-        // Check for {grandparentfolder} usage
+        // {grandparentfolder} falls back to the note's own folder when the folder above it is the
+        // vault root (#244), so only a note in the vault root has nothing to give it.
         if (template.includes("{grandparentfolder}")) {
             const parentFolder = activeFile.parent;
-            const grandparentFolder = parentFolder?.parent;
-            
-            // If there's no grandparent or the grandparent is the vault root
-            if (!grandparentFolder || grandparentFolder.path === "/") {
-                errors.push("Cannot use {grandparentfolder} - the current note has no grandparent folder. Please modify your template.");
+
+            if (!parentFolder || parentFolder.path === "/") {
+                errors.push("Cannot use {grandparentfolder} - the current note is in the vault root. Please modify your template.");
             }
         }
 
@@ -545,10 +643,113 @@ export class VariableProcessor {
             }
         }
 
+        // {folder:N} of a note fewer than N folders deep has no folder to give
+        const depth = noteFolders(activeFile).length;
+        const unfilled = new Set([...template.matchAll(FOLDER_LEVEL_PATTERN)]
+            .filter(([, kind, level]) => kind === "folder" && Number(level) > depth)
+            .map(([token]) => token));
+        for (const token of unfilled) {
+            const where = depth === 0 ? "in the vault root" : `only ${depth} folder${depth === 1 ? "" : "s"} deep`;
+            errors.push(`Cannot use ${token} - the current note is ${where}. Please modify your template.`);
+        }
+
+        // Anything else in braces would be kept as it is, and saving would make a folder or a
+        // name with the braces in it
+        for (const token of this.unknownVariables(template)) {
+            errors.push(this.unknownVariableError(token));
+        }
+
+        // A brace outside a {…}, such as in {notename/images with its "}" left out, would be kept
+        // in the folder or file name too
+        const outsideVariables = template.replace(TOKEN_PATTERN, "");
+        if (outsideVariables.includes("{")) {
+            errors.push(`Cannot use "{" without a "}" after it. Please modify your template.`);
+        }
+        if (outsideVariables.includes("}")) {
+            errors.push(`Cannot use "}" without a "{" before it. Please modify your template.`);
+        }
+
         return {
             valid: errors.length === 0,
             errors,
         };
+    }
+
+    /**
+     * The list's entry for a token that is one of its placeholders as written, such as
+     * `{folder:N}`, with the list's example of it filled in, such as `{folder:2}`. Some of them
+     * match a variable's pattern and give every image the same value: `{MD5:type}` hashes the
+     * word "type", and `{date:FORMAT}` is a nonsense date. `{MD5:image}` is listed as it is used,
+     * so it is not one of them.
+     */
+    private listedPlaceholder(token: string): { name: string; example: string } | undefined {
+        const lowerToken = token.toLowerCase();
+        for (const variable of this.allVariables) {
+            if (!variable.name.includes(":") || variable.name.toLowerCase() !== lowerToken) continue;
+            const example = variable.example.match(/^\{[^{}]*\}/)?.[0];
+            if (example && example !== variable.name) return { name: variable.name, example };
+        }
+        return undefined;
+    }
+
+    /**
+     * Why a `{…}` no variable fills is refused. One copied from the list of variables as it is,
+     * such as `{folder:N}`, gets what to put in place of its placeholder, from the list's example.
+     */
+    private unknownVariableError(token: string): string {
+        const listed = this.listedPlaceholder(token);
+        if (!listed) {
+            const sameApartFromCase = this.variablesApartFromCase(token);
+            return sameApartFromCase.length
+                ? `Cannot use ${token} - variables are case-sensitive: use ${sameApartFromCase.join(" or ")}. Please modify your template.`
+                : `Cannot use ${token} - it is not a variable. Please modify your template.`;
+        }
+        let shared = 0;
+        while (shared < listed.name.length && listed.name[shared] === listed.example[shared]) shared++;
+        const placeholder = listed.name.slice(shared, -1);
+        return `Cannot use ${token} as it is - replace ${placeholder} with a value, as in ${listed.example}. Please modify your template.`;
+    }
+
+    /**
+     * The variables a token is apart from upper and lower case, such as `{notename}` for
+     * `{noteName}` (#304), or `{date:YYYY}` for `{Date:YYYY}`. Variables are case-sensitive, as
+     * `{MM}` is the month and `{mm}` the minute (#273), so a token can be more than one.
+     */
+    private variablesApartFromCase(token: string): string[] {
+        const lowerToken = token.toLowerCase();
+        const matches = this.variableNames().filter(name => name.toLowerCase() === lowerToken);
+        // One with a value: the name before the colon, such as {Date:YYYY}
+        const colon = token.indexOf(":");
+        if (colon > 0) {
+            const lowerName = token.slice(0, colon).toLowerCase();
+            for (const variable of this.allVariables) {
+                if (!variable.name.includes(":")) continue;
+                const name = variable.name.slice(0, variable.name.indexOf(":"));
+                const corrected = name + token.slice(colon);
+                if (name.toLowerCase() === lowerName && corrected !== token && this.unknownVariables(corrected).length === 0) {
+                    matches.push(corrected);
+                }
+            }
+        }
+        return [...new Set(matches)];
+    }
+
+    /** The variables that take no value, such as `{notename}`. */
+    private variableNames(): string[] {
+        return [
+            ...this.allVariables.map(variable => variable.name).filter(name => !name.includes(":")),
+            ...UNLISTED_VARIABLES,
+        ];
+    }
+
+    /** The `{…}` in a template that no variable fills, or that is a placeholder from the list, each once. */
+    unknownVariables(template: string): string[] {
+        const known = new Set(this.variableNames());
+        const unknown = [...template.matchAll(TOKEN_PATTERN)]
+            .map(([token]) => token)
+            .filter(token => this.listedPlaceholder(token)
+                || (!known.has(token) && !VARIABLES_WITH_VALUES.some(pattern => pattern.test(token))));
+        return [...new Set(unknown)];
     }
 
     // Expose allVariables publicly
@@ -562,7 +763,6 @@ export class VariableProcessor {
     // Method to group variables by category (used by AvailableVariablesModal)
     private groupVariablesByCategory(variables: VariableInfo[]): Record<string, VariableInfo[]> {
 
-        /* eslint-disable @typescript-eslint/naming-convention -- Keys are category labels shown in the UI */
         const categorized: Record<string, VariableInfo[]> = {
             "Basic": [],
             "Date & Time": [],
@@ -571,12 +771,11 @@ export class VariableProcessor {
             "Calculated Image Properties": [],
             "Advanced": []
         };
-        /* eslint-enable @typescript-eslint/naming-convention -- End of category labels */
 
         for (const variable of variables) {
             if (variable.name.startsWith("{date") || ["{YYYY}", "{MM}", "{DD}", "{HH}", "{mm}", "{ss}", "{weekday}", "{month}", "{calendar}", "{today}", "{YYYY-MM-DD}", "{tomorrow}", "{yesterday}", "{startofweek}", "{endofweek}", "{startofmonth}", "{endofmonth}", "{nextweek}", "{lastweek}", "{nextmonth}", "{lastmonth}", "{daysinmonth}", "{weekofyear}", "{quarterofyear}", "{week}", "{w}", "{quarter}", "{Q}", "{dayofyear}", "{DDD}", "{monthname}", "{MMMM}", "{dayname}", "{dddd}", "{dateordinal}", "{Do}", "{relativetime}", "{currentdate}", "{yyyy}", "{time}", "{timestamp}"].includes(variable.name)) {
                 categorized["Date & Time"].push(variable);
-            } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}" ,"{notefolder}", "{notepath}"].includes(variable.name)) {
+            } else if (["{vaultname}", "{vaultpath}", "{parentfolder}", "{grandparentfolder}", "{notefolder}", "{notepath}", "{directory}", "{directory:N}", "{folder:N}"].includes(variable.name)) {
                 categorized["File & Vault"].push(variable);
             } else if (["{imagename}", "{filetype}", "{sizeb}", "{sizekb}", "{sizemb}", "{notename}", "{notename_nospaces}"].includes(variable.name)) {
                 categorized["Basic"].push(variable);
@@ -660,7 +859,17 @@ export class VariableProcessor {
 
         variables["{notename}"] = activeFile.basename;
         variables["{notename_nospaces}"] = activeFile.basename.replace(/\s+/g, "_");
-        variables["{notepath}"] = activeFile.parent ? `${activeFile.parent.path}/${activeFile.basename}` : activeFile.basename;
+        // The vault root's path is "/", which would give "//Note" for a note in the root.
+        const noteFolderPath = activeFile.parent && activeFile.parent.path !== "/" ? activeFile.parent.path : "";
+        variables["{notepath}"] = noteFolderPath ? `${noteFolderPath}/${activeFile.basename}` : activeFile.basename;
+        variables["{directory}"] = noteFolderPath;
+        // Counted down from the vault root, so every note under a project's folder gets the same
+        // value however deep it is (#310)
+        const folders = noteFolders(activeFile);
+        for (const [token, kind, level] of template.matchAll(FOLDER_LEVEL_PATTERN)) {
+            const count = Number(level);
+            variables[token] = kind === "directory" ? folders.slice(0, count).join("/") : (folders[count - 1] ?? "");
+        }
         variables["{parentfolder}"] = activeFile.parent?.name || "";
         variables["{grandparentfolder}"] = (activeFile.parent?.parent?.path == "/" ? activeFile.parent?.name : activeFile.parent?.parent?.name) || "";
         variables["{notefolder}"] = activeFile.parent?.name || "";
@@ -674,11 +883,7 @@ export class VariableProcessor {
         variables["{timezone}"] = Intl.DateTimeFormat().resolvedOptions().timeZone;
         variables["{locale}"] = navigator.language;
 
-        // eslint-disable-next-line obsidianmd/platform -- Expose the raw platform string for templates; not used for runtime platform detection.
-        variables["{platform}"] = navigator.platform;
-
-        // eslint-disable-next-line obsidianmd/platform -- Expose user agent string for templates; not used for runtime platform detection.
-        variables["{useragent}"] = navigator.userAgent;
+        variables["{platform}"] = getPlatformName();
 
         // --- Date, Time, and Calendar Variables ---
         variables["{YYYY}"] = moment().format("YYYY");
@@ -747,15 +952,10 @@ export class VariableProcessor {
             variables[hexMatch[0]] = this.generateRandomHex(size);
         }
 
-        // Handle {counter:00X}
-        const counterPattern = /{counter:(\d+)}/g;
-        let counterMatch;
-        while ((counterMatch = counterPattern.exec(template)) !== null) {
-            const padding = counterMatch[1].length;
-            variables[counterMatch[0]] = await this.getNextCounter(
-                activeFile.parent?.path || "",
-                padding
-            );
+        // {counter:00X}: the number the caller worked out from the image's folder. Showing a name
+        // in the settings takes no number, so this keeps no count of its own.
+        for (const [token, digits] of template.matchAll(COUNTER_PATTERN)) {
+            variables[token] = String(context.counter ?? 1).padStart(digits.length, "0");
         }
 
         // --- Handle {date:FORMAT} and basic date/time variables ---
@@ -820,11 +1020,13 @@ export class VariableProcessor {
         // {MD5:notefolder} -> hash of current note's folder
         // {MD5:notepath} -> hash of current note's full path
         // {MD5:custom text} -> hash of custom text
-        const md5Pattern = /{MD5:([\w\-./]+?)(?::(\d+))?}/g;
+        const md5Pattern = new RegExp(String.raw`\{MD5:${HASH_ARGUMENT}\}`, "g");
         let md5Match;
         while ((md5Match = md5Pattern.exec(template)) !== null) {
             const [fullToken, rawType, lengthStr] = md5Match;
-            const hashType = rawType.toLowerCase();
+            // A type with spaces around it, such as {MD5: image}, is still that type: otherwise
+            // it would be hashed as text, and every image would get the same name
+            const hashType = rawType.trim().toLowerCase();
             const length = lengthStr ? parseInt(lengthStr, 10) : undefined;
             let md5Hash: string;
 
@@ -886,11 +1088,13 @@ export class VariableProcessor {
         }
 
         // Handle SHA-256 hashes
-        const sha256Pattern = /{sha256:([\w\-./]+?)(?::(\d+))?}/g;
+        const sha256Pattern = new RegExp(String.raw`\{sha256:${HASH_ARGUMENT}\}`, "g");
         let sha256Match;
         while ((sha256Match = sha256Pattern.exec(template)) !== null) {
             const [fullToken, rawType, lengthStr] = sha256Match;
-            const hashType = rawType.toLowerCase();
+            // A type with spaces around it, such as {MD5: image}, is still that type: otherwise
+            // it would be hashed as text, and every image would get the same name
+            const hashType = rawType.trim().toLowerCase();
             const length = lengthStr ? parseInt(lengthStr, 10) : undefined;
             let sha256Hash: string;
 
@@ -1039,7 +1243,6 @@ export class VariableProcessor {
                 }
 
                 // Add properties to metadata object
-                /* eslint-disable @typescript-eslint/naming-convention -- Keys are template placeholders such as {width} */
                 Object.assign(metadata, {
                     // Existing properties
                     '{ratio}': aspectRatio.toFixed(2),
@@ -1097,7 +1300,6 @@ export class VariableProcessor {
                         return 'above-4k';
                     })(),
                 });
-                /* eslint-enable @typescript-eslint/naming-convention -- End of template placeholders */
 
                 // Clean up the Blob URL
                 URL.revokeObjectURL(img.src);
@@ -1149,7 +1351,6 @@ export class VariableProcessor {
                 const fileSizeInBytes = file.size;
 
                 // Add properties to metadata object
-                /* eslint-disable @typescript-eslint/naming-convention -- Keys are template placeholders such as {width} */
                 Object.assign(metadata, {
                     // Existing properties
                     '{ratio}': aspectRatio.toFixed(2),
@@ -1207,7 +1408,6 @@ export class VariableProcessor {
                         return 'above-4k';
                     })(),
                 });
-                /* eslint-enable @typescript-eslint/naming-convention -- End of template placeholders */
 
                 // Clean up the Blob URL
                 URL.revokeObjectURL(img.src);
@@ -1244,17 +1444,6 @@ export class VariableProcessor {
             .map((byte) => byte.toString(16).padStart(2, "0"))
             .join("")
             .substring(0, size); // Trim in case size is odd
-    }
-
-    private async getNextCounter(
-        folderPath: string,
-        padding: number
-    ): Promise<string> {
-        const counterKey = `counter-${folderPath}`;
-        let counter = this.counters.get(counterKey) || 0;
-        counter++;
-        this.counters.set(counterKey, counter);
-        return counter.toString().padStart(padding, "0");
     }
 
     private async generateMD5(input: string | Uint8Array): Promise<string> {

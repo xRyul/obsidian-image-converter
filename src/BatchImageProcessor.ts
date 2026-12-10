@@ -9,11 +9,13 @@ import {
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
 import {
     KeepOriginalReason,
+    BatchWindow,
     RevertPolicy,
+    getBatchWindowRevertValues,
     getRevertPolicy,
-    getSelectedConversionPreset,
     reasonToKeepOriginal,
 } from "./utils/keepOriginal";
+import { extensionMatchesFormat, processedImageName } from "./utils/imageExtension";
 
 /** Represents a node in an Obsidian canvas file. */
 interface CanvasNode {
@@ -75,12 +77,11 @@ export class BatchImageProcessor {
     }
 
     /**
-     * Reads when a run keeps the original image. The batch windows have no
-     * preset of their own, so the conversion preset that is selected in the
-     * settings decides.
+     * Reads when a run keeps the original image, from the window that started it:
+     * the note, canvas and folder windows share one value, the vault window has its own.
      */
-    private getRevertPolicy(): RevertPolicy {
-        return getRevertPolicy(this.plugin.settings, getSelectedConversionPreset(this.plugin.settings));
+    private getRevertPolicy(window: BatchWindow): RevertPolicy {
+        return getRevertPolicy(getBatchWindowRevertValues(this.plugin.settings, window));
     }
 
     /** Tells the user how many images a run left unchanged, and why. */
@@ -163,7 +164,7 @@ export class BatchImageProcessor {
 
             // Check if all images are either in target format or in skip list
             const allImagesSkippable = linkedFiles.every(file =>
-                (file.extension === (isKeepOriginalFormat ? file.extension : targetFormat)) ||
+                (isKeepOriginalFormat || extensionMatchesFormat(file.extension, targetFormat)) ||
                 skipFormats.includes(file.extension.toLowerCase())
             );
 
@@ -198,7 +199,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("noteOrFolder");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -210,9 +211,9 @@ export class BatchImageProcessor {
 
                 // Capture paths up-front so we can safely revert if needed
                 const oldPath = linkedFile.path;
-                // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                const newFileName = outputFormat === 'ORIGINAL' ? linkedFile.name : `${linkedFile.basename}.${targetFormat.toLowerCase()}`;
-                const newFilePath = outputFormat === 'ORIGINAL' ? linkedFile.path : linkedFile.path.replace(linkedFile.name, newFileName);
+                // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                const newFileName = processedImageName(linkedFile.name, linkedFile.extension, outputFormat);
+                const newFilePath = newFileName === linkedFile.name ? linkedFile.path : linkedFile.path.replace(linkedFile.name, newFileName);
 
                 let didRename = false;
                 let didWrite = false;
@@ -388,7 +389,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("noteOrFolder");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -398,9 +399,9 @@ export class BatchImageProcessor {
                 imageCount++;
 
                 const oldPath = image.path;
-                // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                const newFileName = outputFormat === 'ORIGINAL' ? image.name : `${image.basename}.${targetFormat.toLowerCase()}`;
-                const newFilePath = outputFormat === 'ORIGINAL' ? image.path : image.path.replace(image.name, newFileName);
+                // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                const newFileName = processedImageName(image.name, image.extension, outputFormat);
+                const newFilePath = newFileName === image.name ? image.path : image.path.replace(image.name, newFileName);
 
                 let didRename = false;
                 let didWrite = false;
@@ -571,7 +572,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("noteOrFolder");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -581,9 +582,9 @@ export class BatchImageProcessor {
                 imageCount++;
 
                 const oldPath = image.path;
-                // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                const targetName = outputFormat === 'ORIGINAL' ? image.name : `${image.basename}.${targetFormat.toLowerCase()}`;
-                let targetPath = outputFormat === 'ORIGINAL' ? image.path : image.path.replace(image.name, targetName);
+                // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                const targetName = processedImageName(image.name, image.extension, outputFormat);
+                let targetPath = targetName === image.name ? image.path : image.path.replace(image.name, targetName);
 
                 let didRename = false;
                 let didWrite = false;
@@ -751,7 +752,7 @@ export class BatchImageProcessor {
 
             // Check if all images are either in target format or in skip list
             const allImagesSkippable = imageFiles.every(file =>
-                (file.extension === (isKeepOriginalFormat ? file.extension : targetFormat)) ||
+                (isKeepOriginalFormat || extensionMatchesFormat(file.extension, targetFormat)) ||
                 skipFormats.includes(file.extension.toLowerCase())
             );
 
@@ -780,7 +781,7 @@ export class BatchImageProcessor {
             }
 
             let imageCount = 0;
-            const revertPolicy = this.getRevertPolicy();
+            const revertPolicy = this.getRevertPolicy("vault");
             const keptOriginals: KeptOriginals = { notConverted: 0, smallSaving: 0 };
             const statusBarItemEl = this.plugin.addStatusBarItem();
             const startTime = Date.now();
@@ -824,9 +825,9 @@ export class BatchImageProcessor {
                     }
 
                     // Construct the new file path based on conversion settings
-                    // When outputFormat is ORIGINAL, keep the original filename (no rename)
-                    const newFileName = outputFormat === 'ORIGINAL' ? image.name : `${image.basename}.${targetFormat.toLowerCase()}`;
-                    let newFilePath = outputFormat === 'ORIGINAL' ? image.path : image.path.replace(image.name, newFileName);
+                    // The name changes only with the format: ORIGINAL, or .jpeg saved as JPEG, keeps it
+                    const newFileName = processedImageName(image.name, image.extension, outputFormat);
+                    let newFilePath = newFileName === image.name ? image.path : image.path.replace(image.name, newFileName);
 
                     // Check for conflicts and generate unique name if necessary using FolderAndFilenameManagement
                     if (
@@ -949,9 +950,9 @@ export class BatchImageProcessor {
             return false;
         }
 
-        // Skip images already in target format (or original format if disabled)
+        // Skip images already in target format (or original format if disabled): .jpeg is JPG
         if (skipImagesInTargetFormat &&
-            image.extension === effectiveTargetFormat) {
+            extensionMatchesFormat(image.extension, effectiveTargetFormat)) {
         console.debug(`Skipping ${image.name}: Already in ${effectiveTargetFormat} format`);
             return false;
         }

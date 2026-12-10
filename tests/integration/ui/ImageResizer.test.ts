@@ -891,6 +891,43 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     });
   });
 
+  // A Markdown link's path was read up to its first ")", so a resize found no link to an image whose
+  // name has brackets (#377) or whose path is in <…> (#447), and the new size was never saved
+  it.each([
+    { what: 'a name with brackets, as Obsidian links it (#377)', link: '![](img/Shot%20(1).png)', want: '![|200x150](img/Shot%20(1).png)' },
+    { what: 'a path in <…> (#447)', link: '![](<img/Shot (1).png>)', want: '![|200x150](<img/Shot (1).png>)' },
+    { what: 'a path in <…> with a size', link: '![|400](<img/Shot (1).png>)', want: '![|200x150](<img/Shot (1).png>)' },
+    { what: 'a caption and a title', link: '![A caption|400](img/Shot%20(1).png "A title")', want: '![A caption|200x150](img/Shot%20(1).png "A title")' },
+    { what: 'escaped brackets', link: '![|400](img/Shot%20\\(1\\).png)', want: '![|200x150](img/Shot%20\\(1\\).png)' },
+  ])('13.29n Resize saves the size in a Markdown link with $what and keeps its path as written', async ({ link, want }) => {
+    const other = '![|300](img/Shot%20(10).png)';
+    const line = `before ${link} between ${other} after`;
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', 'app://vault/img/Shot%20(1).png?1700000000000');
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).toHaveBeenCalledWith({
+      changes: [{
+        from: { line: 0, ch: line.indexOf(link) },
+        to: { line: 0, ch: line.indexOf(link) + link.length },
+        text: want
+      }]
+    });
+  });
+
   it('13.29j Active table-cell resize updates the nested editor without corrupting table delimiters', async () => {
     const outerLine = '| ![[image.webp\\|122]] | control |';
     let cellLine = '![[image.webp|122]]';
@@ -1278,8 +1315,12 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     expect(container.querySelector('.image-resize-handle-se')).toBeTruthy();
   });
 
-  it('13.12 External image edge-resize: cursor changes near edges and uniform scaling on drag; markdown updated only if external link present (N/A in preview)', () => {
+  it('13.12 External image edge-resize: cursor changes near edges and uniform scaling on drag; markdown updated only if external link present (N/A in preview)', async () => {
     const { resizer } = makeResizer();
+    // A drag applies its moves only with an editor, up to the editor's width
+    (resizer as any).editor = { getValue: () => '', getCursor: () => ({ line: 0, ch: 0 }), getLine: () => '', lastLine: () => 0, transaction: vi.fn(), setCursor: vi.fn() };
+    vi.spyOn(resizer as any, 'getCachedEditorMaxWidth').mockReturnValue(800);
+    vi.spyOn(resizer as any, 'updateMarkdownLink').mockResolvedValue(undefined);
     const { container } = setupView();
     const img = addExternalImage(container);
 
@@ -1290,12 +1331,94 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     img.classList.add('image-resize-border');
     // Mousedown should target the image (which has image-resize-border), not the document
     img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 30, clientY: 30, bubbles: true }));
+    // A real move targets the element under the pointer, and bubbles to the document
+    img.dispatchEvent(new MouseEvent('mousemove', { clientX: 30, clientY: 30, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     const widthPx = parseInt(img.style.width || '0', 10);
     const heightPx = parseInt(img.style.height || '0', 10);
+    // Dragging the top-left corner 30px inwards scales the 200x100 image down, keeping its shape
     expect(widthPx).toBeGreaterThan(0);
-    expect(heightPx).toBeGreaterThan(0);
+    expect(widthPx).not.toBe(200);
+    expect(heightPx).toBe(Math.round(widthPx / 2));
+  });
+
+  describe('13.12b A press that is not a resize is left to Obsidian (clicking a web image scrolled the note to the top)', () => {
+    function hoveredExternalImage() {
+      const made = makeResizer();
+      const { container } = setupView();
+      const img = addExternalImage(container);
+      (made.resizer as any).handleImageHover({ target: img, clientX: 100, clientY: 50 } as any);
+      expect(img.classList.contains('image-resize-border')).toBe(true);
+      return { ...made, img };
+    }
+
+    it('a left press in the middle of a web image starts no resize and is not prevented', () => {
+      const { resizer, img } = hoveredExternalImage();
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 100, clientY: 50 });
+
+      img.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+
+    it('a right press on a web image edge starts no resize and is not prevented', () => {
+      const { resizer, img } = hoveredExternalImage();
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, clientX: 2, clientY: 2 });
+
+      img.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+
+    it('a right press on a resize handle starts no resize', () => {
+      const { resizer } = makeResizer();
+      const { img } = setupViewWithImage();
+      (resizer as any).handleImageHover({ target: img } as any);
+      const handle = (img as any).matchParent('.image-resize-container').querySelector('.image-resize-handle-se') as HTMLElement;
+
+      handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 }));
+
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+
+    it('a left press on a web image edge that moves nothing leaves the link and the inline size alone', () => {
+      const { resizer, img } = hoveredExternalImage();
+      const updateSpy = vi.spyOn(resizer as any, 'updateMarkdownLink').mockResolvedValue(undefined);
+      img.style.width = '';
+
+      img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 2, clientY: 50 }));
+      expect((resizer as any).resizeState.isResizing).toBe(true);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(img.style.width).toBe('');
+      expect((resizer as any).resizeState.isResizing).toBe(false);
+    });
+  });
+
+  it('13.12a External image edge-resize: the cursor shows grabbing while resizing, then follows the pointer again', () => {
+    const { resizer } = makeResizer();
+    const { container } = setupView();
+    const img = addExternalImage(container);
+    img.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100, x: 0, y: 0, toJSON: () => ({}) });
+
+    // Pointer at the left edge
+    (resizer as any).handleImageHover({ target: img, clientX: 1, clientY: 50 } as any);
+    expect(img.style.cursor).toBe('ew-resize');
+
+    img.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 1, clientY: 50 }));
+    expect(img.classList.contains('resizing')).toBe(true);
+    expect(img.style.cursor).toBe('grabbing');
+
+    // Edge detection keeps running during the resize: pointer now at the top edge
+    (resizer as any).handleEdgeDetection({ target: img, clientX: 100, clientY: 1 } as any, img);
+    expect(img.style.cursor).toBe('grabbing');
+
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(img.classList.contains('resizing')).toBe(false);
+    expect(img.style.cursor).toBe('ns-resize');
   });
 
   it('13.13 Alignment cache update on drag-resize when enabled', async () => {
@@ -1995,5 +2118,447 @@ describe('ImageResizer resizeBuffer null guard (13.26)', () => {
 
     // Verify resize still happened visually
     expect(img.style.width).toBeTruthy();
+  });
+});
+
+// An image whose line has less room than its size: a list line's indent, a wrapped image's gap or a
+// narrow window. CSS (max-width: 100%) narrows it and leaves its height, so it is drawn squeezed.
+// Resizing took that drawn shape as the image's own, and wrote it to the link.
+describe('ImageResizer keeps the shape of an image drawn narrower than its size (13.32)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** A 400x300 image (from its link) with room for 300px: drawn 300x300 */
+  function addNarrowedImage(container: HTMLElement) {
+    const img = addInternalImage(container);
+    img.setAttribute('width', '400');
+    img.setAttribute('height', '300');
+    setRect(img, { left: 0, top: 0, width: 300, height: 300 });
+    Object.defineProperty(img, 'clientWidth', { value: 300, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 300, configurable: true });
+    // However wide the image is asked to be, it is drawn at most 300px wide
+    Object.defineProperty(img, 'offsetWidth', { get: () => 300, configurable: true });
+    return img;
+  }
+
+  it('13.32.1 Scrolling up stops at the room the image has, in the shape its link gives', () => {
+    makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const { container } = setupView();
+    const img = addNarrowedImage(container);
+
+    img.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+
+    expect(img.style.width).toBe('300px');
+    expect(img.style.height).toBe('225px');
+  });
+
+  it('13.32.2 Scrolling down keeps the shape its link gives, not the squeezed one', () => {
+    makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const { container } = setupView();
+    const img = addNarrowedImage(container);
+
+    img.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true }));
+
+    // 300 / 1.1 = 272.7, and 273 / (400 / 300) = 204.75
+    expect(img.style.width).toBe('273px');
+    expect(img.style.height).toBe('205px');
+  });
+
+  it('13.32.3 A corner drag keeps the shape its link gives, and stops at the room the image has', () => {
+    const { resizer } = makeResizer({ viewMode: 'source' });
+    const { container } = setupView();
+    const img = addNarrowedImage(container);
+
+    (resizer as any).handleImageHover({ target: img } as any);
+    const handle = (img as any).matchParent('.image-resize-container')!.querySelector('.image-resize-handle-se') as HTMLElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
+
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 100, clientY: 0, bubbles: true }));
+    expect(img.style.width).toBe('300px');
+    expect(img.style.height).toBe('225px');
+
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: -100, clientY: 0, bubbles: true }));
+    expect(img.style.width).toBe('200px');
+    expect(img.style.height).toBe('150px');
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+
+  it('13.32.4 Without a size in its link, the image keeps the shape of its file', () => {
+    makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    // A 1200x900 file, drawn squeezed to 300x300
+    Object.defineProperty(img, 'naturalWidth', { value: 1200, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 900, configurable: true });
+    setRect(img, { left: 0, top: 0, width: 300, height: 300 });
+    Object.defineProperty(img, 'clientWidth', { value: 300, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 300, configurable: true });
+
+    img.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true }));
+
+    expect(img.style.width).toBe('273px');
+    expect(img.style.height).toBe('205px');
+  });
+
+  it('13.32.5 A size set by an earlier resize wins over the link, as it does on screen', () => {
+    makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const { container } = setupView();
+    const img = addNarrowedImage(container);
+    // Resized by hand to 200x100, a shape the link does not have yet
+    img.style.width = '200px';
+    img.style.height = '100px';
+    setRect(img, { left: 0, top: 0, width: 200, height: 100 });
+    Object.defineProperty(img, 'clientWidth', { value: 200, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 100, configurable: true });
+
+    img.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true }));
+
+    // 200 / 1.1 = 181.8, and 182 / 2 = 91
+    expect(img.style.width).toBe('182px');
+    expect(img.style.height).toBe('91px');
+  });
+});
+
+// A resize sets the image's size inline while it runs. Once the link holds that size, Obsidian sets it as the
+// image's width and height attributes, and the inline size is dropped: an inline height wins over the
+// stylesheet that keeps an image in its link's shape when its line narrows, so the image was squeezed.
+describe('ImageResizer drops the inline size once the link holds it (13.33)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** An editor that, like Obsidian, gives the image the size its rewritten link asks for */
+  function makeEditorThatSizesImage(initialLine: string, getImage: () => HTMLImageElement, sizesImage = true) {
+    let line = initialLine;
+    return {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      setCursor: vi.fn(),
+      transaction: vi.fn(({ changes }: any) => {
+        const [change] = changes;
+        line = `${line.slice(0, change.from.ch)}${change.text}${line.slice(change.to.ch)}`;
+        const size = /\|(\d+)x(\d+)\]\]/.exec(line);
+        if (sizesImage && size) {
+          getImage().setAttribute('width', size[1]);
+          getImage().setAttribute('height', size[2]);
+        }
+      }),
+      currentLine: () => line
+    };
+  }
+
+  function setup(sizesImage = true) {
+    const made = makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    img.setAttribute('width', '200');
+    img.setAttribute('height', '100');
+    Object.defineProperty(img, 'clientWidth', { value: 200, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 100, configurable: true });
+    const editor = makeEditorThatSizesImage('![[imgs/pic.jpg|200x100]]', () => img, sizesImage);
+    (made.markdownView as any).editor = editor;
+    (made.resizer as any).editor = editor;
+    return { ...made, img, editor };
+  }
+
+  it('13.33.1 A drag keeps the inline size while it runs and drops it once it ends and the link holds it', () => {
+    const { resizer, img, editor } = setup();
+
+    (resizer as any).handleImageHover({ target: img } as any);
+    const handle = (img as any).matchParent('.image-resize-container')!.querySelector('.image-resize-handle-se') as HTMLElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 100, clientY: 0, bubbles: true }));
+
+    // The link is written during the drag, and the drag reads its size back from the inline style
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]]');
+    expect(img.style.width).toBe('300px');
+    expect(img.style.height).toBe('150px');
+
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]]');
+    expect(img.getAttribute('width')).toBe('300');
+    expect(img.style.width).toBe('');
+    expect(img.style.height).toBe('');
+  });
+
+  it('13.33.2 A scroll keeps the inline size while it runs and drops it once it settles and the link holds it', () => {
+    const { img, editor } = setup();
+    const timers = setupFakeTimers();
+
+    try {
+      img.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+      expect(editor.currentLine()).toBe('![[imgs/pic.jpg|220x110]]');
+      expect(img.style.width).toBe('220px');
+
+      timers.advance(300);
+
+      expect(img.style.width).toBe('');
+      expect(img.style.height).toBe('');
+    } finally {
+      timers.restore();
+    }
+  });
+
+  it('13.33.3 An inline size the attributes do not match is kept', () => {
+    const { img } = setup(false);
+    const timers = setupFakeTimers();
+
+    try {
+      img.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+      timers.advance(300);
+
+      expect(img.getAttribute('width')).toBe('200');
+      expect(img.style.width).toBe('220px');
+      expect(img.style.height).toBe('110px');
+    } finally {
+      timers.restore();
+    }
+  });
+});
+
+describe('ImageResizer writes the link without scrolling the note (13.34)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /**
+   * An editor with a CodeMirror view. Obsidian's editor.transaction() always scrolls the text cursor into
+   * view, so a link written through it jumped the note to a cursor left elsewhere.
+   */
+  function makeEditorWithView(initialLine: string) {
+    let line = initialLine;
+    const dispatch = vi.fn((spec: any) => {
+      // CodeMirror applies every change against the note as it was before the transaction
+      const changes = [...spec.changes].sort((a: any, b: any) => b.from - a.from);
+      for (const change of changes) line = `${line.slice(0, change.from)}${change.insert}${line.slice(change.to)}`;
+    });
+    return {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      posToOffset: (pos: { line: number; ch: number }) => pos.ch,
+      setCursor: vi.fn(),
+      transaction: vi.fn(),
+      cm: { dispatch },
+      currentLine: () => line
+    };
+  }
+
+  function setup(line: string, resizeCursorLocation: string) {
+    const made = makeResizer({ viewMode: 'source', overrides: { resizeCursorLocation } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    img.setAttribute('width', '200');
+    img.setAttribute('height', '100');
+    const editor = makeEditorWithView(line);
+    (made.markdownView as any).editor = editor;
+    (made.resizer as any).editor = editor;
+    return { ...made, img, editor };
+  }
+
+  function dragWider(resizer: any, img: HTMLImageElement) {
+    resizer.handleImageHover({ target: img } as any);
+    const handle = (img as any).matchParent('.image-resize-container')!.querySelector('.image-resize-handle-se') as HTMLElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 100, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }
+
+  it('13.34.1 With "Don\'t move cursor", the link is written without scrolling and the cursor stays', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]]', 'none');
+
+    dragWider(resizer, img);
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]]');
+    expect(editor.cm.dispatch).toHaveBeenCalled();
+    for (const [spec] of editor.cm.dispatch.mock.calls) expect(spec.scrollIntoView).toBeUndefined();
+    expect(editor.transaction).not.toHaveBeenCalled();
+    expect(editor.setCursor).not.toHaveBeenCalled();
+  });
+
+  it('13.34.2 The cursor setting still moves the cursor to the link afterwards', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]]', 'back');
+
+    dragWider(resizer, img);
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]]');
+    expect(editor.setCursor).toHaveBeenLastCalledWith({ line: 0, ch: '![[imgs/pic.jpg|300x150]]'.length });
+  });
+
+  it('13.34.3 Two links to the image on one line change in one transaction', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]] and ![[imgs/pic.jpg|200x100]]', 'none');
+
+    dragWider(resizer, img);
+
+    expect(editor.currentLine()).toBe('![[imgs/pic.jpg|300x150]] and ![[imgs/pic.jpg|300x150]]');
+    const [spec] = editor.cm.dispatch.mock.calls.at(-1)!;
+    expect(spec.changes).toHaveLength(2);
+  });
+
+  it('13.34.4 Without a CodeMirror view, the link is written with editor.transaction()', () => {
+    const { resizer, img, editor } = setup('![[imgs/pic.jpg|200x100]]', 'none');
+    delete (editor as any).cm;
+
+    dragWider(resizer, img);
+
+    expect(editor.transaction).toHaveBeenCalled();
+  });
+});
+
+describe('ImageResizer keeps one resize frame at a time (13.35)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function setup() {
+    const made = makeResizer({ viewMode: 'source', overrides: { resizeCursorLocation: 'none' } });
+    const { container } = setupView();
+    const first = addInternalImage(container, 'app://vault/imgs/first.jpg');
+    const second = addInternalImage(container, 'app://vault/imgs/second.jpg');
+    for (const img of [first, second]) {
+      img.setAttribute('width', '200');
+      img.setAttribute('height', '100');
+      Object.defineProperty(img, 'clientWidth', { value: 200, configurable: true });
+      Object.defineProperty(img, 'clientHeight', { value: 100, configurable: true });
+    }
+    return { ...made, container, first, second };
+  }
+  const frames = () => [...document.querySelectorAll('.image-resize-container')];
+  const framed = (img: HTMLImageElement) => Boolean((img as any).matchParent('.image-resize-container'));
+
+  it('13.35.1 A scroll lets go of its image when it ends, and hovering the next image removes its frame', () => {
+    const { resizer, first, second } = setup();
+    const timers = setupFakeTimers();
+
+    try {
+      (resizer as any).handleImageHover({ target: first } as any);
+      first.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+      timers.advance(300);
+      expect((resizer as any).activeImage).toBeNull();
+
+      (resizer as any).handleImageHover({ target: second } as any);
+
+      expect(frames()).toHaveLength(1);
+      expect(framed(first)).toBe(false);
+      expect(framed(second)).toBe(true);
+    } finally {
+      timers.restore();
+    }
+  });
+
+  it('13.35.2 Hovering straight from one image to the next leaves only the next one framed', () => {
+    const { resizer, first, second } = setup();
+
+    (resizer as any).handleImageHover({ target: first } as any);
+    (resizer as any).handleImageHover({ target: second } as any);
+
+    expect(frames()).toHaveLength(1);
+    expect(framed(first)).toBe(false);
+    expect(framed(second)).toBe(true);
+  });
+
+  it('13.35.3 Turning the plugin off removes every frame, also with another image active', () => {
+    const { resizer, first } = setup();
+
+    (resizer as any).handleImageHover({ target: first } as any);
+    // The editor redrew the image after its link was written: the plugin still holds the old one
+    (resizer as any).activeImage = document.createElement('img');
+
+    resizer.onunload();
+
+    expect(frames()).toHaveLength(0);
+    expect(first.isConnected).toBe(true);
+  });
+});
+
+describe('ImageResizer leaves the images of editor widgets alone (13.36, #446)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  // A Live Preview line with Obsidian 1.14's highlight colour dot, `==🔴text==`, and CodeMirror's widget buffer
+  function setupEditor() {
+    const made = makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const view = document.createElement('div');
+    view.className = 'markdown-source-view';
+    const content = document.createElement('div');
+    content.className = 'cm-content';
+    const line = document.createElement('div');
+    line.className = 'cm-line';
+    const widget = document.createElement('span');
+    widget.className = 'cm-highlight-color-widget';
+    widget.setAttribute('data-highlight', 'red');
+    const swatch = document.createElement('img');
+    swatch.className = 'highlight-swatch';
+    swatch.setAttribute('src', 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>');
+    setRect(swatch, { left: 0, top: 0, width: 14, height: 14 });
+    widget.appendChild(swatch);
+    const buffer = document.createElement('img');
+    buffer.className = 'cm-widgetBuffer';
+    line.append('Some text ', widget, buffer, 'red text');
+    content.appendChild(line);
+    view.appendChild(content);
+    document.body.appendChild(view);
+    return { ...made, content, widget, swatch, buffer };
+  }
+  const handles = () => document.querySelectorAll('.image-resize-handle').length;
+
+  it('13.36.1 Hovering a highlight colour dot adds no handles and leaves the widget as it was', () => {
+    const { resizer, widget, swatch, buffer } = setupEditor();
+
+    (resizer as any).handleImageHover({ target: swatch } as any);
+    (resizer as any).handleImageHover({ target: buffer } as any);
+
+    expect(handles()).toBe(0);
+    expect(swatch.parentElement).toBe(widget);
+    expect(swatch.classList.contains('image-resize-border')).toBe(false);
+    expect(swatch.getAttribute('style')).toBeNull();
+  });
+
+  it('13.36.2 Moving from an image to the dot removes the image\'s handles', () => {
+    const { resizer, content, swatch } = setupEditor();
+    const img = addInternalImage(content);
+
+    (resizer as any).handleImageHover({ target: img } as any);
+    expect(handles()).toBe(8);
+
+    (resizer as any).handleImageHover({ target: swatch } as any);
+    expect(handles()).toBe(0);
+    expect((img as any).matchParent('.image-resize-container')).toBeNull();
+  });
+
+  it('13.36.3 Scrolling over the dot resizes nothing and leaves the scroll to the editor', () => {
+    const { swatch } = setupEditor();
+
+    const wheel = new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true });
+    swatch.dispatchEvent(wheel);
+
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(swatch.style.width).toBe('');
+  });
+
+  it('13.36.4 The editor\'s own images still get handles: a data-URL image embed, and a web image in a table', () => {
+    const { resizer, content } = setupEditor();
+    const embedded = addInternalImage(content, 'data:image/png;base64,iVBORw0KGgo=');
+
+    (resizer as any).handleImageHover({ target: embedded } as any);
+    expect((embedded as any).matchParent('.image-resize-container')).toBeTruthy();
+
+    // Live Preview draws a table as rendered Markdown, where a web image is a bare <img>
+    const table = document.createElement('div');
+    table.className = 'cm-embed-block cm-table-widget markdown-rendered';
+    const cell = document.createElement('div');
+    cell.className = 'table-cell-wrapper';
+    table.appendChild(cell);
+    content.appendChild(table);
+    const web = addExternalImage(cell);
+
+    (resizer as any).handleImageHover({ target: web, clientX: 1, clientY: 1 } as any);
+    expect(web.classList.contains('image-resize-border')).toBe(true);
   });
 });

@@ -1,5 +1,20 @@
-import { App, Component, Modal, Notice, TFile } from 'obsidian';
+import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
 import { transformCanvas } from './utils/canvasTransform';
+import {
+	Mat3,
+	PerspectiveQuad,
+	applyH,
+	homographyToCssMatrix3d,
+	isConvexQuad,
+	mat3Invert,
+	mat3Multiply,
+	mat3Rotate,
+	mat3Scale,
+	mat3Translate,
+	previewHomography,
+	quadArea,
+	warpPerspectiveWholeImage,
+} from './utils/perspectiveTransform';
 import { transferMetadata } from './metadata/transferMetadata';
 import { MetadataMode } from './metadata/types';
 import { refreshImageInView } from './utils/refreshImageInView';
@@ -53,6 +68,21 @@ export class Crop extends Modal {
 	private currentPanX = 0;
 	private currentPanY = 0;
 
+	private perspectiveMode = false;
+	private perspectiveQuad: PerspectiveQuad | null = null;
+	private perspectiveOverlay: HTMLDivElement | null = null;
+	private perspectiveSvg: SVGSVGElement | null = null;
+	private perspectiveDimPath: SVGPathElement | null = null;
+	private perspectiveQuadPolygon: SVGPolygonElement | null = null;
+	private perspectiveHandles: HTMLDivElement[] = [];
+	private draggingHandle = -1;
+	private perspectiveButton: HTMLButtonElement | null = null;
+	private applyPerspectiveButton: HTMLButtonElement | null = null;
+	private perspectivePreviewButton: HTMLButtonElement | null = null;
+	private perspectivePreviewOn = false;
+	private imageBaked = false;
+	private perspectiveScope: Scope | null = null;
+
 	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode) {
 		super(app);
 		this.imageFile = imageFile;
@@ -62,6 +92,9 @@ export class Crop extends Modal {
 
 	private setupEventListeners() {
         this.componentContainer.registerDomEvent(this.cropContainer, 'mousedown', (e: MouseEvent) => {
+            if (this.perspectiveMode) {
+                return;
+            }
             if (e.target === this.originalImage) {
                 // Middle button - panning
                 if (e.button === 1) {
@@ -79,13 +112,8 @@ export class Crop extends Modal {
                     this.startX = e.clientX - rect.left;
                     this.startY = e.clientY - rect.top;
                     
-                    this.selectionArea.setCssStyles({
-                        display: 'block',
-                        left: `${this.startX}px`,
-                        top: `${this.startY}px`,
-                        width: '0',
-                        height: '0'
-                    });
+                    this.selectionArea.show();
+                    this.setSelectionBox({ left: this.startX, top: this.startY, width: 0, height: 0 });
                 }
             }
         });
@@ -130,6 +158,24 @@ export class Crop extends Modal {
             this.isDrawing = false;
             this.isPanning = false;
         });
+
+        // Perspective quad handle dragging
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
+            if (!this.perspectiveMode || this.draggingHandle < 0 || !this.perspectiveQuad) {
+                return;
+            }
+            const rect = this.cropContainer.getBoundingClientRect();
+            this.perspectiveQuad[this.draggingHandle] = {
+                x: Math.max(0, Math.min(e.clientX - rect.left, rect.width)),
+                y: Math.max(0, Math.min(e.clientY - rect.top, rect.height)),
+            };
+            this.updatePerspectiveOverlay();
+            this.updatePerspectivePreview();
+        });
+
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => {
+            this.draggingHandle = -1;
+        });
     }
 
     async onOpen() {
@@ -149,7 +195,7 @@ export class Crop extends Modal {
 			
 		// Create selection area
 		this.selectionArea = this.cropContainer.createDiv('selection-area');
-		this.selectionArea.setCssStyles({ display: 'none' });
+		this.selectionArea.hide();
 	
 		// Register events early so drawing works even before image load completes
 		this.setupEventListeners();
@@ -165,7 +211,7 @@ export class Crop extends Modal {
 		
 		// Add transform controls
 		this.createTransformControls(aspectRatioContainer);
-		aspectRatioContainer.createEl('span', { text: ' ' });
+		aspectRatioContainer.createSpan({ text: ' ' });
 		
 		// Create ratio buttons container
 		const ratioButtonsContainer = aspectRatioContainer.createDiv('ratio-buttons-container');
@@ -219,7 +265,7 @@ export class Crop extends Modal {
 			cls: 'custom-ratio-input'
 		});
 		
-		customRatioContainer.createEl('span', { text: ':' });
+		customRatioContainer.createSpan({ text: ':' });
 		
 		const heightInput = customRatioContainer.createEl('input', {
 			type: 'number',
@@ -252,8 +298,9 @@ export class Crop extends Modal {
 		this.createImageControls(modalHeader);
 
         // Early Escape key handler so reset works even before image load completes
-        this.componentContainer.registerDomEvent(document, 'keydown', (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'keydown', (e: KeyboardEvent) => {
+            // In perspective mode Escape is taken by perspectiveScope.
+            if (e.key === 'Escape' && !this.perspectiveMode) {
                 this.resetSelection();
                 // keep modal open; prevent default close behavior
                 e.stopPropagation();
@@ -266,7 +313,7 @@ export class Crop extends Modal {
             // Add button listeners
             this.componentContainer.registerDomEvent(saveButton, 'click', () => this.saveImage());
             this.componentContainer.registerDomEvent(cancelButton, 'click', () => this.close());
-            this.componentContainer.registerDomEvent(resetButton, 'click', () => this.resetSelection());
+            this.componentContainer.registerDomEvent(resetButton, 'click', () => this.resetAll());
         } catch (error) {
             new Notice('Error loading image for cropping');
             console.error('Crop modal error:', error);
@@ -280,7 +327,7 @@ export class Crop extends Modal {
         const imageUrl = URL.createObjectURL(blob);
 
         // Create and load the original image
-        this.originalImage = document.createElement('img');
+        this.originalImage = createEl('img');
         this.originalImage.className = 'crop-original-image';
 
         // Append the image element immediately so tests (and UI) can reference it before load
@@ -351,12 +398,10 @@ export class Crop extends Modal {
 		modalHeight = Math.max(this.MIN_HEIGHT, modalHeight);
 	
 		// Apply styles
+		// Centring comes from styles.css (.crop-tool-modal .modal)
 		modalElement.setCssStyles({
 			width: `${modalWidth}px`,
-			height: `${modalHeight}px`,
-			top: '50%',
-			left: '50%',
-			transform: 'translate(-50%, -50%)'
+			height: `${modalHeight}px`
 		});
 	}
 
@@ -393,20 +438,42 @@ export class Crop extends Modal {
 			text: '↕',
 			attr: { title: 'Flip vertically' }
 		});
-		
+
+		// Perspective correction
+		const perspectiveContainer = transformControls.createDiv({ cls: 'perspective-container' });
+		const perspectiveBtn = perspectiveContainer.createEl('button', {
+			cls: 'transform-button',
+			text: '▱',
+			attr: { title: 'Perspective correction' }
+		});
+
 		// Add event listeners
 		this.componentContainer.registerDomEvent(rotateLeftBtn, 'click', () => this.rotate(-90));
 		this.componentContainer.registerDomEvent(rotateRightBtn, 'click', () => this.rotate(90));
 		this.componentContainer.registerDomEvent(flipHorizontalBtn, 'click', () => this.flip('horizontal'));
 		this.componentContainer.registerDomEvent(flipVerticalBtn, 'click', () => this.flip('vertical'));
+		this.componentContainer.registerDomEvent(perspectiveBtn, 'click', () => {
+			if (this.perspectiveMode) {
+				this.exitPerspectiveMode();
+			} else {
+				this.enterPerspectiveMode();
+			}
+		});
+		this.perspectiveButton = perspectiveBtn;
 	}
 
 	private rotate(degrees: number) {
+		if (this.perspectiveMode) {
+			return;
+		}
 		this.currentRotation = (this.currentRotation + degrees) % 360;
 		this.applyTransforms();
 	}
-	
+
 	private flip(direction: 'horizontal' | 'vertical') {
+		if (this.perspectiveMode) {
+			return;
+		}
 		if (direction === 'horizontal') {
 			this.isFlippedX = !this.isFlippedX;
 		} else {
@@ -424,9 +491,9 @@ export class Crop extends Modal {
 
 		// Rotation controls
 		const rotationContainer = controlsContainer.createDiv({ cls: 'control-group rotation-controls' });
-		rotationContainer.createEl('span', { text: 'Rotation: ', cls: 'control-label' });
+		rotationContainer.createSpan({ text: 'Rotation: ', cls: 'control-label' });
 
-		const rotationValue = rotationContainer.createEl('span', {
+		const rotationValue = rotationContainer.createSpan({
 			text: '0°',
 			cls: 'rotation-value'
 		});
@@ -444,9 +511,9 @@ export class Crop extends Modal {
 
 		// Zoom controls
 		const zoomContainer = controlsContainer.createDiv({ cls: 'control-group zoom-controls' });
-		zoomContainer.createEl('span', { text: 'Zoom: ', cls: 'control-label' });
+		zoomContainer.createSpan({ text: 'Zoom: ', cls: 'control-label' });
 
-		const zoomValue = zoomContainer.createEl('span', {
+		const zoomValue = zoomContainer.createSpan({
 			text: '100%',
 			cls: 'zoom-value'
 		});
@@ -463,6 +530,9 @@ export class Crop extends Modal {
 
 		// Add event listeners
 		this.componentContainer.registerDomEvent(rotationSlider, 'input', (e: Event) => {
+			if (this.perspectiveMode) {
+				return;
+			}
 			const value = parseInt((e.target as HTMLInputElement).value);
 			this.currentRotation = value;
 			rotationValue.textContent = `${value}°`;
@@ -470,6 +540,9 @@ export class Crop extends Modal {
 		});
 
 		this.componentContainer.registerDomEvent(zoomSlider, 'input', (e: Event) => {
+			if (this.perspectiveMode) {
+				return;
+			}
 			const value = parseInt((e.target as HTMLInputElement).value);
 			this.zoom = value / 100;
 			zoomValue.textContent = `${value}%`;
@@ -479,6 +552,9 @@ export class Crop extends Modal {
 		// Add mouse wheel zoom
 		if (this.cropContainer) {
 			this.componentContainer.registerDomEvent(this.cropContainer, 'wheel', (e: WheelEvent) => {
+				if (this.perspectiveMode) {
+					return;
+				}
 				e.preventDefault();
 
 				const delta = -Math.sign(e.deltaY) * this.ZOOM_STEP;
@@ -522,9 +598,13 @@ export class Crop extends Modal {
 		}
 		
 		this.originalImage.setCssStyles({ transform: transforms.join(' ') });
-		
+
+		if (this.perspectiveMode) {
+			this.updatePerspectivePreview();
+		}
+
 		// Adjust container size if needed
-		if (Math.abs(this.currentRotation) === 90 || 
+		if (Math.abs(this.currentRotation) === 90 ||
 			Math.abs(this.currentRotation) === 270 ||
 			this.zoom !== 1) {
 			this.adjustModalSize();
@@ -550,11 +630,9 @@ export class Crop extends Modal {
 			initialTop = parseInt(this.selectionArea.style.top) || 0;
 			dragStartX = e.clientX;
 			dragStartY = e.clientY;
-			
-			this.selectionArea.setCssStyles({ cursor: 'move' });
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
 			if (!isDragging) return;
 	
 			// Calculate the distance moved from the start position
@@ -580,9 +658,8 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mouseup', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
 			isDragging = false;
-			this.selectionArea.setCssStyles({ cursor: 'move' });
 		});
 	}
 
@@ -659,7 +736,7 @@ export class Crop extends Modal {
 		];
 	
 		handles.forEach(position => {
-			const handle = document.createElement('div');
+			const handle = createDiv();
 			handle.className = `resize-handle ${position}-resize`;
 			this.selectionArea.appendChild(handle);
 		});
@@ -693,7 +770,7 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
 			if (!isResizing) return;
 	
 			const deltaX = e.clientX - startX;
@@ -782,27 +859,393 @@ export class Crop extends Modal {
 			});
 		});
 	
-		this.componentContainer.registerDomEvent(document, 'mouseup', (e: MouseEvent) => {
+		this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
 			isResizing = false;
 			currentHandle = null;
 		});
 	}
 
 
-    private resetSelection() {
-        this.selectionArea.setCssStyles({
-            display: 'none',
-            width: '0',
-            height: '0'
-        });
-		this.currentPanX = 0;
-        this.currentPanY = 0;
-        this.applyTransforms();
+    /** Positions and sizes the crop selection, in pixels inside the crop container. */
+    private setSelectionBox(box: { left?: number; top?: number; width?: number; height?: number }) {
+        const styles: Partial<CSSStyleDeclaration> = {};
+        if (box.left !== undefined) styles.left = `${box.left}px`;
+        if (box.top !== undefined) styles.top = `${box.top}px`;
+        if (box.width !== undefined) styles.width = `${box.width}px`;
+        if (box.height !== undefined) styles.height = `${box.height}px`;
+        this.selectionArea.setCssStyles(styles);
     }
 
-	async saveImage() {
+    private resetSelection() {
+        this.selectionArea.hide();
+        this.setSelectionBox({ width: 0, height: 0 });
+		this.currentPanX = 0;
+        this.currentPanY = 0;
+		this.applyTransforms();
+    }
+
+	/** The Reset button: clears the selection and undoes a baked warp. */
+	private resetAll() {
+		if (this.perspectiveMode) {
+			this.exitPerspectiveMode();
+		}
+		if (this.imageBaked) {
+			this.restoreOriginalImage();
+		}
+		this.resetSelection();
+	}
+
+	// --- Perspective correction ---
+
+	private imageRectInContainer() {
+		const containerRect = this.cropContainer.getBoundingClientRect();
+		const imgRect = this.originalImage.getBoundingClientRect();
+		return {
+			left: imgRect.left - containerRect.left,
+			top: imgRect.top - containerRect.top,
+			right: imgRect.right - containerRect.left,
+			bottom: imgRect.bottom - containerRect.top,
+			width: imgRect.width,
+			height: imgRect.height,
+		};
+	}
+
+	private enterPerspectiveMode() {
+		if (this.perspectiveMode || !this.originalImage?.naturalWidth) {
+			return;
+		}
+		this.perspectiveMode = true;
+		this.perspectiveButton?.addClass('active');
+		this.isDrawing = false;
+		this.isPanning = false;
+		this.selectionArea.addClass('is-hidden');
+		// Obsidian's modal scope closes the modal on Escape before any DOM
+		// listener runs, so take Escape on a scope of our own while placing
+		// corners.
+		this.perspectiveScope = new Scope(this.scope);
+		this.perspectiveScope.register([], 'Escape', () => {
+			this.exitPerspectiveMode();
+			return false;
+		});
+		this.app.keymap.pushScope(this.perspectiveScope);
+
+		const imgRect = this.imageRectInContainer();
+		const centerX = imgRect.left + imgRect.width / 2;
+		const centerY = imgRect.top + imgRect.height / 2;
+		const halfW = imgRect.width * 0.10;
+		const halfH = imgRect.height * 0.10;
+		this.perspectiveQuad = [
+			{ x: centerX - halfW, y: centerY - halfH },
+			{ x: centerX + halfW, y: centerY - halfH },
+			{ x: centerX + halfW, y: centerY + halfH },
+			{ x: centerX - halfW, y: centerY + halfH },
+		];
+
+		this.buildPerspectiveOverlay();
+		this.updatePerspectiveOverlay();
+	}
+
+	private exitPerspectiveMode() {
+		if (!this.perspectiveMode) {
+			return;
+		}
+		this.perspectiveMode = false;
+		this.draggingHandle = -1;
+		if (this.perspectiveScope) {
+			this.app.keymap.popScope(this.perspectiveScope);
+			this.perspectiveScope = null;
+		}
+		this.perspectiveButton?.removeClass('active');
+		this.perspectiveOverlay?.remove();
+		this.perspectiveOverlay = null;
+		this.perspectiveSvg = null;
+		this.perspectiveDimPath = null;
+		this.perspectiveQuadPolygon = null;
+		this.perspectiveHandles = [];
+		this.applyPerspectiveButton = null;
+		this.perspectivePreviewButton = null;
+		this.perspectivePreviewOn = false;
+		this.perspectiveQuad = null;
+		this.selectionArea.removeClass('is-hidden');
+		this.originalImage.removeClass('perspective-preview');
+		this.originalImage.setCssStyles({ transformOrigin: '' });
+		this.applyTransforms();
+	}
+
+	private buildPerspectiveOverlay() {
+		this.perspectiveOverlay = this.cropContainer.createDiv('perspective-overlay');
+		const svg = createSvg('svg');
+		svg.setAttribute('class', 'perspective-svg');
+		this.perspectiveSvg = svg;
+		this.perspectiveOverlay.appendChild(svg);
+
+		this.perspectiveDimPath = createSvg('path');
+		this.perspectiveDimPath.setAttribute('class', 'perspective-dim');
+		this.perspectiveDimPath.setAttribute('fill-rule', 'evenodd');
+		svg.appendChild(this.perspectiveDimPath);
+
+		this.perspectiveQuadPolygon = createSvg('polygon');
+		this.perspectiveQuadPolygon.setAttribute('class', 'perspective-quad');
+		svg.appendChild(this.perspectiveQuadPolygon);
+
+		this.perspectiveHandles = [];
+		for (let i = 0; i < 4; i++) {
+			const handle = this.perspectiveOverlay.createDiv('perspective-handle');
+			const index = i;
+			this.componentContainer.registerDomEvent(handle, 'mousedown', (e: MouseEvent) => {
+				e.preventDefault();
+				e.stopPropagation();
+				this.draggingHandle = index;
+			});
+			this.perspectiveHandles.push(handle);
+		}
+
+		const toolbar = this.perspectiveOverlay.createDiv('perspective-toolbar');
+		const previewBtn = toolbar.createEl('button', {
+			text: 'Preview',
+			cls: 'perspective-preview-button'
+		});
+		const applyBtn = toolbar.createEl('button', {
+			text: 'Apply',
+			cls: 'perspective-apply-button'
+		});
+		const cancelBtn = toolbar.createEl('button', { text: 'Cancel' });
+		this.componentContainer.registerDomEvent(previewBtn, 'click', () => this.togglePerspectivePreview());
+		this.componentContainer.registerDomEvent(applyBtn, 'click', () => void this.applyPerspective());
+		this.componentContainer.registerDomEvent(cancelBtn, 'click', () => this.exitPerspectiveMode());
+		this.applyPerspectiveButton = applyBtn;
+		this.perspectivePreviewButton = previewBtn;
+	}
+
+	private updatePerspectiveOverlay() {
+		if (!this.perspectiveQuad || !this.perspectiveSvg || !this.perspectiveDimPath || !this.perspectiveQuadPolygon) {
+			return;
+		}
+		const containerRect = this.cropContainer.getBoundingClientRect();
+		const quad = this.perspectiveQuad;
+		const convex = isConvexQuad(quad);
+
+		this.perspectiveSvg.setAttribute('width', String(containerRect.width));
+		this.perspectiveSvg.setAttribute('height', String(containerRect.height));
+		this.perspectiveDimPath.setAttribute('d',
+			`M0,0 H${containerRect.width} V${containerRect.height} H0 Z ` +
+			`M${quad[0].x},${quad[0].y} L${quad[1].x},${quad[1].y} L${quad[2].x},${quad[2].y} L${quad[3].x},${quad[3].y} Z`);
+		this.perspectiveQuadPolygon.setAttribute('points',
+			quad.map(point => `${point.x},${point.y}`).join(' '));
+		this.perspectiveQuadPolygon.setAttribute('class',
+			convex ? 'perspective-quad' : 'perspective-quad invalid');
+
+		this.perspectiveHandles.forEach((handle, index) => {
+			handle.setCssStyles({
+				left: `${quad[index].x}px`,
+				top: `${quad[index].y}px`,
+			});
+		});
+		this.applyPerspectiveButton?.toggleClass('is-disabled', !convex);
+	}
+
+	private togglePerspectivePreview() {
+		this.perspectivePreviewOn = !this.perspectivePreviewOn;
+		this.perspectivePreviewButton?.toggleClass('active', this.perspectivePreviewOn);
+		if (this.perspectivePreviewOn) {
+			this.originalImage.addClass('perspective-preview');
+			this.updatePerspectivePreview();
+		} else {
+			this.originalImage.removeClass('perspective-preview');
+			this.originalImage.setCssStyles({ transformOrigin: '' });
+			this.applyTransforms();
+		}
+	}
+
+	private updatePerspectivePreview() {
+		if (!this.perspectivePreviewOn || !this.perspectiveQuad || !this.originalImage) {
+			return;
+		}
+		const matrix = this.perspectivePreviewMatrix();
+		if (!matrix) {
+			return; // keep the last valid preview while the quad is invalid
+		}
+		this.originalImage.setCssStyles({ transform: matrix });
+	}
+
+	// Homography preview as CSS matrix3d, evaluated about origin '0 0'.
+	private perspectivePreviewMatrix(): string | null {
+		const quad = this.perspectiveQuad;
+		if (!quad) {
+			return null;
+		}
+		const img = this.originalImage;
+		const matrix = previewHomography(
+			quad,
+			{
+				panX: this.currentPanX,
+				panY: this.currentPanY,
+				zoom: this.zoom,
+				degrees: this.currentRotation,
+				flipX: this.isFlippedX,
+				flipY: this.isFlippedY,
+			},
+			{ x: img.offsetLeft, y: img.offsetTop },
+			{ x: img.offsetWidth / 2, y: img.offsetHeight / 2 },
+		);
+		return matrix ? homographyToCssMatrix3d(matrix) : null;
+	}
+
+	private async applyPerspective() {
+		if (!this.perspectiveMode || !this.perspectiveQuad) {
+			return;
+		}
+		const quad = this.perspectiveQuad;
+		if (!isConvexQuad(quad)) {
+			new Notice('Perspective selection must be a convex shape');
+			return;
+		}
+		if (Math.abs(quadArea(quad)) < 100) {
+			new Notice('Perspective selection is too small');
+			return;
+		}
+
 		try {
-			const originalCanvas = document.createElement('canvas');
+			// Leave perspective mode first so the image shows its base
+			// transform again.
+			this.exitPerspectiveMode();
+
+			const originalCanvas = createEl('canvas');
+			const originalCtx = originalCanvas.getContext('2d');
+			if (!originalCtx) {
+				throw new Error('Could not get canvas context');
+			}
+			originalCanvas.width = this.originalImage.naturalWidth;
+			originalCanvas.height = this.originalImage.naturalHeight;
+			originalCtx.drawImage(this.originalImage, 0, 0);
+
+			const rotatedCanvas = transformCanvas(originalCanvas, {
+				degrees: this.currentRotation,
+				flipX: this.isFlippedX,
+				flipY: this.isFlippedY,
+			});
+
+			const toCanvas = this.containerToTransformedCanvas(rotatedCanvas.width, rotatedCanvas.height);
+			if (!toCanvas) {
+				throw new Error('Image display transform is not invertible');
+			}
+			const naturalQuad = quad.map(point => applyH(toCanvas, point)) as PerspectiveQuad;
+
+			const warped = warpPerspectiveWholeImage(rotatedCanvas, naturalQuad);
+
+			const blob = await new Promise<Blob>((resolve, reject) => {
+				warped.toBlob(
+					result => result ? resolve(result) : reject(new Error('Failed to create blob')),
+					'image/png',
+				);
+			});
+
+			const oldUrl = this.originalImage.src;
+			const newUrl = URL.createObjectURL(blob);
+			await new Promise<void>((resolve, reject) => {
+				this.originalImage.onload = () => resolve();
+				this.originalImage.onerror = () => reject(new Error('Could not load warped image'));
+				this.originalImage.src = newUrl;
+			});
+			URL.revokeObjectURL(oldUrl);
+
+			this.imageBaked = true;
+			this.currentRotation = 0;
+			this.isFlippedX = false;
+			this.isFlippedY = false;
+			this.zoom = 1;
+			this.syncImageControlValues();
+			// Hides a selection drawn before the warp (it no longer matches the
+			// image), clears the pan and re-applies the now-identity transform.
+			this.resetSelection();
+
+			this.adjustModalSize();
+			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
+			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
+			new Notice('Perspective corrected');
+		} catch (error) {
+			console.error('Perspective correction error:', error);
+			new Notice('Perspective correction failed');
+		}
+	}
+
+	/**
+	 * Maps crop-container coordinates to pixels of the rotated/flipped
+	 * canvas that `transformCanvas` produces, by inverting the image's CSS
+	 * transform (pan, zoom, rotation and flips about the element centre).
+	 * The bounding box of a rotated element cannot be used for this: at
+	 * angles other than multiples of 90° it is larger than the image.
+	 */
+	private containerToTransformedCanvas(canvasWidth: number, canvasHeight: number): Mat3 | null {
+		const img = this.originalImage;
+		const centre = { x: img.offsetWidth / 2, y: img.offsetHeight / 2 };
+		const rotateFlip = mat3Multiply(
+			mat3Rotate(this.currentRotation),
+			mat3Scale(this.isFlippedX ? -1 : 1, this.isFlippedY ? -1 : 1),
+		);
+		// Element-local pixels → container coordinates.
+		const display = mat3Multiply(
+			mat3Translate(img.offsetLeft + centre.x + this.currentPanX, img.offsetTop + centre.y + this.currentPanY),
+			mat3Multiply(
+				mat3Scale(this.zoom, this.zoom),
+				mat3Multiply(rotateFlip, mat3Translate(-centre.x, -centre.y)),
+			),
+		);
+		const fromContainer = mat3Invert(display);
+		if (!fromContainer) {
+			return null;
+		}
+		// Element-local pixels → natural pixels → transformed canvas.
+		const toNatural = mat3Scale(img.naturalWidth / img.offsetWidth, img.naturalHeight / img.offsetHeight);
+		const toCanvas = mat3Multiply(
+			mat3Translate(canvasWidth / 2, canvasHeight / 2),
+			mat3Multiply(rotateFlip, mat3Translate(-img.naturalWidth / 2, -img.naturalHeight / 2)),
+		);
+		return mat3Multiply(toCanvas, mat3Multiply(toNatural, fromContainer));
+	}
+
+	private restoreOriginalImage() {
+		if (!this.originalArrayBuffer) {
+			return;
+		}
+		const oldUrl = this.originalImage.src;
+		const imageUrl = URL.createObjectURL(new Blob([this.originalArrayBuffer]));
+		this.originalImage.onload = () => {
+			this.adjustModalSize();
+			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
+			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
+			URL.revokeObjectURL(oldUrl);
+		};
+		this.originalImage.src = imageUrl;
+		this.imageBaked = false;
+	}
+
+	private syncImageControlValues() {
+		const rotationSlider = this.containerEl.querySelector<HTMLInputElement>('.rotation-slider');
+		const rotationValue = this.containerEl.querySelector('.rotation-value');
+		const zoomSlider = this.containerEl.querySelector<HTMLInputElement>('.zoom-slider');
+		const zoomValue = this.containerEl.querySelector('.zoom-value');
+		if (rotationSlider) {
+			rotationSlider.value = '0';
+		}
+		if (rotationValue) {
+			rotationValue.textContent = '0°';
+		}
+		if (zoomSlider) {
+			zoomSlider.value = '100';
+		}
+		if (zoomValue) {
+			zoomValue.textContent = '100%';
+		}
+	}
+
+	async saveImage() {
+		if (this.perspectiveMode) {
+			new Notice('Apply or cancel the perspective correction first');
+			return;
+		}
+		try {
+			const originalCanvas = createEl('canvas');
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
 				throw new Error('Could not get canvas context');
@@ -819,7 +1262,7 @@ export class Crop extends Modal {
 			});
 
 			// Step 2: Apply Cropping to the Rotated Image
-			const finalCanvas = document.createElement('canvas');
+			const finalCanvas = createEl('canvas');
 			const finalCtx = finalCanvas.getContext('2d');
 			if (!finalCtx) {
 				throw new Error('Could not get canvas context for cropping');
@@ -950,6 +1393,13 @@ export class Crop extends Modal {
 
 	// Add these cleanup methods
 	onClose() {
+		// Closing from perspective mode (the X button, a click outside)
+		// must not leave its Escape scope on the keymap stack.
+		if (this.perspectiveScope) {
+			this.app.keymap.popScope(this.perspectiveScope);
+			this.perspectiveScope = null;
+		}
+
 		// Clean up URLs
 		if (this.originalImage?.src) {
 			URL.revokeObjectURL(this.originalImage.src);

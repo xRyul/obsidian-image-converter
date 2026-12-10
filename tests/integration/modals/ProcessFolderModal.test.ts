@@ -373,6 +373,23 @@ describe('ProcessFolderModal UI flows (Phase 7: 8.1–8.12 subset)', () => {
     consoleWarnSpy.mockRestore();
   });
 
+  it('8.9b Given Convert to JPG and skip images in target format, Then a .jpeg image counts as skipped, as a .jpg does (#330)', async () => {
+    const cJpeg = fakeTFile({ path: 'images/c.jpeg' });
+    (folder as any).children = [aPng, bJpg, cJpeg];
+    const vault = fakeVault({ files: [aPng, bJpg, cJpeg], folders: [folder] }) as any;
+    const appJpeg = fakeApp({ vault, metadataCache: { resolvedLinks: {} } as any }) as any;
+    const plugin = await makePlugin(appJpeg);
+    (plugin as any).supportedImageFormats = { isSupported: vi.fn((_mime?: string, name?: string) => /\.(png|jpg|jpeg|webp)$/i.test(name || '')) };
+    plugin.settings.ProcessCurrentNoteconvertTo = 'jpg';
+    plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = true;
+    plugin.settings.ProcessCurrentNoteSkipFormats = '';
+    const processor = { processImagesInFolder: vi.fn() } as unknown as BatchImageProcessor;
+    const modal = new ProcessFolderModal(appJpeg, plugin as any, folder.path, processor);
+    await modal.onOpen();
+
+    expect(await (modal as any).updateImageCounts()).toEqual({ total: 3, processed: 1, skipped: 2 });
+  });
+
   it('8.9/8.10 Skip target format state/action reflected to counts and used on processing', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).supportedImageFormats = { isSupported: vi.fn((_mime?: string, name?: string) => /\.(png|jpg|jpeg|webp)$/i.test(name || '')) };

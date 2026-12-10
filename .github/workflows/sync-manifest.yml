@@ -34,16 +34,16 @@ jobs:
     
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           ref: main  # Use main as the default branch
           fetch-depth: 0  # Full history for better git operations
           
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version-file: 'package.json'
           cache: 'npm'
           
       - name: Update manifest.json version

@@ -12,22 +12,44 @@ import {
 	MarkdownView,
 	Editor,
 	FileSystemAdapter,
+	Scope,
 } from "obsidian";
 // Required for path manipulation; Obsidian runs on Electron with Node.js support
-import * as path from "path";
+import { joinVaultPath, parseVaultPath, vaultDirname } from "./utils/vaultPath";
 import ImageConverterPlugin from "./main";
-import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
-import { ConfirmDialog } from "./ImageConverterSettings";
+import { FolderAndFilenameManagement, hasCounter } from "./FolderAndFilenameManagement";
+import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { ImageAnnotationModal } from "./ImageAnnotation";
 import { Crop } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
+import { isNoteImage } from "./utils/noteImage";
+import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
+
+import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
+import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
+import { replaceRangeWithoutScrolling, setLineWithoutScrolling } from "./utils/editorWithoutScrolling";
+
+/**
+ * A Markdown link's alt text, ![caption|200x100](…), as its caption (group 1) and size (group 2). In a
+ * table the pipe is escaped as \|. No match when the alt holds anything else.
+ */
+const MARKDOWN_CAPTION_AND_SIZE = /^([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?$/;
 
 interface ImageMatch {
 	lineNumber: number;
 	line: string;
 	fullMatch: string;
+	/** Where fullMatch starts in line: another image's link may share the line */
+	index: number;
+}
+
+/** A line of the note to change: what it holds, and what it is to hold, or null to take it out */
+interface LineChange {
+	lineNumber: number;
+	before: string;
+	after: string | null;
 }
 
 
@@ -53,6 +75,39 @@ export class ContextMenu extends Component {
 	 */
 	private getImagePathSafe(img: HTMLImageElement): string | null {
 		return this.folderAndFilenameManagement?.getImagePath?.(img) ?? null;
+	}
+
+	/**
+	 * The vault file that an image in a note shows, for the items that open it in a window and save
+	 * over it: Convert/compress, Crop/rotate/flip and Annotate image. Shows a notice and gives null
+	 * when there is none, as for a web image.
+	 *
+	 * Obsidian gives a vault image its file's own address, on every platform, so the image's address
+	 * is compared with the addresses of the files of its name. An address that is a path, as an HTML
+	 * <img> tag's in Live Preview, is read as the other items read it. A file is never taken for its
+	 * name alone: another image of that name, beside the note or for a web image, would be opened and
+	 * then saved over.
+	 */
+	private imageFileOrNotice(img: HTMLImageElement): TFile | null {
+		const [address] = (img.currentSrc || img.src).split("?");
+		const lastSegment = address.split("/").pop() ?? "";
+		let name = lastSegment;
+		try {
+			name = decodeURIComponent(lastSegment);
+		} catch {
+			// a name with a % that is not an escape
+		}
+		const byAddress = this.app.vault.getFiles().find(
+			(file) => file.name === name && this.app.vault.getResourcePath(file).split("?")[0] === address
+		);
+		if (byAddress) return byAddress;
+
+		const imagePath = this.getImagePathSafe(img);
+		const byPath = imagePath ? this.app.vault.getAbstractFileByPath(imagePath) : null;
+		if (byPath instanceof TFile) return byPath;
+
+		new Notice(name ? `Unable to find "${name}" in the vault` : "Unable to find the image in the vault");
+		return null;
 	}
 
 	/**
@@ -94,12 +149,12 @@ export class ContextMenu extends Component {
 		}
 
 		const { activeElement } = img.ownerDocument;
-		if (activeElement instanceof HTMLElement && activeElement.closest(".image-embed")) {
+		if (activeElement?.instanceOf(HTMLElement) && activeElement.closest(".image-embed")) {
 			activeElement.blur();
 		}
 
 		const imageEmbed = img.closest(".image-embed");
-		if (imageEmbed instanceof HTMLElement) {
+		if (imageEmbed?.instanceOf(HTMLElement)) {
 			imageEmbed.blur();
 		}
 	}
@@ -109,24 +164,6 @@ export class ContextMenu extends Component {
 	 */
 	private isNativeMenusEnabled(): boolean {
 		return getVaultConfigBoolean(this.app, "nativeMenus");
-	}
-
-	/**
-	 * Converts a canvas element to a Blob.
-	 * @param canvas - The canvas element to convert.
-	 * @param type - Optional MIME type for the blob (defaults to image/png).
-	 * @returns A promise that resolves to a Blob.
-	 */
-	private canvasToBlob(canvas: HTMLCanvasElement, type?: string): Promise<Blob> {
-		return new Promise((resolve, reject) => {
-			canvas.toBlob(
-				(result) => {
-					if (result) resolve(result);
-					else reject(new Error("Failed to create blob from canvas"));
-				},
-				type
-			);
-		});
 	}
 
 	private readonly documentClickHandler = (event: MouseEvent) => {
@@ -229,7 +266,8 @@ export class ContextMenu extends Component {
 	 */
 	private resolveImageFromTarget(target: HTMLElement): HTMLImageElement | null {
 		if (target.instanceOf(HTMLImageElement)) {
-			return target;
+			// A widget's <img>, such as a highlight's colour dot, gets Obsidian's own menu (#446)
+			return isNoteImage(target) ? target : null;
 		}
 
 		const wrapper = target.closest(".image-wrapper, .image-embed");
@@ -252,13 +290,13 @@ export class ContextMenu extends Component {
 			return null;
 		}
 
-		const { target } = event;
-		if (!(target instanceof HTMLElement)) {
+		const target = event.target as Node | null;
+		if (!target?.instanceOf(HTMLElement)) {
 			return null;
 		}
 
 		const img = this.resolveImageFromTarget(target);
-		if (!(img instanceof HTMLImageElement)) {
+		if (!img) {
 			return null;
 		}
 
@@ -443,7 +481,7 @@ export class ContextMenu extends Component {
 			// Check if this wikilink uses escaped delimiters (Obsidian may auto-escape in tables)
 			// If it contains \| but no unescaped |, parse with escaped delimiters
 			const hasEscapedPipes = inner.includes("\\|");
-			const hasUnescapedPipes = /(?<!\\)\|/.test(inner);
+			const hasUnescapedPipes = hasUnescapedPipe(inner);
 
 			let parts: string[];
 			if (hasEscapedPipes && !hasUnescapedPipes) {
@@ -452,7 +490,7 @@ export class ContextMenu extends Component {
 			} else {
 				// Standard format: ![[path|caption|dimensions]]
 				// Split on unescaped pipes, keeping escaped pipes intact
-				parts = inner.split(/(?<!\\)\|/);
+				parts = splitOnUnescapedPipes(inner);
 			}
 
 			if (parts.length >= 2) {
@@ -475,12 +513,13 @@ export class ContextMenu extends Component {
 			return "";
 		}
 
+		const markdownLink = parseMarkdownImageLink(fullMatch);
+
 		// Handle markdown-style links in tables: ![caption\|dimensions](path)
 		// For markdown links in tables, the pipe between caption and dimensions IS escaped.
 		if (inTable) {
-			const mdTableMatch = fullMatch.match(/!\[([^\]]*)\]\(([^)]+)\)/);
-			if (mdTableMatch) {
-				const alt = mdTableMatch[1] ?? "";
+			if (markdownLink) {
+				const { alt } = markdownLink;
 				const parts = alt.split(/\\\|/);
 				if (parts.length > 1) {
 					const last = parts[parts.length - 1] ?? "";
@@ -492,10 +531,8 @@ export class ContextMenu extends Component {
 			}
 		}
 
-		// Handle markdown-style links (non-table)
-		const markdownMatch = fullMatch.match(
-			/!\[([^|\]]*?)(?:\\?\|(\d+x\d+))?\]\(([^)]+)\)/
-		);
+		// Handle markdown-style links (non-table). The size may give a width only: ![caption|200](path)
+		const markdownMatch = markdownLink ? MARKDOWN_CAPTION_AND_SIZE.exec(markdownLink.alt) : null;
 		if (markdownMatch) {
 			const caption = markdownMatch[1] || "";
 			// If the delimiter pipe was escaped (\\|), markdownMatch[1] may end with a stray '\\'.
@@ -510,20 +547,11 @@ export class ContextMenu extends Component {
 		activeFile: TFile
 	): Promise<string> {
 		try {
-			const imagePath = this.getImagePathSafe(img);
-			if (!imagePath) return "";
-
 			const activeView =
 				this.app.workspace.getActiveViewOfType(MarkdownView);
 			if (!activeView) return "";
 
-			const { editor } = activeView;
-			const isExternal = !imagePath;
-			const matches = await this.findImageMatches(
-				editor,
-				imagePath,
-				isExternal
-			);
+			const matches = await this.findLinksToImage(activeView.editor, img);
 
 			if (matches && matches.length > 0) {
 				const [firstMatch] = matches;
@@ -542,20 +570,11 @@ export class ContextMenu extends Component {
 		activeFile: TFile
 	): Promise<{ width: string; height: string }> {
 		try {
-			const imagePath = this.getImagePathSafe(img);
-			if (!imagePath) return { width: "", height: "" };
-
 			const activeView =
 				this.app.workspace.getActiveViewOfType(MarkdownView);
 			if (!activeView) return { width: "", height: "" };
 
-			const { editor } = activeView;
-			const isExternal = !imagePath;
-			const matches = await this.findImageMatches(
-				editor,
-				imagePath,
-				isExternal
-			);
+			const matches = await this.findLinksToImage(activeView.editor, img);
 
 			if (matches && matches.length > 0) {
 				const [firstMatch] = matches;
@@ -569,7 +588,7 @@ export class ContextMenu extends Component {
 					// Check if this wikilink uses escaped delimiters (Obsidian may auto-escape in tables)
 					// If it contains \| but no unescaped |, parse with escaped delimiters
 					const hasEscapedPipes = inner.includes("\\|");
-					const hasUnescapedPipes = /(?<!\\)\|/.test(inner);
+					const hasUnescapedPipes = hasUnescapedPipe(inner);
 
 					const isDimensions = (part: string) =>
 						/^\s*\d+(?:x\d+)?\s*$/.test(part);
@@ -581,7 +600,7 @@ export class ContextMenu extends Component {
 					} else {
 						// Standard format: ![[path|caption|dimensions]]
 						// Split on unescaped pipes, keeping escaped pipes intact
-						parts = inner.split(/(?<!\\)\|/);
+						parts = splitOnUnescapedPipes(inner);
 					}
 
 					if (parts.length >= 2) {
@@ -607,12 +626,13 @@ export class ContextMenu extends Component {
 					return { width: "", height: "" };
 				}
 
+				const markdownLink = parseMarkdownImageLink(firstMatch.fullMatch);
+
 				// Handle markdown-style links in tables: ![caption\|dimensions](path)
 				// For markdown links in tables, the pipe between caption and dimensions IS escaped.
 				if (inTable) {
-					const mdTableMatch = firstMatch.fullMatch.match(/!\[([^\]]*)\]\(([^)]+)\)/);
-					if (mdTableMatch) {
-						const alt = mdTableMatch[1] ?? "";
+					if (markdownLink) {
+						const { alt } = markdownLink;
 						const parts = alt.split(/\\\|/);
 						if (parts.length > 1) {
 							const last = parts[parts.length - 1] ?? "";
@@ -626,9 +646,7 @@ export class ContextMenu extends Component {
 				}
 
 				// Handle markdown-style links (non-table)
-				const markdownMatch = firstMatch.fullMatch.match(
-					/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/
-				);
+				const markdownMatch = markdownLink ? MARKDOWN_CAPTION_AND_SIZE.exec(markdownLink.alt) : null;
 				if (markdownMatch && markdownMatch[2]) {
 					const parts = markdownMatch[2].split("x");
 					return {
@@ -644,9 +662,13 @@ export class ContextMenu extends Component {
 		}
 	}
 
+	/**
+	 * The line with the matched link given the new caption and size. Only that link changes: other
+	 * images on the line keep their own captions and sizes (#284).
+	 */
 	private async updateImageLinkWithDimensions(
 		editor: Editor,
-		match: { lineNumber: number; line: string },
+		match: ImageMatch,
 		newCaption: string | null,
 		width: string,
 		height: string
@@ -658,18 +680,28 @@ export class ContextMenu extends Component {
 				: width
 			: "";
 
-		const { line } = match;
+		const { line, fullMatch, index } = match;
+		// The line changed since the link was found: leave it as it is
+		if (!line.startsWith(fullMatch, index)) return line;
 
-		// Check if line is inside a table row
-		const inTable = this.isTableRow(line);
+		const updatedLink = this.rewriteImageLink(fullMatch, this.isTableRow(line), newCaption, dimensionsPart);
+		return `${line.slice(0, index)}${updatedLink}${line.slice(index + fullMatch.length)}`;
+	}
 
+	/** One image link, wiki or Markdown, with the new caption and size */
+	private rewriteImageLink(
+		link: string,
+		inTable: boolean,
+		newCaption: string | null,
+		dimensionsPart: string
+	): string {
 		// Pipe character: escaped in tables to prevent table column split
 		const wikiPipe = inTable ? "\\|" : "|";
 
 		// Handle Wiki-style links
-		if (line.includes("![[")) {
-			return line.replace(
-				/!\[\[([^\]]+?)(?:\\?\|([^|\]]+?))?\s*(?:\\?\|([^|\]]+?))?\]\]/g,
+		if (link.startsWith("![[")) {
+			return link.replace(
+				/!\[\[([^\]]+?)(?:\\?\|([^|\]]+?))?\s*(?:\\?\|([^|\]]+?))?\]\]/,
 				(fullMatch, path) => {
 					const effectiveCaption = newCaption === null
 						? this.getCaptionFromFullMatch(fullMatch, inTable)
@@ -692,31 +724,100 @@ export class ContextMenu extends Component {
 			);
 		}
 
-		// Handle Markdown-style links
+		// Handle Markdown-style links. The link keeps its path as written: in <…> or not, with any title.
+		// A link whose alt holds more than a caption and a size is left as it is.
+		const markdownLink = parseMarkdownImageLink(link);
+		if (!markdownLink || !MARKDOWN_CAPTION_AND_SIZE.test(markdownLink.alt)) return link;
+		const { fullMatch, target } = markdownLink;
+		const rest = link.slice(fullMatch.length);
+
 		// For markdown, the pipe between caption and dimension in alt text needs escaping in tables
 		const mdPipe = inTable ? "\\|" : "|";
-		return line.replace(
-			/!\[([^|\]]*?)(?:\\?\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/g,
-			(fullMatch, caption, dimensions, path) => {
-				const effectiveCaption = newCaption === null
-					? this.getCaptionFromFullMatch(fullMatch, inTable)
-					: newCaption;
-				const escapedCaption = inTable
-					? this.escapePipesForTable(effectiveCaption)
-					: effectiveCaption;
+		const effectiveCaption = newCaption === null
+			? this.getCaptionFromFullMatch(fullMatch, inTable)
+			: newCaption;
+		const escapedCaption = inTable
+			? this.escapePipesForTable(effectiveCaption)
+			: effectiveCaption;
 
-				if (escapedCaption && dimensionsPart) {
-					return `![${escapedCaption}${mdPipe}${dimensionsPart}](${path})`;
-				}
-				if (escapedCaption) {
-					return `![${escapedCaption}](${path})`;
-				}
-				if (dimensionsPart) {
-					return `![${mdPipe}${dimensionsPart}](${path})`;
-				}
-				return `![](${path})`;
+		if (escapedCaption && dimensionsPart) {
+			return `![${escapedCaption}${mdPipe}${dimensionsPart}](${target})${rest}`;
+		}
+		if (escapedCaption) {
+			return `![${escapedCaption}](${target})${rest}`;
+		}
+		if (dimensionsPart) {
+			return `![${mdPipe}${dimensionsPart}](${target})${rest}`;
+		}
+		return `![](${target})${rest}`;
+	}
+
+	/**
+	 * Gives each matched link the new caption and size. The links on a line change from its right end, so
+	 * those before them keep their places, and each line is written once.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view (see writeLineChanges).
+	 */
+	private async applyLinkUpdates(
+		editor: Editor,
+		matches: ImageMatch[],
+		newCaption: string | null,
+		width: string,
+		height: string,
+		readingViewFile: TFile | null = null
+	): Promise<void> {
+		const byLine = new Map<number, ImageMatch[]>();
+		for (const match of matches) {
+			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
+		}
+		const changes: LineChange[] = [];
+		for (const [lineNumber, lineMatches] of byLine) {
+			const before = editor.getLine(lineNumber);
+			let after = before;
+			for (const match of [...lineMatches].sort((left, right) => right.index - left.index)) {
+				after = await this.updateImageLinkWithDimensions(editor, { ...match, line: after }, newCaption, width, height);
 			}
-		);
+			if (after !== before) changes.push({ lineNumber, before, after });
+		}
+		await this.writeLineChanges(editor, changes, readingViewFile);
+	}
+
+	/**
+	 * Writes changed lines into the note, from the bottom, so the line numbers above still hold. A line
+	 * changes only if it still holds `before`; `after: null` takes it out.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view. Reading view shows the note from the
+	 * view's own copy, not from its editor, and a change made in the editor there is neither shown nor
+	 * saved. So there the change goes to the file, and Obsidian shows it.
+	 */
+	private async writeLineChanges(editor: Editor, changes: LineChange[], readingViewFile: TFile | null): Promise<void> {
+		if (changes.length === 0) return;
+		const fromBottom = [...changes].sort((left, right) => right.lineNumber - left.lineNumber);
+
+		if (readingViewFile) {
+			await this.app.vault.process(readingViewFile, (data) => {
+				const lines = data.split("\n");
+				for (const { lineNumber, before, after } of fromBottom) {
+					// A note saved with Windows line endings keeps them
+					const line = lines[lineNumber] ?? "";
+					const lineEnd = line.endsWith("\r") ? "\r" : "";
+					if (line.slice(0, line.length - lineEnd.length) !== before) continue;
+					if (after === null) lines.splice(lineNumber, 1);
+					else lines[lineNumber] = `${after}${lineEnd}`;
+				}
+				return lines.join("\n");
+			});
+			return;
+		}
+
+		for (const { lineNumber, before, after } of fromBottom) {
+			if (editor.getLine(lineNumber) !== before) continue;
+			if (after === null) {
+				replaceRangeWithoutScrolling(editor, "", { line: lineNumber, ch: 0 }, { line: lineNumber + 1, ch: 0 });
+			} else {
+				setLineWithoutScrolling(editor, lineNumber, after);
+			}
+		}
 	}
 
 	private async handleDimensionsAndCaptionUpdate(
@@ -724,12 +825,8 @@ export class ContextMenu extends Component {
 		captionInput: HTMLInputElement | null,
 		widthInput: HTMLInputElement,
 		heightInput: HTMLInputElement,
-		img: HTMLImageElement,
-		activeFile: TFile,
-		isImageResolvable: boolean
+		img: HTMLImageElement
 	) {
-		if (!isImageResolvable) return;
-
 		const newCaption = captionInput ? captionInput.value.trim() : null;
 		const width = widthInput.value.trim();
 		const height = heightInput.value.trim();
@@ -747,30 +844,16 @@ export class ContextMenu extends Component {
 		if (!activeView) return;
 
 		const { editor } = activeView;
-		const imagePath = this.getImagePathSafe(img);
-		const isExternal = !imagePath;
-		const matches = await this.findImageMatches(
-			editor,
-			imagePath,
-			isExternal
-		);
+		const matches = await this.findLinksToImage(editor, img);
 
 		if (matches.length === 0) {
 			new Notice("Failed to find image link in the current note.");
 			return;
 		}
 
+		const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
 		const handleConfirmation = async () => {
-			for (const match of matches) {
-				const updatedLine = await this.updateImageLinkWithDimensions(
-					editor,
-					match,
-					newCaption,
-					width,
-					height
-				);
-				editor.setLine(match.lineNumber, updatedLine);
-			}
+			await this.applyLinkUpdates(editor, matches, newCaption, width, height, readingViewFile);
 			new Notice(
 				newCaption === null
 					? "Image dimensions updated successfully."
@@ -830,7 +913,7 @@ export class ContextMenu extends Component {
 			let file: TFile | File;
 
 			if (isImageResolvable) {
-				const parsedPath = path.parse(imagePath);
+				const parsedPath = parseVaultPath(imagePath);
 				fileNameWithoutExt = parsedPath.name;
 				directoryPath = parsedPath.dir;
 				fileExtension = parsedPath.ext;
@@ -849,150 +932,121 @@ export class ContextMenu extends Component {
 
 		menu.addItem((item) => {
 				const menuItem = item as MenuItemWithDom;
-				const ownerDocument = menuItem.dom?.ownerDocument ?? img.ownerDocument;
+				const menuItemEl = menuItem.dom;
+				if (!menuItemEl) {
+					// Minimal fallback for test environment without MenuItem DOM
+					menuItem.setTitle?.("Image tools");
+					return;
+				}
 
-				// Create main container
-				const inputContainer = ownerDocument.createElement("div");
-				inputContainer.className =
-					"image-converter-contextmenu-info-container";
+				// Build the panel inside the menu item, so every element is created in
+				// the menu's own window (popout windows included).
+				menuItemEl.empty();
+				const inputContainer = menuItemEl.createDiv({
+					cls: "image-converter-contextmenu-info-container",
+				});
 
 				// Create name input group
-				const nameGroup = ownerDocument.createElement("div");
-				nameGroup.className = "image-converter-contextmenu-input-group";
-
-				const nameIcon = ownerDocument.createElement("div");
-				nameIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(nameIcon, "file-text");
-				nameGroup.appendChild(nameIcon);
-
-				const nameLabel = ownerDocument.createElement("label");
-				nameLabel.textContent = "Name:";
-				nameLabel.setAttribute("for", "image-converter-name-input");
-				nameGroup.appendChild(nameLabel);
-
-				const nameInput = ownerDocument.createElement("input");
+				const nameGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					nameGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"file-text"
+				);
+				nameGroup.createEl("label", {
+					text: "Name:",
+					attr: { for: "image-converter-name-input" },
+				});
+				const nameInput = nameGroup.createEl("input", {
+					cls: "image-converter-contextmenu-name-input",
+					attr: { id: "image-converter-name-input" },
+				});
 				nameInput.type = "text";
 				nameInput.value = fileNameWithoutExt;
 				nameInput.placeholder = "Enter a new image name";
-				nameInput.className = "image-converter-contextmenu-name-input";
-				nameInput.id = "image-converter-name-input";
 				if (!isImageResolvable) {
-					nameInput.classList.add(
-						"image-converter-contextmenu-disabled"
-					);
+					nameInput.addClass("image-converter-contextmenu-disabled");
 				}
-				nameGroup.appendChild(nameInput);
 
 				// Create path input group
-				const pathGroup = ownerDocument.createElement("div");
-				pathGroup.className = "image-converter-contextmenu-input-group";
-
-				const pathIcon = ownerDocument.createElement("div");
-				pathIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(pathIcon, "folder");
-				pathGroup.appendChild(pathIcon);
-
-				const pathLabel = ownerDocument.createElement("label");
-				pathLabel.textContent = "Folder:";
-				pathLabel.setAttribute("for", "image-converter-path-input");
-				pathGroup.appendChild(pathLabel);
-
-				const pathInput = ownerDocument.createElement("input");
+				const pathGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					pathGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"folder"
+				);
+				pathGroup.createEl("label", {
+					text: "Folder:",
+					attr: { for: "image-converter-path-input" },
+				});
+				const pathInput = pathGroup.createEl("input", {
+					cls: "image-converter-contextmenu-path-input",
+					attr: { id: "image-converter-path-input" },
+				});
 				pathInput.type = "text";
 				pathInput.value = directoryPath;
 				pathInput.placeholder = "Enter a new path for the image";
-				pathInput.className = "image-converter-contextmenu-path-input";
-				pathInput.id = "image-converter-path-input";
 				if (!isImageResolvable) {
-					pathInput.classList.add(
-						"image-converter-contextmenu-disabled"
-					);
+					pathInput.addClass("image-converter-contextmenu-disabled");
 				}
-				pathGroup.appendChild(pathInput);
 
 				const shouldShowCaptionInput =
 					this.plugin.settings.enableImageCaptions === true;
-				let captionGroup: HTMLDivElement | null = null;
 				let captionInput: HTMLInputElement | null = null;
 
 				if (shouldShowCaptionInput) {
-					captionGroup = ownerDocument.createElement("div");
-					captionGroup.className =
-						"image-converter-contextmenu-input-group";
-
-					const captionIcon = ownerDocument.createElement("div");
-					captionIcon.className =
-						"image-converter-contextmenu-icon-container";
-					setIcon(captionIcon, "subtitles");
-					captionGroup.appendChild(captionIcon);
-
-					const captionLabel = ownerDocument.createElement("label");
-					captionLabel.textContent = "Caption:";
-					captionLabel.setAttribute(
-						"for",
-						"image-converter-caption-input"
+					const captionGroup = inputContainer.createDiv({
+						cls: "image-converter-contextmenu-input-group",
+					});
+					setIcon(
+						captionGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+						"subtitles"
 					);
-					captionGroup.appendChild(captionLabel);
-
-					captionInput = ownerDocument.createElement("input");
+					captionGroup.createEl("label", {
+						text: "Caption:",
+						attr: { for: "image-converter-caption-input" },
+					});
+					captionInput = captionGroup.createEl("input", {
+						cls: "image-converter-contextmenu-caption-input",
+						attr: { id: "image-converter-caption-input" },
+					});
 					captionInput.type = "text";
 					captionInput.placeholder = "Loading caption...";
-					captionInput.className =
-						"image-converter-contextmenu-caption-input";
-					captionInput.id = "image-converter-caption-input";
-					captionGroup.appendChild(captionInput);
 				}
 
 				// Create dimensions input group
-				const dimensionsGroup = ownerDocument.createElement("div");
-				dimensionsGroup.className =
-					"image-converter-contextmenu-input-group";
-
-				const dimensionsIcon = ownerDocument.createElement("div");
-				dimensionsIcon.className =
-					"image-converter-contextmenu-icon-container";
-				setIcon(dimensionsIcon, "aspect-ratio");
-				dimensionsGroup.appendChild(dimensionsIcon);
-
-				const dimensionsLabel = ownerDocument.createElement("label");
-				dimensionsLabel.textContent = "Size:";
-				dimensionsLabel.setAttribute(
-					"for",
-					"image-converter-width-input"
+				const dimensionsGroup = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-input-group",
+				});
+				setIcon(
+					dimensionsGroup.createDiv({ cls: "image-converter-contextmenu-icon-container" }),
+					"aspect-ratio"
 				);
-				dimensionsGroup.appendChild(dimensionsLabel);
+				dimensionsGroup.createEl("label", {
+					text: "Size:",
+					attr: { for: "image-converter-width-input" },
+				});
 
-				// Create width input
-				const widthInput = ownerDocument.createElement("input");
+				const dimensionInputsContainer = dimensionsGroup.createDiv({
+					cls: "image-converter-contextmenu-dimension-inputs",
+				});
+				const widthInput = dimensionInputsContainer.createEl("input", {
+					cls: "image-converter-contextmenu-dimension-input",
+					attr: { id: "image-converter-width-input" },
+				});
 				widthInput.type = "number";
 				widthInput.min = "1";
 				widthInput.placeholder = "W";
-				widthInput.className =
-					"image-converter-contextmenu-dimension-input";
-				widthInput.id = "image-converter-width-input";
-
-				// Create height input
-				const heightInput = ownerDocument.createElement("input");
+				dimensionInputsContainer.append("×"); // multiplication symbol
+				const heightInput = dimensionInputsContainer.createEl("input", {
+					cls: "image-converter-contextmenu-dimension-input",
+					attr: { id: "image-converter-height-input" },
+				});
 				heightInput.type = "number";
 				heightInput.min = "1";
 				heightInput.placeholder = "H";
-				heightInput.className =
-					"image-converter-contextmenu-dimension-input";
-				heightInput.id = "image-converter-height-input";
-
-				// Create dimension inputs container
-				const dimensionInputsContainer = ownerDocument.createElement("div");
-				dimensionInputsContainer.className =
-					"image-converter-contextmenu-dimension-inputs";
-				dimensionInputsContainer.appendChild(widthInput);
-				dimensionInputsContainer.appendChild(
-					ownerDocument.createTextNode("×")
-				); // multiplication symbol
-				dimensionInputsContainer.appendChild(heightInput);
-
-				dimensionsGroup.appendChild(dimensionInputsContainer);
 
 				// Load current dimensions
 				this.loadCurrentDimensions(img, activeFile)
@@ -1004,20 +1058,11 @@ export class ContextMenu extends Component {
 						console.error("Failed to load dimensions:", error);
 					});
 
-				// Add all groups to container
-				inputContainer.appendChild(nameGroup);
-				inputContainer.appendChild(pathGroup);
-				if (captionGroup) {
-					inputContainer.appendChild(captionGroup);
-				}
-				inputContainer.appendChild(dimensionsGroup);
-
 				// Add single confirm button
-				const confirmButton = ownerDocument.createElement("div");
-				confirmButton.className =
-					"image-converter-contextmenu-button image-converter-contextmenu-confirm";
+				const confirmButton = inputContainer.createDiv({
+					cls: "image-converter-contextmenu-button image-converter-contextmenu-confirm",
+				});
 				setIcon(confirmButton, "check");
-				inputContainer.appendChild(confirmButton);
 
 				// Register menu-local listeners on the transient Menu component, not on the long-lived ContextMenu.
 				const interactiveInputs = [
@@ -1049,10 +1094,14 @@ export class ContextMenu extends Component {
 						});
 				}
 
-				// Register the confirm handler on the transient Menu component so it is disposed when the menu hides.
-				menu.registerDomEvent(confirmButton, "click", async () => {
-					if (isImageResolvable) {
-						// First handle rename and move
+				// The tick and Enter apply the panel: rename and move the image when it is a vault file, then
+				// change its link's caption and size, which a web image's link has too. One at a time, so a
+				// second Enter cannot rename the image again while the first is still at work.
+				let applying = false;
+				const applyPanel = async () => {
+					if (applying) return;
+					applying = true;
+					try {
 						await this.handleRenameAndMove(
 							menu,
 							nameInput,
@@ -1065,39 +1114,65 @@ export class ContextMenu extends Component {
 							file,
 							activeFile
 						);
-
-						// Then handle caption and dimensions update together
 						await this.handleDimensionsAndCaptionUpdate(
 							menu,
 							captionInput,
 							widthInput,
 							heightInput,
-							img,
-							activeFile,
-							isImageResolvable
+							img
 						);
+					} finally {
+						applying = false;
 					}
-				});
+				};
 
-				// Clear and set the menu item content (gracefully handle test mocks without a DOM property)
-				const maybeDom = menuItem.dom;
-				if (maybeDom && typeof maybeDom.appendChild === "function") {
-					// If Obsidian exposes a DOM element, populate it
-					if (typeof maybeDom.empty === "function") {
-						maybeDom.empty();
-					} else {
-						// Fallback: clear children
-						while (maybeDom.firstChild) {
-							maybeDom.removeChild(maybeDom.firstChild);
-						}
-					}
-					maybeDom.appendChild(inputContainer);
-				} else {
-					// Minimal fallback for test environment without MenuItem DOM
-					menuItem.setTitle?.("Image tools");
-				}
+				// Registered on the transient Menu component, so they are disposed when the menu hides.
+				menu.registerDomEvent(confirmButton, "click", applyPanel);
+				this.handlePanelKeys(menu, interactiveInputs, applyPanel);
 			});
 		}
+	}
+
+	/**
+	 * Obsidian's menu takes Enter, Escape and the arrow keys before a field in it sees them. Enter ran the
+	 * highlighted item, the panel itself, and closed the menu without applying the panel (#346). The arrow
+	 * keys moved the highlight instead of the cursor, so the up arrow then Enter ran the menu's last item,
+	 * "Delete image and link". While a field of the panel has focus, a scope of its own sits above the
+	 * menu's: Enter applies the panel, Escape closes the menu, and every other key is the field's. Its
+	 * parent is the app's scope, not the menu's, so the app's hotkeys still work.
+	 */
+	private handlePanelKeys(menu: Menu, fields: HTMLInputElement[], apply: () => Promise<void>): void {
+		const scope = new Scope(this.app.scope);
+		scope.register([], "Enter", (evt: KeyboardEvent) => {
+			// This Enter ends an IME composition: it is the field's
+			if (evt.isComposing) return true;
+			apply().catch((error: unknown) => {
+				console.error("Failed to apply the image tools panel:", error);
+			});
+			return false;
+		});
+		scope.register([], "Escape", () => {
+			this.hideMenu(menu);
+			return false;
+		});
+
+		let pushed = false;
+		const push = () => {
+			if (pushed) return;
+			this.app.keymap.pushScope(scope);
+			pushed = true;
+		};
+		const pop = () => {
+			if (!pushed) return;
+			this.app.keymap.popScope(scope);
+			pushed = false;
+		};
+		fields.forEach((field) => {
+			menu.registerDomEvent(field, "focus", push);
+			menu.registerDomEvent(field, "blur", pop);
+		});
+		// The menu takes its fields away when it hides, and a field taken away may not fire blur
+		menu.register(pop);
 	}
 
 	/**
@@ -1132,15 +1207,16 @@ export class ContextMenu extends Component {
 		let newDirectoryPath = pathInput.value;
 
 		// --- Process variables in the input fields ---
+		// The folder first: {counter:N} in the name takes the next number in that folder
 		const variableContext: VariableContext = { file, activeFile };
-		newName = await this.variableProcessor.processTemplate(
-			newName,
-			variableContext
-		);
 		newDirectoryPath = await this.variableProcessor.processTemplate(
 			newDirectoryPath,
 			variableContext
 		);
+		const counter = hasCounter(newName)
+			? await this.folderAndFilenameManagement.nextCounter(newName, variableContext, newDirectoryPath)
+			: undefined;
+		newName = await this.variableProcessor.processTemplate(newName, { ...variableContext, counter });
 
 		if (!newName.trim()) {
 			new Notice("Please enter a new file name.");
@@ -1149,7 +1225,8 @@ export class ContextMenu extends Component {
 
 		newName = this.folderAndFilenameManagement.sanitizeFilename(newName);
 
-		if (/^[.]+$/.test(newName.trim())) {
+		// Nothing is left of a name of dots, such as ".", once its leading dots are removed
+		if (!newName.trim() || /^[.]+$/.test(newName.trim())) {
 			new Notice("Please enter a valid file name");
 			return;
 		}
@@ -1163,7 +1240,7 @@ export class ContextMenu extends Component {
 				// Handle Rename
 				if (newName && newName !== fileNameWithoutExt) {
 					const newPath = normalizePath(
-						path.join(
+						joinVaultPath(
 							newDirectoryPath,
 							`${newName}${fileExtension}`
 						)
@@ -1187,7 +1264,7 @@ export class ContextMenu extends Component {
 				const currentNameWithExtension = `${newName}${fileExtension}`;
 				const oldPath = obsidianVaultPathForRename;
 				const newPath = normalizePath(
-					path.join(newDirectoryPath, currentNameWithExtension)
+					joinVaultPath(newDirectoryPath, currentNameWithExtension)
 				);
 
 				if (newPath !== oldPath) {
@@ -1356,8 +1433,8 @@ export class ContextMenu extends Component {
 	 * @returns The text with unescaped pipes escaped as `\|`.
 	 */
 	private escapePipesForTable(text: string): string {
-		// Use negative lookbehind to only escape pipes not already escaped
-		return text.replace(/(?<!\\)\|/g, "\\|");
+		// Only escape pipes that are not already escaped
+		return escapeUnescapedPipes(text);
 	}
 
 	/**
@@ -1378,6 +1455,18 @@ export class ContextMenu extends Component {
 	 * @param path - The image path to normalize.
 	 * @returns The normalized image path, always starting with a '/'.
 	 */
+	/**
+	 * Whether a link's path, normalized, names the image's: the same path, or its end after a folder, as a
+	 * link by file name gives. "img/antipasta.png" ends with "pasta.png", but a link to "pasta.png" is
+	 * another image.
+	 */
+	private linkPathNamesImage(normalizedImagePath: string, normalizedLinkPath: string): boolean {
+		const image = normalizedImagePath.replace(/^\/+/, "");
+		const link = normalizedLinkPath.replace(/^\/+/, "");
+		if (!link) return false;
+		return image === link || image.endsWith(`/${link}`);
+	}
+
 	private normalizeImagePath(path: string): string {
 		if (!path) return "";
 
@@ -1413,7 +1502,7 @@ export class ContextMenu extends Component {
 	 */
 	private findFrontmatterEnd(editor: Editor): number {
 		let inFrontmatter = false;
-		const lineCount = editor.getDoc().lineCount();
+		const lineCount = editor.lineCount();
 
 		for (let i = 0; i < lineCount; i++) {
 			const line = editor.getLine(i).trim();
@@ -1441,12 +1530,41 @@ export class ContextMenu extends Component {
 			return wikiMatch[1].trim().replace(/\\$/, "");
 		}
 
-		const markdownMatch = link.match(/!\[.*?\]\(\s*(.*?)\s*\)/);
-		if (markdownMatch) {
-			return markdownMatch[1].trim(); // Trim spaces
+		const markdownLink = parseMarkdownImageLink(link);
+		if (markdownLink) {
+			return markdownLink.path;
 		}
 
 		return null;
+	}
+
+	/**
+	 * The links in the note to the image the caption and size fields change: a vault image's by its
+	 * path, a web image's by its address. None for an image that is neither, such as a Base64 one.
+	 */
+	private async findLinksToImage(editor: Editor, img: HTMLImageElement): Promise<ImageMatch[]> {
+		const imagePath = this.getImagePathSafe(img);
+		if (imagePath) return this.findImageMatches(editor, imagePath, false);
+		const src = img.getAttribute("src") ?? "";
+		if (!/^https?:\/\//i.test(src)) return [];
+		return this.findImageMatches(editor, null, true, src);
+	}
+
+	/**
+	 * Whether a Markdown link's target gives this web address: the link may follow it with a title, or
+	 * encode it differently from the image's src.
+	 */
+	private isSameWebAddress(linkTarget: string, address: string): boolean {
+		const decoded = (value: string) => {
+			try {
+				return decodeURI(value);
+			} catch {
+				return value;
+			}
+		};
+		// A Markdown link's target holds no space: what follows one is the link's title
+		const [target] = linkTarget.trim().split(/\s+/);
+		return decoded(target) === decoded(address.trim());
 	}
 
 	/**
@@ -1455,33 +1573,38 @@ export class ContextMenu extends Component {
 	 * @param editor - The Obsidian Editor instance.
 	 * @param imagePath - The path of the image (for local images) or null (for external images).
 	 * @param isExternal - A flag indicating whether the image is external.
+	 * @param webAddress - For an external image, the address its links must give. Without it, every web
+	 *          image link matches (Cut and Delete image and link find web images this way).
 	 * @returns An array of objects, each containing the line number, line content, and full match
 	 *          for each matching image link found. Returns an empty array if no matches are found.
 	 */
 	private async findImageMatches(
 		editor: Editor,
 		imagePath: string | null,
-		isExternal: boolean
-	): Promise<{ lineNumber: number; line: string; fullMatch: string }[]> {
+		isExternal: boolean,
+		webAddress?: string
+	): Promise<ImageMatch[]> {
 		// Helper function to resolve relative paths
 		const resolveRelativePath = (
 			linkPath: string,
 			activeFilePath: string
 		): string => {
-			const activeFileDir = path.dirname(activeFilePath);
+			const activeFileDir = vaultDirname(activeFilePath);
 			if (linkPath.startsWith("./") || linkPath.startsWith("../")) {
-				return normalizePath(path.join(activeFileDir, linkPath));
+				return normalizePath(joinVaultPath(activeFileDir, linkPath));
 			}
 			return normalizePath(linkPath);
 		};
 
-		const lineCount = editor.getDoc().lineCount();
+		const lineCount = editor.lineCount();
 		const frontmatterEnd = this.findFrontmatterEnd(editor);
-		const matches: {
-			lineNumber: number;
-			line: string;
-			fullMatch: string;
-		}[] = [];
+		const matches: ImageMatch[] = [];
+		// A link is listed once, even when more than one of the checks below finds it
+		const addMatch = (lineNumber: number, line: string, fullMatch: string, index: number) => {
+			if (!matches.some((found) => found.lineNumber === lineNumber && found.index === index)) {
+				matches.push({ lineNumber, line, fullMatch, index });
+			}
+		};
 		const activeFile = this.app.workspace.getActiveFile();
 
 		if (!activeFile) return matches;
@@ -1509,30 +1632,17 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						// Check for exact match or if the normalized image path ends with the resolved path
-						if (
-							normalizedImagePath === normalizedResolvedPath ||
-							normalizedImagePath.endsWith(normalizedResolvedPath)
-						) {
-							matches.push({ lineNumber: i, line, fullMatch });
-							// console.log('Wiki match found:', {
-							// 	normalizedImagePath,
-							// 	normalizedResolvedPath,
-							// 	fullMatch
-							// });
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+							addMatch(i, line, fullMatch, match.index);
 						}
 					}
 				}
 			}
 
-			// Check markdown-style links (![alt](path/to/image.png))
-			const mdMatches = [
-				...line.matchAll(
-					/!\[([^\]]*?)(?:\|\d+(?:\|\d+)?)?\]\(([^)]+)\)/g
-				),
-			];
-			for (const match of mdMatches) {
-				const [fullMatch, , linkPath] = match;
+			// Check markdown-style links (![alt](path/to/image.png)). A path may hold brackets, be written
+			// in <…> or be followed by a title (#377, #447).
+			for (const markdownLink of findMarkdownImageLinks(line)) {
+				const { fullMatch, path: linkPath, index } = markdownLink;
 
 				if (!isExternal && linkPath) {
 					const resolvedPath = resolveRelativePath(
@@ -1546,56 +1656,26 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						// Check for exact match or if the normalized image path ends with the resolved path
-						if (
-							normalizedImagePath === normalizedResolvedPath ||
-							normalizedImagePath.endsWith(normalizedResolvedPath)
-						) {
-							matches.push({ lineNumber: i, line, fullMatch });
-							// console.log('Markdown match found:', {
-							// 	normalizedImagePath,
-							// 	normalizedResolvedPath,
-							// 	fullMatch
-							// });
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+							addMatch(i, line, fullMatch, index);
 						}
 
 						// Additional check for paths starting with ./
 						if (linkPath.startsWith("./")) {
-							const linkPathWithoutDotSlash =
-								linkPath.substring(2);
 							const normalizedLinkPathWithoutDotSlash =
-								this.normalizeImagePath(
-									linkPathWithoutDotSlash
-								);
-
-							if (
-								normalizedImagePath.endsWith(
-									normalizedLinkPathWithoutDotSlash
-								)
-							) {
-								matches.push({
-									lineNumber: i,
-									line,
-									fullMatch,
-								});
-								// console.log('Markdown dot-slash match found:', {
-								// 	normalizedImagePath,
-								// 	normalizedLinkPathWithoutDotSlash,
-								// 	fullMatch
-								// });
+								this.normalizeImagePath(linkPath.substring(2));
+							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
+								addMatch(i, line, fullMatch, index);
 							}
 						}
 					}
 				} else if (
 					isExternal &&
 					(linkPath.startsWith("http://") ||
-						linkPath.startsWith("https://"))
+						linkPath.startsWith("https://")) &&
+					(webAddress === undefined || this.isSameWebAddress(linkPath, webAddress))
 				) {
-					matches.push({ lineNumber: i, line, fullMatch });
-					// console.log('External link match found:', {
-					// 	linkPath,
-					// 	fullMatch
-					// });
+					addMatch(i, line, fullMatch, index);
 				}
 			}
 		}
@@ -1632,7 +1712,7 @@ export class ContextMenu extends Component {
 			fullMatch: string
 		) => Promise<void>
 	): Promise<boolean> {
-		const lineCount = editor.getDoc().lineCount();
+		const lineCount = editor.lineCount();
 		for (let i = 0; i < lineCount; i++) {
 			const line = editor.getLine(i);
 			const base64Matches = [
@@ -1662,44 +1742,51 @@ export class ContextMenu extends Component {
 		lineNumber: number,
 		line: string,
 		fullMatch: string,
-		copyToClipboard: boolean
+		copyToClipboard: boolean,
+		readingViewFile: TFile | null = null
 	) {
 		if (copyToClipboard) {
 			await navigator.clipboard.writeText(fullMatch);
 		}
+		await this.removeImageLinks(
+			editor,
+			[{ lineNumber, line, fullMatch, index: line.indexOf(fullMatch) }],
+			readingViewFile
+		);
+	}
 
-		const startPos = {
-			line: lineNumber,
-			ch: line.indexOf(fullMatch),
-		};
-		const endPos = {
-			line: lineNumber,
-			ch: startPos.ch + fullMatch.length,
-		};
-
-		// Calculate trailing whitespace
-		let trailingWhitespace = 0;
-		while (
-			line[endPos.ch + trailingWhitespace] === " " ||
-			line[endPos.ch + trailingWhitespace] === "\t"
-		) {
-			trailingWhitespace++;
+	/**
+	 * Takes the matched links out of the note, each with the spaces after it. A line left with nothing
+	 * but white space goes too, except the note's last line, which is left empty. The links on a line go
+	 * from its right end and the lines from the bottom, so the places found for the others still hold.
+	 *
+	 * readingViewFile: the note, when it is open in Reading view (see writeLineChanges).
+	 */
+	private async removeImageLinks(
+		editor: Editor,
+		matches: ImageMatch[],
+		readingViewFile: TFile | null = null
+	): Promise<void> {
+		const byLine = new Map<number, ImageMatch[]>();
+		for (const match of matches) {
+			byLine.set(match.lineNumber, [...(byLine.get(match.lineNumber) ?? []), match]);
 		}
-
-		// If this is the only content on the line, delete the entire line
-		if (line.trim() === fullMatch.trim()) {
-			editor.replaceRange(
-				"",
-				{ line: lineNumber, ch: 0 },
-				{ line: lineNumber + 1, ch: 0 }
-			);
-		} else {
-			// Otherwise, just delete the match and its trailing whitespace
-			editor.replaceRange("", startPos, {
-				line: lineNumber,
-				ch: endPos.ch + trailingWhitespace,
-			});
+		const lastLine = editor.lineCount() - 1;
+		const changes: LineChange[] = [];
+		for (const [lineNumber, lineMatches] of byLine) {
+			const before = editor.getLine(lineNumber);
+			let after = before;
+			for (const { fullMatch, index } of [...lineMatches].sort((left, right) => right.index - left.index)) {
+				if (!after.startsWith(fullMatch, index)) continue;
+				let end = index + fullMatch.length;
+				while (after[end] === " " || after[end] === "\t") end++;
+				after = `${after.slice(0, index)}${after.slice(end)}`;
+			}
+			if (after === before) continue;
+			const empty = after.trim() === "";
+			changes.push({ lineNumber, before, after: empty ? (lineNumber < lastLine ? null : "") : after });
 		}
+		await this.writeLineChanges(editor, changes, readingViewFile);
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -1738,6 +1825,7 @@ export class ContextMenu extends Component {
 
 		try {
 			const { editor } = activeView;
+			const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
 
 			if (src.startsWith("data:image/")) {
 				const found = await this.processBase64Image(
@@ -1749,7 +1837,8 @@ export class ContextMenu extends Component {
 							lineNumber,
 							line,
 							fullMatch,
-							true
+							true,
+							readingViewFile
 						);
 					}
 				);
@@ -1779,15 +1868,9 @@ export class ContextMenu extends Component {
 			}
 
 			const handleConfirmation = async () => {
-				for (const match of matches) {
-					await this.removeImageLinkFromEditor(
-						editor,
-						match.lineNumber,
-						match.line,
-						match.fullMatch,
-						true
-					);
-				}
+				// the first link: for links to one image, the one at the top of the note
+				await navigator.clipboard.writeText(matches[0].fullMatch);
+				await this.removeImageLinks(editor, matches, readingViewFile);
 				new Notice(
 					"Image link(s) cut from note and copied to clipboard"
 				);
@@ -1838,48 +1921,35 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * Copies the image to the clipboard.
+	 * Copies the image to the clipboard, as a PNG: the clipboard takes no other image format.
 	 * @param event - The MouseEvent object.
 	 */
 	async copyImageToClipboard(event: MouseEvent) {
-		const img = new Image();
-		img.crossOrigin = "anonymous";
-		const targetImg = event.target as HTMLImageElement;
+		const png = await this.shownImageAsPng(event.target as HTMLImageElement, "Failed to load image for clipboard");
+		if (!png) return;
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+			new Notice("Image copied to clipboard");
+		} catch (error) {
+			console.error("Failed to copy image:", error);
+			new Notice("Failed to copy image to clipboard");
+		}
+	}
 
-		const clearImageHandlers = () => {
-			img.onload = null;
-			img.onerror = null;
-		};
-
-		img.onload = async () => {
-			try {
-				const canvas = targetImg.ownerDocument.createElement("canvas");
-				canvas.width = img.naturalWidth;
-				canvas.height = img.naturalHeight;
-				const ctx = canvas.getContext("2d");
-				if (!ctx) {
-					new Notice("Failed to get canvas context");
-					return;
-				}
-				ctx.drawImage(img, 0, 0);
-				const blob = await this.canvasToBlob(canvas);
-				const item = new ClipboardItem({ [blob.type]: blob });
-				await navigator.clipboard.write([item]);
-				new Notice("Image copied to clipboard");
-			} catch (error) {
-				console.error("Failed to copy image:", error);
-				new Notice("Failed to copy image to clipboard");
-			} finally {
-				clearImageHandlers();
-			}
-		};
-
-		img.onerror = () => {
-			clearImageHandlers();
-			new Notice("Failed to load image for clipboard");
-		};
-
-		img.src = targetImg.src;
+	/**
+	 * The PNG to copy for an image in a note, read from its file or the web rather than loaded from its
+	 * address (see shownImageToPng). Null, after a notice that says so, when there is none.
+	 * @param img - The image.
+	 * @param failure - The notice to give when there is no image to copy.
+	 */
+	private async shownImageAsPng(img: HTMLImageElement, failure: string): Promise<Blob | null> {
+		try {
+			return await shownImageToPng(this.app, img, (image) => this.folderAndFilenameManagement.getImagePath(image));
+		} catch (error) {
+			console.error(`${failure}:`, error);
+			new Notice(failure);
+			return null;
+		}
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -1903,47 +1973,19 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * Copies the image as a Base64 encoded string to the clipboard.
+	 * Copies the image to the clipboard as an <img> whose src is a Base64 data URL of a PNG.
 	 * @param event - The MouseEvent object.
 	 */
 	async copyImageAsBase64(event: MouseEvent) {
-		const targetImg = event.target as HTMLImageElement;
-		const img = new Image();
-		img.crossOrigin = "anonymous";
-
-		const clearImageHandlers = () => {
-			img.onload = null;
-			img.onerror = null;
-		};
-
-		img.onload = async () => {
-			try {
-				const canvas = targetImg.ownerDocument.createElement("canvas");
-				canvas.width = img.naturalWidth;
-				canvas.height = img.naturalHeight;
-				const ctx = canvas.getContext("2d");
-				if (!ctx) {
-					new Notice("Failed to get canvas context");
-					return;
-				}
-				ctx.drawImage(img, 0, 0);
-				const dataURL = canvas.toDataURL();
-				await navigator.clipboard.writeText(`<img src="${dataURL}"/>`);
-				new Notice("Image copied to clipboard as Base64");
-			} catch (error) {
-				console.error("Failed to copy image as Base64:", error);
-				new Notice("Failed to copy image as Base64");
-			} finally {
-				clearImageHandlers();
-			}
-		};
-
-		img.onerror = () => {
-			clearImageHandlers();
-			new Notice("Failed to load image for base64 copy");
-		};
-
-		img.src = targetImg.src;
+		const png = await this.shownImageAsPng(event.target as HTMLImageElement, "Failed to load image for base64 copy");
+		if (!png) return;
+		try {
+			await navigator.clipboard.writeText(`<img src="${await pngToDataUrl(png)}"/>`);
+			new Notice("Image copied to clipboard as Base64");
+		} catch (error) {
+			console.error("Failed to copy image as Base64:", error);
+			new Notice("Failed to copy image as Base64");
+		}
 	}
 
 	/*-----------------------------------------------------------------*/
@@ -1972,75 +2014,15 @@ export class ContextMenu extends Component {
 							this.app.workspace.getActiveViewOfType(
 								MarkdownView
 							);
-					if (!activeView) {
-						new Notice("No active Markdown view");
-						return;
-					}
-
-					// Get the current note being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
+						if (!activeView) {
+							new Notice("No active Markdown view");
 							return;
 						}
 
-						// Extract the filename from the img's src attribute
-						const srcAttribute = img.getAttribute("src");
-						if (!srcAttribute) {
-							new Notice(
-								"No source attribute found on the image"
-							);
-							return;
+						const file = this.imageFileOrNotice(img);
+						if (file) {
+							new ProcessSingleImageModal(this.app, this.plugin, file).open();
 						}
-
-						// Decode the filename from the src attribute
-						const filename = decodeURIComponent(
-							srcAttribute.split("?")[0].split("/").pop() || ""
-						);
-						if (!filename) {
-							new Notice(
-								"Unable to extract filename from the image source"
-							);
-							return;
-						}
-
-						// Search for matching files in the vault
-						const matchingFiles = this.app.vault
-							.getFiles()
-							.filter((file) => file.name === filename);
-						if (matchingFiles.length === 0) {
-							console.error(
-								"No matching files found for:",
-								filename
-							);
-							new Notice(`Unable to find image: ${filename}`);
-							return;
-						}
-
-						// If multiple matches, prefer files in the same folder as the current note
-						const file =
-							matchingFiles.length === 1
-								? matchingFiles[0]
-								: matchingFiles.find((fileItem) => {
-										const parentPath =
-											currentFile.parent?.path;
-										return parentPath
-											? fileItem.path.startsWith(
-													parentPath
-											  )
-											: false;
-								  }) || matchingFiles[0];
-
-						// Process the found file
-						if (file instanceof TFile) {
-							new ProcessSingleImageModal(
-								this.app,
-								this.plugin,
-								file
-							).open();
-					} else {
-						new Notice("Not a valid image file");
-					}
 					} catch (error) {
 						console.error("Error processing image:", error);
 						new Notice("Error processing image");
@@ -2071,52 +2053,9 @@ export class ContextMenu extends Component {
 						return;
 					}
 
-					// Get the current file (note) being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
-						return;
-					}
-
-					// Get the filename from the src attribute
-					const srcAttribute = img.getAttribute("src");
-					if (!srcAttribute) {
-						new Notice("No source attribute found");
-						return;
-					}
-
-					// Extract just the filename
-					const filename = decodeURIComponent(
-						srcAttribute.split("?")[0].split("/").pop() || ""
-					);
-
-					// Search for the file in the vault
-					const matchingFiles = this.app.vault
-						.getFiles()
-						.filter((file) => file.name === filename);
-
-					if (matchingFiles.length === 0) {
-						console.error("No matching files found for:", filename);
-						new Notice(`Unable to find image: ${filename}`);
-						return;
-					}
-
-					// If multiple matches, try to find the one in the same folder as the current note
-					const file =
-						matchingFiles.length === 1
-							? matchingFiles[0]
-							: matchingFiles.find((fileItem) => {
-									// Get the parent folder of the current file
-									const parentPath = currentFile.parent?.path;
-									return parentPath
-										? fileItem.path.startsWith(parentPath)
-										: false;
-							  }) || matchingFiles[0];
-
-					if (file instanceof TFile) {
+					const file = this.imageFileOrNotice(img);
+					if (file) {
 						new Crop(this.app, file, this.plugin.settings.metadataMode).open();
-					} else {
-						new Notice("Unable to locate image file");
 					}
 				});
 		});
@@ -2134,72 +2073,17 @@ export class ContextMenu extends Component {
 					try {
 						// Get the active markdown view
 						const activeView =
-						this.app.workspace.getActiveViewOfType(
-							MarkdownView
-						);
-					if (!activeView) {
-						new Notice("No active Markdown view");
-						return;
-					}
-
-					// Get the current file (note) being viewed
-					const currentFile = activeView.file;
-					if (!currentFile) {
-						new Notice("No current file found");
-						return;
-					}
-
-					// Get the filename from the src attribute
-					const srcAttribute = img.getAttribute("src");
-					if (!srcAttribute) {
-						new Notice("No source attribute found");
-							return;
-						}
-
-						// Extract just the filename
-						const filename = decodeURIComponent(
-							srcAttribute.split("?")[0].split("/").pop() || ""
-						);
-						// console.log('Extracted filename:', filename);
-
-						// Search for the file in the vault
-						const matchingFiles = this.app.vault
-							.getFiles()
-							.filter((file) => file.name === filename);
-
-						if (matchingFiles.length === 0) {
-							console.error(
-								"No matching files found for:",
-								filename
+							this.app.workspace.getActiveViewOfType(
+								MarkdownView
 							);
-							new Notice(`Unable to find image: ${filename}`);
+						if (!activeView) {
+							new Notice("No active Markdown view");
 							return;
 						}
 
-						// If multiple matches, try to find the one in the same folder as the current note
-						const file =
-							matchingFiles.length === 1
-								? matchingFiles[0]
-								: matchingFiles.find((fileItem) => {
-										// Get the parent folder of the current file
-										const parentPath =
-											currentFile.parent?.path;
-										return parentPath
-											? fileItem.path.startsWith(
-													parentPath
-											  )
-											: false;
-								  }) || matchingFiles[0];
-
-						if (file instanceof TFile) {
-							// console.log('Found file:', file.path);
-							new ImageAnnotationModal(
-								this.app,
-								this.plugin,
-								file
-							).open();
-						} else {
-							new Notice("Unable to locate image file");
+						const file = this.imageFileOrNotice(img);
+						if (file) {
+							new ImageAnnotationModal(this.app, this.plugin, file).open();
 						}
 					} catch (error) {
 						console.error("Image location error:", error);
@@ -2345,6 +2229,7 @@ export class ContextMenu extends Component {
 
 		try {
 			const { editor } = activeView;
+			const readingViewFile = activeView.getMode() === "preview" ? this.getFileFromView(activeView) : null;
 
 			if (src.startsWith("data:image/")) {
 				const found = await this.processBase64Image(
@@ -2356,7 +2241,8 @@ export class ContextMenu extends Component {
 							lineNumber,
 							line,
 							fullMatch,
-							false
+							false,
+							readingViewFile
 						);
 					}
 				);
@@ -2383,41 +2269,9 @@ export class ContextMenu extends Component {
 				return;
 			}
 
-			// Identify unique matches based on line number, line content, and full match
-			const uniqueMatchesMap: Map<string, ImageMatch> = new Map();
-			for (const match of matches) {
-				const key = `${match.lineNumber}-${match.line}-${match.fullMatch}`; // Create a unique key
-				if (!uniqueMatchesMap.has(key)) {
-					uniqueMatchesMap.set(key, match); // Add to map if not already present
-				}
-			}
-			const uniqueMatches: ImageMatch[] = Array.from(
-				uniqueMatchesMap.values()
-			);
-
-			if (uniqueMatches.length === 0) {
-				new Notice(
-					"Failed to find unique image links in the current note."
-				); // Should not happen ideally as 'matches.length > 0' check is before, but good to have.
-				return;
-			}
-
+			// findImageMatches lists each link once, by its place: two links on one line are two matches
 			const handleConfirmation = async () => {
-				// Sort matches by line number in descending order to handle deletions from bottom to top
-				// This prevents line number shifting from affecting subsequent deletions
-				const sortedMatches = uniqueMatches.sort(
-					(matchA, matchB) => matchB.lineNumber - matchA.lineNumber
-				);
-
-				for (const match of sortedMatches) {
-					await this.removeImageLinkFromEditor(
-						editor,
-						match.lineNumber,
-						match.line,
-						match.fullMatch,
-						false
-					);
-				}
+				await this.removeImageLinks(editor, matches, readingViewFile);
 
 				new Notice("Image link(s) removed from note");
 
@@ -2436,28 +2290,21 @@ export class ContextMenu extends Component {
 			};
 
 			// Show info in confirmation MODAL if more than 1 UNIQUE image were found
-			if (uniqueMatches.length > 1) {
-				// Create a DocumentFragment for the details
-				const detailsFragment = activeDocument.createDocumentFragment();
+			if (matches.length > 1) {
+				// Build the details as a DocumentFragment
+				const detailsFragment = createFragment((fragment) => {
+					const messageContainer = fragment.createDiv();
+					messageContainer.createEl("p", {
+						text: `Found ${matches.length} unique matching image links inside current note. Do you want to delete all of them?`,
+					});
 
-				// Create a container div for the message within the fragment
-				const messageContainer = activeDocument.createElement("div");
-				detailsFragment.appendChild(messageContainer);
-
-				// Add introductory text
-				const introText = activeDocument.createElement("p");
-				introText.textContent = `Found ${uniqueMatches.length} unique matching image links inside current note. Do you want to delete all of them?`; // Updated message
-				messageContainer.appendChild(introText);
-
-				// Add details to the message container
-				uniqueMatches.forEach((match, index) => {
-					// Iterate over uniqueMatches
-					const lineNumber = match.lineNumber + 1;
-					const lineContent = match.line.trim();
-					const detailDiv = activeDocument.createElement("div");
-					detailDiv.addClass("image-converter-confirm-detail");
-					detailDiv.createSpan({ text: `  ${index + 1}. Line ${lineNumber}: ${lineContent}` });
-					messageContainer.appendChild(detailDiv); // Append to messageContainer
+					matches.forEach((match, index) => {
+						const lineNumber = match.lineNumber + 1;
+						const lineContent = match.line.trim();
+						messageContainer
+							.createDiv({ cls: "image-converter-confirm-detail" })
+							.createSpan({ text: `  ${index + 1}. Line ${lineNumber}: ${lineContent}` });
+					});
 				});
 
 				new ConfirmDialog(
@@ -2472,12 +2319,9 @@ export class ContextMenu extends Component {
 						});
 					}
 				).open();
-			} else if (uniqueMatches.length === 1) {
-				// if only 1 unique match, proceed directly without confirmation for multiple
-				await handleConfirmation();
 			} else {
-				// This case should not happen because of the initial check `if (uniqueMatches.length === 0)` but for completeness.
-				new Notice("No unique image links found to delete.");
+				// One link: no need to ask
+				await handleConfirmation();
 			}
 		} catch (error) {
 			console.error("Error deleting image:", error);

@@ -12,6 +12,8 @@ This document provides a detailed explanation of all available variables for the
 - [System Information](#system-information)
 - [Examples and Use Cases](#examples-and-use-cases)
 
+A template is checked before an image is saved. If it has a `{…}` that is not one of the variables below, such as a misspelt `{notname}`, the image is not saved, and a notice says which one. Variables are case-sensitive (`{MM}` is the month, `{mm}` the minute), so for one written in the wrong case, such as `{noteName}`, the notice names the right one: `{notename}`. The same goes for a folder template with a `.` or `..` folder, such as `../images`: a custom folder starts at the vault root, so use `{directory}` for the note's folder, or `{directory:N}` for a folder above it. The preset's card in the settings, and the preview under the template as you type it, show the same message.
+
 ## Basic File Information
 
 ### File and Note Variables
@@ -20,10 +22,13 @@ This document provides a detailed explanation of all available variables for the
 - `{notename}` - Current note name e.g.: If editing "Travel Log.md" → "Travel Log"
 - `{notename_nospaces}` - Current note name with underscores replacing spaces e.g.: "Travel Log" → "Travel_Log" 
 - `{filetype}` - File extension e.g.: "jpg", "png", "pdf"
-- `{parentfolder}` - Parent folder name e.g.: In "Documents/Photos/Vacation" → "Photos"
-- `{grandparentfolder}` - Grandparent folder name e.g.: "Documents/Photos/Vacation" → "Documents"
-- `{notepath}` - Full path of the current note e.g.: "Documents/Photos/Vacation/MyNote"
-- `{notefolder}` - Current note's folder name e.g.: In "Documents/Photos/Vacation" → "Vacation"
+- `{parentfolder}` - Name of the folder the note is in, the same as `{notefolder}` e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Vacation". Can't be used for a note in the vault root.
+- `{grandparentfolder}` - Name of the folder above the note's folder e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Photos". For a note one folder below the vault root, such as "Topic/MyNote.md", it gives the note's own folder, "Topic". Can't be used for a note in the vault root.
+- `{notepath}` - Path of the current note without ".md" e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation/MyNote". For a note in the vault root, just its name, "MyNote".
+- `{notefolder}` - Name of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Vacation"
+- `{directory}` - Path of the folder the note is in e.g.: For "Documents/Photos/Vacation/MyNote.md" → "Documents/Photos/Vacation". For a note in the vault root it is empty, so "Attachments/{directory}" saves to "Attachments".
+- `{directory:N}` - Path of the note's first N folders, counted from the vault root e.g.: For "Documents/Photos/Vacation/MyNote.md", `{directory:2}` → "Documents/Photos". Every note under "Documents/Photos", however deep, gets the same path, so "{directory:2}/images" keeps each project's images in one folder. A note fewer than N folders deep gets its own folder's path: for "Documents/MyNote.md", `{directory:2}` → "Documents". For a note in the vault root it is empty.
+- `{folder:N}` - Name of the note's Nth folder, counted from the vault root e.g.: For "Documents/Photos/Vacation/MyNote.md", `{folder:1}` → "Documents" and `{folder:2}` → "Photos". So "_images/{folder:2}" saves the images of every note under "Documents/Photos" to "_images/Photos". Can't be used for a note fewer than N folders deep.
 - `{vaultname}` - Obsidian vault name e.g.: "My Knowledge Base"
 - `{vaultpath}` - Full vault filesystem path (desktop) when available; otherwise falls back to the vault root path. e.g.: "C:/Users/username/Documents/Obsidian/My Knowledge Base"
 
@@ -162,7 +167,7 @@ MD5 supports the special `image` type (hashes the image file content). All MD5 h
 - `{MD5:notename}` - Hash of current note
 - `{MD5:notefolder}` - Hash of note's folder
 - `{MD5:notepath}` - Hash of note's path
-- `{MD5:custom text}` - Hash of custom text
+- `{MD5:custom text}` - Hash of custom text: any text without `{`, `}` or `:`, such as `{MD5:my project}`
 
 ### SHA-256 Hashing Options
 
@@ -179,12 +184,12 @@ SHA-256 supports the special `image` type (hashes the image file content). The t
 - `{sha256:notename}` - Hash of current note
 - `{sha256:notefolder}` - Hash of note's folder
 - `{sha256:notepath}` - Hash of note's path
-- `{sha256:custom-text}` - Hash of custom text
+- `{sha256:custom text}` - Hash of custom text: any text without `{`, `}` or `:`, such as `{sha256:my project}`
 
 ### Random Identifiers
 
 - `{randomHex:6}` - Random hex string e.g.: "A1B2C3"
-- `{counter:000}` - Incremental counter e.g.: "001", "002", "003"
+- `{counter:000}` - The next number for this name in the image's folder, e.g. "001", "002", "003". It is one more than the highest number an image with the same name already has there, so `{notename}-{counter:001}` numbers each note's images from 001, and the count goes on after Obsidian restarts. A deleted image's number is not given again while higher numbers are there. The digits after the colon set the padding with zeros. Use it in a filename template: a folder template with `{counter:…}` is refused
 - `{random}` - Random alphanumeric e.g.: "x7k9m2"
 - `{uuid}` - Random UUID e.g.: "550e8400-e29b-41d4-a716-446655440000"
 
@@ -192,8 +197,7 @@ SHA-256 supports the special `image` type (hashes the image file content). The t
 
 - `{timezone}` - System timezone e.g.: "America/New_York" or "Europe/London"
 - `{locale}` - System locale e.g.: "en-US"
-- `{platform}` - Operating system e.g.:: "Win32", "MacIntel"
-- `{useragent}` - Browser user agent string
+- `{platform}` - Operating system: "Windows", "macOS", "Linux", "iOS" or "Android"
 
 ## Examples and Use Cases
 

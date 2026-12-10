@@ -1,20 +1,13 @@
 // ImageProcessor.ts
 import { Notice, Platform } from "obsidian";
 import { SupportedImageFormats } from "./SupportedImageFormats";
-// Required for spawning external processes (FFmpeg, pngquant); Obsidian runs on Electron with Node.js support
-import { ChildProcess, spawn } from 'child_process';
-import { ConversionPreset, ImageConverterSettings, DEFAULT_SETTINGS } from "./ImageConverterSettings";
+import { ConversionPreset, ImageConverterSettings } from "./settings/types";
+import { DEFAULT_SETTINGS } from "./settings/defaults";
 import { normalizeExecutablePath } from "./utils/ffmpegPath";
+import { type ChildProcess, importNodeModules, importSpawn, loadOsAndPath } from "./utils/nodeModules";
 import { transferMetadata } from "./metadata/transferMetadata";
 import { parseExifBlock, readOrientation } from "./metadata/ExifBlock";
 import { transformCanvas, transformForOrientation } from "./utils/canvasTransform";
-
-// Required for temporary file handling in FFmpeg processing; Obsidian runs on Electron with Node.js support
-import * as fs from 'fs/promises';
-// Required for temporary directory access; Obsidian runs on Electron with Node.js support
-import * as os from 'os';
-// Required for path manipulation; Obsidian runs on Electron with Node.js support
-import * as path from 'path';
 
 // Import types
 export type ResizeMode = 'None' | 'Fit' | 'Fill' | 'LongestEdge' | 'ShortestEdge' | 'Width' | 'Height';
@@ -40,7 +33,6 @@ interface EncoderConfig {
     platformHint: 'software' | 'nvidia' | 'intel' | 'amd' | 'vaapi' | 'mediafoundation';
 }
 
-/* eslint-disable @typescript-eslint/naming-convention -- FFmpeg encoder names use underscores and hyphens */
 export const ENCODER_CONFIGS: Record<AvifEncoder, EncoderConfig> = {
     'libaom-av1': { 
         crfMin: 0, 
@@ -71,7 +63,6 @@ export const ENCODER_CONFIGS: Record<AvifEncoder, EncoderConfig> = {
     'av1_vaapi': { crfMin: 0, crfMax: 255, supportsPreset: false, platformHint: 'vaapi' },
     'av1_mf': { crfMin: 0, crfMax: 100, supportsPreset: false, platformHint: 'mediafoundation' }
 };
-/* eslint-enable @typescript-eslint/naming-convention -- End of FFmpeg encoder names */
 
 export class ImageProcessor {
 
@@ -96,6 +87,7 @@ export class ImageProcessor {
      * @returns Promise resolving to encoder name or null if none found
      */
     public async detectAvifEncoder(executablePath: string, cachedEncoder?: string): Promise<AvifEncoder | null> {
+        await loadOsAndPath();
         const normalizedPath = normalizeExecutablePath(executablePath);
 
         // Check if we have a cached encoder from settings (persistent across sessions)
@@ -112,6 +104,7 @@ export class ImageProcessor {
             return cachedResult;
         }
 
+        const spawn = await importSpawn();
         return new Promise((resolve) => {
             let ffmpeg: ChildProcess | null = null;
             
@@ -212,7 +205,7 @@ export class ImageProcessor {
             });
 
             // Timeout for encoder detection
-            setTimeout(() => {
+            window.setTimeout(() => {
                 if (ffmpeg && !ffmpeg.killed) {
                     try { ffmpeg.kill('SIGTERM'); } catch { /* ignore */ }
                     // Don't cache null - allow retry on next detection attempt
@@ -231,6 +224,8 @@ export class ImageProcessor {
      * @returns Promise resolving to true if encoder works, false otherwise
      */
     private async validateEncoder(executablePath: string, encoder: AvifEncoder): Promise<boolean> {
+        await loadOsAndPath();
+        const spawn = await importSpawn();
         return new Promise((resolve) => {
             let ffmpeg: ChildProcess | null = null;
             const normalizedPath = normalizeExecutablePath(executablePath);
@@ -272,7 +267,7 @@ export class ImageProcessor {
             });
 
             let resolved = false;
-            const timeoutId = setTimeout(() => {
+            const timeoutId = window.setTimeout(() => {
                 if (!resolved && ffmpeg && !ffmpeg.killed) {
                     resolved = true;
                     try { ffmpeg.kill('SIGTERM'); } catch { /* ignore */ }
@@ -284,7 +279,7 @@ export class ImageProcessor {
             ffmpeg.on('close', (code: number) => {
                 if (resolved) return; // Already resolved by timeout
                 resolved = true;
-                clearTimeout(timeoutId);
+                window.clearTimeout(timeoutId);
                 
                 // Success if encoder completed without errors
                 const hasError = code !== 0 || 
@@ -306,7 +301,7 @@ export class ImageProcessor {
             ffmpeg.on('error', (err: Error) => {
                 if (resolved) return; // Already resolved
                 resolved = true;
-                clearTimeout(timeoutId);
+                window.clearTimeout(timeoutId);
                 console.error(`Error during encoder validation: ${err.message}`);
                 resolve(false);
             });
@@ -321,6 +316,8 @@ export class ImageProcessor {
      * @returns Promise resolving to software encoder name or null if none found
      */
     private async detectSoftwareEncoder(executablePath: string): Promise<AvifEncoder | null> {
+        await loadOsAndPath();
+        const spawn = await importSpawn();
         return new Promise((resolve) => {
             let ffmpeg: ChildProcess | null = null;
             const normalizedPath = normalizeExecutablePath(executablePath);
@@ -369,7 +366,7 @@ export class ImageProcessor {
                 resolve(null);
             });
 
-            setTimeout(() => {
+            window.setTimeout(() => {
                 if (ffmpeg && !ffmpeg.killed) {
                     try { ffmpeg.kill('SIGTERM'); } catch { /* ignore */ }
                     resolve(null);
@@ -707,7 +704,7 @@ if (format === 'ORIGINAL') {
             const rgba = UTIF.toRGBA8(ifds[0]);
 
             // Create canvas and draw image
-            const canvas = document.createElement('canvas');
+            const canvas = createEl('canvas');
             canvas.width = ifds[0].width;
             canvas.height = ifds[0].height;
             const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
@@ -834,7 +831,9 @@ if (format === 'ORIGINAL') {
                 );
             case 'PNGQUANT': {// Add case for PNGQUANT
                 // Retrieve PNGQUANT settings from preset if available, otherwise from global settings.
-                const pngquantExecutablePath = this.preset?.pngquantExecutablePath || this.settings.singleImageModalSettings?.pngquantExecutablePath;
+                const pngquantExecutablePath = this.preset?.pngquantExecutablePath
+                    || this.settings.pngquantExecutablePath
+                    || this.settings.singleImageModalSettings?.pngquantExecutablePath;
                 const pngquantQuality = this.preset?.pngquantQuality || this.settings.pngquantQuality;
                 // Check if executable path is set
                 if (!pngquantExecutablePath) {
@@ -865,6 +864,7 @@ if (format === 'ORIGINAL') {
                     return file.arrayBuffer();  // Return original
                 }
 
+                await loadOsAndPath();
                 const normalizedExecutablePath = normalizeExecutablePath(ffmpegExecutablePath);
 
                 return this.processWithFFmpeg(
@@ -908,6 +908,7 @@ if (format === 'ORIGINAL') {
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce
     ): Promise<ArrayBuffer> {
+        await loadOsAndPath();
         const normalizedExecutablePath = normalizeExecutablePath(executablePath);
 
         // Reset fallback flag at the start of each conversion
@@ -943,11 +944,12 @@ if (format === 'ORIGINAL') {
         const hasTransparency = await this.checkForTransparency(resizedBlob);
 
         // Create a temporary file path
+        const { fsPromises: fs, os, path } = await importNodeModules();
         const tempDir = os.tmpdir(); // Get the system's temporary directory
         const tempFileName = `obsidian_image_converter_${Date.now()}.avif`; // Unique filename
         const tempFilePath = path.join(tempDir, tempFileName);
 
-
+        const spawn = await importSpawn();
         return new Promise((resolve, reject) => {
             const scaleFilter = this.buildScaleFilter(resizeMode, dimensions, desiredWidth, desiredHeight, desiredLongestEdge);
 
@@ -1128,13 +1130,13 @@ ffmpeg.on('error', (err: Error) => {
             });
 
             // Safety timeout to avoid hanging tests in case mocks fail to emit expected events
-            const safetyTimeout = setTimeout(() => {
+            const safetyTimeout = window.setTimeout(() => {
                 try { ffmpeg?.kill?.('SIGKILL'); } catch { /* ignore kill errors */ }
                 reject(new Error('FFmpeg process timed out'));
             }, 5000);
 
-            ffmpeg.on('close', () => clearTimeout(safetyTimeout));
-            ffmpeg.on('exit', () => clearTimeout(safetyTimeout));
+            ffmpeg.on('close', () => window.clearTimeout(safetyTimeout));
+            ffmpeg.on('exit', () => window.clearTimeout(safetyTimeout));
 
             ffmpeg.stdin?.write(Buffer.from(imageData));
             ffmpeg.stdin?.end();
@@ -1143,10 +1145,10 @@ ffmpeg.on('error', (err: Error) => {
 
     // Add this helper method to check for transparency
     private async checkForTransparency(blob: Blob): Promise<boolean> {
-        return new Promise((resolve) => {
+        return this.withObjectUrl(blob, (imageUrl) => new Promise((resolve) => {
             const img = new Image();
             img.onload = () => {
-                const canvas = document.createElement('canvas');
+                const canvas = createEl('canvas');
                 canvas.width = img.width;
                 canvas.height = img.height;
                 const ctx = canvas.getContext('2d');
@@ -1172,21 +1174,15 @@ ffmpeg.on('error', (err: Error) => {
             };
 
             img.onerror = () => resolve(false);
-
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                img.src = e.target?.result as string;
-            };
-            reader.onerror = () => resolve(false);
-            reader.readAsDataURL(blob);
-        });
+            img.src = imageUrl;
+        }));
     }
 
     /**
      * Helper function to get the dimensions of an image Blob.
      */
     private async getImageDimensions(blob: Blob): Promise<{ width: number, height: number }> {
-        return new Promise((resolve, reject) => {
+        return this.withObjectUrl(blob, (imageUrl) => new Promise((resolve, reject) => {
             const img = new Image();
             img.onload = () => {
                 resolve({ width: img.naturalWidth, height: img.naturalHeight });
@@ -1194,8 +1190,8 @@ ffmpeg.on('error', (err: Error) => {
             img.onerror = () => {
                 reject(new Error("Failed to load image to get dimensions."));
             }
-            img.src = URL.createObjectURL(blob);
-        });
+            img.src = imageUrl;
+        }));
     }
 
 
@@ -1307,7 +1303,7 @@ ffmpeg.on('error', (err: Error) => {
         }
 
         // Helper function to setup canvas with image
-        const setupCanvas = async (imageData: string): Promise<{
+        const setupCanvas = async (imageUrl: string): Promise<{
             canvas: HTMLCanvasElement;
             context: CanvasRenderingContext2D;
         }> => {
@@ -1331,7 +1327,7 @@ image.onload = () => { try {
                         outHeight = image.naturalHeight;
                     }
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     const context = canvas.getContext('2d', {
                         willReadFrequently: false
                     });
@@ -1372,21 +1368,13 @@ image.onload = () => { try {
                     console.error("WebP conversion error:", event);
                     reject(new Error('Failed to load image'));
                 };
-                image.src = imageData;
+                image.src = imageUrl;
             });
         };
 
         try {
-            // Read file as data URL once
-            const imageData = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = (e) => resolve(e.target?.result as string);
-                reader.onerror = () => reject(new Error('Failed to read file'));
-                reader.readAsDataURL(file);
-            });
-
             // Setup canvas
-            const { canvas } = await setupCanvas(imageData);
+            const { canvas } = await this.withObjectUrl(file, setupCanvas);
 
             // Try both conversion methods in parallel
             const [blobResult, dataUrlResult] = await Promise.all([
@@ -1474,7 +1462,7 @@ image.onload = () => { try {
         }
 
         // Helper function to setup canvas with image
-        const setupCanvas = async (imageData: string): Promise<{
+        const setupCanvas = async (imageUrl: string): Promise<{
             canvas: HTMLCanvasElement;
             context: CanvasRenderingContext2D;
         }> => {
@@ -1498,7 +1486,7 @@ image.onload = () => { try {
                         outHeight = image.naturalHeight;
                     }
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     // For JPG, we definitely want to disable alpha
                     const context = canvas.getContext('2d', {
                         willReadFrequently: false,
@@ -1541,21 +1529,13 @@ image.onload = () => { try {
                     console.error("JPEG conversion error:", event);
                     reject(new Error('Failed to load image'));
                 };
-                image.src = imageData;
+                image.src = imageUrl;
             });
         };
 
         try {
-            // Read file as data URL once
-            const imageData = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = (e) => resolve(e.target?.result as string);
-                reader.onerror = () => reject(new Error('Failed to read file'));
-                reader.readAsDataURL(file);
-            });
-
             // Setup canvas
-            const { canvas } = await setupCanvas(imageData);
+            const { canvas } = await this.withObjectUrl(file, setupCanvas);
 
             // Try both conversion methods in parallel
             const [blobResult, dataUrlResult] = await Promise.all([
@@ -1643,7 +1623,7 @@ image.onload = () => { try {
         }
 
         // Helper function to setup canvas with image
-        const setupCanvas = async (imageData: string): Promise<{
+        const setupCanvas = async (imageUrl: string): Promise<{
             canvas: HTMLCanvasElement;
             context: CanvasRenderingContext2D;
         }> => {
@@ -1667,7 +1647,7 @@ image.onload = () => { try {
                         outHeight = image.naturalHeight;
                     }
 
-                    const canvas = document.createElement('canvas');
+                    const canvas = createEl('canvas');
                     // For PNG, we want to keep alpha channel
                     const context = canvas.getContext('2d', {
                         willReadFrequently: colorDepth < 1, // Only if we need color reduction
@@ -1717,21 +1697,13 @@ image.onload = () => { try {
                     console.error("PNG conversion error:", event);
                     reject(new Error('Failed to load image'));
                 };
-                image.src = imageData;
+                image.src = imageUrl;
             });
         };
 
         try {
-            // Read file as data URL once
-            const imageData = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = (e) => resolve(e.target?.result as string);
-                reader.onerror = () => reject(new Error('Failed to read file'));
-                reader.readAsDataURL(file);
-            });
-
             // Setup canvas
-            const { canvas } = await setupCanvas(imageData);
+            const { canvas } = await this.withObjectUrl(file, setupCanvas);
 
             // Try both conversion methods in parallel
             const [blobResult, dataUrlResult] = await Promise.all([
@@ -1824,6 +1796,7 @@ image.onload = () => { try {
         // 2. Get image data as ArrayBuffer
         const imageData = await resizedBlob.arrayBuffer();
 
+        const spawn = await importSpawn();
         return new Promise((resolve, reject) => {
             // 3. Construct the command.  Crucially, we use `-` for both input
             //    and output to work with stdin and stdout.
@@ -1922,76 +1895,70 @@ image.onload = () => { try {
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce
     ): Promise<ArrayBuffer> {
-        return new Promise((resolve, reject) => {
+        return this.withObjectUrl(file, (imageUrl) => new Promise((resolve, reject) => {
             const img = new Image();
-            const reader = new FileReader();
 
-            reader.onload = (e) => {
-                img.onload = () => {
-                    const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
-                        img,
-                        resizeMode,
-                        desiredWidth,
-                        desiredHeight,
-                        desiredLongestEdge,
-                        enlargeOrReduce
-                    );
+            img.onload = () => {
+                const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
+                    img,
+                    resizeMode,
+                    desiredWidth,
+                    desiredHeight,
+                    desiredLongestEdge,
+                    enlargeOrReduce
+                );
 
-                    const canvas = document.createElement('canvas');
-                    canvas.width = imageWidth;
-                    canvas.height = imageHeight;
+                const canvas = createEl('canvas');
+                canvas.width = imageWidth;
+                canvas.height = imageHeight;
 
-                    const ctx = canvas.getContext('2d');
-                    if (!ctx) {
-                        reject(new Error('Failed to get canvas context'));
-                        return;
-                    }
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Failed to get canvas context'));
+                    return;
+                }
 
-                    // Calculate source x, y, width, and height for cropping (if needed)
-                    let sx = 0;
-                    let sy = 0;
-                    let sWidth = img.naturalWidth;
-                    let sHeight = img.naturalHeight;
+                // Calculate source x, y, width, and height for cropping (if needed)
+                let sx = 0;
+                let sy = 0;
+                let sWidth = img.naturalWidth;
+                let sHeight = img.naturalHeight;
 
-                    if (resizeMode === 'Fill') {
-                        // Scale factor to fill the canvas
-                        const scale = Math.max(imageWidth / img.naturalWidth, imageHeight / img.naturalHeight);
-                        sWidth = imageWidth / scale;
-                        sHeight = imageHeight / scale;
-                        sx = Math.floor((img.naturalWidth - sWidth) / 2);
-                        sy = Math.floor((img.naturalHeight - sHeight) / 2);
-                    }
+                if (resizeMode === 'Fill') {
+                    // Scale factor to fill the canvas
+                    const scale = Math.max(imageWidth / img.naturalWidth, imageHeight / img.naturalHeight);
+                    sWidth = imageWidth / scale;
+                    sHeight = imageHeight / scale;
+                    sx = Math.floor((img.naturalWidth - sWidth) / 2);
+                    sy = Math.floor((img.naturalHeight - sHeight) / 2);
+                }
 
-                    // Draw the (potentially cropped) image onto the canvas
-                    ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, imageWidth, imageHeight);
+                // Draw the (potentially cropped) image onto the canvas
+                ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, imageWidth, imageHeight);
 
-                    // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
-                    const blobType = (file.type === 'image/jpg' ? 'image/jpeg' : file.type) || 'image/jpeg';
+                // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
+                const blobType = (file.type === 'image/jpg' ? 'image/jpeg' : file.type) || 'image/jpeg';
 
-                    // Use original format instead of hardcoding JPEG
-                    canvas.toBlob(
-                        (blob) => {
-                            if (!blob) {
-                                reject(new Error('Failed to create blob'));
-                                return;
-                            }
-                            blob.arrayBuffer().then(resolve).catch(reject);
-                        },
-                        blobType,
-                        quality
-                    );
-                };
-
-                img.onerror = (event) => {
-                    console.error("Original Compression error:", event);
-                    reject(new Error('Failed to load image'));
-                };
-                img.src = e.target?.result as string;
+                // Use original format instead of hardcoding JPEG
+                canvas.toBlob(
+                    (blob) => {
+                        if (!blob) {
+                            reject(new Error('Failed to create blob'));
+                            return;
+                        }
+                        blob.arrayBuffer().then(resolve).catch(reject);
+                    },
+                    blobType,
+                    quality
+                );
             };
 
-            reader.onerror = () => reject(new Error('Failed to read file'));
-            reader.readAsDataURL(file);
-        });
+            img.onerror = (event) => {
+                console.error("Original Compression error:", event);
+                reject(new Error('Failed to load image'));
+            };
+            img.src = imageUrl;
+        }));
     }
 
     /**
@@ -2013,58 +1980,52 @@ async resizeImage(
         enlargeOrReduce: EnlargeReduce,
         quality: number = 1
     ): Promise<ArrayBuffer> {
-        return new Promise((resolve, reject) => {
+        return this.withObjectUrl(file, (imageUrl) => new Promise((resolve, reject) => {
             const img = new Image();
-            const reader = new FileReader();
 
-            reader.onload = (e) => {
-                img.onload = () => {
-                    const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
-                        img,
-                        resizeMode,
-                        desiredWidth,
-                        desiredHeight,
-                        desiredLongestEdge,
-                        enlargeOrReduce
-                    );
+            img.onload = () => {
+                const { imageWidth, imageHeight } = this.calculateDesiredDimensions(
+                    img,
+                    resizeMode,
+                    desiredWidth,
+                    desiredHeight,
+                    desiredLongestEdge,
+                    enlargeOrReduce
+                );
 
-                    const canvas = document.createElement('canvas');
-                    canvas.width = imageWidth;
-                    canvas.height = imageHeight;
+                const canvas = createEl('canvas');
+                canvas.width = imageWidth;
+                canvas.height = imageHeight;
 
-                    const ctx = canvas.getContext('2d');
-                    if (!ctx) {
-                        reject(new Error('Failed to get canvas context'));
-                        return;
-                    }
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Failed to get canvas context'));
+                    return;
+                }
 
-                    // Draw the image onto the canvas with the new dimensions
-                    ctx.drawImage(img, 0, 0, imageWidth, imageHeight);
+                // Draw the image onto the canvas with the new dimensions
+                ctx.drawImage(img, 0, 0, imageWidth, imageHeight);
 
 canvas.toBlob(
-                        (blob) => {
-                            if (!blob) {
-                                reject(new Error('Failed to create blob'));
-                                return;
-                            }
-                            blob.arrayBuffer().then(resolve).catch(reject);
-                        },
-                        // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
-                        file.type === 'image/jpg' ? 'image/jpeg' : file.type, // Use the original file's MIME type
-                        quality
-                    );
-                };
-
-                img.onerror = (event) => {
-                    console.error("Image resizing error:", event);
-                    reject(new Error('Failed to load image for resizing'));
-                };
-                img.src = e.target?.result as string;
+                    (blob) => {
+                        if (!blob) {
+                            reject(new Error('Failed to create blob'));
+                            return;
+                        }
+                        blob.arrayBuffer().then(resolve).catch(reject);
+                    },
+                    // A .jpg file gives "image/jpg", which canvas does not know: it writes PNG.
+                    file.type === 'image/jpg' ? 'image/jpeg' : file.type, // Use the original file's MIME type
+                    quality
+                );
             };
 
-            reader.onerror = () => reject(new Error('Failed to read file for resizing'));
-            reader.readAsDataURL(file);
-        });
+            img.onerror = (event) => {
+                console.error("Image resizing error:", event);
+                reject(new Error('Failed to load image for resizing'));
+            };
+            img.src = imageUrl;
+        }));
     }
 
     /**
@@ -2184,7 +2145,7 @@ canvas.toBlob(
      * @returns The image data with reduced color depth.
      */
     private reduceColorDepth(imageData: ImageData, colorDepth: number): ImageData {
-        const canvas = document.createElement('canvas');
+        const canvas = createEl('canvas');
         const ctx = canvas.getContext('2d');
         if (!ctx) {
             throw new Error('Failed to get canvas context');
@@ -2209,6 +2170,24 @@ canvas.toBlob(
         }
         const reducedImageData = new ImageData(reducedData, imageData.width, imageData.height);
         return reducedImageData;
+    }
+
+    /**
+     * Gives `use` an object URL for the image and revokes the URL once `use`
+     * is done.
+     *
+     * Images are loaded from object URLs, not data URLs. Chromium keeps the
+     * text of every data URL an image was loaded from for as long as the
+     * window is open, about 1.3 times the file's size in memory, so converting
+     * a note's images one after another ran Obsidian out of memory (#376).
+     */
+    private async withObjectUrl<T>(file: Blob, use: (url: string) => Promise<T>): Promise<T> {
+        const url = URL.createObjectURL(file);
+        try {
+            return await use(url);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
     }
 
     /**

@@ -5,8 +5,8 @@ import { EditorView } from "@codemirror/view";
 interface ObsidianEditorWithCM {
     cm: EditorView;
 }
-import { LinkFormat, PathFormat } from "./LinkFormatSettings";
-import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./NonDestructiveResizeSettings";
+import { LinkFormat, PathFormat } from "./settings/LinkFormatSettings";
+import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./settings/NonDestructiveResizeSettings";
 
 
 export class LinkFormatter {
@@ -64,7 +64,7 @@ export class LinkFormatter {
     ): string {
         switch (pathFormat) {
             case "shortest":
-                return file.name
+                return this.formatShortestPath(file);
             case "absolute":
                 return this.formatAbsolutePath(file);
             case "relative":
@@ -74,6 +74,17 @@ export class LinkFormatter {
         }
     }
 
+
+    /**
+     * The file's name, or its path when another file in the vault has the same name, as Obsidian's
+     * "Shortest path when possible" does. A name two files share opens whichever of them Obsidian
+     * finds first, which can be another project's image.
+     */
+    private formatShortestPath(file: TFile): string {
+        const name = file.name.toLowerCase();
+        const shared = this.app.vault.getFiles().some(other => other.path !== file.path && other.name.toLowerCase() === name);
+        return shared ? file.path : file.name;
+    }
 
     private formatAbsolutePath(file: TFile): string {
         return `/${file.path}`; // Add the leading slash back

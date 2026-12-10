@@ -2,6 +2,12 @@ import { Editor, MarkdownView, EditorPosition, EditorChange, Debouncer, debounce
 import ImageConverterPlugin from "./main";
 import { ImagePositionData } from './ImageAlignmentManager';
 import { LinkFormatter } from './LinkFormatter';
+import { hasUnescapedPipe } from './utils/markdownPipes';
+import { findMarkdownImageLinks } from './utils/markdownImageLinks';
+import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
+import { isNoteImage } from './utils/noteImage';
+
+type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
 export interface ResizeState {
     isResizing: boolean;
@@ -60,6 +66,8 @@ interface ImageLinkMatch {
     fullMatch: string;
     index: number;
     path: string;
+    /** A Markdown link's path as written, in <…> or not, with any title: what a new link keeps */
+    target?: string;
     altText?: string;
     caption?: string;
     existingWidth?: number;
@@ -150,6 +158,12 @@ export class ImageResizer extends Component {
     resizeSensitivity: number;
     scrollwheelModifier: "None" | "Shift" | "Control" | "Alt" | "Meta";
     private lastMouseEvent: MouseEvent | null = null;
+    // The external image's cursor for the pointer's place over it, kept during a resize to come back afterwards
+    private edgeCursor: ResizeCursor = 'default';
+    // The image's inline size before a drag started, put back when the drag changes nothing
+    private inlineSizeBeforeResize: { width: string; height: string } | null = null;
+    // The widest the dragged image can be made where it is, measured when the drag starts
+    private activeImageMaxWidth = Infinity;
 
     EDGE_SIZE = 30; // Increased constant for edge detection threshold
 
@@ -303,7 +317,7 @@ export class ImageResizer extends Component {
     onunload() {
         // Clean up any active resize operation
         if (this.rafId) {
-            cancelAnimationFrame(this.rafId);
+            window.cancelAnimationFrame(this.rafId);
             this.rafId = null;
         }
 
@@ -367,6 +381,80 @@ export class ImageResizer extends Component {
             this.cachedEditorMaxWidth = this.linkFormatter.getEditorMaxWidth();
         }
         return this.cachedEditorMaxWidth;
+    }
+
+    /**
+     * The image's own shape, not the shape it is drawn in. CSS (max-width: 100%) narrows an image whose
+     * line has less room than its width, in a list line, beside a wrapped image or in a narrow window,
+     * and leaves its height, so the drawn box can be squeezed. Resizing kept that squeezed shape and
+     * wrote it to the link, and each scroll step squeezed the image further.
+     * A size set inline by a resize wins, as it does on screen, then the link's width and height, then
+     * the file's own shape. The drawn shape is left for when none of them is known.
+     */
+    private getImageAspectRatio(image: HTMLImageElement | HTMLVideoElement, drawnWidth: number, drawnHeight: number): number {
+        const ratioOf = (width: number, height: number) => (width > 0 && height > 0 ? width / height : 0);
+        const pixels = (value: string) => (value.endsWith("px") ? parseFloat(value) : 0);
+        const fileRatio = image.tagName === "VIDEO"
+            ? ratioOf((image as HTMLVideoElement).videoWidth, (image as HTMLVideoElement).videoHeight)
+            : ratioOf((image as HTMLImageElement).naturalWidth, (image as HTMLImageElement).naturalHeight);
+        return ratioOf(pixels(image.style.width), pixels(image.style.height))
+            || ratioOf(Number(image.getAttribute("width")), Number(image.getAttribute("height")))
+            || fileRatio
+            || drawnWidth / drawnHeight;
+    }
+
+    /**
+     * The image's drawn width, the height its own shape gives at that width, and that shape. When CSS
+     * has narrowed the image, the height is its shape's, not the height the narrowing left.
+     */
+    private getDrawnSizeInOwnShape(image: HTMLImageElement | HTMLVideoElement, rect: DOMRect): { width: number; height: number; aspectRatio: number } {
+        const aspectRatio = this.getImageAspectRatio(image, rect.width, rect.height);
+        const height = rect.width / aspectRatio;
+        return { width: rect.width, height: Number.isFinite(height) && height > 0 ? height : rect.height, aspectRatio };
+    }
+
+    /**
+     * The widest a resize can make the image: the editor's width, or the room the image has where it is
+     * when that is narrower. CSS (max-width: 100%) keeps an image within its line, which a list's indent,
+     * a wrapped image's gap or a narrow window makes narrower than the editor, and a wider size would only
+     * narrow the image and leave its height. Measured by asking for the editor's width, which is put back
+     * before anything is drawn. In a table the cell would widen instead, so there it is the editor's width.
+     */
+    private getMaxWidthForImage(image: HTMLImageElement | HTMLVideoElement): number {
+        const editorWidth = this.getCachedEditorMaxWidth();
+        if (this.isImageInTableWidget(image)) return editorWidth;
+        const { width } = image.style;
+        image.setCssStyles({ width: `${editorWidth}px` });
+        const room = image.offsetWidth;
+        image.setCssStyles({ width });
+        // 0 without layout
+        return room > 0 ? Math.min(room, editorWidth) : editorWidth;
+    }
+
+    /**
+     * Drops the size a resize set inline once the image's link holds it. Obsidian sets the link's size as
+     * the image's width and height attributes, which draw it the same, and the stylesheet keeps an image
+     * with both in its link's shape when its line narrows, as in a narrow window. An inline height wins
+     * over the stylesheet, so the image was squeezed instead: its width narrowed and its height stayed.
+     * Not while the image is still being resized: a drag reads its size back from the inline style when
+     * it ends. Obsidian may set the attributes after the edit is drawn, so this looks again a frame later.
+     */
+    private dropInlineSizeOnceLinkHoldsIt(image: HTMLImageElement | null) {
+        if (!image) return;
+        const drop = (): boolean => {
+            const isResizing = this.resizeState.isResizing || this.resizeState.isScrolling;
+            if (isResizing && this.activeImage === image) return true;
+            const attrWidth = Number(image.getAttribute("width"));
+            const attrHeight = Number(image.getAttribute("height"));
+            const { width, height } = image.style;
+            if (!(attrWidth > 0 && attrHeight > 0) || !width.endsWith("px") || !height.endsWith("px")) return false;
+            // Within a pixel: a resize can leave a fraction, and the link holds whole pixels
+            if (Math.abs(parseFloat(width) - attrWidth) > 1 || Math.abs(parseFloat(height) - attrHeight) > 1) return false;
+            image.style.removeProperty("width");
+            image.style.removeProperty("height");
+            return true;
+        };
+        if (!drop()) window.requestAnimationFrame(() => { drop(); });
     }
 
     // onActiveLeafChange(markdownView: MarkdownView) {
@@ -440,7 +528,7 @@ export class ImageResizer extends Component {
         return tableWidget;
     }
 
-    private isImageInTableWidget(image: HTMLImageElement): boolean {
+    private isImageInTableWidget(image: HTMLElement): boolean {
         return image.closest(".cm-table-widget") !== null;
     }
 
@@ -728,6 +816,13 @@ export class ImageResizer extends Component {
         // Store the mouse event for scroll handling
         this.lastMouseEvent = event;
 
+        // An <img> a widget draws, such as a highlight's colour dot, gets no handles: CodeMirror
+        // would draw the widget again and again while the pointer is on it (#446)
+        if (target.instanceOf(HTMLImageElement) && !isNoteImage(target)) {
+            this.cleanupHandles();
+            return;
+        }
+
         // If we already have an active image and the hover is within its container, avoid cleanup/recreate thrash
         const activeContainer = this.activeImage?.matchParent(".image-resize-container") as HTMLElement | null;
         const activeWrapper = activeContainer?.parentElement;
@@ -822,6 +917,11 @@ export class ImageResizer extends Component {
             return;
         }
 
+        this.setResizeCursor(imageTarget, this.getEdgeCursor(event, imageTarget));
+    }
+
+    /** The resize cursor for the pointer's place over an external image: 'default' away from its edges */
+    private getEdgeCursor(event: MouseEvent, imageTarget: HTMLElement): ResizeCursor {
         const imageRect = imageTarget.getBoundingClientRect();
         const x = event.clientX - imageRect.left;
         const y = event.clientY - imageRect.top;
@@ -831,22 +931,24 @@ export class ImageResizer extends Component {
         const isNearLeftEdge = x <= this.EDGE_SIZE;
         const isNearRightEdge = x >= imageRect.width - this.EDGE_SIZE;
 
-        // Update cursor style based on proximity to edges
-        if (isNearTopEdge || isNearBottomEdge || isNearLeftEdge || isNearRightEdge) {
-            if ((isNearTopEdge && isNearLeftEdge) || (isNearBottomEdge && isNearRightEdge)) {
-                imageTarget.setCssStyles({ cursor: 'nwse-resize' }); // Diagonal resize (top-left or bottom-right)
-            } else if ((isNearTopEdge && isNearRightEdge) || (isNearBottomEdge && isNearLeftEdge)) {
-                imageTarget.setCssStyles({ cursor: 'nesw-resize' }); // Diagonal resize (top-right or bottom-left)
-            } else if (isNearTopEdge || isNearBottomEdge) {
-                imageTarget.setCssStyles({ cursor: 'ns-resize' }); // Vertical resize
-            } else if (isNearLeftEdge || isNearRightEdge) {
-                imageTarget.setCssStyles({ cursor: 'ew-resize' }); // Horizontal resize
-            } else {
-                imageTarget.setCssStyles({ cursor: 'se-resize' }); // Default (bottom-right corner)
-            }
-        } else {
-            imageTarget.setCssStyles({ cursor: 'default' }); // Cursor outside the edge
+        if ((isNearTopEdge && isNearLeftEdge) || (isNearBottomEdge && isNearRightEdge)) {
+            return 'nwse-resize'; // Diagonal resize (top-left or bottom-right)
         }
+        if ((isNearTopEdge && isNearRightEdge) || (isNearBottomEdge && isNearLeftEdge)) {
+            return 'nesw-resize'; // Diagonal resize (top-right or bottom-left)
+        }
+        if (isNearTopEdge || isNearBottomEdge) return 'ns-resize'; // Vertical resize
+        if (isNearLeftEdge || isNearRightEdge) return 'ew-resize'; // Horizontal resize
+        return 'default';
+    }
+
+    /**
+     * The cursor follows the pointer's position over the image, so it is set inline.
+     * While a resize runs it shows "grabbing", and the edge cursor comes back when the resize ends.
+     */
+    private setResizeCursor(imageTarget: HTMLElement, cursor: ResizeCursor) {
+        this.edgeCursor = cursor;
+        imageTarget.setCssStyles({ cursor: this.resizeState.isResizing ? 'grabbing' : cursor });
     }
 
     private cleanupOrphanedResizeContainers() {
@@ -866,13 +968,13 @@ export class ImageResizer extends Component {
     }
 
     /**
-     * Cleans up any existing resize handles or borders applied to the active image.
-     * Resets the cursor and clears the active image and last mouse event references.
+     * Cleans up any existing resize handles or borders applied to the active image, and every other
+     * resize frame in the view. Resets the cursor and clears the active image and last mouse event references.
      */
     private cleanupHandles(force = false) {
         if (this.resizeState.isResizing && !force) return;
         if (!this.activeImage) {
-            if (force) this.cleanupOrphanedResizeContainers();
+            this.cleanupOrphanedResizeContainers();
             return;
         }
 
@@ -910,7 +1012,7 @@ export class ImageResizer extends Component {
 
         if (this.activeImage.hasClass("image-resize-border")) {
             this.activeImage.removeClass("image-resize-border");
-            this.activeImage.setCssStyles({ cursor: 'default' });
+            this.setResizeCursor(this.activeImage, 'default');
         }
 
         const activeFile = this.plugin.app.workspace.getActiveFile();
@@ -927,6 +1029,12 @@ export class ImageResizer extends Component {
 
         this.activeImage = null;
         this.lastMouseEvent = null;
+
+        // Only one image has a frame at a time, but the plugin can lose track of one: a scroll resize lets
+        // go of its image when it ends, the editor can redraw an image after its link is written, and a
+        // hover straight from one image to the next makes the next one active before this runs. A frame
+        // left behind stayed on its image, and turning the plugin off left it in the note.
+        this.cleanupOrphanedResizeContainers();
     }
 
     /**
@@ -940,7 +1048,7 @@ export class ImageResizer extends Component {
 
         const parent = image.parentElement;
         if (!parent) return;
-        const container = parent.createEl("div", { cls: "image-resize-container" });
+        const container = parent.createDiv({ cls: "image-resize-container" });
 
         // Check for and apply existing alignment classes
         const alignmentClasses = [
@@ -962,7 +1070,7 @@ export class ImageResizer extends Component {
 
         const handleTypes = ["nw", "ne", "sw", "se", "n", "s", "e", "w"];
         this.handles = handleTypes.map((type) => {
-            const el = container.createEl("div", {
+            const el = container.createDiv({
                 cls: `image-resize-handle image-resize-handle-${type}`,
             });
             el.setAttr("data-handle-type", type);
@@ -980,6 +1088,8 @@ export class ImageResizer extends Component {
     private handleMouseDown = (event: MouseEvent) => {
         // Check if drag resizing is permitted
         if (!this.isResizingPermitted('drag')) return;
+        // Only the main button resizes. A right-click is for the context menu
+        if (event.button !== 0) return;
 
         const target = event.target as HTMLElement;
 
@@ -992,10 +1102,12 @@ export class ImageResizer extends Component {
             return;
         }
 
-        // Handle near-edge click for resize initiation (external images)
+        // Handle near-edge click for resize initiation (external images). A press anywhere else on the
+        // image is left to Obsidian. It used to start a resize too, and releasing it rewrote the link
         if (
             target.instanceOf(HTMLImageElement) &&
-            target.hasClass("image-resize-border")
+            target.hasClass("image-resize-border") &&
+            this.getEdgeCursor(event, target) !== 'default'
         ) {
             event.preventDefault();
             event.stopPropagation();
@@ -1023,6 +1135,7 @@ export class ImageResizer extends Component {
             if (this.activeImage.hasClass("image-resize-border")) {
                 // External image: add 'resizing' to the image itself
                 this.activeImage.addClass("resizing");
+                this.setResizeCursor(this.activeImage, this.edgeCursor);
             } else {
                 // Internal image: add 'resizing' to the handle container
                 const container = this.activeImage.matchParent(".image-resize-container");
@@ -1041,17 +1154,20 @@ export class ImageResizer extends Component {
             ? "border"
             : resizeTarget.getAttr("data-handle-type") || null;
 
-        // Get initial dimensions and calculate aspect ratio
+        // Get initial dimensions and the image's own shape: a narrowed image is drawn squeezed
         const rect = this.activeImage.getBoundingClientRect();
         if (rect) {
             this.startX = event.clientX;
             this.startY = event.clientY;
-            this.initialWidth = rect.width;
-            this.initialHeight = rect.height;
-            this.initialAspectRatio = this.initialWidth / this.initialHeight;
+            const start = this.getDrawnSizeInOwnShape(this.activeImage, rect);
+            this.initialWidth = start.width;
+            this.initialHeight = start.height;
+            this.initialAspectRatio = start.aspectRatio;
+            this.activeImageMaxWidth = this.getMaxWidthForImage(this.activeImage);
 
             // Ensure inline styles are initialized to pixel values so subsequent updates are visible
             if (this.activeImage) {
+                this.inlineSizeBeforeResize = { width: this.activeImage.style.width, height: this.activeImage.style.height };
                 this.activeImage.style.width = `${Math.round(this.initialWidth)}px`;
                 this.activeImage.style.height = `${Math.round(this.initialHeight)}px`;
             }
@@ -1152,8 +1268,8 @@ export class ImageResizer extends Component {
                 }
             }
 
-            // Apply editor width constraint
-            const maxEditorWidth = this.getCachedEditorMaxWidth();
+            // Apply the editor's width, or the room the image has in its line when that is narrower
+            const maxEditorWidth = Math.min(this.getCachedEditorMaxWidth(), this.activeImageMaxWidth);
 
             if (newWidth > maxEditorWidth) {
                 const aspectRatio = this.initialAspectRatio;
@@ -1188,7 +1304,7 @@ export class ImageResizer extends Component {
 
         // Cancel any existing animation frame request to prevent conflicts
         if (this.rafId) {
-            cancelAnimationFrame(this.rafId);
+            window.cancelAnimationFrame(this.rafId);
         }
 
         // Request a new animation frame to handle the resize calculations and updates
@@ -1245,7 +1361,20 @@ export class ImageResizer extends Component {
             this.initialHeight
         );
 
-        if (!resolvedDimensions.isValid) {
+        // startResize() sets the inline size to the size measured when the drag started
+        const unchanged = widthStyle > 0 && widthStyle === Math.round(this.initialWidth)
+            && heightStyle > 0 && heightStyle === Math.round(this.initialHeight);
+        const sizeBefore = this.inlineSizeBeforeResize;
+        this.inlineSizeBeforeResize = null;
+        if (unchanged) {
+            // A press that resized nothing, such as a click on a handle or an edge: the link stays as it
+            // is, and so does the image's inline size. Rewriting the link edited the note, and the editor
+            // scrolled to its cursor, which is often at the top of the note
+            if (sizeBefore) {
+                this.activeImage.style.width = sizeBefore.width;
+                this.activeImage.style.height = sizeBefore.height;
+            }
+        } else if (!resolvedDimensions.isValid) {
             this.queueRetryDimensionUpdate(notePath, previousHandle, "resize completion");
         } else {
             // Update the markdown link with the final dimensions
@@ -1256,6 +1385,13 @@ export class ImageResizer extends Component {
         // Mark flags
         this.resizeState.isDragging = false;
         this.resizeState.isResizing = false;
+        // The drag is over: once the link holds its size, the inline size goes
+        this.dropInlineSizeOnceLinkHoldsIt(this.activeImage);
+
+        // The resize is over: the external image's cursor follows the pointer again
+        if (this.activeImage.hasClass("image-resize-border")) {
+            this.setResizeCursor(this.activeImage, this.edgeCursor);
+        }
 
         // In reading mode, remove handles; in edit mode, keep handles for subsequent drags
         const state = this.markdownView?.getState?.();
@@ -1290,8 +1426,9 @@ export class ImageResizer extends Component {
             }
         }
 
-        // If no image found, or it's not in the active MarkdownView, return
-        if (!image || !this.markdownView?.containerEl.contains(image)) return;
+        // If no image found, or it's not in the active MarkdownView, return. A widget's <img>, such as a
+        // highlight's colour dot, is not the note's image and has no link to resize (#446)
+        if (!image || !isNoteImage(image) || !this.markdownView?.containerEl.contains(image)) return;
 
         // Skip Excalidraw images
         if (this.plugin.supportedImageFormats.isExcalidrawImage(image)) return;
@@ -1304,19 +1441,26 @@ export class ImageResizer extends Component {
         this.resizeState.isScrolling = true;
         this.activeImage = image;
 
-        // Get initial dimensions
+        // Get initial dimensions and the image's own shape: a narrowed image is drawn squeezed
         const rect = image.getBoundingClientRect();
         if (!rect) return;
 
-        this.initialWidth = rect.width;
-        this.initialHeight = rect.height;
-        this.initialAspectRatio = this.initialWidth / this.initialHeight;
+        const start = this.getDrawnSizeInOwnShape(image, rect);
+        this.initialWidth = start.width;
+        this.initialHeight = start.height;
+        this.initialAspectRatio = start.aspectRatio;
 
         // Calculate new dimensions
         let { newWidth, newHeight } = this.resizeImageScrollWheel(event, image);
 
-        // Apply editor width constraint
-        const maxEditorWidth = this.getCachedEditorMaxWidth();
+        // Prefer the declared style width units to decide whether to keep % or use px
+        const declaredWidth = image.style.width || "";
+
+        // Apply the editor's width, or for a width in pixels the room the image has in its line when that
+        // is narrower: past it, the image would only be narrowed, and grow taller on each step
+        const maxEditorWidth = declaredWidth.endsWith("%")
+            ? this.getCachedEditorMaxWidth()
+            : this.getMaxWidthForImage(image);
 
         if (newWidth > maxEditorWidth) {
             const aspectRatio = this.initialAspectRatio;
@@ -1325,8 +1469,6 @@ export class ImageResizer extends Component {
         }
 
         // Update visual dimensions immediately
-        // Prefer the declared style width units to decide whether to keep % or use px
-        const declaredWidth = image.style.width || "";
         if (declaredWidth.endsWith("%")) {
             image.style.width = `${newWidth}%`;
         } else {
@@ -1409,7 +1551,11 @@ export class ImageResizer extends Component {
             this.resizeState.isScrolling = false;
             this.activeImage = null;
 
-            if (!isTableImage) return;
+            if (!isTableImage) {
+                // The scroll is over: once the link holds its size, the inline size goes
+                this.dropInlineSizeOnceLinkHoldsIt(image);
+                return;
+            }
 
             if (tableScrollResizeContext) {
                 this.commitTableScrollResize(
@@ -1488,8 +1634,8 @@ export class ImageResizer extends Component {
             newWidth = Math.max(22, newWidth); // Minimum width
         }
 
-        // Calculate height maintaining aspect ratio
-        const aspectRatio = img.clientWidth / img.clientHeight;
+        // Calculate height maintaining the image's own aspect ratio, not the drawn one
+        const aspectRatio = this.getImageAspectRatio(img, img.clientWidth, img.clientHeight);
         let newHeight = Math.max(22, newWidth / aspectRatio);
 
         // Round values
@@ -1687,10 +1833,11 @@ export class ImageResizer extends Component {
                         heightParam = `${Math.round(resolvedHeight)}`;
                     }
 
+                    const target = match.target ?? match.path;
                     if (match.caption) {
-                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${match.caption}${match.spacing.beforeSecondPipe}${match.dimensionPipeDelimiter}${dimensionPart}](${match.path})`;
+                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${match.caption}${match.spacing.beforeSecondPipe}${match.dimensionPipeDelimiter}${dimensionPart}](${target})`;
                     } else {
-                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${dimensionPart}](${match.path})`;
+                        updatedContent = `![${match.altText || ""}${match.spacing.beforeFirstPipe}${match.pipeDelimiter}${dimensionPart}](${target})`;
                     }
 
 
@@ -1743,7 +1890,10 @@ export class ImageResizer extends Component {
 
         // Apply changes atomically
         if (changes.length > 0) {
-            editor.transaction({ changes });
+            // Without scrolling: the cursor setting moves the cursor to the link afterwards, which scrolls to it
+            transactionWithoutScrolling(editor, changes);
+            // Written after the resize ended, as when the size is saved with an alignment first
+            this.dropInlineSizeOnceLinkHoldsIt(image);
         }
         // Set cursor position based on setting, even if no textual changes were needed
         if (cursorPosition && this.plugin.settings.resizeCursorLocation !== "none") {
@@ -1980,7 +2130,7 @@ export class ImageResizer extends Component {
     }
 
     private hasMarkdownTableRowSyntax(line: string): boolean {
-        return /(?<!\\)\|/.test(this.normalizeMarkdownTableLine(line));
+        return hasUnescapedPipe(this.normalizeMarkdownTableLine(line));
     }
 
     private isMarkdownTableRow(
@@ -2097,16 +2247,15 @@ export class ImageResizer extends Component {
             });
         }
 
-        const mdRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
-        let mdMatch: RegExpExecArray | null;
-        while ((mdMatch = mdRegex.exec(content)) !== null) {
-            const [fullMatch, inner = "", rawPath = ""] = mdMatch;
-            const parsed = parseLinkSections(inner);
+        // A path may hold brackets, be written in <…> or be followed by a title (#377, #447)
+        for (const link of findMarkdownImageLinks(content)) {
+            const parsed = parseLinkSections(link.alt);
             matches.push({
                 type: "md",
-                fullMatch,
-                index: mdMatch.index,
-                path: rawPath.trim(),
+                fullMatch: link.fullMatch,
+                index: link.index,
+                path: link.path,
+                target: link.target,
                 altText: parsed.rawPrimary.trim(),
                 caption: parsed.caption,
                 existingWidth: parsed.dimensions?.width,

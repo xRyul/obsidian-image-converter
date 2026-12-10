@@ -16,10 +16,10 @@ function makePluginStub(overrides: any = {}) {
       ProcessCurrentNoteresizeModaldesiredLength: 0,
       ProcessCurrentNoteEnlargeOrReduce: 'Always',
       allowLargerFiles: true,
-      revertToOriginalIfLarger: false,
-      minimumCompressionSavingsInKB: 30,
-      selectedConversionPreset: 'None',
-      conversionPresets: [],
+      ProcessCurrentNoteRevertToOriginalIfLarger: false,
+      ProcessCurrentNoteMinimumCompressionSavingsInKB: 30,
+      ProcessAllVaultRevertToOriginalIfLarger: false,
+      ProcessAllVaultMinimumCompressionSavingsInKB: 30,
       ProcessCurrentNoteSkipFormats: '',
       ProcessCurrentNoteskipImagesInTargetFormat: true,
       // All Vault defaults
@@ -189,6 +189,42 @@ describe('BatchImageProcessor orchestration', () => {
     // Only png should be renamed; webp skipped. Assert on target path for robustness.
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
     expect(renameTargets).toEqual(['images/a.webp']);
+  });
+
+  it('4.10b Skip target format (note): when convertTo=jpg, a .jpeg image is JPEG already, so it is not converted again or renamed (#330)', async () => {
+    const imgC = fakeTFile({ path: 'images/c.jpeg' });
+    app.vault.getFiles = vi.fn(() => [note, imgA, imgB, imgC]);
+    app.vault.getAbstractFileByPath = vi.fn((pathArg: string) => [note, imgA, imgB, imgC].find((fileItem) => fileItem.path === pathArg) || null);
+    app.metadataCache.resolvedLinks[note.path] = { [imgA.path]: 1, [imgB.path]: 1, [imgC.path]: 1 };
+
+    plugin.settings.ProcessCurrentNoteconvertTo = 'jpg';
+    plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = true;
+
+    const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
+    await bip.processImagesInNote(note);
+
+    const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
+    expect(renameTargets).toEqual(['images/a.jpg']);
+    expect(imageProcessor.processImage).toHaveBeenCalledTimes(1);
+    expect(imgC.path).toBe('images/c.jpeg');
+  });
+
+  it('4.10c No processing needed (note): when convertTo=jpg with no compression or resize, .jpeg and .jpg images are left alone (#330)', async () => {
+    const imgC = fakeTFile({ path: 'images/c.jpeg' });
+    app.vault.getFiles = vi.fn(() => [note, imgB, imgC]);
+    app.vault.getAbstractFileByPath = vi.fn((pathArg: string) => [note, imgB, imgC].find((fileItem) => fileItem.path === pathArg) || null);
+    app.metadataCache.resolvedLinks[note.path] = { [imgB.path]: 1, [imgC.path]: 1 };
+
+    plugin.settings.ProcessCurrentNoteconvertTo = 'jpg';
+    plugin.settings.ProcessCurrentNotequality = 1;
+    plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = false;
+
+    const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
+    await bip.processImagesInNote(note);
+
+    expect(app.fileManager.renameFile).not.toHaveBeenCalled();
+    expect(imageProcessor.processImage).not.toHaveBeenCalled();
+    expect(imgC.path).toBe('images/c.jpeg');
   });
 });
 

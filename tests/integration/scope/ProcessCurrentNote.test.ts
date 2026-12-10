@@ -81,6 +81,33 @@ describe('ProcessCurrentNote discovery and counts (Phase 7: 9.1–9.8 subset)', 
     expect(Number(processedTextCv)).toBe(0);
   });
 
+  it('Given Convert to JPG and skip images in target format, Then a .jpeg image counts as skipped, as a .jpg does (#330)', async () => {
+    const note = fakeTFile({ path: 'notes/n.md' });
+    const aPng = fakeTFile({ path: 'images/a.png' });
+    const bJpg = fakeTFile({ path: 'images/b.jpg' });
+    const cJpeg = fakeTFile({ path: 'images/c.jpeg' });
+    const vault = fakeVault({ files: [note, aPng, bJpg, cJpeg] }) as any;
+    const app = fakeApp({ vault, metadataCache: { resolvedLinks: { [note.path]: { [aPng.path]: 1, [bJpg.path]: 1, [cJpeg.path]: 1 } } as any } }) as any;
+
+    const plugin = await makePlugin(app as any);
+    (plugin as any).supportedImageFormats = {
+      isSupported: vi.fn((_mime?: string, name?: string) => /\.(png|jpg|jpeg|webp|gif)$/i.test(name || ''))
+    };
+    plugin.settings.ProcessCurrentNoteconvertTo = 'jpg';
+    plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = true;
+    plugin.settings.ProcessCurrentNoteSkipFormats = '';
+    plugin.settings.ProcessCurrentNoteIgnoreFolders = '';
+
+    const processor = { processImagesInNote: vi.fn() } as unknown as BatchImageProcessor;
+    const modal = new ProcessCurrentNote(app as any, plugin as any, note as TFile, processor);
+    await modal.onOpen();
+
+    const totals = ((modal as any).contentEl as HTMLElement).querySelectorAll('.image-counts-display span');
+    expect(Number(totals[1].textContent)).toBe(3);
+    expect(Number(totals[3].textContent)).toBe(1);
+    expect(Number(totals[5].textContent)).toBe(2);
+  });
+
   it('keeps true root files processable when skip folders targets /_attachments/**', async () => {
     const note = fakeTFile({ path: '2025-12-16.md' });
     const rootWebp = fakeTFile({ path: '2025-12-16-1769210898077.webp' });

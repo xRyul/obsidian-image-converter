@@ -7,17 +7,20 @@ export interface ImageAlignmentOptions {
     wrap: boolean;
 }
 
+/** The classes an aligned image and its embed have */
+export const ALIGNMENT_CLASSES: readonly string[] = [
+    'image-position-left',
+    'image-position-center',
+    'image-position-right',
+    'image-wrap',
+    'image-no-wrap',
+    'image-converter-aligned',
+];
+
 export class ImageAlignment extends Component {
     // Pending re-application timeout to handle stale DOM references
     private reapplyTimeout: number | null = null;
-    private static readonly appliedAlignmentClasses = [
-        'image-position-left',
-        'image-position-center',
-        'image-position-right',
-        'image-wrap',
-        'image-no-wrap',
-        'image-converter-aligned',
-    ];
+    private static readonly appliedAlignmentClasses = ALIGNMENT_CLASSES;
 
     constructor(
         private app: App,
@@ -25,6 +28,14 @@ export class ImageAlignment extends Component {
         private imageAlignmentManager: ImageAlignmentManager
     ) {
         super();
+    }
+
+    /** Whether an image or its embed has any of the alignment classes */
+    static hasAlignmentClasses(img: HTMLImageElement): boolean {
+        const embed = img.closest('.image-embed');
+        return ImageAlignment.appliedAlignmentClasses.some((className) =>
+            img.classList.contains(className) || (embed?.classList.contains(className) ?? false)
+        );
     }
 
     private getAlignmentCleanupDocuments(): Document[] {
@@ -70,7 +81,8 @@ export class ImageAlignment extends Component {
      * Schedule re-application of alignments to handle stale DOM references.
      * 
      * Why this approach vs alternatives:
-     * - MutationObserver: Was previously used but disabled due to performance overhead
+     * - ImageAlignmentObserver: aligns an image when it is drawn, not when its saved alignment
+     *   changes, so it does not reach images already drawn
      * - View-mode-change events: Don't capture all DOM recreation scenarios
      * - Fresh DOM refs in context menu: Not possible as menu captures ref at creation time
      * 
@@ -157,50 +169,30 @@ export class ImageAlignment extends Component {
             return;
         }
 
-        // Always apply alignment, do not skip based on current alignment
-        // Parent embed handling
-        const parentEmbed = img.matchParent('.internal-embed.image-embed'); // Use matchParent
+        // The classes go on the image and on its embed. Live Preview wraps an external image in an
+        // .image-embed without .internal-embed, and the CSS lays out the embed, so match any image embed.
+        // Only the classes that differ change: this runs each time an image is drawn, and an unchanged
+        // class attribute costs no style recalculation and wakes no observer
+        const wanted = positionData.position === 'none'
+            ? []
+            : ['image-converter-aligned', `image-position-${positionData.position}`, positionData.wrap ? 'image-wrap' : 'image-no-wrap'];
+        const parentEmbed = img.matchParent('.image-embed');
         if (parentEmbed) {
-            // Remove each class token individually to match DOMTokenList semantics
-            parentEmbed.removeClass('image-position-left');
-            parentEmbed.removeClass('image-position-center');
-            parentEmbed.removeClass('image-position-right');
-            parentEmbed.removeClass('image-wrap');
-            parentEmbed.removeClass('image-no-wrap');
-            parentEmbed.removeClass('image-converter-aligned');
+            ImageAlignment.setAlignmentClasses(parentEmbed, wanted);
+        }
+        ImageAlignment.setAlignmentClasses(img, wanted);
+        // The size saved with the alignment is not applied: the link holds the image's size. The
+        // resizer writes the same size to the link, so the saved one differed only once the link
+        // changed, by hand or with Obsidian's own resize handle, and then it overrode the link
+    }
 
-            if (positionData.position !== 'none') {
-                parentEmbed.addClass(`image-position-${positionData.position}`);
-                parentEmbed.addClass('image-converter-aligned');
-                parentEmbed.addClass(positionData.wrap ? 'image-wrap' : 'image-no-wrap');
+    private static setAlignmentClasses(element: Element, wanted: string[]): void {
+        for (const className of ImageAlignment.appliedAlignmentClasses) {
+            const want = wanted.includes(className);
+            if (element.classList.contains(className) !== want) {
+                element.classList.toggle(className, want);
             }
         }
-
-        // Remove existing alignment classes first
-        img.removeClass('image-position-left');
-        img.removeClass('image-position-center');
-        img.removeClass('image-position-right');
-        img.removeClass('image-wrap');
-        img.removeClass('image-no-wrap');
-        img.removeClass('image-converter-aligned');
-
-        // Re-apply alignment unconditionally
-        if (positionData.position !== 'none') {
-            img.addClass('image-converter-aligned');
-            img.addClass(`image-position-${positionData.position}`);
-            img.addClass(positionData.wrap ? 'image-wrap' : 'image-no-wrap');
-
-            // Ensure width is applied
-            if (positionData.width) {
-                img.setCssStyles({ width: positionData.width });
-            }
-            if (positionData.height) {
-                img.setCssStyles({ height: positionData.height });
-            }
-
-            // console.log("Alignment applied. New classes:", img.className);
-        }
-
     }
 
     /**
@@ -231,8 +223,8 @@ export class ImageAlignment extends Component {
             img.addClass(options.wrap ? 'image-wrap' : 'image-no-wrap');
         }
 
-        // --- Apply Visual Changes to PARENT SPAN ---
-        const parentEmbed = img.matchParent('.internal-embed.image-embed');
+        // --- Apply Visual Changes to PARENT EMBED (internal, or an external image's in Live Preview) ---
+        const parentEmbed = img.matchParent('.image-embed');
         if (parentEmbed) {
             parentEmbed.removeClass('image-position-left');
             parentEmbed.removeClass('image-position-center');

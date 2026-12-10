@@ -1,15 +1,21 @@
 // ProcessSingleImageModal.ts
-import { App, Modal, Notice, TFile, Setting, MarkdownView } from "obsidian";
+import { App, Modal, Notice, TFile, Setting } from "obsidian";
 import ImageConverterPlugin from "./main";
-import { OutputFormat, ResizeMode, EnlargeReduce } from "./ImageConverterSettings";
+import { OutputFormat, ResizeMode, EnlargeReduce } from "./settings/types";
 import { ENCODER_CONFIGS, ImageProcessor } from "./ImageProcessor";
 import { findFfmpegExecutablePath, normalizeExecutablePath } from "./utils/ffmpegPath";
 import { addInfoIcon } from "./utils/settingInfo";
-import { getRevertPolicy, getSelectedConversionPreset, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { renderRevertToOriginalSettings } from "./utils/revertToOriginalSettings";
 import { refreshImageInView } from "./utils/refreshImageInView";
+import { processedImageName } from "./utils/imageExtension";
 
+/**
+ * What the "Process image" window remembers between images. It is the window's own: no preset
+ * reads or changes it. Only the pngquant and FFmpeg paths and the detected encoder, which describe
+ * this computer and not the image, are shared with the plugin settings.
+ */
 export interface SingleImageModalSettings {
-    conversionPresetName: string;
     outputFormat: OutputFormat;
     quality: number;
     colorDepth: number;
@@ -25,6 +31,8 @@ export interface SingleImageModalSettings {
     ffmpegCrf: number;
     ffmpegPreset: string;
     detectedEncoder?: string;
+    revertToOriginalIfLarger: boolean;
+    minimumCompressionSavingsInKB: number;
 }
 
 export class ProcessSingleImageModal extends Modal {
@@ -36,6 +44,7 @@ export class ProcessSingleImageModal extends Modal {
     // --- Dedicated containers for each section ---
     private conversionSettingsContainer!: HTMLDivElement;
     private resizeSettingsContainer!: HTMLDivElement;
+    private revertSettingsContainer!: HTMLDivElement;
     private buttonContainer!: HTMLDivElement;
 
     constructor(app: App, private plugin: ImageConverterPlugin, file: TFile) {
@@ -46,33 +55,35 @@ export class ProcessSingleImageModal extends Modal {
     }
 
     private loadModalSettings(): SingleImageModalSettings {
-        const savedSettings = this.plugin.settings.singleImageModalSettings;
-
-        if (savedSettings) {
-            return { ...savedSettings };
-        }
-
-        const avifPreset = this.plugin.settings.conversionPresets.find(preset => preset.outputFormat === "AVIF");
-        const pngQuantPreset = this.plugin.settings.conversionPresets.find(preset => preset.outputFormat === "PNGQUANT");
-
-        return {
-            conversionPresetName: this.plugin.settings.selectedConversionPreset,
-            outputFormat: this.plugin.settings.outputFormat,
-            quality: this.plugin.settings.quality,
-            colorDepth: this.plugin.settings.colorDepth,
-            resizeMode: this.plugin.settings.resizeMode,
-            desiredWidth: this.plugin.settings.desiredWidth,
-            desiredHeight: this.plugin.settings.desiredHeight,
-            desiredLongestEdge: this.plugin.settings.desiredLongestEdge,
-            enlargeOrReduce: this.plugin.settings.enlargeOrReduce,
-            allowLargerFiles: this.plugin.settings.allowLargerFiles,
-            pngquantExecutablePath: pngQuantPreset?.pngquantExecutablePath || "",
-            pngquantQuality: pngQuantPreset?.pngquantQuality || "",
-            ffmpegExecutablePath: avifPreset?.ffmpegExecutablePath || this.plugin.settings.ffmpegExecutablePath || "",
-            ffmpegCrf: avifPreset?.ffmpegCrf !== undefined ? avifPreset.ffmpegCrf : (this.plugin.settings.ffmpegCrf !== undefined ? this.plugin.settings.ffmpegCrf : 23),
-            ffmpegPreset: avifPreset?.ffmpegPreset || this.plugin.settings.ffmpegPreset || "medium",
-            detectedEncoder: avifPreset?.detectedEncoder || this.plugin.settings.detectedEncoder,
+        const { settings } = this.plugin;
+        const startingValues: SingleImageModalSettings = {
+            outputFormat: settings.outputFormat,
+            quality: settings.quality,
+            colorDepth: settings.colorDepth,
+            resizeMode: settings.resizeMode,
+            desiredWidth: settings.desiredWidth,
+            desiredHeight: settings.desiredHeight,
+            desiredLongestEdge: settings.desiredLongestEdge,
+            enlargeOrReduce: settings.enlargeOrReduce,
+            allowLargerFiles: settings.allowLargerFiles,
+            pngquantExecutablePath: settings.pngquantExecutablePath || "",
+            pngquantQuality: settings.pngquantQuality || "",
+            ffmpegExecutablePath: settings.ffmpegExecutablePath || "",
+            ffmpegCrf: settings.ffmpegCrf ?? 23,
+            ffmpegPreset: settings.ffmpegPreset || "medium",
+            detectedEncoder: settings.detectedEncoder,
+            revertToOriginalIfLarger: settings.revertToOriginalIfLarger,
+            minimumCompressionSavingsInKB: settings.minimumCompressionSavingsInKB,
         };
+
+        // A value the window has not saved yet keeps its starting value
+        const loaded: SingleImageModalSettings & { conversionPresetName?: string } = {
+            ...startingValues,
+            ...settings.singleImageModalSettings,
+        };
+        // Older versions named a conversion preset here, and changed it from the window
+        delete loaded.conversionPresetName;
+        return loaded;
     }
 
     private saveModalSettings() {
@@ -92,18 +103,11 @@ export class ProcessSingleImageModal extends Modal {
         this.contentEl.empty();
         this.contentEl.addClass("process-single-image-modal");
 
+        // Styled in styles.css (.process-single-image-modal > .preview-image-container)
         this.previewContainer = this.contentEl.createDiv("preview-image-container");
-        this.previewContainer.setCssStyles({
-            border: "1px solid #ccc",
-            padding: "10px",
-            margin: "1em 0",
-            textAlign: "center",
-            maxHeight: "400px",
-            overflowY: "auto",
-            overflowX: "hidden",
-        });
         this.conversionSettingsContainer = this.contentEl.createDiv("conversion-settings-container");
         this.resizeSettingsContainer = this.contentEl.createDiv("resize-settings-container");
+        this.revertSettingsContainer = this.contentEl.createDiv("revert-settings-container");
         this.buttonContainer = this.contentEl.createDiv("process-single-image-modal-buttons");
 
         const windowWidth = window.innerWidth;
@@ -119,16 +123,11 @@ export class ProcessSingleImageModal extends Modal {
     private renderSettings() {
         this.renderConversionSettings();
         this.renderResizeSettings();
+        this.renderRevertSettings();
     }
 
     private renderConversionSettings() {
         this.conversionSettingsContainer.empty();
-
-        const currentPreset = this.plugin.getPresetByName(
-            this.modalSettings.conversionPresetName,
-            this.plugin.settings.conversionPresets,
-            "Conversion"
-        );
 
         new Setting(this.conversionSettingsContainer)
             .setName("Output Format")
@@ -165,7 +164,6 @@ export class ProcessSingleImageModal extends Modal {
                 .addSlider(slider => {
                     slider.setLimits(1, 100, 1)
                         .setValue(this.modalSettings.quality)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             this.modalSettings.quality = value;
                             await this.generatePreview(); // Regenerate preview (conditional)
@@ -179,7 +177,6 @@ export class ProcessSingleImageModal extends Modal {
                 .addSlider(slider => {
                     slider.setLimits(0, 1, 0.1)
                         .setValue(this.modalSettings.colorDepth)
-                        .setDynamicTooltip()
                         .onChange(async (value) => {
                             this.modalSettings.colorDepth = value;
                             await this.generatePreview(); // Regenerate preview (conditional)
@@ -194,10 +191,8 @@ export class ProcessSingleImageModal extends Modal {
                 .addText(text => {
                     text.setValue(this.modalSettings.pngquantExecutablePath)
                         .onChange(async value => {
-                            if (currentPreset) {
-                                currentPreset.pngquantExecutablePath = value;
-                            }
                             this.modalSettings.pngquantExecutablePath = value;
+                            this.plugin.settings.pngquantExecutablePath = value;
                             // NO PREVIEW for pngquant
                         });
                     text.inputEl.setAttr('spellcheck', 'false');
@@ -238,13 +233,13 @@ export class ProcessSingleImageModal extends Modal {
             ];
 
             const buildEncoderDesc = (prefix: string, encoderLabel: string, suffix: string): DocumentFragment => {
-                const fragment = document.createDocumentFragment();
-                const prefixSpan = document.createElement("span");
+                const fragment = createFragment();
+                const prefixSpan = createSpan();
                 prefixSpan.textContent = prefix;
-                const encoderSpan = document.createElement("span");
+                const encoderSpan = createSpan();
                 encoderSpan.textContent = encoderLabel;
                 encoderSpan.className = "image-converter-encoder-highlight";
-                const suffixSpan = document.createElement("span");
+                const suffixSpan = createSpan();
                 suffixSpan.textContent = suffix;
                 fragment.append(prefixSpan, encoderSpan, suffixSpan);
                 return fragment;
@@ -285,7 +280,7 @@ export class ProcessSingleImageModal extends Modal {
                     presetSetting.setDesc(`Encoding preset for ${encoder} (speed vs. compression).`);
                     presetSelectEl.innerHTML = "";
                     encoderInfo.presetNames.forEach(presetName => {
-                        const option = document.createElement("option");
+                        const option = createEl("option");
                         option.value = presetName;
                         option.text = presetName;
                         presetSelectEl?.appendChild(option);
@@ -318,7 +313,7 @@ export class ProcessSingleImageModal extends Modal {
                     presetSetting.setDesc("Encoding preset (speed vs. compression).");
                     presetSelectEl.innerHTML = "";
                     defaultPresetNames.forEach(presetName => {
-                        const option = document.createElement("option");
+                        const option = createEl("option");
                         option.value = presetName;
                         option.text = presetName;
                         presetSelectEl?.appendChild(option);
@@ -329,9 +324,6 @@ export class ProcessSingleImageModal extends Modal {
 
             const updateFfmpegPath = (value: string) => {
                 const normalizedPath = normalizeExecutablePath(value);
-                if (currentPreset) {
-                    currentPreset.ffmpegExecutablePath = normalizedPath;
-                }
                 this.modalSettings.ffmpegExecutablePath = normalizedPath;
                 this.plugin.settings.ffmpegExecutablePath = normalizedPath;
                 if (ffmpegPathInput && ffmpegPathInput.value !== normalizedPath) {
@@ -404,9 +396,6 @@ export class ProcessSingleImageModal extends Modal {
                                     new Notice(`✓ Working encoder: ${encoder}${platformHint}`, 5000);
 
                                     this.modalSettings.detectedEncoder = encoder;
-                                    if (currentPreset) {
-                                        currentPreset.detectedEncoder = encoder;
-                                    }
                                     this.plugin.settings.detectedEncoder = encoder;
                                     void this.plugin.saveSettings();
 
@@ -448,14 +437,9 @@ export class ProcessSingleImageModal extends Modal {
                             const encoderInfo = encoder ? ENCODER_CONFIGS[encoder] : undefined;
                             const clampedCrf = encoderInfo ? Math.max(encoderInfo.crfMin, Math.min(encoderInfo.crfMax, parsedValue)) : parsedValue;
                             this.modalSettings.ffmpegCrf = clampedCrf;
-                            if (currentPreset) {
-                                currentPreset.ffmpegCrf = clampedCrf;
-                            }
-                            this.plugin.settings.ffmpegCrf = clampedCrf;
                             if (clampedCrf !== parsedValue) {
                                 text.setValue(clampedCrf.toString());
                             }
-                            void this.plugin.saveSettings();
                         });
                     text.inputEl.setAttr('spellcheck', 'false');
                     crfTextInput = text.inputEl;
@@ -474,11 +458,6 @@ export class ProcessSingleImageModal extends Modal {
                     dropdown.setValue(this.modalSettings.ffmpegPreset || "medium");
                     dropdown.onChange(value => {
                         this.modalSettings.ffmpegPreset = value;
-                        if (currentPreset) {
-                            currentPreset.ffmpegPreset = value;
-                        }
-                        this.plugin.settings.ffmpegPreset = value;
-                        void this.plugin.saveSettings();
                     });
                     presetSelectEl = dropdown.selectEl;
                 });
@@ -488,15 +467,6 @@ export class ProcessSingleImageModal extends Modal {
                 updateEncoderConfig(cachedEncoder);
             } else {
                 resetEncoderUi();
-            }
-
-            if (currentPreset) {
-                currentPreset.ffmpegExecutablePath = this.modalSettings.ffmpegExecutablePath;
-                currentPreset.ffmpegCrf = this.modalSettings.ffmpegCrf;
-                currentPreset.ffmpegPreset = this.modalSettings.ffmpegPreset;
-                if (this.modalSettings.detectedEncoder) {
-                    currentPreset.detectedEncoder = this.modalSettings.detectedEncoder;
-                }
             }
         }
     }
@@ -595,6 +565,13 @@ export class ProcessSingleImageModal extends Modal {
         }
     }
 
+    /** "Revert to original if larger" for this window, apart from the one of the drop/paste presets. */
+    private renderRevertSettings() {
+        renderRevertToOriginalSettings(this.revertSettingsContainer, this.modalSettings, (values) => {
+            Object.assign(this.modalSettings, values);
+        });
+    }
+
     private renderActionButtons() {
         this.buttonContainer.empty();
         new Setting(this.buttonContainer)
@@ -646,18 +623,11 @@ export class ProcessSingleImageModal extends Modal {
             const blob = new Blob([processedImageBuffer], { type: `image/${this.modalSettings.outputFormat.toLowerCase()}` });
             this.previewImageUrl = URL.createObjectURL(blob);
 
-            const img = this.previewContainer.createEl("img", {
+            this.previewContainer.createEl("img", {
                 attr: {
                     src: this.previewImageUrl,
                 },
                 cls: "preview-image",
-            });
-            img.setCssStyles({
-                maxWidth: "100%",
-                maxHeight: "350px",
-                height: "auto",
-                display: "block",
-                margin: "0 auto",
             });
 
             loadingEl.remove();
@@ -674,33 +644,15 @@ export class ProcessSingleImageModal extends Modal {
             const imageFile = new File([fileBuffer], this.imageFile.name, { type: this.imageFile.extension ? `image/${this.imageFile.extension}` : 'application/octet-stream' });
 
             const destinationPath: string = this.imageFile.parent?.path || "";
-            let newFilename: string = (this.modalSettings.outputFormat === "NONE" || this.modalSettings.outputFormat === "ORIGINAL")
-                ? this.imageFile.name
-                : `${this.imageFile.name.substring(0, this.imageFile.name.lastIndexOf("."))}.${this.modalSettings.outputFormat.toLowerCase()}`;
-
-            //  Handle PNGQuant extension
-            if (this.modalSettings.outputFormat === "PNGQUANT") {
-                newFilename = `${this.imageFile.name.substring(0, this.imageFile.name.lastIndexOf("."))}.png`; // Force .png
-            }
+            // The name changes only with the format: a .jpeg image saved as JPEG keeps its name.
+            // pngquant writes PNG, so it gives .png.
+            const newFilename = processedImageName(this.imageFile.name, this.imageFile.extension, this.modalSettings.outputFormat);
 
             const fullPath: string = this.plugin.folderAndFilenameManagement.combinePath(destinationPath, newFilename);
-
-            // Get Conversion Preset
-            const conversionPreset = this.plugin.getPresetByName(
-                this.modalSettings.conversionPresetName,
-                this.plugin.settings.conversionPresets,
-                "Conversion"
-            );
 
             // Skip if the conversion is not needed
             if (this.modalSettings.outputFormat === "NONE" && this.modalSettings.resizeMode === "None") {
                 new Notice(`No processing needed for "${this.imageFile.name}".`, 1000);
-                this.close();
-                return;
-            }
-
-            if (conversionPreset && this.plugin.folderAndFilenameManagement.shouldSkipConversion(this.imageFile.name, conversionPreset)) {
-                new Notice(`Skipped conversion of image "${this.imageFile.name}" due to skip pattern match in the conversion preset.`, 2000);
                 this.close();
                 return;
             }
@@ -766,10 +718,8 @@ export class ProcessSingleImageModal extends Modal {
 
             // --- File Creation/Replacement ---
             // The file stays as it is when the image was not converted, or when the
-            // conversion saves less than the minimum savings. The dialog has no
-            // preset of its own, so the conversion preset that is selected in the
-            // settings decides.
-            const revertPolicy = getRevertPolicy(this.plugin.settings, getSelectedConversionPreset(this.plugin.settings));
+            // conversion saves less than the minimum savings this window asks for.
+            const revertPolicy = getRevertPolicy(this.modalSettings);
             const keepReason = reasonToKeepOriginal(originalSize, processedImageBuffer, this.modalSettings.outputFormat, revertPolicy);
 
             if (keepReason === "notConverted") {
@@ -778,24 +728,30 @@ export class ProcessSingleImageModal extends Modal {
                 return;
             }
 
-            let keptOriginal = false;
             if (keepReason === "smallSaving") {
                 this.plugin.showSizeComparisonNotification(originalSize, processedImageBuffer.byteLength);
                 new Notice(`Using original image for "${this.imageFile.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`, 1000);
                 // The file keeps its name and its content, so the link in the note stays as it is.
-                keptOriginal = true;
             } else if (processedImageBuffer) {
                 this.plugin.showSizeComparisonNotification(originalSize, processedImageBuffer.byteLength);
 
                 // Check if the file needs renaming *before* modifying it
                 if (this.imageFile.path !== fullPath) {
+                    const originalPath = this.imageFile.path;
                     // File needs to be renamed. Use renameFile for atomic operation.
                     await this.app.fileManager.renameFile(this.imageFile, fullPath);
                     // Get a reference to the *renamed* file.
                     const renamedFile = this.app.vault.getAbstractFileByPath(fullPath);
                     if (renamedFile instanceof TFile) {
                         // Now modify the *renamed* file.
-                        await this.app.vault.modifyBinary(renamedFile, processedImageBuffer);
+                        try {
+                            await this.app.vault.modifyBinary(renamedFile, processedImageBuffer);
+                        } catch (writeError) {
+                            // The file has the new name and still its old data, as a.webp holding a
+                            // PNG. It gets its old name back, as in the batch windows.
+                            await this.giveNameBack(renamedFile, originalPath);
+                            throw writeError;
+                        }
                     } else {
                         new Notice(`Error: Could not find renamed file at ${fullPath}`);
                         return; // Exit if rename failed
@@ -807,25 +763,10 @@ export class ProcessSingleImageModal extends Modal {
 
             } // If there is no `processedImageBuffer` then only rename happened, so do nothing.
 
-
-            // --- Update Link in Active Note ---
-            const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-            if (activeView && !keptOriginal) {
-                const { editor } = activeView;
-                const fileContent = editor.getValue();
-
-                const escapedOriginalName = this.imageFile.name.replace(/[[\]]/g, '\\$&');
-                const linkRegex = new RegExp(`!\\[\\[${escapedOriginalName}(?:\\|[^\\]]+)?\\]\\[\\]|!\\[.*?\\]\\((${escapedOriginalName})(?:\\?[^)]*)?\\)`, 'g');
-
-                // Use the new filename for the link
-                const newLinkText = `![[${newFilename}]]`;
-
-                const newContent = fileContent.replace(linkRegex, newLinkText);
-                if (newContent !== fileContent) {
-                    editor.setValue(newContent);
-                    new Notice(`Link updated in "${activeView.file?.name}"`, 1000);
-                }
-            }
+            // The links to the image are left to Obsidian. An image that keeps its name needs none
+            // changed. A new name, from a new format, goes into every link to it through
+            // renameFile above, as the user's "Automatically update internal links" says: each
+            // link keeps its own form, Markdown or wikilink, with its caption and size (#432).
 
             try {
                 this.refreshActiveNote();
@@ -843,6 +784,20 @@ export class ProcessSingleImageModal extends Modal {
                 `Failed to process image "${this.imageFile.name}" (target: ${this.modalSettings.outputFormat}): ${this.getErrorMessage(error)}`,
                 2000
             );
+        }
+    }
+
+    /**
+     * Gives an image its old name back after the converted image could not be written over it. When
+     * that fails too, a notice says which file holds the original image.
+     */
+    private async giveNameBack(file: TFile, originalPath: string): Promise<void> {
+        try {
+            await this.app.fileManager.renameFile(file, originalPath);
+        } catch (renameError) {
+            console.error("Could not give the image its old name back:", renameError);
+            const originalName = originalPath.split("/").pop() ?? originalPath;
+            new Notice(`"${file.path}" still holds the original image. Rename it to "${originalName}" so that its name matches its format.`);
         }
     }
 

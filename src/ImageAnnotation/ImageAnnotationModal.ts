@@ -15,7 +15,7 @@ import {
     ActiveSelection,
     Path,
 } from 'fabric';
-import { ConfirmDialog } from '../ImageConverterSettings';
+import { ConfirmDialog } from '../settings/modals/ConfirmDialog';
 import ImageConverterPlugin from '../main';
 import { ToolMode, ToolPreset, BlendMode, BRUSH_SIZES, BRUSH_OPACITIES, DrawingBrushWithComposite } from './types';
 import { hexToRgba, rgbaToHex, rgbaToHexWithAlpha, analyzeImageColors, updateRgbaOpacity } from './utils/colorUtils';
@@ -23,6 +23,9 @@ import { HistoryManager, ViewportManager, LayerManager, ToolManager, BackgroundM
 import { ToolbarBuilder, ToolbarCallbacks } from './ui';
 import { ImageExporter } from './export/ImageExporter';
 import { MosaicImage, MosaicTool, isMosaicImage } from './tools/MosaicTool';
+
+// The modal's X: .modal-close-button in older Obsidian, .modal-header-button in newer ones (1.15)
+const MODAL_CLOSE_BUTTON = '.modal-close-button, .modal-header-button';
 
 type FabricObjectWithHistoryFlag = FabricObject & {
     excludeFromHistory?: boolean;
@@ -62,7 +65,8 @@ export class ImageAnnotationModal extends Modal {
 
     // Event handlers
     private boundKeyDownHandler!: (e: KeyboardEvent) => void;
-    private boundKeyUpHandler!: (e: KeyboardEvent) => void;
+    private boundPanKeyDownHandler!: (e: KeyboardEvent) => void;
+    private boundPanKeyUpHandler!: (e: KeyboardEvent) => void;
 
     constructor(
         app: App,
@@ -82,15 +86,16 @@ export class ImageAnnotationModal extends Modal {
 
     private setupEventHandlers(): void {
         this.boundKeyDownHandler = (e: KeyboardEvent): void => { this.handleKeyDown(e); };
-        this.boundKeyUpHandler = (e: KeyboardEvent): void => { this.handleKeyUp(e); };
+        this.boundPanKeyDownHandler = (e: KeyboardEvent): void => { this.handlePanKeyDown(e); };
+        this.boundPanKeyUpHandler = (e: KeyboardEvent): void => { this.handlePanKeyUp(e); };
         this.scope = new Scope();
         this.registerShortcuts();
         this.preventDefaultHandlers();
     }
 
     private setupCloseButton(): void {
-        const closeButton = this.modalEl.querySelector('.modal-close-button');
-        if (closeButton instanceof HTMLElement) {
+        const closeButton = this.modalEl.querySelector(MODAL_CLOSE_BUTTON);
+        if (closeButton?.instanceOf(HTMLElement)) {
             this.componentContainer.registerDomEvent(closeButton, 'click', (e: MouseEvent) => {
                 e.stopPropagation();
                 this.close();
@@ -327,7 +332,7 @@ export class ImageAnnotationModal extends Modal {
 
         // Show/hide preset buttons
         const presetContainer = this.modalEl.querySelector('.image-converter-annotation-tool-preset-buttons');
-        if (presetContainer instanceof HTMLElement) {
+        if (presetContainer?.instanceOf(HTMLElement)) {
             presetContainer.toggleClass('is-hidden', tool === ToolMode.NONE || tool === ToolMode.MOSAIC);
             this.updatePresetButtons();
         }
@@ -525,13 +530,6 @@ export class ImageAnnotationModal extends Modal {
     }
 
     private handleKeyDown(e: KeyboardEvent): void {
-        const activeObject = this.canvas?.getActiveObject();
-        if (activeObject instanceof IText && activeObject.isEditing) {
-            if (e.code === 'Space') return;
-        }
-
-        if (this.viewportManager.handleKeyDown(e)) return;
-
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
             e.preventDefault();
             e.stopPropagation();
@@ -543,12 +541,14 @@ export class ImageAnnotationModal extends Modal {
         }
     }
 
-    private handleKeyUp(e: KeyboardEvent): void {
-        const activeObject = this.canvas?.getActiveObject();
-        if (activeObject instanceof IText && activeObject.isEditing) {
-            if (e.code === 'Space') return;
-        }
+    // Space pans while held, except while a text box is being edited, where it types a space
+    private handlePanKeyDown(e: KeyboardEvent): void {
+        if (this.isTextEditing()) return;
+        this.viewportManager.handleKeyDown(e);
+    }
 
+    private handlePanKeyUp(e: KeyboardEvent): void {
+        if (this.isTextEditing()) return;
         this.viewportManager.handleKeyUp(e);
     }
 
@@ -707,8 +707,12 @@ export class ImageAnnotationModal extends Modal {
 
         // Keyboard handlers
         const modalDocument = this.modalEl.doc ?? this.modalEl.ownerDocument;
+        // Space is caught on its way down to the focused element. The modal stops key events from its
+        // own controls, so Space would never bubble up to the document while one of them has focus, as
+        // the Draw button does when the modal opens.
+        this.componentContainer.registerDomEvent(modalDocument, 'keydown', this.boundPanKeyDownHandler, true);
+        this.componentContainer.registerDomEvent(modalDocument, 'keyup', this.boundPanKeyUpHandler, true);
         this.componentContainer.registerDomEvent(modalDocument, 'keydown', this.boundKeyDownHandler);
-        this.componentContainer.registerDomEvent(modalDocument, 'keyup', this.boundKeyUpHandler);
 
         // Periodic state check
         const textEditingInterval = window.setInterval(() => {
@@ -732,8 +736,8 @@ export class ImageAnnotationModal extends Modal {
                 target.tagName.toLowerCase() === 'canvas' ||
                 target.closest('.image-converter-annotation-tool-annotation-toolbar') !== null ||
                 target.closest('.image-converter-annotation-tool-color-picker-wrapper') !== null ||
-                target.closest('.modal-close-button') !== null ||
-                target.hasClass('modal-close-button')
+                target.closest(MODAL_CLOSE_BUTTON) !== null ||
+                target.closest('.modal-resize-handle') !== null
             );
         };
 

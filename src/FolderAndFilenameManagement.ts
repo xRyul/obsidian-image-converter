@@ -1,20 +1,132 @@
 // FolderAndFilenameManagement.ts
 import { TFile, TFolder, App, normalizePath, Notice, FileSystemAdapter, Platform } from "obsidian";
 // Required for path manipulation; Obsidian runs on Electron with Node.js support
-import * as path from 'path';
+import { joinVaultPath, vaultBasename, vaultDirname } from "./utils/vaultPath";
 import {
     ImageConverterSettings,
     FolderPreset,
     FilenamePreset,
     ConversionPreset,
-} from "./ImageConverterSettings";
-import { VariableProcessor, VariableContext } from "./VariableProcessor";
+} from "./settings/types";
+import { VariableProcessor, VariableContext, COUNTER_PATTERN } from "./VariableProcessor";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { getVaultConfigString } from "./utils/vaultConfig";
+import { extensionForFormat } from "./utils/imageExtension";
 
 const WINDOWS_MAX_PATH = 260;
 
+/** A piece of a folder path or file name, as a preset's card shows it. */
+export interface PreviewPart {
+    text: string;
+    /** What the piece came from, such as `{notename}`, when it changes from image to image or note to note. */
+    source?: string;
+}
+
+/** The folder a folder preset saves to, in pieces (none for the vault root), or why it has none. */
+export type FolderPresetPreview = { parts: PreviewPart[] } | { error: string };
+
+/**
+ * The name a filename preset gives an image, in pieces, and the extension the conversion preset
+ * gives it, or why it has none. `keptOriginal` says the image matched the preset's skip patterns.
+ */
+export type FilenamePresetPreview =
+    | { parts: PreviewPart[]; extension: string; keptOriginal?: boolean }
+    | { error: string };
+
+const NOTE_FOLDER_SOURCE = "the note's folder";
+
+/** Where a folder template starts: the vault root (a custom folder) or the note's folder (a subfolder). */
+export type FolderTemplateBase = "vault" | "note";
+
+/**
+ * Why a "." or ".." folder in a folder template is refused: saving cleans them out of the path
+ * instead of following them, so "../images" would save to "images" in the vault root.
+ */
+function dotFolderErrors(template: string, base: FolderTemplateBase): string[] {
+    const dots = new Set(splitTemplatePath(template)
+        .map(segment => segment.trim())
+        .filter(segment => segment === "." || segment === ".."));
+    return [...dots].map(dot => {
+        if (base === "note") {
+            return dot === ".."
+                ? `Cannot use ".." in a subfolder template. For a folder above the note, use a custom folder with {directory:N}.`
+                : `Cannot use "." in a subfolder template - it starts at the note's folder already.`;
+        }
+        return dot === ".."
+            ? `Cannot use ".." in a folder template - it starts at the vault root. For a folder above the note, use {directory:N}.`
+            : `Cannot use "." in a folder template - it starts at the vault root. For the note's folder, use {directory}.`;
+    });
+}
+
+/** Whether a template has `{counter:N}`. */
+export function hasCounter(template: string): boolean {
+    // search() ignores the pattern's lastIndex, which test() and exec() would carry over
+    return template.search(COUNTER_PATTERN) !== -1;
+}
+
+/**
+ * Why `{counter:N}` is refused in a folder template: it numbers the images that have one name in
+ * one folder, and a folder template is worked out before there is a folder to count in.
+ */
+function counterFolderErrors(template: string): string[] {
+    const tokens = new Set([...template.matchAll(COUNTER_PATTERN)].map(([token]) => token));
+    return [...tokens].map(token => `Cannot use ${token} in a folder template - it numbers the images in a folder. Use it in the filename template.`);
+}
+
+/** A folder template's errors: those of its variables, any "." or ".." folder in it, and any {counter:N}. */
+export function validateFolderTemplate(
+    variableProcessor: VariableProcessor,
+    template: string,
+    context: VariableContext,
+    base: FolderTemplateBase
+): { valid: boolean; errors: string[] } {
+    const errors = [
+        ...variableProcessor.validateTemplate(template, context).errors,
+        ...dotFolderErrors(template, base),
+        ...counterFolderErrors(template),
+    ];
+    return { valid: errors.length === 0, errors };
+}
+
+/** Splits a folder template at its slashes, except those inside a variable such as `{date:YYYY/MM}`. */
+function splitTemplatePath(template: string): string[] {
+    const segments: string[] = [];
+    let depth = 0;
+    let current = "";
+    for (const char of template) {
+        if (char === "{") depth++;
+        else if (char === "}" && depth > 0) depth--;
+        if (char === "/" && depth === 0) {
+            segments.push(current);
+            current = "";
+        } else {
+            current += char;
+        }
+    }
+    segments.push(current);
+    return segments.filter(segment => segment.trim() !== "");
+}
+
+/** A folder path as one plain piece, or no pieces for the vault root. */
+function plainParts(folder: string): PreviewPart[] {
+    const normalized = normalizePath(folder);
+    return normalized === "" || normalized === "/" ? [] : [{ text: normalized }];
+}
+
+/** A file's path without its extension, in lower case, to compare names whatever their format. */
+function nameKey(file: TFile): string {
+    const path = file.extension ? file.path.slice(0, -(file.extension.length + 1)) : file.path;
+    return path.toLowerCase();
+}
+
 export class FolderAndFilenameManagement {
+    /**
+     * The names `{counter:N}` gave images that are still being saved, as {@link nameKey} writes
+     * them. Images dropped or pasted together are saved at the same time, and each must take a
+     * number of its own before any of them is in the vault.
+     */
+    private readonly pendingCounterNames = new Set<string>();
+
     constructor(
         private app: App,
         private settings: ImageConverterSettings,
@@ -40,7 +152,7 @@ export class FolderAndFilenameManagement {
         
         // Validate folder template if it's a custom template
         if (selectedFolderPreset?.type === "CUSTOM" && selectedFolderPreset.customTemplate) {
-            const folderValidation = this.variableProcessor.validateTemplate(selectedFolderPreset.customTemplate, context);
+            const folderValidation = this.validateFolderTemplate(selectedFolderPreset.customTemplate, context, "vault");
             if (!folderValidation.valid) {
                 new Notice(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
                 throw new Error(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
@@ -49,7 +161,7 @@ export class FolderAndFilenameManagement {
 
         // Validate subfolder template if using SUBFOLDER type
         if (selectedFolderPreset?.type === "SUBFOLDER" && this.settings.subfolderTemplate) {
-            const subfolderValidation = this.variableProcessor.validateTemplate(this.settings.subfolderTemplate, context);
+            const subfolderValidation = this.validateFolderTemplate(this.settings.subfolderTemplate, context, "note");
             if (!subfolderValidation.valid) {
                 new Notice(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
                 throw new Error(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
@@ -66,13 +178,22 @@ export class FolderAndFilenameManagement {
         }
     }
 
+    /** A folder template's errors: those of its variables, and any "." or ".." folder in it. */
+    validateFolderTemplate(
+        template: string,
+        context: VariableContext,
+        base: FolderTemplateBase
+    ): { valid: boolean; errors: string[] } {
+        return validateFolderTemplate(this.variableProcessor, template, context, base);
+    }
+
     async determineDestination(
         file: File,
         activeFile: TFile,
         selectedConversionPreset: ConversionPreset,
         selectedFilenamePreset: FilenamePreset,
         selectedFolderPreset: FolderPreset
-    ): Promise<{ destinationPath: string; newFilename: string }> {
+    ): Promise<{ destinationPath: string; newFilename: string; counterName?: string }> {
         // Step 0: Validate templates before processing
         this.validateTemplates(file, activeFile, selectedFilenamePreset, selectedFolderPreset);
 
@@ -86,40 +207,154 @@ export class FolderAndFilenameManagement {
 
         let newFilename: string;
         let shouldSkipRename = false;
+        let counterName: string | undefined;
 
         // Step 2: Handle filename generation based on whether we should skip renaming
         if (selectedFilenamePreset && this.shouldSkipRename(file.name, selectedFilenamePreset)) {
             // Skip rename case - use the original name without extension
-            newFilename = file.name.substring(0, file.name.lastIndexOf('.'));
+            newFilename = this.originalName(file);
             shouldSkipRename = true; // Set the flag
 
         } else {
             // Normal case - generate a new filename according to preset
-            newFilename = await this.generateNewFilename(
+            ({ name: newFilename, counterName } = await this.generateFilename(
                 selectedFilenamePreset,
                 file,
-                activeFile
-            );
+                activeFile,
+                destinationDir
+            ));
         }
 
-        // Apply conflict resolution (only if NOT skipping rename)
-        if (!shouldSkipRename) {
-            newFilename = await this.handleNameConflicts(
-                destinationDir,
-                newFilename,
-                selectedFilenamePreset?.conflictResolution || "reuse"
-            );
+        try {
+            // Apply conflict resolution (only if NOT skipping rename)
+            if (!shouldSkipRename) {
+                newFilename = await this.handleNameConflicts(
+                    destinationDir,
+                    newFilename,
+                    selectedFilenamePreset?.conflictResolution || "reuse"
+                );
+            }
+
+            // Step 3: Add the appropriate file extension based on conversion settings
+            newFilename = this.addCorrectExtension(newFilename, file, selectedConversionPreset);
+        } catch (error) {
+            // The caller gets no name to free when this fails, so it is freed here
+            if (counterName) this.releaseCounterName(counterName);
+            throw error;
         }
 
-        // Step 3: Add the appropriate file extension based on conversion settings
-        newFilename = this.addCorrectExtension(newFilename, file, selectedConversionPreset);
 
-
-        // Step 4: Return both the destination path and final filename
+        // Step 4: Return both the destination path and final filename, and the name {counter:N}
+        // reserved, which the caller frees with releaseCounterName once the image is saved or has failed
         return {
             destinationPath: destinationDir,
-            newFilename
+            newFilename,
+            ...(counterName ? { counterName } : {}),
         };
+    }
+
+    /** Frees a name {@link determineDestination} reserved for `{counter:N}`, once its image is saved or has failed. */
+    releaseCounterName(name: string): void {
+        this.pendingCounterNames.delete(name);
+    }
+
+    /**
+     * The number `{counter:N}` gives an image that the filename template names in `folder`: one
+     * more than the highest number a file there has in that place of the name. So each name counts
+     * from 1, the count goes on after Obsidian restarts, and a deleted image's number is not given
+     * again while higher ones are there. Names are compared without their extension, so an image
+     * converted to another format goes on from the others, and names reserved for images still
+     * being saved count as taken. Nothing changes: the settings call it to show the next name.
+     * Undefined for a template without `{counter:N}`.
+     */
+    async nextCounter(template: string, context: VariableContext, folder: string): Promise<number | undefined> {
+        if (!hasCounter(template)) return undefined;
+        return (await this.counterName(template, context, folder)).counter;
+    }
+
+    /**
+     * The number {@link nextCounter} gives in the folder a folder preset saves the image to, the
+     * selected one by default, worked out as the preset's card does, without changing the vault.
+     * For the settings and the drop dialog, which show the name before there is an image to save.
+     */
+    async previewCounter(template: string, context: VariableContext, folderPreset?: FolderPreset): Promise<number | undefined> {
+        if (!hasCounter(template)) return undefined;
+        const preset = folderPreset ?? this.settings.folderPresets.find(folder => folder.name === this.settings.selectedFolderPreset);
+        if (!preset) return undefined;
+        const preview = await this.previewDestinationDirectory(preset, context.file, context.activeFile);
+        if ("error" in preview) return undefined;
+        const folder = preview.parts.length ? preview.parts.map(part => part.text).join("/") : "/";
+        return this.nextCounter(template, context, folder);
+    }
+
+    /**
+     * A filename template with `{counter:N}`, worked out for `folder`: the number, the name it gives
+     * (as {@link generateFilename} returns it, without extension) and that name's key. The other
+     * variables are worked out once, so a {timestamp} or {randomHex} is the same for each number tried.
+     * With `reserve`, the name is reserved in the same step as its number is chosen, with no await
+     * between them, so an image saved at the same time cannot choose it too.
+     */
+    private async counterName(
+        template: string,
+        context: VariableContext,
+        folder: string,
+        reserve = false
+    ): Promise<{ counter: number; name: string; key: string }> {
+        const pieces = await this.variableProcessor.resolveTemplatePieces(template, context);
+        const join = (counter: number) => pieces.map(piece => {
+            const digits = piece.variable?.match(/^\{counter:(\d+)\}$/)?.[1];
+            return digits === undefined ? piece.text : String(counter).padStart(digits.length, "0");
+        }).join("");
+        // As saving makes the name: cleaned up as a path, and an extension typed in the template
+        // taken off. Whether that extension is taken off does not depend on the number.
+        const first = this.cleanUpPath(join(1), "file");
+        const extensionLength = first.length - (await this.validateAndRemoveExtension(first, context.file)).length;
+        const nameAt = (counter: number) => {
+            const name = this.cleanUpPath(join(counter), "file");
+            return name.slice(0, name.length - extensionLength);
+        };
+        const keyAt = (counter: number) => normalizePath(this.combinePath(folder, nameAt(counter))).toLowerCase();
+
+        // A name longer than 250 characters is cut (see sanitizeFilename), and the counter can be
+        // cut off with it. Every number then gives the same name, so there is no number to look
+        // for: the name is used as it is, as a template without {counter:N} would be.
+        if (keyAt(1) === keyAt(2)) {
+            const key = keyAt(1);
+            if (reserve) this.pendingCounterNames.add(key);
+            return { counter: 1, name: nameAt(1), key };
+        }
+
+        // The names already taken in the folder the name is in (a filename template can add folders)
+        const firstPath = normalizePath(this.combinePath(folder, nameAt(1)));
+        const slash = firstPath.lastIndexOf("/");
+        const parent = this.app.vault.getAbstractFileByPath(slash === -1 ? "/" : firstPath.slice(0, slash));
+        const taken = new Set(this.pendingCounterNames);
+        if (parent instanceof TFolder) {
+            for (const child of parent.children) {
+                if (child instanceof TFile) taken.add(nameKey(child));
+            }
+        }
+
+        // A number in a taken name is the counter's when the template gives that name for it
+        let highest = 0;
+        for (const key of taken) {
+            const name = key.slice(key.lastIndexOf("/") + 1);
+            for (const [digits] of name.matchAll(/\d+/g)) {
+                const number = Number(digits);
+                if (number > highest && Number.isSafeInteger(number) && keyAt(number) === key) highest = number;
+            }
+        }
+        // The first number after the highest whose name is free. While each number gives a name
+        // of its own, one of the next taken.size + 1 numbers is free. When the cut leaves only the
+        // first digits of a longer number, as when 249 characters come before {counter:1},
+        // numbers from 10 on give the names of 1 to 9 again: the search then stops at the last
+        // of those tries, and saving handles the taken name as for any other template.
+        let counter = highest + 1;
+        const last = highest + taken.size + 1;
+        while (counter < last && taken.has(keyAt(counter))) counter++;
+        const key = keyAt(counter);
+        if (reserve) this.pendingCounterNames.add(key);
+        return { counter, name: nameAt(counter), key };
     }
 
     private async getDestinationDirectory(
@@ -179,6 +414,116 @@ export class FolderAndFilenameManagement {
                 );
         }
         return destinationDir;
+    }
+
+    /**
+     * The folder a folder preset saves an image to, for the preset's card in the settings. It
+     * follows {@link getDestinationDirectory}, in pieces that say which came from the note or a
+     * variable, and changes nothing in the vault: for the Obsidian default it reads the attachment
+     * folder setting, because `getAvailablePathForAttachment` creates the folder it returns.
+     */
+    async previewDestinationDirectory(
+        preset: FolderPreset,
+        file: File | TFile,
+        activeFile: TFile
+    ): Promise<FolderPresetPreview> {
+        const noteFolder = this.noteFolderParts(activeFile);
+
+        switch (preset.type) {
+            case "DEFAULT": {
+                const attachmentPath = getVaultConfigString(this.app, "attachmentFolderPath");
+                if (attachmentPath.startsWith("./")) {
+                    return { parts: [...noteFolder, ...plainParts(attachmentPath.substring(2))] };
+                }
+                return { parts: plainParts(attachmentPath) };
+            }
+            case "ROOT":
+                return { parts: [] };
+            case "CURRENT":
+                return { parts: noteFolder };
+            case "SUBFOLDER": {
+                const template = this.settings.subfolderTemplate;
+                if (!template) {
+                    return { parts: [...noteFolder, { text: activeFile.basename, source: "{notename}" }] };
+                }
+                const subfolder = await this.previewTemplate(template, file, activeFile, "note");
+                return "error" in subfolder ? subfolder : { parts: [...noteFolder, ...subfolder.parts] };
+            }
+            case "CUSTOM":
+                if (!preset.customTemplate) return { error: "No folder template" };
+                return this.previewTemplate(preset.customTemplate, file, activeFile, "vault");
+            default:
+                return { error: "Unknown location" };
+        }
+    }
+
+    /** The folder the note is in, as one piece, or no pieces when the note is in the vault root. */
+    private noteFolderParts(activeFile: TFile): PreviewPart[] {
+        const folder = activeFile.parent?.path;
+        return !folder || folder === "/" ? [] : [{ text: folder, source: NOTE_FOLDER_SOURCE }];
+    }
+
+    /** A folder template's folder, a piece for each segment between its slashes. */
+    private async previewTemplate(
+        template: string,
+        file: File | TFile,
+        activeFile: TFile,
+        base: FolderTemplateBase
+    ): Promise<FolderPresetPreview> {
+        const validation = this.validateFolderTemplate(template, { file, activeFile }, base);
+        if (!validation.valid) return { error: validation.errors.join(" ") };
+
+        const parts: PreviewPart[] = [];
+        for (const segment of splitTemplatePath(template)) {
+            const text = await this.processSubfolderVariables(segment, file, activeFile);
+            if (text === "" || text === "/") continue;
+            parts.push(segment.includes("{") ? { text, source: segment } : { text });
+        }
+
+        // The pieces must add up to the folder that saving uses. Where they don't, such as a
+        // variable that resolves differently on a second call, the card shows that folder whole.
+        const whole = await this.processSubfolderVariables(template, file, activeFile);
+        if (parts.map(part => part.text).join("/") !== whole) return { parts: plainParts(whole) };
+        return { parts };
+    }
+
+    /**
+     * The name a filename preset gives an image, for the preset's card in the settings: the name
+     * as {@link determineDestination} makes it before checking for a file that already has it, in
+     * pieces that say which came from a variable, and the extension the conversion preset gives it.
+     */
+    async previewFilename(
+        preset: FilenamePreset,
+        file: File | TFile,
+        activeFile: TFile,
+        conversionPreset?: ConversionPreset
+    ): Promise<FilenamePresetPreview> {
+        const extension = this.addCorrectExtension("", file, conversionPreset);
+        const originalName = this.originalName(file);
+
+        if (this.shouldSkipRename(file.name, preset)) {
+            return { parts: [{ text: originalName }], extension, keptOriginal: true };
+        }
+        const template = preset.customTemplate;
+        if (!template) return { parts: [{ text: originalName }], extension };
+
+        const validation = this.variableProcessor.validateTemplate(template, { file, activeFile });
+        if (!validation.valid) return { error: validation.errors.join(" ") };
+
+        // {counter:N} shows the number the next image saved with the selected folder preset gets
+        const context: VariableContext = { file, activeFile, counter: await this.previewCounter(template, { file, activeFile }) };
+        const pieces = (await this.variableProcessor.resolveTemplatePieces(template, context))
+            .filter(piece => piece.text !== "");
+        const resolved = pieces.map(piece => piece.text).join("");
+        const name = await this.validateAndRemoveExtension(this.cleanUpPath(resolved, "file"), file);
+
+        // Saving makes the name safe, such as replacing characters a file name can't have. Where
+        // that changes it, the pieces no longer match, so the card shows the safe name whole.
+        if (name !== resolved) return { parts: [{ text: name }], extension };
+        return {
+            parts: pieces.map(piece => (piece.variable ? { text: piece.text, source: piece.variable } : { text: piece.text })),
+            extension,
+        };
     }
 
     /**
@@ -387,11 +732,29 @@ export class FolderAndFilenameManagement {
         return finalFilename;
     }
 
-    async generateNewFilename(
+    /**
+     * The name, without extension, a filename preset gives an image saved in `folder`. A template
+     * with `{counter:N}` takes the next number there, and reserves the name it gives, as `counterName`,
+     * until the caller frees it with {@link releaseCounterName}.
+     */
+    private async generateFilename(
         selectedFilenamePreset: FilenamePreset,
         file: File,
         activeFile: TFile,
-        selectedConversionPreset?: ConversionPreset
+        folder: string
+    ): Promise<{ name: string; counterName?: string }> {
+        const template = selectedFilenamePreset?.customTemplate;
+        if (template && hasCounter(template)) {
+            const { name, key } = await this.counterName(template, { file, activeFile }, folder, true);
+            return { name, counterName: key };
+        }
+        return { name: await this.generateNewFilename(selectedFilenamePreset, file, activeFile) };
+    }
+
+    async generateNewFilename(
+        selectedFilenamePreset: FilenamePreset,
+        file: File,
+        activeFile: TFile
     ): Promise<string> {
         let newFilename = file.name;
 
@@ -399,20 +762,32 @@ export class FolderAndFilenameManagement {
             newFilename = await this.processSubfolderVariables(
                 selectedFilenamePreset.customTemplate,
                 file,
-                activeFile
+                activeFile,
+                "file"
             );
 
             // Validate and remove extension if necessary
             newFilename = await this.validateAndRemoveExtension(newFilename, file);
         } else {
             // Default behavior (e.g., original filename without extension)
-            newFilename = file.name.substring(0, file.name.lastIndexOf("."));
+            newFilename = this.originalName(file);
         }
 
         return newFilename;
     }
 
-    private async validateAndRemoveExtension(filename: string, file: File): Promise<string> {
+    /**
+     * The image's own name without its extension, as "Skip rename" and a preset without a template
+     * keep it. Leading dots are taken off, as {@link sanitizeFilename} takes them off: Obsidian hides
+     * a file whose name starts with one, so the image would not be in the vault (#395).
+     */
+    private originalName(file: File | TFile): string {
+        const dotIndex = file.name.lastIndexOf(".");
+        const name = dotIndex > 0 ? file.name.substring(0, dotIndex) : file.name;
+        return name.replace(/^\.+/, "");
+    }
+
+    private async validateAndRemoveExtension(filename: string, file: File | TFile): Promise<string> {
         const lastDotIndex = filename.lastIndexOf(".");
         if (lastDotIndex === -1) {
             return filename; // No extension found
@@ -422,8 +797,11 @@ export class FolderAndFilenameManagement {
 
         // Check if the potential extension is supported
         if (this.supportedImageFormats.supportedExtensions.has(potentialExtension)) {
-            // Get the mime type of the file
-            const mimeType = await this.supportedImageFormats.getMimeTypeFromFile(file);
+            // Get the mime type of the file. The settings preview may name a vault file, which
+            // isn't read here, so its type counts as unknown.
+            const mimeType = file instanceof Blob
+                ? await this.supportedImageFormats.getMimeTypeFromFile(file)
+                : "unknown";
 
             // If mime type is known, validate the extension against it
             if (mimeType !== "unknown") {
@@ -447,7 +825,7 @@ export class FolderAndFilenameManagement {
 
     private addCorrectExtension(
         filename: string,
-        file: File,
+        file: File | TFile,
         selectedConversionPreset?: ConversionPreset
     ): string {
         const originalExtension = file.name
@@ -465,13 +843,10 @@ export class FolderAndFilenameManagement {
             : this.settings.outputFormat;
         switch (outputFormat) {
             case "WEBP":
-                return `${filename}.webp`;
             case "JPEG":
-                return `${filename}.jpeg`;  // Corrected to .jpeg
             case "PNG":
-                return `${filename}.png`;
-            case "AVIF": // Correctly handle AVIF
-                return `${filename}.avif`;
+            case "AVIF":
+                return `${filename}.${extensionForFormat(outputFormat)}`;
             case "ORIGINAL":
             case "NONE":
             default:
@@ -560,10 +935,13 @@ export class FolderAndFilenameManagement {
         // Leading and trailing spaces are removed using trim() in the beginning of the function.
         const trimmed = filename.trim();
 
-        // Handle the case where there's no extension
+        // Handle the case where there's no extension. A dot at the start does not start one:
+        // ".trashed-photo", as Google Photos names a photo in its trash, is a name whose leading
+        // dot step 3 removes. Kept, it would hide the file from Obsidian (#395).
         const lastDotIndex = trimmed.lastIndexOf(".");
-        const extension = lastDotIndex !== -1 ? trimmed.substring(lastDotIndex) : "";
-        const baseFilename = lastDotIndex !== -1 ? trimmed.substring(0, lastDotIndex) : trimmed;
+        const hasExtension = lastDotIndex > 0;
+        const extension = hasExtension ? trimmed.substring(lastDotIndex) : "";
+        const baseFilename = hasExtension ? trimmed.substring(0, lastDotIndex) : trimmed;
 
         // 1. Remove/replace invalid characters
         // \ / : * ? " < > | - will be replaced with underscore
@@ -602,7 +980,8 @@ export class FolderAndFilenameManagement {
             sanitizedBase = sanitizedBase.substring(0, 250);
         }
 
-        return sanitizedBase + extension;
+        // Nor does a name that is all extension, such as "..png", start with a dot (#395)
+        return sanitizedBase ? sanitizedBase + extension : extension.replace(/^\.+/, "");
     }
 
     shouldSkipConversion(filename: string, preset: ConversionPreset): boolean {
@@ -738,30 +1117,57 @@ export class FolderAndFilenameManagement {
             && !this.isRegexPattern(pattern);
     }
 
+    /**
+     * A folder or filename template worked out for the image and note, made safe as a path.
+     *
+     * @param kind - "file" for a filename template, whose last segment is the image's name.
+     */
     async processSubfolderVariables(
         template: string,
-        file: File,
-        activeFile: TFile
+        file: File | TFile,
+        activeFile: TFile,
+        kind: "folder" | "file" = "folder"
     ): Promise<string> {
         const context: VariableContext = {
             file,
             activeFile,
         };
 
-        let result = await this.variableProcessor.processTemplate(
+        const result = await this.variableProcessor.processTemplate(
             template,
             context
         );
+        return this.cleanUpPath(result, kind);
+    }
 
-        // Clean up the path
-        result = result.replace(/\/+/g, "/");
-        result = result
-            .split("/")
-            .map((segment) => this.sanitizeFilename(segment))
-            .join("/");
-        result = result.replace(/^\/+|\/+$/g, "");
+    /**
+     * A processed template made safe as a path: each segment sanitized, without extra slashes.
+     * A folder keeps the leading dots it is given: Obsidian hides such a folder, but plugins
+     * such as Unhide show it, and people save their images there on purpose (#305). The
+     * image's own name, the last segment of a filename template, loses them, as
+     * {@link sanitizeFilename} takes them off (#395). A folder of dots alone, such as "..",
+     * is taken out of the path, not followed.
+     */
+    private cleanUpPath(path: string, kind: "folder" | "file"): string {
+        const segments = path.replace(/\/+/g, "/").split("/");
+        const result = segments
+            .map((segment, index) => (kind === "file" && index === segments.length - 1
+                ? this.sanitizeFilename(segment)
+                : this.sanitizeFolderName(segment)))
+            .join("/")
+            .replace(/\/{2,}/g, "/")
+            .replace(/^\/+|\/+$/g, "");
 
         return normalizePath(result);
+    }
+
+    /** A folder's name made safe as {@link sanitizeFilename} makes a file's, with its leading dots kept. */
+    private sanitizeFolderName(name: string): string {
+        const trimmed = name.trim();
+        const withoutDots = trimmed.replace(/^\.+/, "");
+        const dots = trimmed.slice(0, trimmed.length - withoutDots.length);
+        const sanitized = this.sanitizeFilename(withoutDots);
+        return sanitized ? dots + sanitized : "";
     }
 
     /**
@@ -826,7 +1232,7 @@ export class FolderAndFilenameManagement {
             console.debug("activeFile:", activeFile)
             if (activeFile) {
                 const parentFolder = activeFile.parent?.path || '';
-                const resolvedPath = normalizePath(path.join(parentFolder, srcAttribute));
+                const resolvedPath = normalizePath(joinVaultPath(parentFolder, srcAttribute));
                 abstractFile = this.app.vault.getAbstractFileByPath(resolvedPath);
                 if (abstractFile instanceof TFile) {
                     return abstractFile.path;
@@ -835,7 +1241,7 @@ export class FolderAndFilenameManagement {
 
             // 5. Consider paths relative to the vault root (less common but possible)
             const vaultRootPath = this.app.vault.getRoot().path;
-            const vaultRelativePath = normalizePath(path.join(vaultRootPath, srcAttribute));
+            const vaultRelativePath = normalizePath(joinVaultPath(vaultRootPath, srcAttribute));
             abstractFile = this.app.vault.getAbstractFileByPath(vaultRelativePath);
             if (abstractFile instanceof TFile) {
                 return abstractFile.path;
@@ -860,9 +1266,9 @@ export class FolderAndFilenameManagement {
      * @returns A Promise that resolves to true if the rename was successful, false otherwise.
      */
     async safeRenameFile(file: TFile, newPath: string): Promise<boolean> {
-        const basePath = path.dirname(newPath);
-        const newName = path.basename(newPath);
-        const tempPath = normalizePath(path.join(basePath, `temp-${Date.now()}-${newName}`));
+        const basePath = vaultDirname(newPath);
+        const newName = vaultBasename(newPath);
+        const tempPath = normalizePath(joinVaultPath(basePath, `temp-${Date.now()}-${newName}`));
 
         try {
             await this.app.fileManager.renameFile(file, tempPath);

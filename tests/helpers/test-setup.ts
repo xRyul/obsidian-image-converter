@@ -145,6 +145,12 @@ beforeEach(() => {
   if (!proto.setCssStyles) {
     proto.setCssStyles = function (styles: Record<string, string>) { Object.assign(this.style, styles); return this; };
   }
+  if (!proto.setCssProps) {
+    // Obsidian sets each one with style.setProperty, so an empty value removes it
+    proto.setCssProps = function (props: Record<string, string>) {
+      for (const [name, value] of Object.entries(props)) this.style.setProperty(name, value);
+    };
+  }
   if (!proto.detach) {
     proto.detach = function () { this.remove(); };
   }
@@ -197,6 +203,12 @@ beforeEach(() => {
     proto.setText = function (text: string) { this.textContent = String(text); return this; };
   }
 
+  // Obsidian puts instanceOf on Node, so text nodes have it too
+  const nodeProto = Node.prototype as any;
+  if (!nodeProto.instanceOf) {
+    nodeProto.instanceOf = function (ctor: any) { return this instanceof ctor; };
+  }
+
   // Also add minimal helpers on Element prototype if not present
   const elProto = Element.prototype as any;
   if (!elProto.findAll) {
@@ -207,6 +219,14 @@ beforeEach(() => {
   }
   if (!elProto.instanceOf) {
     elProto.instanceOf = function (ctor: any) { return this instanceof ctor; };
+  }
+  if (!elProto.createSvg) {
+    // Obsidian's el.createSvg(): creates an SVG element and appends it
+    elProto.createSvg = function (tag: string, opts?: { cls?: string; attr?: Record<string, string> }) {
+      const el = (globalThis as any).createSvg(tag, opts);
+      this.appendChild(el);
+      return el;
+    };
   }
 
   // Polyfills for DocumentFragment (used in settings summaries)
@@ -242,6 +262,45 @@ beforeEach(() => {
       if (opts?.text) el.textContent = opts.text;
       this.appendChild(el);
       return el;
+    };
+  }
+
+  // Obsidian's global DOM helpers: each returns a detached node, as in Obsidian
+  // createEl goes straight through document.createElement, so tests that spy on it
+  // (e.g. to return a fake canvas) still intercept it.
+  if (!(globalThis as any).createEl) {
+    (globalThis as any).createEl = (tag: string, opts?: string | { cls?: string; text?: string; attr?: Record<string, string> }) => {
+      const el = document.createElement(tag);
+      const info = typeof opts === 'string' ? { cls: opts } : opts;
+      if (info?.cls) el.className = info.cls;
+      if (info?.text) el.textContent = info.text;
+      if (info?.attr) {
+        Object.entries(info.attr).forEach(([key, value]) => el.setAttribute(key, String(value)));
+      }
+      return el;
+    };
+  }
+  if (!(globalThis as any).createDiv) {
+    (globalThis as any).createDiv = (opts?: any) => (globalThis as any).createEl('div', typeof opts === 'string' ? { cls: opts } : opts);
+  }
+  if (!(globalThis as any).createSpan) {
+    (globalThis as any).createSpan = (opts?: any) => (globalThis as any).createEl('span', opts);
+  }
+  if (!(globalThis as any).createSvg) {
+    (globalThis as any).createSvg = (tag: string, opts?: { cls?: string; attr?: Record<string, string> }) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      if (opts?.cls) el.setAttribute('class', opts.cls);
+      if (opts?.attr) {
+        Object.entries(opts.attr).forEach(([key, value]) => el.setAttribute(key, String(value)));
+      }
+      return el;
+    };
+  }
+  if (!(globalThis as any).createFragment) {
+    (globalThis as any).createFragment = (callback?: (fragment: DocumentFragment) => void) => {
+      const fragment = document.createDocumentFragment();
+      callback?.(fragment);
+      return fragment;
     };
   }
 

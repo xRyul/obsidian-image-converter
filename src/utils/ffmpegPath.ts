@@ -1,12 +1,9 @@
 import { App, Platform } from "obsidian";
-// Electron environment supports Node.js APIs
-import * as os from "os";
-// Electron environment supports Node.js APIs
-import * as path from "path";
-// Electron environment supports Node.js APIs
-import * as fs from "fs/promises";
-// Electron environment supports Node.js APIs
-import { constants as fsConstants } from "fs";
+import { getLoadedOsAndPath, importNodeModules, loadOsAndPath, type OsAndPath } from "./nodeModules";
+
+type OsModule = OsAndPath["os"];
+type PathModule = OsAndPath["path"];
+type NodeModules = Awaited<ReturnType<typeof importNodeModules>>;
 
 const WINDOWS_ENV_VAR_REGEX = /%([^%]+)%/g;
 const POSIX_ENV_VAR_REGEX = /\$(\w+)|\$\{([^}]+)\}/g;
@@ -17,6 +14,10 @@ const POSIX_ENV_VAR_REGEX = /\$(\w+)|\$\{([^}]+)\}/g;
  * 2. Tilde expansion: Expands ~ to the user's home directory
  * 3. Environment variable expansion: Resolves %VAR% (Windows) or $VAR/${VAR} (POSIX)
  * 4. Path normalization: Normalizes separators using platform-appropriate path module
+ *
+ * Steps 2-4 need Node's os and path modules, which the plugin loads when it
+ * starts in the desktop app, the one place FFmpeg and pngquant can run.
+ * Without them, as on mobile, the path is returned after step 1.
  *
  * @param rawPath - The raw path string to normalize
  * @returns The normalized path, or the original value if rawPath is empty
@@ -35,7 +36,13 @@ export function normalizeExecutablePath(rawPath: string): string {
         normalized = normalized.slice(1, -1).trim();
     }
 
-    normalized = expandTilde(normalized);
+    const osAndPath = getLoadedOsAndPath();
+    if (!osAndPath) {
+        return normalized;
+    }
+
+    const { os, path } = osAndPath;
+    normalized = expandTilde(normalized, os, path);
     normalized = expandEnvironmentVariables(normalized);
 
     const pathModule = Platform.isWin ? path.win32 : path.posix;
@@ -55,35 +62,31 @@ export function normalizeExecutablePath(rawPath: string): string {
  *
  * @param app - Optional Obsidian App instance for vault path resolution. If undefined,
  *              vault candidates are skipped and only system paths are searched.
- * @returns The first valid executable path found, or null if FFmpeg is not found
+ * @returns The first valid executable path found, or null if FFmpeg is not found,
+ *          as always on mobile, where FFmpeg cannot run
  */
 export async function findFfmpegExecutablePath(app?: App): Promise<string | null> {
-    // Early return if app is undefined - only search system paths
-    if (!app) {
-        const candidateSet = new Set<string>();
-        const exeName = Platform.isWin ? "ffmpeg.exe" : "ffmpeg";
-        addPathCandidates(candidateSet, exeName);
-        addCommonOsCandidates(candidateSet, exeName);
-        const candidates = Array.from(candidateSet).map(normalizeExecutablePath);
-        for (const candidate of candidates) {
-            if (await isExecutable(candidate)) {
-                return candidate;
-            }
-        }
+    if (!Platform.isDesktop) {
         return null;
     }
 
+    await loadOsAndPath();
+    const nodeModules = await importNodeModules();
+    const { path } = nodeModules;
     const candidateSet = new Set<string>();
     const exeName = Platform.isWin ? "ffmpeg.exe" : "ffmpeg";
 
-    addVaultCandidates(candidateSet, app, exeName);
-    addPathCandidates(candidateSet, exeName);
-    addCommonOsCandidates(candidateSet, exeName);
+    // Without an app, only system paths are searched
+    if (app) {
+        addVaultCandidates(candidateSet, app, exeName, path);
+    }
+    addPathCandidates(candidateSet, exeName, path);
+    addCommonOsCandidates(candidateSet, exeName, path);
 
     const candidates = Array.from(candidateSet).map(normalizeExecutablePath);
 
     for (const candidate of candidates) {
-        if (await isExecutable(candidate)) {
+        if (await isExecutable(candidate, nodeModules)) {
             return candidate;
         }
     }
@@ -91,7 +94,7 @@ export async function findFfmpegExecutablePath(app?: App): Promise<string | null
     return null;
 }
 
-function expandTilde(value: string): string {
+function expandTilde(value: string, os: OsModule, path: PathModule): string {
     if (value === "~") {
         return os.homedir();
     }
@@ -117,7 +120,7 @@ function expandEnvironmentVariables(value: string): string {
     });
 }
 
-function addVaultCandidates(candidateSet: Set<string>, app: App | undefined, exeName: string): void {
+function addVaultCandidates(candidateSet: Set<string>, app: App | undefined, exeName: string, path: PathModule): void {
     const adapter = app?.vault?.adapter as { getBasePath?: () => string } | undefined;
     const basePath = adapter?.getBasePath?.();
     if (!basePath) {
@@ -134,7 +137,7 @@ function addVaultCandidates(candidateSet: Set<string>, app: App | undefined, exe
     baseCandidates.forEach((candidate) => candidateSet.add(candidate));
 }
 
-function addPathCandidates(candidateSet: Set<string>, exeName: string): void {
+function addPathCandidates(candidateSet: Set<string>, exeName: string, path: PathModule): void {
     const envPath = process.env.PATH ?? "";
     const delimiter = Platform.isWin ? ";" : ":";
     const entries = envPath.split(delimiter).map((entry) => entry.trim()).filter(Boolean);
@@ -144,7 +147,7 @@ function addPathCandidates(candidateSet: Set<string>, exeName: string): void {
     });
 }
 
-function addCommonOsCandidates(candidateSet: Set<string>, exeName: string): void {
+function addCommonOsCandidates(candidateSet: Set<string>, exeName: string, path: PathModule): void {
     if (Platform.isWin) {
         const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
         const programFilesX86 = process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
@@ -181,15 +184,15 @@ function addCommonOsCandidates(candidateSet: Set<string>, exeName: string): void
     ].forEach((candidate) => candidateSet.add(candidate));
 }
 
-async function isExecutable(candidate: string): Promise<boolean> {
+async function isExecutable(candidate: string, { fs, fsPromises }: NodeModules): Promise<boolean> {
     try {
         if (!candidate) {
             return false;
         }
 
-        const accessMode = Platform.isWin ? fsConstants.F_OK : fsConstants.X_OK;
-        await fs.access(candidate, accessMode);
-        const stat = await fs.stat(candidate);
+        const accessMode = Platform.isWin ? fs.constants.F_OK : fs.constants.X_OK;
+        await fsPromises.access(candidate, accessMode);
+        const stat = await fsPromises.stat(candidate);
         return stat.isFile();
     } catch {
         return false;

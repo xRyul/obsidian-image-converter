@@ -11,7 +11,7 @@ import {
   isInOutputFormat,
   reasonToKeepOriginal,
 } from '../../../src/utils/keepOriginal';
-import type { ConversionPreset } from '../../../src/ImageConverterSettings';
+import type { ConversionPreset } from '../../../src/settings/types';
 import { buildIsobmff } from '../../factories/containers';
 import { makeImageBytesOfSize, makeJpegBytes, makePngBytes, makeWebpBytes } from '../../factories/image';
 

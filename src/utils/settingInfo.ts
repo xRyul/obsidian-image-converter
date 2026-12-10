@@ -5,9 +5,8 @@ export function addInfoIcon(setting: Setting, tooltip?: string): void {
         return;
     }
 
-    const settingDocument = setting.nameEl.doc ?? setting.nameEl.ownerDocument;
-    const iconEl = settingDocument.createElement("span");
-    iconEl.className = "image-converter-setting-info-icon";
+    setting.nameEl.append(" ");
+    const iconEl = setting.nameEl.createSpan({ cls: "image-converter-setting-info-icon" });
 
     if (tooltip) {
         iconEl.setAttribute("aria-label", tooltip);
@@ -20,6 +19,4 @@ export function addInfoIcon(setting: Setting, tooltip?: string): void {
     }
 
     setIcon(iconEl, "info");
-    setting.nameEl.appendChild(settingDocument.createTextNode(" "));
-    setting.nameEl.appendChild(iconEl);
 }

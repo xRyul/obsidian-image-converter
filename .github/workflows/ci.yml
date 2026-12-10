@@ -3,10 +3,7 @@
 # Type-checks, lints, tests and builds the plugin on every pull request and
 # on every push to main.
 #
-# Lint errors that existed when this workflow was added are recorded in
-# eslint-suppressions.json, so only new errors fail the check. Fixing one of
-# them makes ESLint report an unused suppression; run
-# `npx eslint "src/**/*.ts" --prune-suppressions` and commit the result.
+# Lint runs without a suppressions file, so any ESLint error fails the check.
 
 name: CI
 
@@ -27,12 +24,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version-file: 'package.json'
           cache: 'npm'
 
       - name: Install dependencies

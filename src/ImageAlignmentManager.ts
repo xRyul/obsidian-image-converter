@@ -8,6 +8,7 @@ import {
 	Debouncer,
 } from "obsidian";
 import { ImageAlignment, ImageAlignmentOptions } from "./ImageAlignment";
+import { ImageAlignmentObserver } from "./ImageAlignmentObserver";
 import { AsyncLock } from "./AsyncLock";
 import ImageConverterPlugin from "./main";
 import { SupportedImageFormats } from "./SupportedImageFormats";
@@ -25,6 +26,23 @@ export interface ImageAlignmentCache {
 		[imageHash: string]: ImagePositionData;
 	};
 }
+
+/** A note's saved alignments matched to image paths. See matchSavedAlignments */
+type AlignmentMatcher = {
+	fromNote: string;
+	toNote: string;
+	/** Saved keys no image has matched yet */
+	unmatched: Set<string>;
+	/** Saved key to the key under toNote */
+	moves: Map<string, string>;
+	legacyMoves: Map<string, string>;
+	match: (keyPath: string, checkLegacy: boolean) => void;
+};
+
+type VaultImages = { files: TFile[]; paths: Set<string> };
+
+// Web images are keyed by their URL, as getRelativePath() returns it
+const isWebUrl = (src: string) => src.startsWith("http://") || src.startsWith("https://");
 
 type MarkdownViewLike = {
 	file?: TFile | null;
@@ -46,10 +64,14 @@ export class ImageAlignmentManager {
 	private cacheFilePath = "";
 
 	cache: ImageAlignmentCache = {};
-	private imageObserver: MutationObserver | null = null;
+	// Aligns images as Obsidian draws them. Public so performance checks can time it
+	alignmentObserver: ImageAlignmentObserver | null = null;
 	public lock = new AsyncLock();
 	private imageStates: Map<string, ImageAlignmentOptions> = new Map();
 	private eventRefs: EventRef[] = [];
+	private workspaceEventRefs: EventRef[] = [];
+	// app:// and file:// srcs to the paths getRelativePath() resolved them to
+	private relativePaths = new Map<string, string>();
 	private cleanupIntervalId: number | null = null;
 	debouncedValidateNoteCache: Debouncer<
 		[notePath: string, noteContent: string],
@@ -76,15 +98,35 @@ export class ImageAlignmentManager {
 	public async initialize() {
 		await this.loadCache();
 		this.registerEvents();
-		// this.setupIsmageObserver(); // STILL needed for managing images inside callouts etc
 		this.scheduleCacheCleanup();
+		// Aligns the images already drawn, in every open note, and each image drawn from now on
+		this.observeImages();
+	}
 
-		// Apply alignments immediately
-		const currentFile = this.app.workspace.getActiveFile();
-		if (currentFile) {
-			this.applyAlignmentsToNote(currentFile.path).catch((error) => {
-				console.error("Failed to apply alignments:", error);
-			});
+	/**
+	 * Watches every window's workspace, so each image is aligned when Obsidian draws it: on
+	 * opening a note, scrolling, and switching notes or views. See ImageAlignmentObserver.
+	 */
+	private observeImages() {
+		const observer = new ImageAlignmentObserver(this.app, (img, notePath) => {
+			void this.alignImage(img, notePath);
+		});
+		this.alignmentObserver = observer;
+
+		const { workspace } = this.app;
+		const mainRoot = workspace.containerEl;
+		if (mainRoot) observer.observe(mainRoot);
+		// Pop-out windows open now, and those opened later
+		const mainDocument = mainRoot?.ownerDocument;
+		workspace.iterateAllLeaves?.((leaf) => {
+			const doc = leaf.view?.containerEl?.ownerDocument;
+			if (doc?.body && doc !== mainDocument) observer.observe(doc.body);
+		});
+		if (typeof workspace.on === "function") {
+			this.workspaceEventRefs.push(
+				workspace.on("window-open", (win) => observer.observe(win.doc.body)),
+				workspace.on("window-close", (win) => observer.unobserve(win.doc.body))
+			);
 		}
 	}
 
@@ -230,12 +272,10 @@ export class ImageAlignmentManager {
 			this.app.vault.on("rename", async (file, oldPath) => {
 				if (file instanceof TFile) {
 					if (file.extension === "md") {
-						// Renaming a note (this part is fine)
-						if (this.cache[oldPath]) {
-							this.cache[file.path] = this.cache[oldPath];
-							delete this.cache[oldPath];
-							await this.saveCache();
-						}
+						// Renaming or moving a note: its saved alignments move to keys for its new path
+						await this.lock.acquire("cacheCleanup", () =>
+							this.moveNoteAlignments(file, oldPath)
+						);
 					} else if (
 						this.supportedImageFormats.isSupported(
 							undefined,
@@ -287,83 +327,6 @@ export class ImageAlignmentManager {
 		//     })
 		// );
 	}
-
-	// setupImageObserver() {
-	//     if (this.imageObserver) {
-	//         this.imageObserver.disconnect();
-	//     }
-
-	//     const processImage = (img: HTMLImageElement) => {
-	//         // Skip if not in editor
-	//         if (!this.isImageInEditor(img)) return;
-
-	//         // Skip if resizing is in progress using imageResizer's resizeState
-	//         if (this.imageResizer.resizeState.isResizing ||
-	//             this.imageResizer.resizeState.isDragging ||
-	//             this.imageResizer.resizeState.isScrolling ||
-	//             img.hasAttribute('data-resize-edge') ||
-	//             img.hasAttribute('data-resize-active') ||
-	//             img.hasClass('image-converter-aligned')) {
-	//             return;
-	//         }
-
-	//         const src = img.getAttr('src');
-	//         if (!src) return;
-
-	//         const relativeSrc = this.getRelativePath(src); // Normalize the src
-
-	//         const currentFile = this.app.workspace.getActiveFile();
-	//         if (!currentFile) return;
-
-	//         // Use getImageHash function which includes the note path
-	//         const imageHash = this.getImageHash(currentFile.path, relativeSrc);
-	//         // console.log("Image hash inside observer:", imageHash)
-	//         const alignments = this.cache[currentFile.path];
-	//         if (!alignments) return;
-
-	//         const positionData = alignments[imageHash];
-	//         if (positionData) {
-	//             this.imageAlignment.applyAlignmentToImage(img, positionData);
-	//         }
-	//     };
-
-	//     this.imageObserver = new MutationObserver((mutations) => {
-	//         mutations.forEach((mutation) => {
-	//             if (mutation.type === 'childList') {
-	//                 mutation.addedNodes.forEach((node) => {
-	//                     if (node instanceof HTMLImageElement) {
-	//                         processImage(node);
-	//                     } else if (node instanceof Element) { // If the added node is not an HTMLImageElement but is an instance of Element e.g. inside DIV of a callout etc
-	//                         node.findAll('img').forEach((img) =>
-	//                             processImage(img as HTMLImageElement)
-	//                         );
-	//                     }
-	//                 });
-	//             }
-	//         });
-	//     });
-
-	//     // Get the current active markdown view
-	//     const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-	//     if (!markdownView) return;
-
-	//     // Observe only the editor content element
-	//     this.imageObserver.observe(markdownView.contentEl, {
-	//         childList: true,
-	//         subtree: true,
-	//         attributes: true,
-	//         attributeFilter: ['src', 'class']
-	//     });
-	// }
-
-	// // Helper method to check if image is in editor
-	// private isImageInEditor(img: HTMLImageElement): boolean {
-	//     const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-	//     if (!markdownView) return false;
-
-	//     const editorElement = markdownView.contentEl;
-	//     return editorElement.contains(img);
-	// }
 
 	/**
 	 * Internal helper to mutate cache synchronously.
@@ -480,6 +443,7 @@ export class ImageAlignmentManager {
 		notePath: string,
 		imageSrc: string
 	): ImagePositionData | null {
+		if (!this.cache[notePath]) return null;
 		const relativePath = this.getRelativePath(imageSrc);
 		const storedHash = this.findStoredImageHash(notePath, relativePath);
 		return storedHash ? this.cache[notePath][storedHash] : null;
@@ -523,11 +487,27 @@ export class ImageAlignmentManager {
 		});
 	}
 
+	/**
+	 * The path an image's alignment is saved under: its vault path, or a web image's URL.
+	 * An app:// or file:// src always gives the same path, so it is worked out once: this runs
+	 * each time an image is drawn.
+	 */
 	public getRelativePath(imageSrc: string): string {
+		const cached = this.relativePaths.get(imageSrc);
+		if (cached !== undefined) return cached;
+		const relativePath = this.resolveRelativePath(imageSrc);
+		if (imageSrc.startsWith("app://") || imageSrc.startsWith("file:///")) {
+			if (this.relativePaths.size >= 2000) this.relativePaths.clear();
+			this.relativePaths.set(imageSrc, relativePath);
+		}
+		return relativePath;
+	}
+
+	private resolveRelativePath(imageSrc: string): string {
 		// console.log("Original image SRC:", imageSrc);
 
 		// If it's an online URL, return as-is
-		if (imageSrc.startsWith("http://") || imageSrc.startsWith("https://")) {
+		if (isWebUrl(imageSrc)) {
 			// console.log("Online image found returing original SRC", imageSrc);
 			return imageSrc;
 		}
@@ -644,132 +624,199 @@ export class ImageAlignmentManager {
 		return images;
 	}
 
+	/**
+	 * Aligns the images of a note that are drawn now. Images drawn later are aligned as they are
+	 * drawn, by the observer; this catches up after a saved alignment changes.
+	 */
 	public async applyAlignmentsToNote(notePath: string) {
 		try {
-			// console.log("applyAlignmentsToNote")
 			await this.lock.acquire("applyAlignments", async () => {
-				const defaultAlignment =
-					this.plugin.settings.imageAlignmentDefaultAlignment;
-				const allowDefault =
-					this.plugin.settings.isImageAlignmentEnabled &&
-					defaultAlignment !== "none";
-
-				const images = this.getImagesForNote(notePath);
-				// console.log(`Found ${images.length} content images`);
-
-				for (const img of images) {
-					await this.applyAlignmentToSingleImage(
-						img,
-						notePath,
-						allowDefault,
-						defaultAlignment
-					);
+				const defaultsSaved: Promise<unknown>[] = [];
+				for (const img of this.getImagesForNote(notePath)) {
+					const saving = this.alignImage(img, notePath);
+					if (saving) defaultsSaved.push(saving);
 				}
+				await Promise.all(defaultsSaved);
 			});
 		} catch (error) {
 			console.error("Error in applyAlignmentsToNote:", error);
 		}
 	}
 
-	private async applyAlignmentToSingleImage(
-		img: HTMLImageElement,
-		notePath: string,
-		allowDefault: boolean,
-		defaultAlign: "left" | "center" | "right" | "none"
-	) {
-		const src = img.getAttr("src");
-		if (!src) return;
+	/**
+	 * Gives an image its saved alignment, synchronously, so an image Obsidian has just drawn is
+	 * aligned before the browser paints it. An image with no saved alignment gets the default
+	 * alignment, if there is one, which is then saved; the returned promise settles when it is.
+	 * Otherwise any alignment classes left on a reused element are removed.
+	 */
+	public alignImage(img: HTMLImageElement, notePath: string): Promise<boolean> | null {
+		const src = img.getAttribute("src");
+		if (!src) return null;
 
-		const positionData = this.getImageAlignment(notePath, src);
-
-		if (positionData) {
-			// Cache entry exists - apply it (including position='none' which removes CSS classes)
-			// Note: position='none' is explicitly saved when user toggles off alignment,
-			// so we apply it to ensure CSS classes are removed. This also blocks the
-			// else-if branch below from applying defaults.
-			this.imageAlignment.applyAlignmentToImage(img, positionData);
-		} else if (allowDefault && defaultAlign !== "none") {
-			// No cache entry exists - apply default alignment if enabled
-			const created = await this.ensureDefaultAlignment(
-				notePath,
-				src,
-				defaultAlign,
-				false
-			);
-			if (created) {
-				this.imageAlignment.applyAlignmentToImage(img, {
-					position: defaultAlign,
-					wrap: false,
-				});
-			}
+		const saved = this.cache[notePath] ? this.getImageAlignment(notePath, src) : null;
+		if (saved) {
+			// position 'none' is saved when alignment is turned off, and removes the classes
+			this.imageAlignment.applyAlignmentToImage(img, saved);
+			return null;
 		}
+
+		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
+		if (isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none") {
+			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap: false });
+			return this.ensureDefaultAlignment(notePath, src, defaultAlign, false).catch((error) => {
+				console.error("Failed to save the default alignment:", error);
+				return false;
+			});
+		}
+
+		if (ImageAlignment.hasAlignmentClasses(img)) {
+			this.imageAlignment.applyAlignmentToImage(img, { position: "none", wrap: false });
+		}
+		return null;
+	}
+
+	/**
+	 * Matches a note's saved alignments to image paths, and works out each matched entry's key
+	 * for a note path: the same note when cleaning up, the new path when a note is renamed or
+	 * moved. A key is the hash of note path + ":" + key path. The key path is an image's vault
+	 * path, cut at the first "?" as getRelativePath() does, or a web image's URL. Older Windows
+	 * builds saved keys for "/" + vault path; those entries move to the current key.
+	 */
+	private matchSavedAlignments(fromNote: string, toNote: string): AlignmentMatcher {
+		const unmatched = new Set(Object.keys(this.cache[fromNote] ?? {}));
+		const moves = new Map<string, string>();
+		const legacyMoves = new Map<string, string>();
+		const match = (keyPath: string, checkLegacy: boolean) => {
+			const key = murmurHash3128(`${fromNote}:${keyPath}`, 0);
+			const target = fromNote === toNote ? key : murmurHash3128(`${toNote}:${keyPath}`, 0);
+			if (unmatched.delete(key)) moves.set(key, target);
+			if (!checkLegacy) return;
+
+			const legacyKey = murmurHash3128(`${fromNote}:/${keyPath}`, 0);
+			if (unmatched.delete(legacyKey)) legacyMoves.set(legacyKey, target);
+		};
+		return { fromNote, toNote, unmatched, moves, legacyMoves, match };
+	}
+
+	/**
+	 * Moves the matched entries to their keys, changing the cache in place, so an alignment saved
+	 * while note texts were read is kept. An entry already at the target key is kept: it is the
+	 * current key, or was saved meanwhile. With dropUnmatched, the entries that matched no image
+	 * are deleted, and a renamed note's old path goes.
+	 */
+	private applyMatches(matcher: AlignmentMatcher, dropUnmatched: boolean) {
+		const { fromNote, toNote } = matcher;
+		const from = this.cache[fromNote];
+		if (!from) return;
+		const to = (this.cache[toNote] ??= {});
+		for (const [key, target] of [...matcher.moves, ...matcher.legacyMoves]) {
+			const data = from[key];
+			if (data === undefined || (from === to && key === target)) continue;
+			to[target] ??= data;
+			delete from[key];
+		}
+		if (dropUnmatched) {
+			matcher.unmatched.forEach((key) => delete from[key]);
+			if (from !== to) delete this.cache[fromNote];
+		}
+		for (const notePath of [fromNote, toNote]) {
+			const entries = this.cache[notePath];
+			if (entries && Object.keys(entries).length === 0) delete this.cache[notePath];
+		}
+	}
+
+	/**
+	 * Matches a note's saved alignments to the images in the vault: first the images the note
+	 * links to, which usually match every entry, then every image. getImageHash() is bypassed
+	 * deliberately: its getRelativePath() call scans all vault files every time.
+	 */
+	private matchVaultImages(matcher: AlignmentMatcher, linkedPaths: string[] | null, images: VaultImages) {
+		const keyPath = (path: string) => path.split("?")[0];
+		for (const linkedPath of linkedPaths ?? []) {
+			if (matcher.unmatched.size === 0) return;
+			if (images.paths.has(linkedPath)) matcher.match(keyPath(linkedPath), true);
+		}
+		// Older Windows keys are only tried for linked images, so this scan hashes each image
+		// once. If the note's links are not indexed yet, try them here as well
+		for (const file of images.files) {
+			if (matcher.unmatched.size === 0) return;
+			matcher.match(keyPath(file.path), !linkedPaths);
+		}
+	}
+
+	/** Matches a note's saved alignments to the web images its text links to */
+	private async matchWebImages(matcher: AlignmentMatcher, note: TFile) {
+		if (matcher.unmatched.size === 0) return;
+		let content: string;
+		try {
+			content = await this.app.vault.cachedRead(note);
+		} catch {
+			return;
+		}
+		for (const link of this.extractImageLinks(content)) {
+			if (matcher.unmatched.size === 0) return;
+			if (isWebUrl(link)) matcher.match(link, false);
+		}
+	}
+
+	private listVaultImages(): VaultImages {
+		// Listed and filtered once, instead of re-scanning the whole vault for every saved key
+		// (which made cleanup O(entries x files) and blocked the main thread in large vaults)
+		const files = this.app.vault.getFiles().filter((file) =>
+			this.supportedImageFormats.isSupported(undefined, file.name)
+		);
+		return { files, paths: new Set(files.map((file) => file.path)) };
+	}
+
+	private linkedPaths(...notePaths: string[]): string[] | null {
+		const { resolvedLinks } = this.app.metadataCache;
+		for (const notePath of notePaths) {
+			const linked = resolvedLinks?.[notePath];
+			if (linked) return Object.keys(linked);
+		}
+		return null;
 	}
 
 	public async cleanCache() {
 		await this.lock.acquire("cacheCleanup", async () => {
 			const cleanupStart = Date.now();
-			const newCache: ImageAlignmentCache = {};
+			const images = this.listVaultImages();
 
-			// List and filter vault files once, instead of re-scanning the whole
-			// vault for every cached hash (which made cleanup O(entries x files)
-			// and blocked the main thread for seconds in large vaults).
-			const imageFiles = this.app.vault.getFiles().filter(file =>
-				this.supportedImageFormats.isSupported(undefined, file.name)
-			);
-			const imagePaths = new Set(imageFiles.map(file => file.path));
-			const { resolvedLinks } = this.app.metadataCache;
-
-			for (const notePath in this.cache) {
-				// Check if note still exists
+			for (const notePath of Object.keys(this.cache)) {
 				const noteFile = this.app.vault.getAbstractFileByPath(notePath);
-				if (!noteFile) continue;
-
-				// An entry is kept when some existing image hashes to it in this
-				// note's context. getImageHash() is bypassed deliberately: its
-				// getRelativePath() call scans all vault files every time. For a
-				// vault file's own path it only cuts the path at the first "?",
-				// so do the same here to get the same key.
-				// Older Windows builds saved keys for "/" + path. Those entries are
-				// moved to the current key instead of being dropped.
-				const entries = this.cache[notePath];
-				const unmatched = new Set(Object.keys(entries));
-				const kept: ImageAlignmentCache[string] = {};
-				const match = (imagePath: string, checkLegacy: boolean) => {
-					const [keyPath] = imagePath.split("?");
-					const key = murmurHash3128(`${notePath}:${keyPath}`, 0);
-					if (unmatched.delete(key)) kept[key] = entries[key];
-					if (!checkLegacy) return;
-
-					const legacyKey = murmurHash3128(`${notePath}:/${keyPath}`, 0);
-					if (unmatched.delete(legacyKey)) kept[key] ??= entries[legacyKey];
-				};
-
-				// Try the images the note links to first. They usually match every
-				// entry, so the scan of all vault images below can stop at once.
-				const linkedPaths = resolvedLinks[notePath];
-				for (const linkedPath of Object.keys(linkedPaths ?? {})) {
-					if (unmatched.size === 0) break;
-					if (imagePaths.has(linkedPath)) match(linkedPath, true);
+				if (!noteFile) {
+					delete this.cache[notePath];
+					continue;
 				}
-				// Older Windows keys are only tried for linked images, so this scan
-				// hashes each image once. If the note's links are not indexed yet,
-				// try them here as well so those entries are not dropped.
-				for (const file of imageFiles) {
-					if (unmatched.size === 0) break;
-					match(file.path, !linkedPaths);
-				}
-
-				// Keep only entries whose image still exists
-				if (Object.keys(kept).length > 0) {
-					newCache[notePath] = kept;
-				}
+				// An entry is kept when an existing image, or a web image the note links to,
+				// hashes to it in this note's context
+				const matcher = this.matchSavedAlignments(notePath, notePath);
+				this.matchVaultImages(matcher, this.linkedPaths(notePath), images);
+				if (noteFile instanceof TFile) await this.matchWebImages(matcher, noteFile);
+				this.applyMatches(matcher, true);
 			}
 
-			this.cache = newCache;
 			await this.saveCache();
 			console.debug(`Cache cleanup time: ${Date.now() - cleanupStart}ms`);
 			console.debug("Cache cleaned:", this.cache);
 		});
+	}
+
+	/**
+	 * Moves a renamed or moved note's saved alignments to its new path. Each key includes the
+	 * note's path, so each entry gets a new key, from the path of the image it matches. Entries
+	 * that match no image are dropped, as cleanup would.
+	 */
+	private async moveNoteAlignments(note: TFile, oldPath: string) {
+		if (!this.cache[oldPath] || oldPath === note.path) return;
+		const matcher = this.matchSavedAlignments(oldPath, note.path);
+		this.matchVaultImages(matcher, this.linkedPaths(note.path, oldPath), this.listVaultImages());
+		// Before anything is awaited, so the note's images find their alignment under the new path
+		this.applyMatches(matcher, false);
+		// Web images: their URLs are only in the note's text
+		await this.matchWebImages(matcher, note);
+		this.applyMatches(matcher, true);
+		await this.saveCache();
 	}
 
 	public async validateNoteCache(notePath: string, noteContent: string) {
@@ -803,20 +850,13 @@ export class ImageAlignmentManager {
 				return;
 			}
 
-			// console.log("Extracted image links (before hashing):", imageLinks);
-
 			const cachedImages = Object.keys(this.cache[notePath]);
-			// console.log("Cached image hashes:", cachedImages);
 
-			// Convert image links to hashes, including the older Windows key
-			const imageHashes = imageLinks.flatMap((link) => {
-				const relativePath = this.getRelativePath(link);
-				return [
-					this.getImageHash(notePath, relativePath),
-					murmurHash3128(`${notePath}:/${relativePath}`, 0),
-				];
-			});
-			// console.log("Calculated image hashes:", imageHashes);
+			// The keys the note's images have, including the older Windows key
+			const imageHashes = this.linkedImageKeyPaths(notePath, imageLinks).flatMap((keyPath) => [
+				murmurHash3128(`${notePath}:${keyPath}`, 0),
+				murmurHash3128(`${notePath}:/${keyPath}`, 0),
+			]);
 
 			// Find cached images that are no longer in the note
 			const imagesToRemove = cachedImages.filter(
@@ -839,6 +879,30 @@ export class ImageAlignmentManager {
 			await this.saveCache();
 			// console.log("Cache after validation:", this.cache);
 			// console.log("------------------------------------");
+		});
+	}
+
+	/**
+	 * The key paths of the images a note links to: each image's vault path, resolved as Obsidian
+	 * resolves the link from the note, or a web image's URL. A link's #subpath, as in
+	 * ![[image.png#part|200]], is not part of the image's path.
+	 */
+	private linkedImageKeyPaths(notePath: string, links: string[]): string[] {
+		return links.map((link) => {
+			if (isWebUrl(link)) return link;
+			// A "|" escaped in a table leaves a trailing "\"; markdown links may be <wrapped>
+			const [linkpath] = link.replace(/\\$/, "").replace(/^<(.*)>$/, "$1").split("#");
+			let decoded = linkpath;
+			try {
+				decoded = decodeURIComponent(linkpath);
+			} catch {
+				// a literal % in the name
+			}
+			const { metadataCache } = this.app;
+			const file =
+				metadataCache.getFirstLinkpathDest?.(linkpath, notePath) ??
+				(decoded !== linkpath ? metadataCache.getFirstLinkpathDest?.(decoded, notePath) : null);
+			return file ? file.path.split("?")[0] : this.getRelativePath(decoded);
 		});
 	}
 
@@ -914,14 +978,16 @@ export class ImageAlignmentManager {
 	}
 
 	public cleanupObserver() {
-		if (this.imageObserver) {
-			this.imageObserver.disconnect();
-			this.imageObserver = null;
-		}
+		this.alignmentObserver?.disconnect();
+		this.alignmentObserver = null;
+		this.workspaceEventRefs.forEach((eventRef) => {
+			this.app.workspace.offref(eventRef);
+		});
+		this.workspaceEventRefs = [];
 	}
 
 	onunload() {
-		// Disconnect the MutationObserver
+		// Stop aligning images as they are drawn
 		this.cleanupObserver();
 
 		// Unregister all events from the emitter they were registered on.
@@ -943,7 +1009,6 @@ export class ImageAlignmentManager {
 		}
 
 		// Clear other references
-		this.imageObserver = null;
 		this.cache = {};
 		this.imageStates.clear();
 		this.debouncedValidateNoteCache?.cancel(); // Cancel any pending debounced operation

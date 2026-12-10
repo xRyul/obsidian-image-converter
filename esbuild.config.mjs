@@ -1,6 +1,6 @@
 import esbuild from "esbuild";
 import process from "process";
-import builtins from "builtin-modules";
+import { builtinModules } from "node:module";
 import fs from "fs";
 
 // Read version from package.json
@@ -48,12 +48,16 @@ const buildConfig = {
 		"@lezer/highlight",
 		"@lezer/lr",
 		// Node.js built-in modules
-		...builtins,
+		...builtinModules,
 	],
 	format: "cjs",
 
 	// Target derived from tsconfig.json
 	target: tsTarget,
+
+	// Obsidian runs plugins in Electron's renderer, where a native import() cannot
+	// load Node's modules: import("os") fails there. Bundle each import() as require().
+	supported: { "dynamic-import": false },
 
 	logLevel: prod ? "error" : "info",
 	sourcemap: prod ? false : "inline",

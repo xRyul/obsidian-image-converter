@@ -16,6 +16,7 @@ export class ViewportManager {
     private lastPanPoint: { x: number; y: number } | null = null;
     private resizeHandle: HTMLDivElement | null = null;
     private previousDrawingMode = false;
+    private previousSelection = true;
 
     private readonly config: ViewportConfig = {
         minWidth: 400,
@@ -58,7 +59,7 @@ export class ViewportManager {
 
                 this.zoomToPoint(point, newZoom);
 
-                setTimeout(() => {
+                window.setTimeout(() => {
                     if (backgroundImage) {
                         backgroundImage.objectCaching = true;
                         canvas.requestRenderAll();
@@ -111,6 +112,10 @@ export class ViewportManager {
                 const canvas = this.getCanvas();
                 if (canvas) {
                     canvas.defaultCursor = 'grab';
+                    // A drag pans: Fabric must not also draw a selection box or pick up an annotation
+                    this.previousSelection = canvas.selection;
+                    canvas.selection = false;
+                    canvas.skipTargetFind = true;
                 }
 
                 this.previousDrawingMode = this.getDrawingMode();
@@ -128,6 +133,7 @@ export class ViewportManager {
     handleKeyUp(e: KeyboardEvent): boolean {
         if (e.code === 'Space') {
             e.preventDefault();
+            if (!this.isSpacebarDown) return true;
             this.isSpacebarDown = false;
             this.isPanning = false;
             this.lastPanPoint = null;
@@ -135,6 +141,8 @@ export class ViewportManager {
             const canvas = this.getCanvas();
             if (canvas) {
                 canvas.defaultCursor = this.getIdleCursor();
+                canvas.selection = this.previousSelection;
+                canvas.skipTargetFind = false;
 
                 if (this.previousDrawingMode) {
                     canvas.isDrawingMode = true;
@@ -182,7 +190,7 @@ export class ViewportManager {
 
         canvas.requestRenderAll();
 
-        setTimeout(() => {
+        window.setTimeout(() => {
             canvas.requestRenderAll();
         }, 50);
     }
@@ -221,8 +229,10 @@ export class ViewportManager {
 
         // Arrow functions preserve type inference for registerDomEvent's expected callback signature
         this.componentContainer.registerDomEvent(this.resizeHandle, 'mousedown', (e: MouseEvent) => { this.startResize(e); });
-        this.componentContainer.registerDomEvent(document, 'mousemove', (e: MouseEvent) => { this.resize(e); });
-        this.componentContainer.registerDomEvent(document, 'mouseup', () => { this.stopResize(); });
+        // Capture phase: the modal stops mouse events over its own content, and a resize
+        // must still follow the mouse there, such as when the modal is made smaller
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => { this.resize(e); }, { capture: true });
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', () => { this.stopResize(); }, { capture: true });
 
         this.modalEl.addClass('resizable-modal');
     }

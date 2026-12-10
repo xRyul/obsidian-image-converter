@@ -1,6 +1,6 @@
 {
 	"name": "image-converter",
-	"version": "1.4.9",
+	"version": "1.5.12",
 	"description": "Convert, compress, resize, annotate, markup, draw, crop, rotate, flip, align images directly in Obsidian. Drag-resize, rename with variables, batch process. WEBP, JPG, PNG, HEIC, TIF.",
 	"main": "main.js",
 	"scripts": {
@@ -14,23 +14,37 @@
 		"test:clean": "vitest run --reporter=tap",
 		"test:json": "vitest run --reporter=json",
 		"test:watch": "vitest",
-		"test:coverage": "vitest run --coverage"
+		"test:coverage": "vitest run --coverage",
+		"test:alignment": "node scripts/p95/image-alignment/run.mjs",
+		"test:image-resizer": "node scripts/p95/image-resizer/run.mjs",
+		"test:context-menu": "node scripts/p95/context-menu/run.mjs",
+		"test:variables": "node scripts/p95/variables/run.mjs",
+		"test:captions": "node scripts/p95/captions/run.mjs"
 	},
 	"keywords": [],
 	"author": "",
 	"license": "MIT",
+	"engines": {
+		"node": "24.x"
+	},
+	"devEngines": {
+		"runtime": {
+			"name": "node",
+			"version": "24.x",
+			"onFail": "error"
+		}
+	},
 	"devDependencies": {
 		"@codemirror/language": "^6.10.6",
 		"@codemirror/view": "6.43.13",
 		"@eslint/js": "^9.39.5",
 		"@faker-js/faker": "^10.6.0",
 		"@types/node": "^24.19.2",
-		"@types/sortablejs": "^1.15.9",
 		"@typescript-eslint/eslint-plugin": "^8.73.0",
 		"@typescript-eslint/parser": "^8.73.0",
 		"@vitest/coverage-v8": "^3.2.7",
 		"@vitest/ui": "^3.2.7",
-		"builtin-modules": "3.3.0",
+		"canvas": "^3.2.3",
 		"esbuild": "^0.28.2",
 		"eslint": "^9.39.5",
 		"eslint-plugin-obsidianmd": "^0.6.0",
@@ -38,9 +52,14 @@
 		"globals": "^16.5.0",
 		"happy-dom": "^18.0.1",
 		"obsidian": "^1.14.4",
-		"sortablejs": "^1.15.7",
 		"tslib": "2.4.0",
 		"typescript": "^6.0.3",
 		"vitest": "^3.2.7"
+	},
+	"allowScripts": {
+		"canvas@3.2.3": true,
+		"canvas@2.11.2": true,
+		"esbuild@0.28.2": true,
+		"esbuild@0.25.12": true
 	}
 }

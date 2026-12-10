@@ -13,10 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'crypto';
 import moment from 'moment';
 import 'moment/locale/en-gb';
-import { FileSystemAdapter } from 'obsidian';
-import { VariableProcessor } from '../../../src/VariableProcessor';
-import { DEFAULT_SETTINGS } from '../../../src/ImageConverterSettings';
-import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
+import { FileSystemAdapter, Platform } from 'obsidian';
+import { VariableProcessor, getPlatformName } from '../../../src/VariableProcessor';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import { fakeApp, fakeTFile, fakeTFolder, fakeVault } from '../../factories/obsidian';
 
 // Suite 1: core variables
 describe('VariableProcessor core variables', () => {
@@ -54,6 +54,21 @@ describe('VariableProcessor core variables', () => {
     const file = new File([new Uint8Array(10)], 'photo.JPEG', { type: 'image/jpeg' });
     const out = await processor.processTemplate('{imagename}.{filetype}', { file, activeFile: activeNote });
     expect(out).toBe('photo.JPEG');
+  });
+
+  it('2.2b resolveTemplatePieces splits a template into its text and variables, which join into processTemplate\'s result', async () => {
+    const file = new File([new Uint8Array(10)], 'photo.JPEG', { type: 'image/jpeg' });
+    const context = { file, activeFile: activeNote };
+    const template = 'img-{notename}_{nope}_{imagename}';
+    const pieces = await processor.resolveTemplatePieces(template, context);
+    expect(pieces).toEqual([
+      { text: 'img-' },
+      { text: 'Active Note', variable: '{notename}' },
+      // An unknown {token} stays text, as processTemplate leaves it
+      { text: '_{nope}_' },
+      { text: 'photo', variable: '{imagename}' },
+    ]);
+    expect(pieces.map(piece => piece.text).join('')).toBe(await processor.processTemplate(template, context));
   });
 
   it('2.3 sizeb from File input', async () => {
@@ -106,6 +121,47 @@ describe('VariableProcessor core variables', () => {
     expect(strB).toBe('');
     const strC = await processor.processTemplate('{date:YYYY-MM', { file, activeFile: activeNote });
     expect(strC).toBe('{date:YYYY-MM');
+  });
+});
+
+// Suite: {platform} comes from Obsidian's Platform API, not navigator
+describe('VariableProcessor {platform}', () => {
+  const flags = ['isIosApp', 'isAndroidApp', 'isMacOS', 'isWin', 'isLinux'] as const;
+  let saved: Record<string, boolean>;
+
+  beforeEach(() => {
+    saved = Object.fromEntries(flags.map((flag) => [flag, (Platform as any)[flag]]));
+    flags.forEach((flag) => { (Platform as any)[flag] = false; });
+  });
+
+  afterEach(() => {
+    flags.forEach((flag) => { (Platform as any)[flag] = saved[flag]; });
+  });
+
+  it.each([
+    [['isWin'], 'Windows'],
+    [['isMacOS'], 'macOS'],
+    [['isLinux'], 'Linux'],
+    [['isIosApp', 'isMacOS'], 'iOS'],
+    [['isAndroidApp', 'isLinux'], 'Android'],
+    [[], 'Unknown'],
+  ])('Given Platform flags %j, Then {platform} is %s', async (on, expected) => {
+    on.forEach((flag) => { (Platform as any)[flag] = true; });
+    expect(getPlatformName()).toBe(expected);
+
+    const app = fakeApp({ vault: fakeVault({ attachmentFolderPath: 'attachments' }) }) as any;
+    const note = fakeTFile({ path: 'Notes/N.md', name: 'N.md', basename: 'N' });
+    const processor = new VariableProcessor(app, { ...DEFAULT_SETTINGS } as any);
+    const file = new File([new Uint8Array([1])], 'x.png', { type: 'image/png' });
+    expect(await processor.processTemplate('{platform}', { file, activeFile: note })).toBe(expected);
+  });
+
+  it('Given the removed {useragent} variable, Then it is left as literal text', async () => {
+    const app = fakeApp({ vault: fakeVault({ attachmentFolderPath: 'attachments' }) }) as any;
+    const note = fakeTFile({ path: 'Notes/N.md', name: 'N.md', basename: 'N' });
+    const processor = new VariableProcessor(app, { ...DEFAULT_SETTINGS } as any);
+    const file = new File([new Uint8Array([1])], 'x.png', { type: 'image/png' });
+    expect(await processor.processTemplate('a-{useragent}', { file, activeFile: note })).toBe('a-{useragent}');
   });
 });
 
@@ -329,13 +385,13 @@ describe('VariableProcessor time and counters', () => {
     expect(out).toBe('2025-01-12|2024-12-29');
   });
 
-  it('2.40 counter increments per folder and is zero-padded', async () => {
+  it('2.40 counter gives the number it is given, zero-padded, and keeps no count of its own (#389)', async () => {
     const file = new File([new Uint8Array([1])], 'f.png', { type: 'image/png' });
     const ctx = { file, activeFile: activeNote };
-    const first = await processor.processTemplate('{counter:000}', ctx);
-    const second = await processor.processTemplate('{counter:000}', ctx);
-    expect(first).toBe('001');
-    expect(second).toBe('002');
+    expect(await processor.processTemplate('{counter:000}', ctx)).toBe('001');
+    expect(await processor.processTemplate('{counter:000}', ctx)).toBe('001');
+    expect(await processor.processTemplate('{counter:000}-{counter:0}', { ...ctx, counter: 12 })).toBe('012-12');
+    expect(await processor.processTemplate('{counter:00}', { ...ctx, counter: 1234 })).toBe('1234');
   });
 });
 
@@ -371,5 +427,229 @@ describe('VariableProcessor.validateTemplate', () => {
     const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
     const res = processor.validateTemplate('{parentfolder}-{grandparentfolder}', { file, activeFile: active as any });
     expect(res.valid).toBe(true);
+  });
+
+  it('2.44 valid=true for {grandparentfolder} when the note is one folder below the vault root, which it falls back to (#244)', () => {
+    const root = fakeTFolder({ path: '/', name: '' });
+    const active = fakeTFile({ path: 'Topic/Note.md', parent: fakeTFolder({ path: 'Topic', parent: root }) });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const res = processor.validateTemplate('{grandparentfolder}/Pictures', { file, activeFile: active as any });
+    expect(res.valid).toBe(true);
+  });
+});
+
+// Suite 4b: a {…} that is not a variable is refused, not saved as it is
+describe('VariableProcessor unknown variables', () => {
+  const root = fakeTFolder({ path: '/', name: '' });
+  const deep = fakeTFolder({ path: 'a/b/c', parent: fakeTFolder({ path: 'a/b', parent: fakeTFolder({ path: 'a', parent: root }) }) });
+  const note = fakeTFile({ path: 'a/b/c/Note.md', basename: 'Note', parent: deep });
+  const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+  let processor: VariableProcessor;
+
+  beforeEach(() => {
+    processor = new VariableProcessor(fakeApp({ vault: fakeVault() }) as any, { ...DEFAULT_SETTINGS } as any);
+  });
+
+  it('2.66 a misspelt, removed or malformed variable is refused, once however often it is used', () => {
+    const res = processor.validateTemplate('{notname}/{notname}/{useragent}/{date:}/{size:GB:2}/{MD5:a:b}/{sha256:}/{}', { file, activeFile: note as any });
+    expect(res.valid).toBe(false);
+    expect(res.errors).toEqual(['{notname}', '{useragent}', '{date:}', '{size:GB:2}', '{MD5:a:b}', '{sha256:}', '{}']
+      .map(token => `Cannot use ${token} - it is not a variable. Please modify your template.`));
+  });
+
+  it('2.67 every variable in the list, and each kind that takes a value, is accepted', () => {
+    const listed = processor.getAllVariables().map(variable => variable.name).filter(name => !name.includes(':'));
+    const withValues = ['{date:YYYY-MM}', '{date:YYYY/MM}', '{randomHex:6}', '{counter:001}', '{size:KB:2}', '{MD5:image}', '{MD5:filename:8}', '{MD5:My-Text}', '{sha256:fullpath:10}', '{directory:2}', '{folder:3}'];
+    const unlisted = ['{timezone}', '{locale}', '{platform}'];
+    for (const token of [...listed, ...withValues, ...unlisted]) {
+      expect(processor.unknownVariables(`x/${token}`), token).toEqual([]);
+    }
+    expect(processor.validateTemplate([...withValues, ...unlisted].join('-'), { file, activeFile: note as any }).valid).toBe(true);
+  });
+
+  it('2.68 every variable the processor fills is one it accepts', async () => {
+    const template = '{date:YYYY}{randomHex:4}{counter:01}{size:KB:1}{MD5:filename:4}{sha256:notename}{directory:1}{folder:1}';
+    const filled = Object.keys(await (processor as any).getAvailableVariables({ file, activeFile: note }, template));
+    expect(filled.length).toBeGreaterThan(60);
+    expect(filled.filter(token => processor.unknownVariables(token).length > 0)).toEqual([]);
+  });
+
+  it('2.70 custom text for {MD5:…} and {sha256:…} can have spaces and any letters, as the list offers', async () => {
+    const template = '{MD5:my project}-{sha256:my project:8}-{sha256:проект}-{MD5:проект}';
+    expect(processor.validateTemplate(template, { file, activeFile: note as any }).valid).toBe(true);
+    const out = await processor.processTemplate(template, { file, activeFile: note as any });
+    const md5 = (text: string) => createHash('md5').update(text).digest('hex');
+    const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+    const [md5Spaced, sha256Spaced, sha256Cyrillic, md5Cyrillic] = out.split('-');
+    expect([md5Spaced, sha256Spaced, sha256Cyrillic]).toEqual([md5('my project'), sha256('my project').slice(0, 8), sha256('проект')]);
+    // The plugin's MD5 reads text one character code per byte, as it always has, so names it gave stay the same
+    expect(md5Cyrillic).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('2.71 a variable copied from the list with its placeholder left in says what to put there', () => {
+    const res = processor.validateTemplate('{folder:N}/{counter:00X}/{size:UNIT:DECIMALS}/{MD5:type:X}', { file, activeFile: note as any });
+    expect(res.errors).toEqual([
+      'Cannot use {folder:N} as it is - replace N with a value, as in {folder:2}. Please modify your template.',
+      'Cannot use {counter:00X} as it is - replace X with a value, as in {counter:001}. Please modify your template.',
+      'Cannot use {size:UNIT:DECIMALS} as it is - replace UNIT:DECIMALS with a value, as in {size:KB:3}. Please modify your template.',
+      'Cannot use {MD5:type:X} as it is - replace type:X with a value, as in {MD5:fullpath:10}. Please modify your template.',
+    ]);
+  });
+
+  it('2.74 a placeholder from the list that a variable\'s pattern would take is refused too, as it gives every image the same name', () => {
+    const res = processor.validateTemplate('{MD5:type}/{sha256:type}/{MD5:custom text}/{sha256:custom text}/{date:FORMAT}', { file, activeFile: note as any });
+    expect(res.errors).toEqual([
+      'Cannot use {MD5:type} as it is - replace type with a value, as in {MD5:filename}. Please modify your template.',
+      'Cannot use {sha256:type} as it is - replace type with a value, as in {sha256:filename}. Please modify your template.',
+      'Cannot use {MD5:custom text} as it is - replace custom text with a value, as in {MD5:my project}. Please modify your template.',
+      'Cannot use {sha256:custom text} as it is - replace custom text with a value, as in {sha256:my project:8}. Please modify your template.',
+      'Cannot use {date:FORMAT} as it is - replace FORMAT with a value, as in {date:YYYY-MM}. Please modify your template.',
+    ]);
+    // Listed as they are used
+    expect(processor.validateTemplate('{MD5:image}-{sha256:image:8}', { file, activeFile: note as any }).valid).toBe(true);
+  });
+
+  it('2.72 spaces around a hash type keep it that type, instead of hashing it as text', async () => {
+    const context = { file, activeFile: note as any };
+    const spaced = await processor.processTemplate('{MD5: image}|{sha256:filename }|{MD5: notename :8}', context);
+    const plain = await processor.processTemplate('{MD5:image}|{sha256:filename}|{MD5:notename:8}', context);
+    expect(spaced).toBe(plain);
+    // Custom text is hashed as typed
+    expect(await processor.processTemplate('{sha256: my project}', context)).toBe(createHash('sha256').update(' my project').digest('hex'));
+  });
+
+  it('2.73 a brace outside a variable is refused, as it would be kept in the name', () => {
+    const errors = (template: string) => processor.validateTemplate(template, { file, activeFile: note as any }).errors;
+    const unclosed = 'Cannot use "{" without a "}" after it. Please modify your template.';
+    const unopened = 'Cannot use "}" without a "{" before it. Please modify your template.';
+    expect(errors('{notename/images')).toEqual([unclosed]);
+    expect(errors('notename}/images')).toEqual([unopened]);
+    // Double braces, as other plugins write them
+    expect(errors('{{notename}}')).toEqual([unclosed, unopened]);
+    expect(errors('{notename}-{date:YYYY}')).toEqual([]);
+  });
+
+  it('2.75 a variable written in the wrong case is told the right one (#304)', () => {
+    const errors = (template: string) => processor.validateTemplate(template, { file, activeFile: note as any }).errors;
+    const hint = (token: string, use: string) => `Cannot use ${token} - variables are case-sensitive: use ${use}. Please modify your template.`;
+    expect(errors('{noteName}_{ImageName}')).toEqual([hint('{noteName}', '{notename}'), hint('{ImageName}', '{imagename}')]);
+    // {MM} is the month and {mm} the minute
+    expect(errors('{mM}')).toEqual([hint('{mM}', '{MM} or {mm}')]);
+    expect(errors('{Date:YYYY}/{md5:image:8}/{Folder:2}/{Platform}')).toEqual([
+      hint('{Date:YYYY}', '{date:YYYY}'), hint('{md5:image:8}', '{MD5:image:8}'), hint('{Folder:2}', '{folder:2}'), hint('{Platform}', '{platform}'),
+    ]);
+    // No variable has this name in any case
+    expect(errors('{fileName}')).toEqual(['Cannot use {fileName} - it is not a variable. Please modify your template.']);
+    // A placeholder from the list still says what to put in it
+    expect(errors('{Folder:N}')).toEqual(['Cannot use {Folder:N} as it is - replace N with a value, as in {folder:2}. Please modify your template.']);
+  });
+
+  it('2.69 text without braces, and text in a variable\'s value, is not checked', () => {
+    expect(processor.validateTemplate('Attachments/images-2024', { file, activeFile: note as any }).valid).toBe(true);
+    const braced = fakeTFile({ path: 'a/b/c/{draft}.md', basename: '{draft}', parent: deep });
+    expect(processor.validateTemplate('{notename}', { file, activeFile: braced as any }).valid).toBe(true);
+  });
+});
+
+// Suite 5: the folder variables at each depth of note
+describe('VariableProcessor folder variables', () => {
+  const template = '{parentfolder}|{notefolder}|{grandparentfolder}|{notepath}|{directory}';
+  const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+  const root = fakeTFolder({ path: '/', name: '' });
+  const documents = fakeTFolder({ path: 'Documents', parent: root });
+  const photos = fakeTFolder({ path: 'Documents/Photos', parent: documents });
+  const vacation = fakeTFolder({ path: 'Documents/Photos/Vacation', parent: photos });
+  const topic = fakeTFolder({ path: 'Topic', parent: root });
+  let processor: VariableProcessor;
+
+  beforeEach(() => {
+    processor = new VariableProcessor(fakeApp({ vault: fakeVault() }) as any, { ...DEFAULT_SETTINGS } as any);
+  });
+
+  it('2.55 {parentfolder} and {notefolder} are the note\'s folder, {grandparentfolder} the folder above it, {directory} the folder\'s path', async () => {
+    const note = fakeTFile({ path: 'Documents/Photos/Vacation/MyNote.md', parent: vacation });
+    const out = await processor.processTemplate(template, { file, activeFile: note as any });
+    expect(out).toBe('Vacation|Vacation|Photos|Documents/Photos/Vacation/MyNote|Documents/Photos/Vacation');
+  });
+
+  it('2.56 {grandparentfolder} gives the note\'s own folder when the folder above it is the vault root', async () => {
+    const note = fakeTFile({ path: 'Topic/MyNote.md', parent: topic });
+    const out = await processor.processTemplate(template, { file, activeFile: note as any });
+    expect(out).toBe('Topic|Topic|Topic|Topic/MyNote|Topic');
+  });
+
+  it('2.57 {notepath} of a note in the vault root is its name, without the root\'s slash, and {directory} is empty', async () => {
+    const note = fakeTFile({ path: 'MyNote.md', parent: root });
+    const out = await processor.processTemplate('{notepath}|{directory}', { file, activeFile: note as any });
+    expect(out).toBe('MyNote|');
+  });
+
+  it('2.58 {directory} is in the variables list, under File & Vault', () => {
+    const categories = processor.getCategorizedVariables();
+    expect(categories['File & Vault'].map(variable => variable.name)).toContain('{directory}');
+  });
+});
+
+// Suite 6: {directory:N} and {folder:N} count folders down from the vault root (#310)
+describe('VariableProcessor folders counted from the vault root', () => {
+  const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+  const root = fakeTFolder({ path: '/', name: '' });
+  const gaming = fakeTFolder({ path: 'gaming', parent: root });
+  const game1 = fakeTFolder({ path: 'gaming/game1', parent: gaming });
+  const rooms = fakeTFolder({ path: 'gaming/game1/rooms', parent: game1 });
+  const secret = fakeTFolder({ path: 'gaming/game1/rooms/secret', parent: rooms });
+  const overview = fakeTFile({ path: 'gaming/game1/Overview.md', parent: game1 });
+  const room = fakeTFile({ path: 'gaming/game1/rooms/Room.md', parent: rooms });
+  const secretNote = fakeTFile({ path: 'gaming/game1/rooms/secret/Secret.md', parent: secret });
+  const ideas = fakeTFile({ path: 'gaming/Ideas.md', parent: gaming });
+  const inRoot = fakeTFile({ path: 'Home.md', parent: root });
+  let processor: VariableProcessor;
+
+  beforeEach(() => {
+    processor = new VariableProcessor(fakeApp({ vault: fakeVault() }) as any, { ...DEFAULT_SETTINGS } as any);
+  });
+
+  it('2.59 every note in a project, however deep, gets the same {directory:2} and {folder:2}', async () => {
+    for (const note of [overview, room, secretNote]) {
+      const out = await processor.processTemplate('{directory:2}/images|_images/{folder:2}', { file, activeFile: note as any });
+      expect(out).toBe('gaming/game1/images|_images/game1');
+    }
+  });
+
+  it('2.60 {directory:N} is the first N folders, and {folder:N} the Nth one', async () => {
+    const out = await processor.processTemplate('{directory:1}|{directory:3}|{directory:4}|{folder:1}|{folder:3}|{folder:4}', { file, activeFile: secretNote as any });
+    expect(out).toBe('gaming|gaming/game1/rooms|gaming/game1/rooms/secret|gaming|rooms|secret');
+  });
+
+  it('2.61 {directory:N} of a note fewer than N folders deep is its folder\'s path, and empty in the vault root', async () => {
+    expect(await processor.processTemplate('{directory:2}|{directory:9}', { file, activeFile: ideas as any })).toBe('gaming|gaming');
+    expect(await processor.processTemplate('{directory:2}', { file, activeFile: inRoot as any })).toBe('');
+  });
+
+  it('2.62 {folder:N} is refused for a note fewer than N folders deep, and {directory:N} is not', () => {
+    const shallow = processor.validateTemplate('_images/{folder:2}', { file, activeFile: ideas as any });
+    expect(shallow.valid).toBe(false);
+    expect(shallow.errors).toEqual(['Cannot use {folder:2} - the current note is only 1 folder deep. Please modify your template.']);
+    const rootNote = processor.validateTemplate('{folder:1}/{folder:1}', { file, activeFile: inRoot as any });
+    expect(rootNote.errors).toEqual(['Cannot use {folder:1} - the current note is in the vault root. Please modify your template.']);
+    expect(processor.validateTemplate('_images/{folder:2}', { file, activeFile: secretNote as any }).valid).toBe(true);
+    expect(processor.validateTemplate('{directory:2}/images', { file, activeFile: inRoot as any }).valid).toBe(true);
+  });
+
+  it('2.63 a level of 0, or no level, is not a variable: it stays as it is, and saving refuses it', async () => {
+    const out = await processor.processTemplate('{directory:0}|{folder:0}|{folder}', { file, activeFile: secretNote as any });
+    expect(out).toBe('{directory:0}|{folder:0}|{folder}');
+    expect(processor.validateTemplate('{folder:0}', { file, activeFile: secretNote as any }).errors).toEqual(['Cannot use {folder:0} - it is not a variable. Please modify your template.']);
+  });
+
+  it('2.64 the settings show which part of a name came from {folder:N}', async () => {
+    const pieces = await processor.resolveTemplatePieces('{folder:2}-{notename}', { file, activeFile: room as any });
+    expect(pieces).toEqual([{ text: 'game1', variable: '{folder:2}' }, { text: '-' }, { text: 'Room', variable: '{notename}' }]);
+  });
+
+  it('2.65 {directory:N} and {folder:N} are in the variables list, under File & Vault', () => {
+    const names = processor.getCategorizedVariables()['File & Vault'].map(variable => variable.name);
+    expect(names).toContain('{directory:N}');
+    expect(names).toContain('{folder:N}');
   });
 });

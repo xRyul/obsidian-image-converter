@@ -12,12 +12,13 @@ import { SupportedImageFormats } from "./SupportedImageFormats";
 import { FolderAndFilenameManagement } from "./FolderAndFilenameManagement";
 import { ImageProcessor } from "./ImageProcessor";
 import { VariableProcessor } from "./VariableProcessor";
-import { LinkFormatPreset } from "./LinkFormatSettings";
+import { LinkFormatPreset } from "./settings/LinkFormatSettings";
 import { LinkFormatter } from "./LinkFormatter";
-import { NonDestructiveResizePreset } from "./NonDestructiveResizeSettings";
+import { NonDestructiveResizePreset } from "./settings/NonDestructiveResizeSettings";
 import { ContextMenu } from "./ContextMenu";
 // import { ImageAlignment } from './ImageAlignment';
 import { ImageAlignmentManager } from './ImageAlignmentManager';
+import { indentedLines } from './ImageAlignmentIndentedLines';
 import { ImageResizer } from "./ImageResizer";
 import { BatchImageProcessor } from "./BatchImageProcessor";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
@@ -27,20 +28,31 @@ import { ProcessAllVaultModal } from "./ProcessAllVaultModal"
 import { ImageCaptionManager } from "./ImageCaptionManager"
 import { transferMetadata } from "./metadata/transferMetadata";
 import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migrations";
+import { loadOsAndPath } from "./utils/nodeModules";
 
 // Settings tab and all DEFAULTS
 import {
     ImageConverterSettings,
-    DEFAULT_SETTINGS,
-    ImageConverterSettingTab,
     ConversionPreset,
     FilenamePreset,
-    FolderPreset,
-    ConfirmDialog
-} from "./ImageConverterSettings";
+    FolderPreset
+} from "./settings/types";
+import { DEFAULT_SETTINGS } from "./settings/defaults";
+import { ImageConverterSettingTab } from "./settings/ImageConverterSettingTab";
+import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
 import { PresetSelectionModal } from "./PresetSelectionModal";
 import { ImageProcessingPauseState } from "./ImageProcessingPauseState";
+
+/** The presets a dropped or pasted image is saved with. */
+interface ChosenPresets {
+    selectedConversionPreset: ConversionPreset;
+    selectedFilenamePreset: FilenamePreset;
+    selectedFolderPreset: FolderPreset;
+    selectedLinkFormatPreset: LinkFormatPreset;
+    selectedResizePreset: NonDestructiveResizePreset;
+}
 
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
@@ -141,6 +153,8 @@ export default class ImageConverterPlugin extends Plugin {
     }
 
     async onload() {
+        // FFmpeg path handling reads Node's os and path modules synchronously (desktop only)
+        await loadOsAndPath();
         await this.loadSettings();
         this.updateBodyStateClasses();
         this.addSettingTab(new ImageConverterSettingTab(this.app, this));
@@ -152,6 +166,9 @@ export default class ImageConverterPlugin extends Plugin {
         if (this.settings.enableImageCaptions) {
             this.captionManager = new ImageCaptionManager(this);
             this.register(() => this.captionManager?.cleanup());
+            // Web images in Reading view, callouts and tables, which Obsidian draws without an embed (#321)
+            // Obsidian then draws open notes again, so they get it too, and again once it is unregistered
+            this.registerMarkdownPostProcessor((el, ctx) => this.captionManager?.wrapWebImages(el, ctx));
         }
 
 
@@ -163,6 +180,8 @@ export default class ImageConverterPlugin extends Plugin {
                 this.supportedImageFormats,
             );
             await this.ImageAlignmentManager.initialize();
+            // Marks lines that start with tabs or spaces, which the alignment CSS lays out like list lines
+            this.registerEditorExtension(indentedLines);
 
             // This helps when opening into note with alignments set and fires less often than e.g. active-leaf-change
             this.registerEvent(
@@ -434,6 +453,11 @@ export default class ImageConverterPlugin extends Plugin {
                 this.settings.linkFormatSettings.selectedLinkFormatPreset = defaultGlobalPreset.linkFormatPreset;
                 this.settings.nonDestructiveResizeSettings.selectedResizePreset = defaultGlobalPreset.resizePreset;
             }
+        } else {
+            // Both steps run: each changes what it finds out of date
+            const revertMigrated = migrateRevertToOriginal(loadedSettings, this.settings);
+            const pathsMigrated = migrateExecutablePaths(loadedSettings, this.settings);
+            if (revertMigrated || pathsMigrated) await this.saveSettings();
         }
 
         // Legacy stored value, kept for migration; this is not used as a path.
@@ -549,8 +573,33 @@ export default class ImageConverterPlugin extends Plugin {
 
         // The original keeps only the metadata that the setting allows.
         const fileBuffer = await transferMetadata(file, await file.arrayBuffer(), true, this.settings.metadataMode);
-        const tfile = await this.app.vault.createBinary(fullPath, fileBuffer);
-        return tfile.path;
+        const tfile = await this.createImageFile(fullPath, fileBuffer);
+        return tfile ? tfile.path : null;
+    }
+
+    /**
+     * Writes a dropped or pasted image to the vault and gives its file, or null, with a notice
+     * that says why, when Obsidian gives none. Obsidian leaves a folder whose name starts with a
+     * dot out of the vault, unless a plugin such as Unhide shows it: an image saved there is
+     * written, but there is no file to link to (#305).
+     */
+    private async createImageFile(path: string, data: ArrayBuffer): Promise<TFile | null> {
+        // Typed as a TFile, but null when Obsidian leaves the file out of the vault
+        const tfile: TFile | null = await this.app.vault.createBinary(path, data);
+        if (tfile) {
+            return tfile;
+        }
+        const segments = path.split("/");
+        const hiddenIndex = segments.findIndex((segment) => segment.startsWith("."));
+        const name = segments[segments.length - 1];
+        if (hiddenIndex === -1) {
+            new Notice(`"${name}" was saved to "${path}", but Obsidian did not add it to the vault, so it can't be linked in the note.`, 15000);
+        } else {
+            const hidden = segments.slice(0, hiddenIndex + 1).join("/");
+            const what = hiddenIndex === segments.length - 1 ? "files" : "folders";
+            new Notice(`"${name}" was saved to "${hidden}", but Obsidian hides ${what} whose names start with a dot, so it can't be linked in the note. Save images to another folder, or turn on a plugin that shows hidden ${what}, such as Unhide.`, 15000);
+        }
+        return null;
     }
 
     private async setAutomaticImageProcessingPaused(paused: boolean): Promise<void> {
@@ -574,7 +623,8 @@ export default class ImageConverterPlugin extends Plugin {
         // Drop event (Obsidian editor - primary handlers)
         this.registerEvent(
             this.app.workspace.on("editor-drop", async (evt: DragEvent, editor: Editor) => {
-                if (evt.defaultPrevented) return;
+                // Read on each drop, so turning drop/paste off or on needs no reload
+                if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
                 if (!evt.dataTransfer) {
                     console.warn("DataTransfer object is null initially. Cannot process drop event.");
@@ -611,7 +661,7 @@ export default class ImageConverterPlugin extends Plugin {
         // --- Paste event handler ---
         this.registerEvent(
             this.app.workspace.on("editor-paste", async (evt: ClipboardEvent, editor: Editor) => {
-                if (evt.defaultPrevented) return;
+                if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
                 if (!evt.clipboardData) {
                     console.warn("ClipboardData object is null. Cannot process paste event.");
@@ -662,6 +712,99 @@ export default class ImageConverterPlugin extends Plugin {
         );
     }
 
+    /**
+     * Tells whether a dropped or pasted image has any bytes. An empty one is
+     * not saved, and a notice says so: saved, it would be a 0-byte image behind
+     * a broken link. On Windows the clipboard can give a screenshot as an empty
+     * file (#398). The notice stays until it is clicked, so that a paste in the
+     * middle of a meeting is not lost unseen.
+     */
+    private isNotEmpty(file: File, source: "drop" | "paste"): boolean {
+        if (file.size > 0) {
+            return true;
+        }
+        // A pasted image is named image.png whatever it is, so its name says nothing.
+        new Notice(source === "paste"
+            ? "The pasted image is empty (0 bytes), so it was not saved. Paste again, or take the screenshot again."
+            : `"${file.name}" is empty (0 bytes), so it was not saved.`, 0);
+        return false;
+    }
+
+    /**
+     * The presets one dropped or pasted image is saved with: those picked in the preset window
+     * when "Show window" shows it, else the selected ones. Null when the image's question or preset
+     * window closes without going on (Cancel, Escape, or the window closed without Apply): the
+     * image is then not saved, and its drop or paste goes on with its other images.
+     */
+    private async choosePresets(): Promise<ChosenPresets | null> {
+        const { modalBehavior } = this.settings;
+        let showModal = modalBehavior === "always";
+
+        if (modalBehavior === "ask") {
+            showModal = await new Promise<boolean>((resolve) => {
+                new ConfirmDialog(
+                    this.app,
+                    "Show Preset Selection Modal?",
+                    "Do you want to select presets for this image?",
+                    "Yes",
+                    () => resolve(true),
+                    () => resolve(false)
+                ).open();
+            });
+            if (!showModal) return null;
+        }
+
+        if (showModal) {
+            return new Promise<ChosenPresets | null>((resolve) => {
+                new PresetSelectionModal(
+                    this.app,
+                    this.settings,
+                    (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset) => {
+                        resolve({
+                            selectedConversionPreset: conversionPreset,
+                            selectedFilenamePreset: filenamePreset,
+                            selectedFolderPreset: folderPreset,
+                            selectedLinkFormatPreset: linkFormatPreset,
+                            selectedResizePreset: resizePreset,
+                        });
+                    },
+                    this,
+                    this.variableProcessor,
+                    () => resolve(null)
+                ).open();
+            });
+        }
+
+        // Use default presets from settings using the generic getter
+        return {
+            selectedConversionPreset: this.getPresetByName(
+                this.settings.selectedConversionPreset,
+                this.settings.conversionPresets,
+                'Conversion'
+            ),
+            selectedFilenamePreset: this.getPresetByName(
+                this.settings.selectedFilenamePreset,
+                this.settings.filenamePresets,
+                'Filename'
+            ),
+            selectedFolderPreset: this.getPresetByName(
+                this.settings.selectedFolderPreset,
+                this.settings.folderPresets,
+                'Folder'
+            ),
+            selectedLinkFormatPreset: this.getPresetByName(
+                this.settings.linkFormatSettings.selectedLinkFormatPreset,
+                this.settings.linkFormatSettings.linkFormatPresets,
+                'Link Format'
+            ),
+            selectedResizePreset: this.getPresetByName(
+                this.settings.nonDestructiveResizeSettings.selectedResizePreset,
+                this.settings.nonDestructiveResizeSettings.resizePresets,
+                'Resize'
+            ),
+        };
+    }
+
     private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition) {
 
         // Step 1: Filter Supported Files
@@ -671,7 +814,8 @@ export default class ImageConverterPlugin extends Plugin {
                 // console.log(`Dropped file: ${data.name}, file.type: ${data.type}`);
                 return this.supportedImageFormats.isSupported(data.type, data.name)
             })
-            .map(data => data.file);
+            .map(data => data.file)
+            .filter(file => this.isNotEmpty(file, "drop"));
 
         // Step 2: Check for Active File
         // - Return early if no supported files are found or if there's no active file in the Obsidian workspace.
@@ -687,92 +831,21 @@ export default class ImageConverterPlugin extends Plugin {
         // - Create an array of promises, each responsible for processing one file.
         // - This allows for sequential processing, avoiding concurrency issues.
         const filePromises = supportedFiles.map(async (file) => {
+            // The name {counter:N} reserves for this image, freed as soon as it is saved or has
+            // failed, not once the whole drop is done
+            let counterName: string | undefined;
             try {
-                // Check modal behavior setting
-                const { modalBehavior } = this.settings;
-                let showModal = modalBehavior === "always";
-
-                if (modalBehavior === "ask") {
-                    showModal = await new Promise<boolean>((resolve) => {
-                        new ConfirmDialog(
-                            this.app,
-                            "Show Preset Selection Modal?",
-                            "Do you want to select presets for this image?",
-                            "Yes",
-                            () => resolve(true)
-                        ).open();
-                    });
-                }
-
-                let selectedConversionPreset: ConversionPreset;
-                let selectedFilenamePreset: FilenamePreset;
-                let selectedFolderPreset: FolderPreset;
-                let selectedLinkFormatPreset: LinkFormatPreset;
-                let selectedResizePreset: NonDestructiveResizePreset;
-
-                if (showModal) {
-                    // Show the modal and wait for user selection
-                    ({
-                        selectedConversionPreset,
-                        selectedFilenamePreset,
-                        selectedFolderPreset,
-                        selectedLinkFormatPreset,
-                        selectedResizePreset
-                    } = await new Promise<{
-                        selectedConversionPreset: ConversionPreset;
-                        selectedFilenamePreset: FilenamePreset;
-                        selectedFolderPreset: FolderPreset;
-                        selectedLinkFormatPreset: LinkFormatPreset;
-                        selectedResizePreset: NonDestructiveResizePreset;
-                    }>((resolve) => {
-                        new PresetSelectionModal(
-                            this.app,
-                            this.settings,
-                            (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset) => {
-                                resolve({
-                                    selectedConversionPreset: conversionPreset,
-                                    selectedFilenamePreset: filenamePreset,
-                                    selectedFolderPreset: folderPreset,
-                                    selectedLinkFormatPreset: linkFormatPreset,
-                                    selectedResizePreset: resizePreset,
-                                });
-                            },
-                            this,
-                            this.variableProcessor
-                        ).open();
-                    }));
-                } else {
-                    // Use default presets from settings using the generic getter
-                    selectedConversionPreset = this.getPresetByName(
-                        this.settings.selectedConversionPreset,
-                        this.settings.conversionPresets,
-                        'Conversion'
-                    );
-
-                    selectedFilenamePreset = this.getPresetByName(
-                        this.settings.selectedFilenamePreset,
-                        this.settings.filenamePresets,
-                        'Filename'
-                    );
-
-                    selectedFolderPreset = this.getPresetByName(
-                        this.settings.selectedFolderPreset,
-                        this.settings.folderPresets,
-                        'Folder'
-                    );
-
-                    selectedLinkFormatPreset = this.getPresetByName(
-                        this.settings.linkFormatSettings.selectedLinkFormatPreset,
-                        this.settings.linkFormatSettings.linkFormatPresets,
-                        'Link Format'
-                    );
-
-                    selectedResizePreset = this.getPresetByName(
-                        this.settings.nonDestructiveResizeSettings.selectedResizePreset,
-                        this.settings.nonDestructiveResizeSettings.resizePresets,
-                        'Resize'
-                    );
-                }
+                // The presets this image is saved with. Without any, its question or preset window was
+                // closed without going on, and the image is not saved.
+                const presets = await this.choosePresets();
+                if (!presets) return;
+                const {
+                    selectedConversionPreset,
+                    selectedFilenamePreset,
+                    selectedFolderPreset,
+                    selectedLinkFormatPreset,
+                    selectedResizePreset,
+                } = presets;
 
                 // Step 3.2: Determine Destination and Filename
                 // - Use the `determineDestination` function to calculate the destination path and new filename for the current file.
@@ -780,7 +853,7 @@ export default class ImageConverterPlugin extends Plugin {
                 let newFilename: string;
 
                 try {
-                    ({ destinationPath, newFilename } = await this.folderAndFilenameManagement.determineDestination(
+                    ({ destinationPath, newFilename, counterName } = await this.folderAndFilenameManagement.determineDestination(
                         file,
                         activeFile,
                         selectedConversionPreset,
@@ -870,8 +943,8 @@ export default class ImageConverterPlugin extends Plugin {
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
                         const fileBuffer = await file.arrayBuffer();
-                        // Vault.createBinary returns a TFile or throws on failure (no null result).
-                        const tfile = await this.app.vault.createBinary(newFullPath, fileBuffer);
+                        const tfile = await this.createImageFile(newFullPath, fileBuffer);
+                        if (!tfile) return; // Resolve this promise
 
                         // Insert a link to the newly created (but unprocessed) file.
                         try {
@@ -925,7 +998,6 @@ export default class ImageConverterPlugin extends Plugin {
 
                             // Step 3.5.4: Create the Image File in Vault
                             // - Create the new image file in the Obsidian vault using `createBinary`.
-                            // Show space savings notification
                             // Keep the original when the image was not converted, or when the
                             // conversion saves less than the minimum savings.
                             const outputFormat = selectedConversionPreset
@@ -934,11 +1006,14 @@ export default class ImageConverterPlugin extends Plugin {
                             const revertPolicy = getRevertPolicy(this.settings, selectedConversionPreset);
                             const keepReason = reasonToKeepOriginal(originalSize, this.processedImage, outputFormat, revertPolicy);
 
+                            // "Show size change" in the Drop/paste settings turns this notice off
+                            if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
+                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
+                            }
                             if (keepReason) {
                                 if (keepReason === "notConverted") {
                                     new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
                                 } else {
-                                    this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
                                     new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
                                 }
 
@@ -950,8 +1025,8 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = originalPath;
                             } else {
                                 // The converted image is used
-                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
-                                const tfile = await this.app.vault.createBinary(newFullPath, this.processedImage);
+                                const tfile = await this.createImageFile(newFullPath, this.processedImage);
+                                if (!tfile) return; // Resolve this promise
                                 linkPath = tfile.path;
                             }
 
@@ -1005,6 +1080,8 @@ export default class ImageConverterPlugin extends Plugin {
                 const errorMessage = error instanceof Error ? error.message : String(error);
                 console.error("An unexpected error occurred:", errorMessage);
                 new Notice('An unexpected error occurred. Check console for details.');
+            } finally {
+                if (counterName) this.folderAndFilenameManagement.releaseCounterName(counterName);
             }
         });
 
@@ -1024,7 +1101,8 @@ export default class ImageConverterPlugin extends Plugin {
             .filter(data => data.kind === "file" && data.file &&
                 this.supportedImageFormats.isSupported(data.type, data.file.name))
             .map(data => data.file!)
-            .filter((file): file is File => file !== null);
+            .filter((file): file is File => file !== null)
+            .filter(file => this.isNotEmpty(file, "paste"));
 
         // Step 2: Check for Active File
         // - Return early if no supported files are found or if there's no active file.
@@ -1039,99 +1117,23 @@ export default class ImageConverterPlugin extends Plugin {
         // Step 3: Map Files to Processing Promises
         // - Create an array of promises, each responsible for processing one pasted file.
         const filePromises = supportedFiles.map(async (file) => {
+            // The name {counter:N} reserves for this image, freed as soon as it is saved or has
+            // failed, not once the whole paste is done
+            let counterName: string | undefined;
+            // The presets this image is saved with. Without any, its question or preset window was
+            // closed without going on, and the image is not saved.
             const passThroughUnprocessed = file === passthroughFile;
-            // Check modal behavior setting
-            const { modalBehavior } = this.settings;
-            let showModal = !passThroughUnprocessed && modalBehavior === "always";
-
-            if (!passThroughUnprocessed && modalBehavior === "ask") {
-                showModal = await new Promise<boolean>((resolve) => {
-                    new ConfirmDialog(
-                        this.app,
-                        "Show Preset Selection Modal?",
-                        "Do you want to select presets for this image?",
-                        "Yes",
-                        () => resolve(true)
-                    ).open();
-                });
-            }
-
-            let selectedConversionPreset: ConversionPreset;
-            let selectedFilenamePreset: FilenamePreset;
-            let selectedFolderPreset: FolderPreset;
-            let selectedLinkFormatPreset: LinkFormatPreset;
-            let selectedResizePreset: NonDestructiveResizePreset;
-
-            if (showModal) {
-                // Show the modal and wait for user selection
-                ({
-                    selectedConversionPreset,
-                    selectedFilenamePreset,
-                    selectedFolderPreset,
-                    selectedLinkFormatPreset,
-                    selectedResizePreset
-                } = await new Promise<{
-                    selectedConversionPreset: ConversionPreset;
-                    selectedFilenamePreset: FilenamePreset;
-                    selectedFolderPreset: FolderPreset;
-                    selectedLinkFormatPreset: LinkFormatPreset;
-                    selectedResizePreset: NonDestructiveResizePreset;
-                }>((resolve) => {
-                    new PresetSelectionModal(
-                        this.app,
-                        this.settings,
-                        (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset) => {
-                            resolve({
-                                selectedConversionPreset: conversionPreset,
-                                selectedFilenamePreset: filenamePreset,
-                                selectedFolderPreset: folderPreset,
-                                selectedLinkFormatPreset: linkFormatPreset,
-                                selectedResizePreset: resizePreset,
-                            });
-                        },
-                        this,
-                        this.variableProcessor
-                    ).open();
-                }));
-            } else {
-                // Use default presets from settings using the generic getter
-                selectedConversionPreset = this.getPresetByName(
-                    this.settings.selectedConversionPreset,
-                    this.settings.conversionPresets,
-                    'Conversion'
-                );
-
-                selectedFilenamePreset = this.getPresetByName(
-                    this.settings.selectedFilenamePreset,
-                    this.settings.filenamePresets,
-                    'Filename'
-                );
-
-                selectedFolderPreset = this.getPresetByName(
-                    this.settings.selectedFolderPreset,
-                    this.settings.folderPresets,
-                    'Folder'
-                );
-
-                selectedLinkFormatPreset = this.getPresetByName(
-                    this.settings.linkFormatSettings.selectedLinkFormatPreset,
-                    this.settings.linkFormatSettings.linkFormatPresets,
-                    'Link Format'
-                );
-
-                selectedResizePreset = this.getPresetByName(
-                    this.settings.nonDestructiveResizeSettings.selectedResizePreset,
-                    this.settings.nonDestructiveResizeSettings.resizePresets,
-                    'Resize'
-                );
-            }
-            if (passThroughUnprocessed) {
-                selectedConversionPreset = {
-                    ...selectedConversionPreset,
-                    outputFormat: 'NONE',
-                    resizeMode: 'None'
-                };
-            }
+            const presets = await this.choosePresets();
+            if (!presets) return;
+            const {
+                selectedFilenamePreset,
+                selectedFolderPreset,
+                selectedLinkFormatPreset,
+                selectedResizePreset,
+            } = presets;
+            const selectedConversionPreset: ConversionPreset = passThroughUnprocessed
+                ? { ...presets.selectedConversionPreset, outputFormat: 'NONE', resizeMode: 'None' }
+                : presets.selectedConversionPreset;
             // Step 3.2: Determine Destination and Filename
             // - Calculate the destination path and new filename for the current file.
             try {
@@ -1139,7 +1141,7 @@ export default class ImageConverterPlugin extends Plugin {
                 let newFilename: string;
 
                 try {
-                    ({ destinationPath, newFilename } = await this.folderAndFilenameManagement.determineDestination(
+                    ({ destinationPath, newFilename, counterName } = await this.folderAndFilenameManagement.determineDestination(
                         file,
                         activeFile,
                         selectedConversionPreset,
@@ -1235,8 +1237,8 @@ export default class ImageConverterPlugin extends Plugin {
                         // Save the original file directly to the vault without any processing.
                         // const originalSize = file.size;
                         const fileBuffer = await file.arrayBuffer();
-                        // Vault.createBinary returns a TFile or throws on failure (no null result).
-                        const tfile = await this.app.vault.createBinary(newFullPath, fileBuffer);
+                        const tfile = await this.createImageFile(newFullPath, fileBuffer);
+                        if (!tfile) return; // Resolve this promise
 
                         // Insert a link to the newly created (unprocessed) file.
                         try {
@@ -1287,7 +1289,6 @@ export default class ImageConverterPlugin extends Plugin {
                             let linkPath: string;
                             // Step 3.5.4: Create the Image File in Vault
                             // - Create the new image file in the Obsidian vault using `createBinary`.
-                            // - Show space savings notification
                             // Keep the original when the image was not converted, or when the
                             // conversion saves less than the minimum savings.
                             const outputFormat = selectedConversionPreset
@@ -1296,11 +1297,14 @@ export default class ImageConverterPlugin extends Plugin {
                             const revertPolicy = getRevertPolicy(this.settings, selectedConversionPreset);
                             const keepReason = reasonToKeepOriginal(originalSize, this.processedImage, outputFormat, revertPolicy);
 
+                            // "Show size change" in the Drop/paste settings turns this notice off
+                            if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
+                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
+                            }
                             if (keepReason) {
                                 if (keepReason === "notConverted") {
                                     new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
                                 } else {
-                                    this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
                                     new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
                                 }
 
@@ -1312,8 +1316,8 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = originalPath;
                             } else {
                                 // The converted image is used
-                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
-                                const tfile = await this.app.vault.createBinary(newFullPath, this.processedImage);
+                                const tfile = await this.createImageFile(newFullPath, this.processedImage);
+                                if (!tfile) return; // Resolve this promise
                                 linkPath = tfile.path;
                             }
 
@@ -1364,6 +1368,7 @@ export default class ImageConverterPlugin extends Plugin {
                 console.error("An unexpected error occurred:", errorMessage);
                 new Notice('An unexpected error occurred. Check console for details.');
             } finally {
+                if (counterName) this.folderAndFilenameManagement.releaseCounterName(counterName);
                 // Clear memory after processing
                 this.clearMemory();
             }
@@ -1474,9 +1479,11 @@ export default class ImageConverterPlugin extends Plugin {
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     }
 
+    /**
+     * Shows the image's size before and after processing. Drop and paste show it only while
+     * "Show size change" is on; the Convert/compress and Process image windows always show it.
+     */
     showSizeComparisonNotification(originalSize: number, newSize: number) {
-        if (!this.settings.showSpaceSavedNotification) return;
-
         const originalSizeFormatted = this.formatFileSize(originalSize);
         const newSizeFormatted = this.formatFileSize(newSize);
 
