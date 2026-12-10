@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Crop dialog end-to-end checks in a real Obsidian, through the Obsidian CLI: the dialog is the same size
-// for every image and fits in its window, the image fits and is centred in it, and Save keeps what was
-// selected.
+// for every image and fits in its window, the image fits and is centred in it, Save keeps what was
+// selected, turned by the rotation slider too, and images Save cannot write in their own format are not
+// offered. An AVIF is saved through FFmpeg when one is found.
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
@@ -12,6 +13,7 @@
 //   npm run test:crop -- --skip-build
 //   npm run test:crop -- --suites size,save --skip-build
 //   npm run test:crop -- --plugin-dir <folder with a release's main.js, manifest.json, styles.css>
+//   npm run test:crop -- --suites formats --ffmpeg C:/ffmpeg/bin/ffmpeg.exe
 //
 // See scripts/p95/README.md for what it needs.
 import fs from "node:fs/promises";
@@ -27,19 +29,22 @@ const DIR = "_pi/crop";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["size", "narrow", "popout", "save", "select", "start", "snap"];
+const SUITES = ["size", "narrow", "popout", "save", "select", "start", "snap", "slider", "formats"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { timeoutMin: 5, suites: null },
+		defaults: { timeoutMin: 5, suites: null, ffmpeg: null },
 		extra: {
 			"--suites": (args, value) => (args.suites = suiteList(value, SUITES)),
+			"--ffmpeg": (args, value) => (args.ffmpeg = value),
 		},
 		help: `Usage: node scripts/p95/crop/run.mjs [options]
 
 Options:
 ${COMMON_HELP}
   --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all)
+  --ffmpeg <path>      FFmpeg, as Obsidian's computer names it, for the formats suite's AVIF save
+                       (default: the first ffmpeg on Obsidian's PATH; without one, that save is not checked)
   --timeout-min <n>    Give up after this many minutes (default: 5)`,
 	});
 }
@@ -78,7 +83,7 @@ async function main() {
 		global: "__icCropE2E",
 		what: "the crop dialog checks",
 		timeoutMin: args.timeoutMin,
-		options: { runId: `${Date.now()}`, suites: args.suites },
+		options: { runId: `${Date.now()}`, suites: args.suites, ffmpeg: args.ffmpeg },
 	});
 	if (args.json) await fs.writeFile(args.json, JSON.stringify(report, null, 1));
 	const summary = printReport(report, previous);

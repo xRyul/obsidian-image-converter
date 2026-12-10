@@ -29,9 +29,16 @@
 //   snap     a side of the selection dragged near a side of the image snaps to it, and dragged further
 //            goes past it: Save keeps that margin, transparent in a PNG, white in a JPEG. With Ctrl
 //            held nothing snaps. The dialog has no "Constrain to image" checkbox
+//   slider   turned 30° with the rotation slider, Save with the selection untouched keeps the whole
+//            turned image, its four corners too, transparent around it. A selection around a corner
+//            the turn takes past the image's old box keeps that corner
+//   formats  an SVG, an animated GIF and a BMP, which Save could only write as PNG, have no
+//            Crop/rotate/flip in their menu. An AVIF has, and with no FFmpeg set choosing it opens no
+//            dialog and a notice says to set FFmpeg. With FFmpeg found (or given as options.ffmpeg),
+//            an AVIF turned a quarter saves as an AVIF, turned
 //   general  settings put back, no uncaught errors
 //
-// options.suites runs only some of them: size, narrow, popout, save, select, start, snap
+// options.suites runs only some of them: size, narrow, popout, save, select, start, snap, slider, formats
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -50,6 +57,11 @@
 		{ key: "portrait", size: [1000, 1600], width: 250 },
 		{ key: "tiny", size: [120, 80], width: 120 },
 		{ key: "photo", size: [1200, 300], width: 400, ext: "jpg" },
+		// The formats suite's: made by bytes(), each red on its left half and blue on its right
+		{ key: "vector", size: [300, 200], width: 300, ext: "svg", bytes: svgBytes },
+		{ key: "animation", size: [60, 40], width: 300, ext: "gif", bytes: () => base64Bytes(GIF_BASE64) },
+		{ key: "bitmap", size: [60, 40], width: 300, ext: "bmp", bytes: bmpBytes },
+		{ key: "avif", size: [300, 200], width: 300, ext: "avif", bytes: () => base64Bytes(AVIF_BASE64) },
 	];
 	// The images the size suites open: the PNGs
 	const SIZE_KEYS = ["tall", "wide", "square", "landscape", "portrait", "tiny"];
@@ -123,6 +135,43 @@
 		const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95));
 		return blob.arrayBuffer();
 	}
+	// Two frames, red then blue, 60 × 40, made with FFmpeg: a canvas writes no GIF
+	const GIF_BASE64 = "R0lGODlhPAAoAPcfMR1N2NQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJtQnJiH/C05FVFNDQVBFMi4wAwEAAAAh+QQEMgAfACwAAAAAPAAoAIAdTdjUJyYIUAADCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1K1GZAACH5BAUyAAEALAAAAAA8ACgAAAhQAAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMmypcuXMGPKnEmzps2bOHPq3Mmzp8+fQIMKHUrUZkAAOw==";
+	// 300 × 200, red on the left, blue on the right, made with FFmpeg (libaom-av1): a canvas writes no AVIF
+	const AVIF_BASE64 = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUEAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAEmAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAEsAAAAyAAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EgAAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAEubWRhdAoGOCHleO0CMpsCEeABBBBBJddAAK1EmhRvsZanIvVTTYgkV+LWCr3s3xZ7b+A+aBt1VuosORw4gGAgN8DqC6oqoj++1Fk++pkdChvODcNygdpDuN47cMcc2UUs5rfAk0q6S0jSrOOjwFEY4NVvThvXjjSKCo05yEsD+FC7HgrThCCaY8iU+8PRMHJYcUvZsGv6tos1HHkUEbEBlnLl3RZhP7afatZN/FK71thk/3rhL48SawJwS84n7e5jOXuLneI6pCSq3Pv69xhs2272DyYLmqRIIadzAzj1CicWNLXucO7ijKbWXMnYBTgnCZWASE+X4uv5p5PFVchZEJFBJ87D5eNNth0vcvkqJdfMuhsiF7zU3nnE1/dbhv278JInOmff4RfL8A==";
+	const RED = [214, 40, 40];
+	const BLUE = [29, 78, 216];
+	const base64Bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
+	function svgBytes() {
+		return new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="150" height="200" fill="rgb(${RED})"/><rect x="150" width="150" height="200" fill="rgb(${BLUE})"/></svg>`).buffer;
+	}
+	// A 24-bit BMP, its rows bottom up, each padded to 4 bytes
+	function bmpBytes() {
+		const [width, height] = shape("bitmap").size;
+		const row = Math.ceil((width * 3) / 4) * 4;
+		const size = 54 + row * height;
+		const v = new DataView(new ArrayBuffer(size));
+		v.setUint8(0, 0x42);
+		v.setUint8(1, 0x4d);
+		v.setUint32(2, size, true);
+		v.setUint32(10, 54, true);
+		v.setUint32(14, 40, true);
+		v.setInt32(18, width, true);
+		v.setInt32(22, height, true);
+		v.setUint16(26, 1, true);
+		v.setUint16(28, 24, true);
+		v.setUint32(34, row * height, true);
+		for (let y = 0; y < height; y++) {
+			for (let x = 0; x < width; x++) {
+				const [r, g, b] = x < width / 2 ? RED : BLUE;
+				const at = 54 + y * row + x * 3;
+				v.setUint8(at, b);
+				v.setUint8(at + 1, g);
+				v.setUint8(at + 2, r);
+			}
+		}
+		return v.buffer;
+	}
 	const extOf = (key) => shape(key).ext || "png";
 	const imagePath = (key) => `${FOLDER}/${key}.${extOf(key)}`;
 	const notePath = (key) => `${FOLDER}/${key}.md`;
@@ -133,7 +182,7 @@
 	}
 	async function writeImage(key) {
 		const [w, h] = shape(key).size;
-		const data = await drawBands(w, h, extOf(key) === "jpg" ? "image/jpeg" : "image/png");
+		const data = shape(key).bytes ? await shape(key).bytes() : await drawBands(w, h, extOf(key) === "jpg" ? "image/jpeg" : "image/png");
 		const file = app.vault.getAbstractFileByPath(imagePath(key));
 		if (file) await app.vault.modifyBinary(file, data);
 		else await app.vault.createBinary(imagePath(key), data);
@@ -212,10 +261,11 @@
 		await cdp(w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1, modifiers });
 		await wait(80);
 	}
-	async function pressEscape(w) {
-		await cdp(w, "Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-		await cdp(w, "Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+	async function pressKey(w, key, keyCode) {
+		await cdp(w, "Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode: keyCode });
+		await cdp(w, "Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: keyCode });
 	}
+	const pressEscape = (w) => pressKey(w, "Escape", 27);
 
 	// ---------- menus, the note's image and the dialog
 
@@ -285,22 +335,31 @@
 		return null;
 	}
 
-	// Right-clicks the note's image, picks "Crop/rotate/flip" and waits for the dialog and its image.
-	// Returns the dialog's elements, or a string saying what went wrong
-	async function openCrop(w, lf, key) {
+	// Right-clicks the note's image and waits for its menu. Returns the menu and its document, or a string
+	// saying what went wrong
+	async function openMenu(w, lf, key) {
 		const img = await openNote(lf, key);
 		if (!img) return "the note's image is not drawn";
 		const doc = img.ownerDocument;
-		const win = doc.defaultView;
 		await closeMenus(w, doc);
 		const p = freePoint(img);
 		if (!p) return "no point on the image is free of menus";
 		await click(w, p.x, p.y, "right");
 		const menu = await waitFor(() => menusIn(doc)[0], 1500, 20);
-		const entry = menu && menuItem(menu, "Crop/rotate/flip");
+		return menu ? { menu, doc } : "no menu";
+	}
+
+	// Right-clicks the note's image, picks "Crop/rotate/flip" and waits for the dialog and its image.
+	// Returns the dialog's elements, or a string saying what went wrong
+	async function openCrop(w, lf, key) {
+		const opened = await openMenu(w, lf, key);
+		if (typeof opened === "string") return opened;
+		const { menu, doc } = opened;
+		const win = doc.defaultView;
+		const entry = menuItem(menu, "Crop/rotate/flip");
 		if (!entry) {
 			await closeMenus(w, doc);
-			return menu ? "the menu has no Crop/rotate/flip" : "no menu";
+			return "the menu has no Crop/rotate/flip";
 		}
 		await clickEl(w, entry);
 		await mouseMove(w, 2, 2);
@@ -567,7 +626,7 @@
 	}
 
 	// Clicks Save and waits for the image to be written. Returns its pixels, or null
-	async function saveFrom(ctx, d, key) {
+	async function saveFrom(ctx, d, key, timeoutMs = 6000) {
 		const saved = new Promise((resolve) => {
 			const ref = app.vault.on("modify", (f) => {
 				if (f.path === imagePath(key)) {
@@ -578,7 +637,7 @@
 			setTimeout(() => {
 				app.vault.offref(ref);
 				resolve(false);
-			}, 6000);
+			}, timeoutMs);
 		});
 		const save = [...d.buttons.querySelectorAll("button")].find((b) => b.textContent.trim() === "Save");
 		await clickEl(d.w, save);
@@ -1026,6 +1085,251 @@
 		}
 	}
 
+	// ---------- the rotation slider and the formats
+
+	// Zooms out with the wheel, a tenth a notch, so the turned image fits in the crop area
+	async function zoomOut(d, notches) {
+		const a = box(d.area);
+		for (let i = 0; i < notches; i++) {
+			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseWheel", x: R(a.left + a.width / 2), y: R(a.top + a.height / 2), deltaX: 0, deltaY: 100 });
+			await wait(40);
+		}
+		await frames(2, d.doc.defaultView);
+		return d.el.querySelector(".zoom-value")?.textContent;
+	}
+	// Turns the image with the rotation slider, from the keyboard: a click on it, Home for 0°, then a degree a press
+	async function turnBySlider(d, degrees) {
+		await clickEl(d.w, d.el.querySelector(".rotation-slider"));
+		await pressKey(d.w, "Home", 36);
+		for (let i = 0; i < degrees; i++) await pressKey(d.w, "ArrowRight", 39);
+		await frames(2, d.doc.defaultView);
+		await wait(150);
+		return d.el.querySelector(".rotation-value")?.textContent;
+	}
+	// The box of an image this size turned clockwise by degrees, in whole pixels, rounded up
+	function turnedBox(width, height, degrees) {
+		const a = (degrees * Math.PI) / 180;
+		const cos = Math.abs(Math.cos(a));
+		const sin = Math.abs(Math.sin(a));
+		return [Math.ceil(width * cos + height * sin - 1e-9), Math.ceil(width * sin + height * cos - 1e-9)];
+	}
+
+	async function sliderSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "slider";
+		const key = "landscape";
+		const [nw, nh] = shape(key).size;
+		const ANGLE = 30;
+		const cos = Math.cos((ANGLE * Math.PI) / 180);
+		const sin = Math.sin((ANGLE * Math.PI) / 180);
+		// Opens the landscape's dialog at half size, turned 30° with the slider
+		async function openTurned(ctx) {
+			await writeImage(key);
+			const before = await pixelsOf(imagePath(key));
+			const d = await openCrop(mainWc, leaf, key);
+			if (typeof d === "string") {
+				rec(ctx, "the dialog opens", false, d, "opens");
+				return null;
+			}
+			const zoom = await zoomOut(d, 5);
+			const shown = await turnBySlider(d, ANGLE);
+			rec(ctx, "the slider turns the image 30°, at half size", shown === `${ANGLE}°` && zoom === "50%", `${shown}, zoom ${zoom}`, `${ANGLE}°, zoom 50%`);
+			return { d, before };
+		}
+		try {
+			// Untouched: Save keeps the whole turned image, each corner where the turn takes it
+			const ctx = { suite, case: `${key} · turned ${ANGLE}°, the selection untouched`, what: `${nw} × ${nh} pixels` };
+			setStatus(`${suite} · ${ctx.case}`);
+			let o = null;
+			try {
+				o = await openTurned(ctx);
+				if (o) {
+					const { before } = o;
+					checkAroundImage(ctx, o.d, "the selection is around the whole turned image");
+					const after = await saveFrom(ctx, o.d, key);
+					if (after) {
+						const want = turnedBox(nw, nh, ANGLE);
+						// Each corner of the original, 8 pixels in, turned about the middle of the saved image
+						const samples = [
+							[8, 8],
+							[nw - 9, 8],
+							[nw - 9, nh - 9],
+							[8, nh - 9],
+						].map(([x, y]) => {
+							const dx = x - nw / 2;
+							const dy = y - nh / 2;
+							const sx = Math.floor(after.width / 2 + dx * cos - dy * sin);
+							const sy = Math.floor(after.height / 2 + dx * sin + dy * cos);
+							const inside = sx >= 0 && sy >= 0 && sx < after.width && sy < after.height;
+							const got = inside ? after.at(sx, sy) : null;
+							const { colour } = bandOf(key, before, x, y);
+							return { got, colour, text: `${x}, ${y} at ${sx}, ${sy}: ${got ? got.slice(0, 3).join(",") : "outside"}` };
+						});
+						rec(ctx, "Save keeps the whole turned image", after.width === want[0] && after.height === want[1], `${after.width} × ${after.height}`, `${want.join(" × ")}`);
+						const kept = samples.filter((x) => x.got && sameColour(x.got, x.colour, 12)).length;
+						rec(ctx, "its four corners too", kept === 4, samples.map((x) => x.text).join("; "), "each corner's colour where the turn takes it");
+						const wedge = after.at(1, 1);
+						rec(ctx, "transparent around the turned image", wedge[3] < 10, wedge.join(","), "alpha 0");
+					}
+				}
+			} catch (error) {
+				rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (o) await closeCrop(o.d.w, o.d.doc).catch(() => {});
+			}
+
+			// Around the bottom-left corner, which the turn takes left of the image's old box: Save keeps it.
+			// The old box was the canvas Save drew on, and a selection outside it saved nothing
+			const corner = { suite, case: `${key} · turned ${ANGLE}°, a selection around a corner past the image's old box`, what: "its bottom-left corner" };
+			setStatus(`${suite} · ${corner.case}`);
+			o = null;
+			try {
+				o = await openTurned(corner);
+				if (o) {
+					const { before } = o;
+					const bb = box(o.d.image);
+					// The image's size as shown, from its turned box; its bottom-left corner is that box's leftmost point
+					const w = bb.width / (cos + (nh / nw) * sin);
+					const h = (w * nh) / nw;
+					const at = { x: bb.left, y: bb.top + h * cos };
+					const oldLeft = bb.left + bb.width / 2 - w / 2;
+					const from = { x: R(at.x - 10), y: R(at.y - 40) };
+					const to = { x: R(Math.min(at.x + 60, oldLeft - 10)), y: R(at.y + 30) };
+					// Ctrl held: nothing snaps
+					await drag(o.d.w, from, to, 10, 2);
+					const sel = box(o.d.selection);
+					rec(corner, "the selection is left of the image's old box", sel.width > 0 && sel.right < oldLeft, `its right side ${R(oldLeft - sel.right)} px left of it`, "left of it");
+					const after = await saveFrom(corner, o.d, key);
+					if (after) {
+						const band1 = bandOf(key, before, 3, 3).colour;
+						let red = 0;
+						let clear = 0;
+						for (let y = 0; y < after.height; y += 2) {
+							for (let x = 0; x < after.width; x += 2) {
+								const px = after.at(x, y);
+								if (px[3] < 10) clear++;
+								else if (sameColour(px, band1, 12)) red++;
+							}
+						}
+						const all = Math.ceil(after.width / 2) * Math.ceil(after.height / 2);
+						rec(corner, "Save keeps that corner of the image, and the margin past it", red / all > 0.15 && clear / all > 0.15, `${after.width} × ${after.height}: ${R((100 * red) / all)}% the first band, ${R((100 * clear) / all)}% transparent`, "over 15% of each");
+					}
+				}
+			} catch (error) {
+				rec(corner, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (o) await closeCrop(o.d.w, o.d.doc).catch(() => {});
+			}
+		} finally {
+			closeLeaf();
+		}
+	}
+
+	// FFmpeg on this computer: options.ffmpeg, else the first on the PATH
+	function findFfmpeg() {
+		if (OPTS.ffmpeg) return OPTS.ffmpeg;
+		try {
+			const { execFileSync } = require("child_process");
+			const out = execFileSync(process.platform === "win32" ? "where" : "which", ["ffmpeg"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
+			return out.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || null;
+		} catch (error) {
+			return null;
+		}
+	}
+	const noticeTexts = () => [...document.querySelectorAll(".notice")].map((n) => n.textContent.trim());
+
+	async function formatsSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "formats";
+		try {
+			// Save could write these as PNG alone, under their own names
+			for (const key of ["vector", "animation", "bitmap"]) {
+				const ctx = { suite, case: `${key} · .${extOf(key)}`, what: `${shape(key).size.join(" × ")} pixels` };
+				setStatus(`${suite} · ${ctx.case}`);
+				try {
+					await closeCrop(mainWc, document);
+					await writeImage(key);
+					const opened = await openMenu(mainWc, leaf, key);
+					if (typeof opened === "string") {
+						rec(ctx, "the menu opens", false, opened, "opens");
+						continue;
+					}
+					const crop = Boolean(menuItem(opened.menu, "Crop/rotate/flip"));
+					const annotate = Boolean(menuItem(opened.menu, "Annotate image"));
+					rec(ctx, "the menu has no Crop/rotate/flip", !crop && annotate, crop ? "Crop/rotate/flip" : annotate ? "none, Annotate image there" : "no Annotate image either", "none, Annotate image there");
+				} catch (error) {
+					rec(ctx, "no error", false, String(error?.stack || error), "no error");
+				} finally {
+					await closeMenus(mainWc, document).catch(() => {});
+				}
+			}
+
+			// An AVIF, with no FFmpeg set: nothing in the dialog could be saved
+			const none = { suite, case: "avif · no FFmpeg set", what: "300 × 200 pixels" };
+			setStatus(`${suite} · ${none.case}`);
+			try {
+				await writeImage("avif");
+				const opened = await openMenu(mainWc, leaf, "avif");
+				if (typeof opened === "string") {
+					rec(none, "the menu opens", false, opened, "opens");
+				} else {
+					const entry = menuItem(opened.menu, "Crop/rotate/flip");
+					rec(none, "the menu has Crop/rotate/flip", Boolean(entry), entry ? "there" : "not there", "there");
+					if (entry) {
+						await clickEl(mainWc, entry);
+						const notice = await waitFor(() => noticeTexts().find((t) => t.includes("saves AVIF images with FFmpeg")), 1500);
+						await wait(400);
+						rec(none, "choosing it opens no dialog, and a notice says to set FFmpeg", !cropModals(document).length && Boolean(notice), `${cropModals(document).length ? "a dialog" : "no dialog"}, ${notice ? `"${notice}"` : "no such notice"}`, "no dialog, a notice");
+					}
+				}
+			} catch (error) {
+				rec(none, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				await closeCrop(mainWc, document).catch(() => {});
+				await closeMenus(mainWc, document).catch(() => {});
+			}
+
+			// An AVIF turned a quarter clockwise, with FFmpeg: saved as an AVIF, turned, red at the top
+			const ffmpeg = findFfmpeg();
+			if (!ffmpeg) {
+				REPORT.notes.push("FFmpeg was not found, so the formats suite did not save an AVIF. Give its path with --ffmpeg.");
+				return;
+			}
+			const ctx = { suite, case: "avif · turned a quarter, saved with FFmpeg", what: ffmpeg };
+			setStatus(`${suite} · ${ctx.case}`);
+			let d = null;
+			try {
+				await useSettings({ ...SETTINGS, ffmpegExecutablePath: ffmpeg });
+				await writeImage("avif");
+				d = await openCrop(mainWc, leaf, "avif");
+				if (typeof d === "string") {
+					rec(ctx, "the dialog opens", false, d, "opens");
+					d = null;
+				} else {
+					await clickTitled(d, "90° clockwise");
+					// FFmpeg tries its encoders the first time
+					const after = await saveFrom(ctx, d, "avif", 30000);
+					if (after) {
+						const bytes = new Uint8Array(await app.vault.readBinary(app.vault.getAbstractFileByPath(imagePath("avif"))));
+						// Bytes 4 to 12: "ftypavif" in an AVIF, the bytes past "PNG" in a PNG, shown as dots
+						const brand = String.fromCharCode(...bytes.slice(4, 12)).replace(/[^\x20-\x7e]/g, ".");
+						const top = after.at(100, 40);
+						const bottom = after.at(100, 260);
+						const ok = brand === "ftypavif" && after.width === 200 && after.height === 300 && sameColour(top.slice(0, 3), RED, 40) && sameColour(bottom.slice(0, 3), BLUE, 40);
+						rec(ctx, "Save writes an AVIF, turned", ok, `${brand}, ${after.width} × ${after.height}, top ${top.slice(0, 3).join(",")}, bottom ${bottom.slice(0, 3).join(",")}`, `ftypavif, 200 × 300, top ${RED.join(",")}, bottom ${BLUE.join(",")}`);
+					}
+				}
+			} catch (error) {
+				rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
+				await useSettings(SETTINGS).catch(() => {});
+			}
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1060,7 +1364,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, slider: sliderSuite, formats: formatsSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
