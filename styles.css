@@ -2341,6 +2341,8 @@ button.image-converter-encoder-detected:hover,
 /* CROP */
 .crop-tool-modal .modal {
 	position: fixed;
+	display: flex;
+	flex-direction: column;
 	/* Centred; Crop.ts sets the width and height */
 	top: 50%;
 	left: 50%;
@@ -2354,9 +2356,15 @@ button.image-converter-encoder-detected:hover,
 	/* margin-top: auto; */
 }
 
+.crop-tool-modal .modal > .modal-content {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
 .crop-tool-modal .crop-modal-wrapper {
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr) auto;
 	height: 100%;
 	background-color: var(--background-primary);
 	border-radius: var(--radius-m);
@@ -2377,7 +2385,9 @@ button.image-converter-encoder-detected:hover,
 	position: relative;
 	width: 100%;
 	height: 100%;
-	/* overflow: hidden; Contain the overlay */
+	display: grid;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+	place-items: center;
 }
 
 .crop-tool-modal .crop-original-image {
@@ -2385,7 +2395,6 @@ button.image-converter-encoder-detected:hover,
 	max-height: 100%;
 	object-fit: contain;
 	display: block;
-	margin: auto;
 }
 
 /* Remove the separate overlay div since we're using box-shadow */
@@ -2577,11 +2586,6 @@ button.image-converter-encoder-detected:hover,
 	justify-content: flex-end;
 	gap: var(--size-2-3);
 	background-color: var(--background-secondary);
-	position: absolute;
-	bottom: 0;
-	left: 0;
-	right: 0;
-	z-index: 3;
 }
 
 .crop-tool-modal .crop-modal-buttons button {
@@ -2612,7 +2616,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 .crop-tool-modal .crop-modal-content {
-	flex: 1;
+	min-height: 0;
 	overflow: hidden;
 	position: relative;
 	padding: 16px;
@@ -2720,7 +2724,8 @@ button.image-converter-encoder-detected:hover,
 /* Rotate / Zoom slider */
 .crop-tool-modal .image-controls {
 	display: flex;
-	gap: 20px;
+	flex-wrap: wrap;
+	gap: 6px 20px;
 	padding: 6px 0px;
 	border-bottom: 1px solid var(--background-modifier-border);
 }
@@ -2729,7 +2734,8 @@ button.image-converter-encoder-detected:hover,
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	flex: 1;
+	flex: 1 1 160px;
+	min-width: 0;
 }
 
 .crop-tool-modal .control-label {
@@ -2739,6 +2745,7 @@ button.image-converter-encoder-detected:hover,
 
 .crop-tool-modal .slider {
 	flex: 1;
+	min-width: 0;
 	height: 6px;
 	appearance: none;
 	-webkit-appearance: none;
