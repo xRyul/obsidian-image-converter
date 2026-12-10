@@ -387,6 +387,7 @@ export class PresetSelectionModal extends Modal {
 
         // Format dropdown
         const formatDiv = componentRow1.createDiv("image-converter-grid-component");
+        if (this.conversionOff) formatDiv.addClass("image-converter-conversion-off");
         this.conversionPresetDropdown = new Setting(formatDiv)
             .addDropdown((dropdown) => {
                 this.settings.conversionPresets.forEach((preset) => {
@@ -430,6 +431,7 @@ export class PresetSelectionModal extends Modal {
             text: `Quality ${this.selectedConversionPreset.quality}%`, 
             cls: "image-converter-grid-header image-converter-quality-header" 
         });
+        if (this.conversionOff) qualityHeader.addClass("image-converter-conversion-off");
         
         // Component Row 2: Resize dropdown and Quality slider
         const componentRow2 = this.processingCardContent.createDiv("image-converter-grid-component-row");
@@ -454,6 +456,7 @@ export class PresetSelectionModal extends Modal {
 
         // Quality slider
         const qualityDiv = componentRow2.createDiv("image-converter-grid-component");
+        if (this.conversionOff) qualityDiv.addClass("image-converter-conversion-off");
         this.conversionQualitySetting = new Setting(qualityDiv)
             .addSlider((slider) => {
                 slider

@@ -3824,6 +3824,16 @@ button.image-converter-encoder-detected:hover,
 	min-height: 32px;
 }
 
+/* The image is saved without conversion: its format and quality do not apply. Dimmed as one, since
+   Obsidian dims a disabled dropdown and slider only a little, and the slider's value not at all. */
+.image-converter-conversion-off {
+	opacity: 0.4;
+}
+
+.image-converter-conversion-off :disabled {
+	opacity: 1;
+}
+
 /* Dropdown and slider styling for grid components - ensure proper alignment */
 .modal-content.image-converter-preset-selection-modal .image-converter-grid-dropdown-setting,
 .modal-content.image-converter-preset-selection-modal .image-converter-grid-slider-setting {

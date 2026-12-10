@@ -302,6 +302,8 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     expect((container.querySelector('select.image-converter-link-dropdown') as HTMLSelectElement).disabled).toBe(false);
     expect((container.querySelector('select.image-converter-resize-dropdown') as HTMLSelectElement).disabled).toBe(false);
     expect(container.querySelector('.image-converter-processing-preview-text')?.textContent).toBe(summary);
+    // The format, the quality and its header are dimmed together
+    expect(container.querySelectorAll('.image-converter-conversion-off')).toHaveLength(conversionOff ? 3 : 0);
   });
 
   it('18.1 Fresh install preselects the "WebP 75" global preset in the modal header', async () => {
