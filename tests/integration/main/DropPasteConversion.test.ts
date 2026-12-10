@@ -6,7 +6,7 @@ import { PresetSelectionModal } from '../../../src/PresetSelectionModal';
 import { fakeApp, fakeVault, fakeTFile, fakePluginManifest } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
 
-// "Convert images" off, or "Skip conversion for next drop/paste", saves a dropped or pasted image
+// Conversion turned off with "Toggle conversion on drop/paste", or "Skip conversion for next drop/paste", saves a dropped or pasted image
 // as it is: its own bytes and extension, but still in the folder and under the name its presets
 // give it, with the link its link format gives it.
 
@@ -90,7 +90,7 @@ describe('Saving a dropped or pasted image without conversion', () => {
     vi.restoreAllMocks();
   });
 
-  it.each([['pasted', paste], ['dropped', drop]] as const)('Given "Convert images" is on, When an image is %s, Then it is converted to WEBP', async (_how, handle) => {
+  it.each([['pasted', paste], ['dropped', drop]] as const)('Given conversion is on, When an image is %s, Then it is converted to WEBP', async (_how, handle) => {
     const { app, plugin, imageProcessor } = await makePlugin();
 
     await handle(plugin, [png()]);
@@ -99,7 +99,7 @@ describe('Saving a dropped or pasted image without conversion', () => {
     expect(saved(app).map(({ path }) => path)).toEqual(['Images/Note-image.webp']);
   });
 
-  it.each([['pasted', paste], ['dropped', drop]] as const)('Given "Convert images" is off, When an image is %s, Then it is saved as it is, in its preset folder, under its preset name, with its link', async (_how, handle) => {
+  it.each([['pasted', paste], ['dropped', drop]] as const)('Given conversion is off, When an image is %s, Then it is saved as it is, in its preset folder, under its preset name, with its link', async (_how, handle) => {
     const { app, plugin, imageProcessor, linkFormatter } = await makePlugin();
     (plugin as any).settings.enableDropPasteConversion = false;
 
@@ -128,7 +128,7 @@ describe('Saving a dropped or pasted image without conversion', () => {
     expect(saved(app).at(-1)!.path, how).toMatch(/\.webp$/);
   });
 
-  it('Given an image the conversion preset\'s skip pattern names, When it is pasted, Then the notice says why only while "Convert images" is on', async () => {
+  it('Given an image the conversion preset\'s skip pattern names, When it is pasted, Then the notice says why only while conversion is on', async () => {
     const { app, plugin, imageProcessor } = await makePlugin();
 
     await paste(plugin, [png('skip-me.png')]);
@@ -143,7 +143,7 @@ describe('Saving a dropped or pasted image without conversion', () => {
     expect(saved(app).map(({ path }) => path)).toEqual(['Images/Note-skip-me.png', 'Images/Note-skip-me-1.png']);
   });
 
-  it('Given "Show window" is on and "Convert images" is off, When an image is pasted, Then the window greys out its conversion and what it picks there is not applied', async () => {
+  it('Given "Show window" is on and conversion is off, When an image is pasted, Then the window greys out its conversion and what it picks there is not applied', async () => {
     const { app, plugin, imageProcessor } = await makePlugin();
     (plugin as any).settings.modalBehavior = 'always';
     (plugin as any).settings.enableDropPasteConversion = false;

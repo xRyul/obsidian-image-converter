@@ -66,8 +66,8 @@ export class PresetSelectionModal extends Modal {
         /** Called when the window closes without Apply: Escape, its close button or Edit presets. */
         private onCancel?: () => void,
         /**
-         * Whether the image is saved without conversion: "Convert images" is off, or "Skip conversion
-         * for next drop/paste" skips its drop or paste. The format and quality are then greyed out.
+         * Whether the image is saved without conversion: "Toggle conversion on drop/paste" has it off,
+         * or "Skip conversion for next drop/paste" skips its drop or paste. The format and quality are then greyed out.
          */
         private conversionOff = false
     ) {

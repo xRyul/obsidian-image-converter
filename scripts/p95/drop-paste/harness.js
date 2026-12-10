@@ -9,13 +9,13 @@
 // preset makes it a WEBP 100 pixels wide, so an image saved as it is shows in its format and width.
 //
 // Suites:
-//   convert   with "Convert images" on, a pasted image is converted to WEBP and resized. "Toggle
-//             conversion on drop/paste" turns it off, says so, saves it, and the settings tab shows the
-//             row off. A pasted image is then saved as it is, and a dropped one byte for byte, in its
-//             preset folder, under its preset name, and the note links it. The command turns it on again
+//   convert   with conversion on, a pasted image is converted to WEBP and resized. "Toggle conversion
+//             on drop/paste" turns it off, says so, and saves it. A pasted image is then saved as it is,
+//             and a dropped one byte for byte, in its preset folder, under its preset name, and the note
+//             links it. The command turns it on again
 //   skip      "Skip conversion for next drop/paste" says so; both images of the next drop are saved as
 //             they are, the drop says it was skipped, and the paste after it is converted
-//   window    "Show window" with "Convert images" off: the preset window greys out its format and
+//   window    "Show window" with conversion off: the preset window greys out its format and
 //             quality, not its link, and says conversion is off; Apply saves the image as it is
 //   off       "Toggle drop/paste" turns drop/paste off and says so; Obsidian then handles a paste
 //             itself ("Pasted image …"); the command turns it on again
@@ -303,25 +303,6 @@
 		await wait(150);
 	}
 
-	const settingsEl = () => app.setting?.modalEl || document.querySelector(".modal.mod-settings");
-	function closeSettings() {
-		try {
-			app.setting.close();
-		} catch (error) {
-			REPORT.notes.push(`close settings: ${error}`);
-		}
-	}
-	// The "Convert images" row of the settings tab, and whether its toggle is on
-	async function convertImagesRow() {
-		app.setting.open();
-		app.setting.openTabById(ID);
-		const row = await waitFor(() => [...(settingsEl()?.querySelectorAll(".setting-item") || [])].find((item) => item.querySelector(".setting-item-name")?.textContent.trim() === "Convert images"), 5000);
-		const state = row ? { shown: row.offsetParent !== null, on: Boolean(row.querySelector(".checkbox-container")?.classList.contains("is-enabled")) } : { shown: false, on: null };
-		closeSettings();
-		await wait(200);
-		return state;
-	}
-
 	async function runCase(ctx, body) {
 		setStatus(`${ctx.suite}: ${ctx.case}`);
 		try {
@@ -332,7 +313,6 @@
 		} finally {
 			// a dialog left open would be in the way of what comes next
 			for (let i = 0; i < 4 && openModals().length; i++) await pressEscape();
-			closeSettings();
 			if (plugin()) {
 				const s = plugin().settings;
 				s.modalBehavior = "never";
@@ -348,7 +328,7 @@
 	async function convertSuite() {
 		const suite = "convert";
 
-		const onCtx = { suite, case: '"Convert images" on: a pasted image is converted', what: note("On") };
+		const onCtx = { suite, case: "Conversion on: a pasted image is converted", what: note("On") };
 		await runCase(onCtx, async () => {
 			const r = await paste(onCtx.what, OPTS.png);
 			await checkSaved(onCtx, r, image("On.webp"), { format: "WEBP", width: 100 });
@@ -361,15 +341,13 @@
 			rec(offCtx, "the command says conversion is off", off.includes(offNotice), off.join(" | ") || "no notice", offNotice);
 			const saved = (await savedSettings()).enableDropPasteConversion;
 			rec(offCtx, "the command saves the setting off", saved === false, String(saved), "false");
-			const row = await convertImagesRow();
-			rec(offCtx, 'the settings tab shows "Convert images" off', row.shown && row.on === false, JSON.stringify(row), '{"shown":true,"on":false}');
 			const r = await paste(offCtx.what, OPTS.png);
 			await checkSaved(offCtx, r, image("Off.png"), { format: "PNG", width: 320 });
 			const on = await runCommand("toggle-drop-paste-conversion");
 			rec(offCtx, "the command turns it on again", on.includes("Conversion turned on.") && plugin().settings.enableDropPasteConversion === true, on.join(" | ") || "no notice", "Conversion turned on.");
 		});
 
-		const dropCtx = { suite, case: '"Convert images" off: a dropped image is saved byte for byte', what: note("Off drop") };
+		const dropCtx = { suite, case: "Conversion off: a dropped image is saved byte for byte", what: note("Off drop") };
 		await runCase(dropCtx, async () => {
 			plugin().settings.enableDropPasteConversion = false;
 			const r = await drop(dropCtx.what, [OPTS.png], ["photo.png"]);
@@ -401,7 +379,7 @@
 
 	async function windowSuite() {
 		const suite = "window";
-		const ctx = { suite, case: '"Show window" with "Convert images" off: format and quality greyed out, then Apply', what: note("Window") };
+		const ctx = { suite, case: '"Show window" with conversion off: format and quality greyed out, then Apply', what: note("Window") };
 		await runCase(ctx, async () => {
 			plugin().settings.enableDropPasteConversion = false;
 			plugin().settings.modalBehavior = "always";
@@ -503,7 +481,6 @@
 			REPORT.fatal = String(error?.stack || error);
 		} finally {
 			setStatus("cleaning up");
-			closeSettings();
 			detach(mainWc);
 			try {
 				leaf?.detach();

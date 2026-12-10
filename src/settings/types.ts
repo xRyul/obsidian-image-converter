@@ -132,7 +132,8 @@ export interface ImageConverterSettings {
     enableDropPaste: boolean;
     /**
      * Whether a dropped or pasted image is converted, compressed and resized with its conversion
-     * preset. Off, it is saved as it is, and its folder, filename and link presets still apply.
+     * preset. Off, it is saved as it is, and its folder, filename and link presets still apply. Only
+     * the "Toggle conversion on drop/paste" command changes it: the settings tab has no row for it.
      */
     enableDropPasteConversion: boolean;
     neverProcessFilenames: string;

@@ -366,7 +366,7 @@ describe('Drop/paste commands', () => {
     ]);
   });
 
-  it('Toggle conversion on drop/paste turns "Convert images" off and on, and a reload keeps it off', async () => {
+  it('Toggle conversion on drop/paste turns conversion off and on, and a reload keeps it off', async () => {
     const { app, plugin, store, run } = await makePluginWithCommands();
     expect(plugin.settings.enableDropPasteConversion).toBe(true);
 
@@ -386,7 +386,7 @@ describe('Drop/paste commands', () => {
     ]);
   });
 
-  it('Given settings saved before "Convert images" existed, When they load, Then conversion is on', async () => {
+  it('Given settings saved before conversion could be turned off, When they load, Then conversion is on', async () => {
     const { plugin } = await makePluginWithCommands({ enableDropPaste: true, modalBehavior: 'never' });
 
     expect(plugin.settings.enableDropPasteConversion).toBe(true);

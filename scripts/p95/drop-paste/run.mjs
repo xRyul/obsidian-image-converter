@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Drop/paste end-to-end checks in a real Obsidian, through the Obsidian CLI: "Convert images", and the
-// "Toggle drop/paste", "Toggle conversion on drop/paste" and "Skip conversion for next drop/paste" commands.
+// Drop/paste end-to-end checks in a real Obsidian, through the Obsidian CLI: the "Toggle drop/paste",
+// "Toggle conversion on drop/paste" and "Skip conversion for next drop/paste" commands.
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints

@@ -603,7 +603,7 @@ export default class ImageConverterPlugin extends Plugin {
             : "Drop/paste turned off. Obsidian will handle dropped and pasted images.");
     }
 
-    /** "Toggle conversion on drop/paste": turns "Convert images" off or on. */
+    /** "Toggle conversion on drop/paste": turns conversion of dropped and pasted images off or on. */
     private async toggleDropPasteConversion(): Promise<void> {
         this.settings.enableDropPasteConversion = !this.settings.enableDropPasteConversion;
         await this.saveSettings();
@@ -649,10 +649,11 @@ export default class ImageConverterPlugin extends Plugin {
     }
 
     /**
-     * Whether a dropped or pasted image is converted, compressed and resized. Not while "Convert
-     * images" is off, nor for a drop or paste that "Skip conversion for next drop/paste" skips,
-     * nor when the conversion preset's skip patterns name the image. The name the image is saved
-     * under and the bytes saved both follow this answer, so its extension always fits.
+     * Whether a dropped or pasted image is converted, compressed and resized. Not while "Toggle
+     * conversion on drop/paste" has conversion off, nor for a drop or paste that "Skip conversion
+     * for next drop/paste" skips, nor when the conversion preset's skip patterns name the image.
+     * The name the image is saved under and the bytes saved both follow this answer, so its
+     * extension always fits.
      */
     private convertsImage(file: File, conversionPreset: ConversionPreset | undefined, skipConversion: boolean): boolean {
         if (!this.settings.enableDropPasteConversion || skipConversion) return false;
@@ -976,7 +977,7 @@ export default class ImageConverterPlugin extends Plugin {
                     }
 
 
-                    // Step 3.5.2: Save the image as it is when it is not converted: "Convert images" is off,
+                    // Step 3.5.2: Save the image as it is when it is not converted: conversion is off,
                     // "Skip conversion for next drop/paste" skips this drop, or a skip pattern of the
                     // conversion preset names the image.
                     if (!convert) {
@@ -1270,7 +1271,7 @@ export default class ImageConverterPlugin extends Plugin {
                         return;
                     }
 
-                    // Step 3.5.2: Save the image as it is when it is not converted: "Convert images" is off,
+                    // Step 3.5.2: Save the image as it is when it is not converted: conversion is off,
                     // "Skip conversion for next drop/paste" skips this paste, or a skip pattern of the
                     // conversion preset names the image.
                     if (!convert) {

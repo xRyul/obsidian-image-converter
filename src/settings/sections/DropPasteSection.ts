@@ -40,13 +40,6 @@ export class DropPasteSection implements SettingsSection {
                     control: { type: "toggle", key: "enableDropPaste" },
                 },
                 {
-                    // The handlers read it on each drop or paste, as the "Toggle conversion on drop/paste" command changes it
-                    name: "Convert images",
-                    desc: "Convert, compress and resize images you drop or paste.",
-                    visible: isEnabled,
-                    control: { type: "toggle", key: "enableDropPasteConversion" },
-                },
-                {
                     // The row draws the global preset, the segmented control and the cards; settings search reads these
                     name: "Preset",
                     visible: isEnabled,
