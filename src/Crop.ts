@@ -32,6 +32,7 @@ export class Crop extends Modal {
     private cropContainer!: HTMLDivElement;
     private selectionArea!: HTMLDivElement;
     private isDrawing = false;
+	private selectionMovable = false;
     private startX = 0;
     private startY = 0;
     private originalImage!: HTMLImageElement;
@@ -81,27 +82,30 @@ export class Crop extends Modal {
             if (this.perspectiveMode) {
                 return;
             }
-            if (e.target === this.originalImage) {
-                // Middle button - panning
-                if (e.button === 1) {
-                    e.preventDefault();
-                    this.isPanning = true;
-                    this.panStartX = e.clientX;
-                    this.panStartY = e.clientY;
-                    return;
-                }
-                
-                // Left button - start drawing selection
-                if (e.button === 0) {
-                    e.preventDefault();
-                    this.isDrawing = true;
-                    const rect = this.cropContainer.getBoundingClientRect();
-                    this.startX = e.clientX - rect.left;
-                    this.startY = e.clientY - rect.top;
-                    
-                    this.selectionArea.show();
-                    this.setSelectionBox({ left: this.startX, top: this.startY, width: 0, height: 0 });
-                }
+            // On the image or the crop area around it: the selection and its handles take their own presses
+            if (e.target !== this.originalImage && e.target !== this.cropContainer) {
+                return;
+            }
+            // Middle button - panning
+            if (e.button === 1) {
+                e.preventDefault();
+                this.isPanning = true;
+                this.panStartX = e.clientX;
+                this.panStartY = e.clientY;
+                return;
+            }
+
+            // Left button - start drawing selection. Started beside the image, it starts at its edge
+            if (e.button === 0) {
+                e.preventDefault();
+                this.isDrawing = true;
+                const rect = this.cropContainer.getBoundingClientRect();
+                const bounds = this.selectionBounds();
+                this.startX = Math.max(bounds.left, Math.min(e.clientX - rect.left, bounds.right));
+                this.startY = Math.max(bounds.top, Math.min(e.clientY - rect.top, bounds.bottom));
+
+                this.selectionArea.show();
+                this.setSelectionBox({ left: this.startX, top: this.startY, width: 0, height: 0 });
             }
         });
 
@@ -135,15 +139,32 @@ export class Crop extends Modal {
             }
             // Left button - finish drawing selection
             else if (e.button === 0 && this.isDrawing) {
-                this.isDrawing = false;
-                this.makeSelectionMovable();
+                this.finishDrawing();
             }
         });
 
-        // Prevent selection from getting stuck if mouse leaves the container
-        this.componentContainer.registerDomEvent(this.cropContainer, 'mouseleave', (e: MouseEvent) => {
-            this.isDrawing = false;
+        // Panning stops when the mouse leaves the container
+        this.componentContainer.registerDomEvent(this.cropContainer, 'mouseleave', () => {
             this.isPanning = false;
+        });
+
+        // Dragged out of the crop area, a selection keeps following the mouse, stopped at the edges
+        // selectionBounds allows, and ends wherever the button is let go
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
+            if (!this.isDrawing) {
+                return;
+            }
+            if ((e.buttons & 1) === 0) {
+                this.finishDrawing();
+                return;
+            }
+            const rect = this.cropContainer.getBoundingClientRect();
+            this.updateSelectionSize(e.clientX - rect.left, e.clientY - rect.top);
+        });
+        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
+            if (e.button === 0 && this.isDrawing) {
+                this.finishDrawing();
+            }
         });
 
         // Perspective quad handle dragging
@@ -540,7 +561,24 @@ export class Crop extends Modal {
 		}
 	}
 
+	/** Ends drawing a selection. A click without a drag leaves none, as its shadow would darken the whole image. */
+	private finishDrawing() {
+		this.isDrawing = false;
+		const width = parseFloat(this.selectionArea.style.width) || 0;
+		const height = parseFloat(this.selectionArea.style.height) || 0;
+		if (width < 2 || height < 2) {
+			this.selectionArea.hide();
+			return;
+		}
+		this.makeSelectionMovable();
+	}
+
+	// Once: each selection after the first reuses the same element, its handles and their listeners
 	private makeSelectionMovable() {
+		if (this.selectionMovable) {
+			return;
+		}
+		this.selectionMovable = true;
 		this.addResizeHandles();
 		this.setupResizeHandlers();
 		

@@ -716,6 +716,51 @@ describe('Crop in a dialog of one size for every image', () => {
     drag('nw', [300, -80], [400, 100]);
     expect(boxOf(selection)).toEqual({ left: 400, top: 0, width: 200, height: 200 });
   });
+
+  it('A selection started in the crop area beside the image starts at its edge', async () => {
+    const { container, selection } = await openTallImage();
+    container.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 300, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+    expect(boxOf(selection)).toEqual({ left: 400, top: 100, width: 100, height: 200 });
+  });
+
+  it('A selection dragged out of the crop area keeps following the mouse, and ends where it is let go', async () => {
+    const { originalImg, selection } = await openTallImage();
+    originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 450, clientY: 100, bubbles: true }));
+    // Outside the crop area, the document has the mouse
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 900, clientY: 700, buttons: 1, bubbles: true }));
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 400 });
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+    expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
+
+    // It no longer follows the mouse
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 200, buttons: 1, bubbles: true }));
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 400 });
+  });
+
+  it('A selection whose mouse button was let go outside the window ends on the next move', async () => {
+    const { originalImg, selection } = await openTallImage();
+    originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 450, clientY: 100, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 550, clientY: 300, buttons: 1, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 580, clientY: 400, buttons: 0, bubbles: true }));
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 100, height: 200 });
+    expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
+  });
+
+  it('A click without a drag leaves no selection, and a second selection no second set of handles', async () => {
+    const { container, originalImg, selection } = await openTallImage();
+    drawSelection(container, originalImg, [450, 100], [550, 200]);
+    expect(selection.style.display).not.toBe('none');
+
+    container.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 800, clientY: 300, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+    expect(selection.style.display).toBe('none');
+
+    drawSelection(container, originalImg, [420, 50], [500, 150]);
+    expect(selection.style.display).not.toBe('none');
+    expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
+  });
 });
 
 describe('Crop perspective correction', () => {
