@@ -27,7 +27,7 @@ const DIR = "_pi/crop";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["size", "narrow", "popout", "save", "select", "start", "constrain"];
+const SUITES = ["size", "narrow", "popout", "save", "select", "start", "snap"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {

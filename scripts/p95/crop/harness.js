@@ -17,21 +17,21 @@
 //   narrow   the same in a window 700 pixels wide, where the dialog takes the whole window
 //   popout   the same in a popout window, whose size is not the main window's
 //   save     a selection drawn on a tall and a wide image saves that part of the image, also with
-//            the image turned a quarter either way or flipped. A selection dragged past the image's
-//            edge, into the crop area around it, stops at the edge, and Save keeps no empty margin
-//   select   a selection started in the crop area beside or above the image starts at its edge. One
-//            dragged out of the crop area, onto the dialog's buttons, keeps following the mouse,
-//            stopped at the image's edge, and can then be moved and resized
+//            the image turned a quarter either way or flipped. A selection dragged just past the
+//            image's edge snaps to the edge, and Save keeps no empty margin
+//   select   a selection started in the crop area near the image starts on its edge, and further away
+//            where it was pressed. One dragged out of the crop area, onto the dialog's buttons, keeps
+//            following the mouse, stopped at the crop area's edge, and can then be moved and resized
 //   start    the selection a crop starts with, around the whole image: Save then keeps the whole image,
 //            turned as shown too. Its right handle dragged in crops the image there. 1:1 makes it the
 //            largest square in the middle. A drag inside it draws a new selection, and a click on the
 //            image without a drag, or Reset, selects the whole image again
-//   constrain the "Constrain to image" checkbox is ticked. Unticked, which is saved for next time, a
-//            selection reaches past the image, and Save keeps that margin: transparent in a PNG,
-//            white in a JPEG. Ticked again, an outside selection is cut back to the image
+//   snap     a side of the selection dragged near a side of the image snaps to it, and dragged further
+//            goes past it: Save keeps that margin, transparent in a PNG, white in a JPEG. With Ctrl
+//            held nothing snaps. The dialog has no "Constrain to image" checkbox
 //   general  settings put back, no uncaught errors
 //
-// options.suites runs only some of them: size, narrow, popout, save, select, start, constrain
+// options.suites runs only some of them: size, narrow, popout, save, select, start, snap
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -188,7 +188,7 @@
 		}
 		attached.delete(w);
 	}
-	const mouseMove = (w, x, y, buttons = 0) => cdp(w, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: buttons ? "left" : "none", buttons });
+	const mouseMove = (w, x, y, buttons = 0, modifiers = 0) => cdp(w, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: buttons ? "left" : "none", buttons, modifiers });
 	async function click(w, x, y, button = "left") {
 		await mouseMove(w, x, y);
 		await wait(50);
@@ -200,15 +200,16 @@
 		const r = el.getBoundingClientRect();
 		return click(w, R(r.left + r.width / 2), R(r.top + r.height / 2));
 	};
-	async function drag(w, from, to, steps = 14) {
-		await mouseMove(w, from.x, from.y);
+	// modifiers: keys held, as the DevTools protocol gives them (Ctrl: 2)
+	async function drag(w, from, to, steps = 14, modifiers = 0) {
+		await mouseMove(w, from.x, from.y, 0, modifiers);
 		await wait(40);
-		await cdp(w, "Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
+		await cdp(w, "Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1, modifiers });
 		for (let i = 1; i <= steps; i++) {
-			await mouseMove(w, R(from.x + ((to.x - from.x) * i) / steps), R(from.y + ((to.y - from.y) * i) / steps), 1);
+			await mouseMove(w, R(from.x + ((to.x - from.x) * i) / steps), R(from.y + ((to.y - from.y) * i) / steps), 1, modifiers);
 			await wait(16);
 		}
-		await cdp(w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
+		await cdp(w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1, modifiers });
 		await wait(80);
 	}
 	async function pressEscape(w) {
@@ -538,7 +539,6 @@
 		await frames(2, d.doc.defaultView);
 		await wait(150);
 	};
-	const constrainBox = (d) => [...d.el.querySelectorAll("label")].find((l) => /Constrain to image/.test(l.textContent))?.querySelector('input[type="checkbox"]') || null;
 
 	// Opens the image's dialog, runs prepare(d) (as turning the image), then drags with the mouse from one
 	// point to another. A point is given as fractions of the image's box on screen, kept inside the crop
@@ -661,15 +661,16 @@
 					rec(ctx, "no error", false, String(error?.stack || error), "no error");
 				}
 
-				// Past the image's edge: the tall image has crop area to its right, the wide one below it
-				const past = { suite: "save", case: `${key} · a selection dragged past the image's edge`, what: `${shape(key).size.join(" × ")} pixels` };
+				// Just past the image's edge, 5 pixels: the tall image has crop area to its right, the wide one below it
+				const past = { suite: "save", case: `${key} · a selection dragged just past the image's edge`, what: `${shape(key).size.join(" × ")} pixels` };
 				setStatus(`save · ${past.case}`);
 				try {
 					const tall = key === "tall";
-					const r = await selectAndSave(past, key, [0.3, 0.3], tall ? [1.6, 0.6] : [0.6, 1.6]);
+					const to = tall ? (img) => ({ x: img.right + 5, y: img.top + img.height * 0.6 }) : (img) => ({ x: img.left + img.width * 0.6, y: img.bottom + 5 });
+					const r = await selectAndSave(past, key, [0.3, 0.3], to);
 					if (r) {
 						const end = tall ? r.sel.right - r.img.right : r.sel.bottom - r.img.bottom;
-						rec(past, "the selection stops at the image's edge", end <= 1, `${R(end)} px past it`, "0 px past it");
+						rec(past, "the selection snaps to the image's edge", Math.abs(end) <= 1, `${R(end)} px past it`, "0 px past it");
 						const [nw, nh] = shape(key).size;
 						const corners = [
 							[0, 0],
@@ -715,20 +716,26 @@
 		leaf = app.workspace.getLeaf("tab");
 		const suite = "select";
 		try {
-			// Started in the crop area beside the tall image, or above the wide one
+			// Started in the crop area beside the tall image, or above the wide one: 5 pixels from the image
+			// it starts on its edge, and further away where it was pressed
 			const STARTS = [
-				{ key: "tall", where: "beside", from: (img, area) => ({ x: Math.max(area.left + 4, img.left - 120), y: img.top + img.height * 0.3 }), to: [0.6, 0.6], edge: (r) => ["left", r.sel.left, r.img.left] },
-				{ key: "wide", where: "above", from: (img, area) => ({ x: img.left + img.width * 0.3, y: Math.max(area.top + 4, img.top - 80) }), to: [0.6, 0.6], edge: (r) => ["top", r.sel.top, r.img.top] },
+				{ key: "tall", where: "just beside", away: 5, from: (img) => ({ x: img.left - 5, y: img.top + img.height * 0.3 }), edge: (r) => ["left", r.sel.left, r.img.left] },
+				{ key: "wide", where: "just above", away: 5, from: (img) => ({ x: img.left + img.width * 0.3, y: img.top - 5 }), edge: (r) => ["top", r.sel.top, r.img.top] },
+				{ key: "tall", where: "beside", away: 120, from: (img, area) => ({ x: Math.max(area.left + 4, img.left - 120), y: img.top + img.height * 0.3 }), edge: (r) => ["left", r.sel.left, r.from.x] },
+				{ key: "wide", where: "above", away: 80, from: (img, area) => ({ x: img.left + img.width * 0.3, y: Math.max(area.top + 4, img.top - 80) }), edge: (r) => ["top", r.sel.top, r.from.y] },
 			];
 			for (const c of STARTS) {
-				const ctx = { suite, case: `${c.key} · a selection started in the crop area ${c.where} the image`, what: `${shape(c.key).size.join(" × ")} pixels` };
+				const ctx = { suite, case: `${c.key} · a selection started in the crop area ${c.where} the image`, what: `${c.away} pixels from it` };
 				setStatus(`${suite} · ${ctx.case}`);
 				let r = null;
 				try {
-					r = await openAndDrag(ctx, c.key, c.from, c.to);
+					// as drawn: the save suite crops them
+					await writeImage(c.key);
+					r = await openAndDrag(ctx, c.key, c.from, [0.6, 0.6]);
 					if (!r) continue;
 					const [side, got, want] = c.edge(r);
-					rec(ctx, `it starts at the image's ${side} edge`, r.sel.width > 0 && near(got, want), r.sel.width ? `${R(got - want)} px from it` : "no selection", "0 px from it");
+					const check = c.away <= 8 ? `it starts on the image's ${side} edge` : "it starts where it was pressed, past the image";
+					rec(ctx, check, r.sel.width > 0 && near(got, want), r.sel.width ? `${R(got - want)} px from it` : "no selection", "0 px from it");
 					rec(ctx, "it ends where the mouse let go", r.sel.width > 0 && near(r.sel.right, r.to.x) && near(r.sel.bottom, r.to.y), `${R(r.sel.right)}, ${R(r.sel.bottom)}`, `${r.to.x}, ${r.to.y}`);
 				} catch (error) {
 					rec(ctx, "no error", false, String(error?.stack || error), "no error");
@@ -742,9 +749,10 @@
 			setStatus(`${suite} · ${ctx.case}`);
 			let r = null;
 			try {
+				await writeImage("tall");
 				r = await openAndDrag(ctx, "tall", [0.3, 0.3], (img, area) => ({ x: img.left + img.width * 0.7, y: area.bottom + 30 }));
 				if (r) {
-					rec(ctx, "it keeps following the mouse, stopped at the image's bottom edge", r.sel.width > 0 && near(r.sel.bottom, r.img.bottom), `${R(r.sel.bottom - r.img.bottom)} px from it`, "0 px from it");
+					rec(ctx, "it keeps following the mouse, stopped at the crop area's bottom edge", r.sel.width > 0 && near(r.sel.bottom, r.area.bottom), `${R(r.sel.bottom - r.area.bottom)} px from it`, "0 px from it");
 					const handles = r.d.selection.querySelectorAll(".resize-handle").length;
 					rec(ctx, "then it has its resize handles", handles === 8, `${handles} handles`, "8 handles");
 					await mouseMove(r.d.w, R(r.to.x - 60), R(r.to.y - 200));
@@ -900,64 +908,77 @@
 		}
 	}
 
-	async function constrainSuite() {
+	async function snapSuite() {
 		leaf = app.workspace.getLeaf("tab");
-		const suite = "constrain";
-		const saved = async () => JSON.parse(await app.vault.adapter.read(`${app.plugins.manifests[ID].dir}/data.json`)).cropConstrainToImage;
+		const suite = "snap";
 		try {
-			// Unticked: a selection past the tall image's right edge, then Save
-			const ctx = { suite, case: "tall · unticked, a selection past the image's edge", what: "PNG" };
+			// The tall image, with crop area to its right. Its untouched selection's right handle dragged in,
+			// then to just past the image's right edge, then further, then Save
+			const ctx = { suite, case: "tall · the right handle near the image's edge, then past it", what: "PNG" };
 			setStatus(`${suite} · ${ctx.case}`);
+			let d = null;
 			try {
 				await writeImage("tall");
 				const before = await pixelsOf(imagePath("tall"));
-				let unticked = false;
-				const r = await openAndDrag(ctx, "tall", [0.3, 0.33], (img) => ({ x: img.right + 120, y: img.top + img.height * 0.6 }), async (d) => {
-					const boxEl = constrainBox(d);
-					rec(ctx, 'the dialog has "Constrain to image", ticked', boxEl?.checked === true, boxEl ? `ticked: ${boxEl.checked}` : "no such checkbox", "ticked");
-					if (!boxEl) return;
-					await clickEl(d.w, boxEl);
-					await wait(300);
-					unticked = boxEl.checked === false;
-					const kept = await saved();
-					rec(ctx, "unticked, and saved for next time", unticked && plugin().settings.cropConstrainToImage === false && kept === false, `ticked: ${boxEl.checked}, saved: ${kept}`, "unticked, saved: false");
-				});
-				if (r) {
-					try {
-						if (unticked) {
-							rec(ctx, "the selection reaches past the image", near(r.sel.right, r.to.x), `${R(r.sel.right - r.img.right)} px past it`, `${R(r.to.x - r.img.right)} px past it`);
-							const after = await saveFrom(ctx, r.d, "tall");
-							if (after) {
-								const scale = 300 / r.img.width;
-								const want = { width: r.sel.width * scale, height: r.sel.height * scale };
-								const sizeOk = near(after.width, want.width) && near(after.height, want.height);
-								rec(ctx, "Save keeps the selection, margin and all", sizeOk, `${after.width} × ${after.height}`, `${R(want.width)} × ${R(want.height)}`);
-								const margin = after.at(after.width - 3, Math.floor(after.height / 2));
-								const inImage = after.at(3, 3);
-								const { colour } = bandOf("tall", before, (r.sel.left - r.img.left) * scale + 3, (r.sel.top - r.img.top) * scale + 3);
-								rec(ctx, "the margin is transparent, the image kept", margin[3] < 10 && sameColour(inImage, colour), `margin ${margin.join(",")}, image ${inImage.join(",")}`, `margin alpha 0, image ${colour.join(",")}`);
-							}
-						}
-					} finally {
-						await closeCrop(r.d.w, r.d.doc).catch(() => {});
+				d = await openCrop(mainWc, leaf, "tall");
+				if (typeof d === "string") {
+					rec(ctx, "the dialog opens", false, d, "opens");
+					d = null;
+				} else {
+					const checkboxes = d.el.querySelectorAll('input[type="checkbox"]').length;
+					rec(ctx, 'the dialog has no "Constrain to image" checkbox', checkboxes === 0, `${checkboxes} checkboxes`, "none");
+					const img = box(d.image);
+					const handleAt = () => {
+						const hb = box(d.selection.querySelector(".e-resize"));
+						return { x: R(hb.left + hb.width / 2), y: R(hb.top + hb.height / 2) };
+					};
+					// In by 30 pixels, so it is off the edge
+					let from = handleAt();
+					await drag(d.w, from, { x: from.x - 30, y: from.y }, 6);
+					const inside = box(d.selection);
+					rec(ctx, "dragged in, the right side is off the image's edge", near(inside.right, img.right - 30), `${R(inside.right - img.right)} px from it`, "-30 px from it");
+					// Back out to 4 pixels past the edge, the handle's grab a little inside the side: snaps
+					from = handleAt();
+					await drag(d.w, from, { x: R(img.right + 4 - (inside.right - from.x)), y: from.y }, 6);
+					const snapped = box(d.selection);
+					rec(ctx, "dragged near the image's edge, the right side snaps to it", near(snapped.right, img.right, 1), `${R(snapped.right - img.right)} px from it`, "0 px from it");
+					// Further, 100 pixels past the edge: it goes past it
+					from = handleAt();
+					const to = { x: R(img.right + 100 - (snapped.right - from.x)), y: from.y };
+					await drag(d.w, from, to, 8);
+					const past = box(d.selection);
+					rec(ctx, "dragged further, the right side goes past the image", near(past.right, img.right + 100, 2), `${R(past.right - img.right)} px past it`, "100 px past it");
+					const kept = near(past.left, img.left, 1) && near(past.top, img.top, 1) && near(past.bottom, img.bottom, 1);
+					rec(ctx, "the other sides stay at the image's edges", kept, `${R(past.left - img.left)}, ${R(past.top - img.top)}, ${R(past.bottom - img.bottom)} px off`, "0, 0, 0 px off");
+					const after = await saveFrom(ctx, d, "tall");
+					d = null;
+					if (after) {
+						const scale = 300 / img.width;
+						const want = { width: past.width * scale, height: past.height * scale };
+						const sizeOk = near(after.width, want.width, 2) && near(after.height, want.height, 2);
+						rec(ctx, "Save keeps the selection, margin and all", sizeOk, `${after.width} × ${after.height}`, `${R(want.width)} × ${R(want.height)}`);
+						const margin = after.at(after.width - 3, Math.floor(after.height / 2));
+						const inImage = after.at(3, 3);
+						const { colour } = bandOf("tall", before, 3, 3);
+						rec(ctx, "the margin is transparent, the image kept", margin[3] < 10 && sameColour(inImage, colour), `margin ${margin.join(",")}, image ${inImage.join(",")}`, `margin alpha 0, image ${colour.join(",")}`);
 					}
 				}
 			} catch (error) {
 				rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
 			}
 
-			// Still unticked the next time: a JPEG, with a selection past its bottom edge
-			const jpg = { suite, case: "photo · still unticked, a selection past the edge of a JPEG", what: "JPEG" };
+			// A JPEG, with a selection drawn past its bottom edge: the margin is white
+			const jpg = { suite, case: "photo · a selection drawn past the edge of a JPEG", what: "JPEG" };
 			setStatus(`${suite} · ${jpg.case}`);
 			try {
 				await writeImage("photo");
 				const before = await pixelsOf(imagePath("photo"));
-				const r = await openAndDrag(jpg, "photo", [0.33, 0.3], (img) => ({ x: img.left + img.width * 0.6, y: img.bottom + 60 }), async (d) => {
-					const boxEl = constrainBox(d);
-					rec(jpg, "the checkbox is still unticked", boxEl?.checked === false, boxEl ? `ticked: ${boxEl.checked}` : "no such checkbox", "unticked");
-				});
+				const r = await openAndDrag(jpg, "photo", [0.33, 0.3], (img) => ({ x: img.left + img.width * 0.6, y: img.bottom + 60 }));
 				if (r) {
 					try {
+						rec(jpg, "the selection reaches past the image", near(r.sel.bottom, r.to.y), `${R(r.sel.bottom - r.img.bottom)} px past it`, `${R(r.to.y - r.img.bottom)} px past it`);
 						const after = await saveFrom(jpg, r.d, "photo");
 						if (after) {
 							const bytes = new Uint8Array(await app.vault.readBinary(app.vault.getAbstractFileByPath(imagePath("photo"))));
@@ -976,30 +997,29 @@
 				rec(jpg, "no error", false, String(error?.stack || error), "no error");
 			}
 
-			// Ticked again with a selection past the edge: it is cut back to the image
-			const back = { suite, case: "tall · ticked again", what: "with a selection past the image's edge" };
-			setStatus(`${suite} · ${back.case}`);
-			let r = null;
+			// With Ctrl held, 5 pixels past the tall image's right edge: nothing snaps
+			const ctrl = { suite, case: "tall · a selection drawn just past the edge with Ctrl held", what: "5 pixels past it" };
+			setStatus(`${suite} · ${ctrl.case}`);
+			let c = null;
 			try {
 				await writeImage("tall");
-				r = await openAndDrag(back, "tall", [0.3, 0.33], (img) => ({ x: img.right + 120, y: img.top + img.height * 0.6 }));
-				if (r) {
-					const boxEl = constrainBox(r.d);
-					if (!boxEl) {
-						rec(back, "the dialog has the checkbox", false, "no such checkbox", "there");
-					} else {
-						await clickEl(r.d.w, boxEl);
-						await wait(300);
-						const kept = await saved();
-						rec(back, "ticked, and saved for next time", boxEl.checked && plugin().settings.cropConstrainToImage === true && kept === true, `ticked: ${boxEl.checked}, saved: ${kept}`, "ticked, saved: true");
-						const sel = box(r.d.selection);
-						rec(back, "the selection is cut back to the image", near(sel.right, r.img.right) && near(sel.left, r.sel.left), `${R(sel.right - r.img.right)} px past it`, "0 px past it");
-					}
+				c = await openCrop(mainWc, leaf, "tall");
+				if (typeof c === "string") {
+					rec(ctrl, "the dialog opens", false, c, "opens");
+					c = null;
+				} else {
+					// Inside the untouched selection, so the drag draws a new one, with Ctrl held from the press to the release
+					const img = box(c.image);
+					const from = { x: R(img.left + img.width * 0.3), y: R(img.top + img.height * 0.3) };
+					const to = { x: R(img.right + 5), y: R(img.top + img.height * 0.6) };
+					await drag(c.w, from, to, 14, 2);
+					const sel = box(c.selection);
+					rec(ctrl, "the selection ends where the mouse let go, past the image", near(sel.right, to.x) && near(sel.left, from.x), `${R(sel.left - img.left)} to ${R(sel.right - img.right)} px past it`, `${R(from.x - img.left)} to ${R(to.x - img.right)} px past it`);
 				}
 			} catch (error) {
-				rec(back, "no error", false, String(error?.stack || error), "no error");
+				rec(ctrl, "no error", false, String(error?.stack || error), "no error");
 			} finally {
-				if (r) await closeCrop(r.d.w, r.d.doc).catch(() => {});
+				if (c) await closeCrop(c.w, c.doc).catch(() => {});
 			}
 		} finally {
 			closeLeaf();
@@ -1040,7 +1060,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, constrain: constrainSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
