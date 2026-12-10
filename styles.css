@@ -2663,19 +2663,6 @@ button.image-converter-encoder-detected:hover,
 	margin-right: 0;
 }
 
-.crop-tool-modal .crop-constrain-toggle {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	white-space: nowrap;
-	cursor: pointer;
-	font-size: var(--font-ui-small);
-}
-
-.crop-tool-modal .crop-constrain-toggle input {
-	margin: 0;
-}
-
 .crop-tool-modal .aspect-ratio-button {
 	padding: 4px 8px;
 	border: 1px solid var(--background-modifier-border);

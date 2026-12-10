@@ -185,7 +185,6 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     resizeState: { isResizing: false },
 
     enableContextMenu: true,
-    cropConstrainToImage: true,
 
     showSpaceSavedNotification: true,
     metadataMode: "keep-all",

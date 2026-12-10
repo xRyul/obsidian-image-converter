@@ -191,11 +191,6 @@ export interface ImageConverterSettings {
     resizeState: { isResizing: boolean; };
 
     enableContextMenu: boolean;
-    /**
-     * The crop dialog's "Constrain to image": a selection stays inside the image. Unticked, it can reach
-     * past it, and Save keeps that margin. Only the dialog's checkbox changes it.
-     */
-    cropConstrainToImage: boolean;
 
     /** "Show size change": drop and paste show the size notice. The Convert/compress and Process image windows always do. */
     showSpaceSavedNotification: boolean;

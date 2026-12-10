@@ -2055,13 +2055,7 @@ export class ContextMenu extends Component {
 
 					const file = this.imageFileOrNotice(img);
 					if (file) {
-						new Crop(this.app, file, this.plugin.settings.metadataMode, {
-							constrainToImage: this.plugin.settings.cropConstrainToImage,
-							onConstrainToImageChange: (constrain) => {
-								this.plugin.settings.cropConstrainToImage = constrain;
-								void this.plugin.saveSettings();
-							},
-						}).open();
+						new Crop(this.app, file, this.plugin.settings.metadataMode).open();
 					}
 				});
 		});

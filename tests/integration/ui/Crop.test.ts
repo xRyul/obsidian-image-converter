@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/no-deprecated, prefer-destructuring */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Notice } from 'obsidian';
-import { Crop, CropOptions } from '../../../src/Crop';
+import { Crop } from '../../../src/Crop';
 import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
@@ -19,12 +19,12 @@ function setRect(el: Element, rect: Partial<DOMRect>) {
   } as DOMRect);
 }
 
-function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?: string; options?: CropOptions } = {}) {
+function openCropWithImage(bytesLen = 32, { name = 'pic.jpg' }: { name?: string } = {}) {
   const bytes = new ArrayBuffer(bytesLen);
   const files = [fakeTFile({ path: `imgs/${name}`, name, extension: name.split('.').pop() })];
   const vault = fakeVault({ files, binaryContents: new Map([[files[0].path, bytes]]) });
   const app = fakeApp({ vault });
-  const crop = new Crop(app as any, files[0], 'keep-all', options);
+  const crop = new Crop(app as any, files[0], 'keep-all');
   return { crop, app };
 }
 
@@ -605,7 +605,7 @@ describe('Crop in a dialog of one size for every image', () => {
 
   // A tall image in a wide crop area: 200 x 500 pixels shown in the middle of 1000 x 500,
   // with empty crop area on either side of it.
-  async function openTallImage(open: { name?: string; options?: CropOptions } = {}) {
+  async function openTallImage(open: { name?: string } = {}) {
     const { crop, app } = openCropWithImage(32, open);
     crop.onOpen();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -625,8 +625,6 @@ describe('Crop in a dialog of one size for every image', () => {
     Object.defineProperty(originalImg, 'offsetHeight', { value: 500, configurable: true });
     return { crop, app, root, container, originalImg, selection };
   }
-
-  const constrainBox = (root: HTMLElement) => root.querySelector('.crop-constrain-toggle input[type="checkbox"]') as HTMLInputElement;
 
   // Saves with a canvas that records what is drawn on the saved image
   async function saveRecording(crop: Crop, selection: HTMLDivElement, rect: Partial<DOMRect>) {
@@ -672,9 +670,10 @@ describe('Crop in a dialog of one size for every image', () => {
     Object.defineProperty(selection, 'offsetHeight', { get: px('height'), configurable: true });
   }
 
-  function drawSelection(container: HTMLDivElement, originalImg: HTMLImageElement, from: [number, number], to: [number, number]) {
-    originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from[0], clientY: from[1], bubbles: true }));
-    container.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], bubbles: true }));
+  // keys: held during the drag, such as { ctrlKey: true }
+  function drawSelection(container: HTMLDivElement, start: HTMLElement, from: [number, number], to: [number, number], keys: MouseEventInit = {}) {
+    start.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from[0], clientY: from[1], bubbles: true, ...keys }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], bubbles: true, ...keys }));
     container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
   }
 
@@ -718,76 +717,108 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
   });
 
-  it('A selection drawn past the image stops at its edge', async () => {
+  it('A selection drawn just past the image snaps to its sides; further, it goes past them, in the crop area', async () => {
     const { container, originalImg, selection } = await openTallImage();
 
-    // From inside the image to the empty crop area right of it and below the area
-    drawSelection(container, originalImg, [450, 100], [900, 700]);
+    // 5 pixels past the right side and 5 short of the bottom: on them
+    drawSelection(container, originalImg, [450, 100], [605, 495]);
     expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 400 });
 
-    // And from inside it to the empty area left of it
-    drawSelection(container, originalImg, [500, 300], [100, 200]);
+    // Into the crop area right of the image, and below the crop area: past the image, stopped by the area
+    drawSelection(container, originalImg, [450, 100], [900, 700]);
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 450, height: 400 });
+
+    // 5 pixels left of the image's left side: on it
+    drawSelection(container, originalImg, [500, 300], [395, 200]);
     expect(boxOf(selection)).toEqual({ left: 400, top: 200, width: 100, height: 100 });
+
+    // With Ctrl held nothing snaps, and with Cmd held neither
+    drawSelection(container, originalImg, [450, 100], [605, 495], { ctrlKey: true });
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 155, height: 395 });
+    drawSelection(container, originalImg, [450, 100], [605, 495], { metaKey: true });
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 155, height: 395 });
   });
 
-  it('A selection moved past the image stops at its edge', async () => {
+  it('A selection moved near a side of the image snaps to it; further, it goes past it, in the crop area', async () => {
     const { container, originalImg, selection } = await openTallImage();
     drawSelection(container, originalImg, [450, 100], [500, 200]);
     setRect(selection, { width: 50, height: 100 });
+    const moveTo = (x: number, keys: MouseEventInit = {}) =>
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: 150, buttons: 1, bubbles: true, ...keys }));
 
     selection.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 470, clientY: 150, bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 900, clientY: 150, buttons: 1, bubbles: true }));
+    // Its right side 5 pixels past the image's: on it
+    moveTo(575);
     expect(selection.style.left).toBe('550px');
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 0, clientY: 150, buttons: 1, bubbles: true }));
+    // Its left side 6 pixels right of the image's: on it
+    moveTo(426);
     expect(selection.style.left).toBe('400px');
+    // Further right: past the image
+    moveTo(800);
+    expect(selection.style.left).toBe('780px');
+    // Past the crop area's left: stopped by it
+    moveTo(0);
+    expect(selection.style.left).toBe('0px');
+    // With Ctrl held, nothing snaps
+    moveTo(575, { ctrlKey: true });
+    expect(selection.style.left).toBe('555px');
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
 
-  it('A resize handle dragged past the image stops at its edge, and the other side stays', async () => {
+  it('A resize handle dragged near a side of the image snaps to it; further, it goes past it, and the other sides stay', async () => {
     const { container, originalImg, selection } = await openTallImage();
     drawSelection(container, originalImg, [450, 100], [550, 200]);
     giveOffsets(selection);
 
-    const drag = (handle: string, to: [number, number], from: [number, number]) => {
+    const drag = (handle: string, to: [number, number], from: [number, number], keys: MouseEventInit = {}) => {
       const el = selection.querySelector(`.${handle}-resize`) as HTMLDivElement;
       el.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from[0], clientY: from[1], bubbles: true }));
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], buttons: 1, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1], buttons: 1, bubbles: true, ...keys }));
       document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     };
 
-    // The right side to the empty area right of the image
-    drag('e', [900, 150], [550, 150]);
+    // The right side 3 pixels past the image's: on it
+    drag('e', [603, 150], [550, 150]);
     expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 100 });
 
-    // The left side to the empty area left of it: the right side stays at 600
-    drag('w', [100, 150], [450, 150]);
-    expect(boxOf(selection)).toEqual({ left: 400, top: 100, width: 200, height: 100 });
+    // Further, into the crop area right of the image: past it
+    drag('e', [900, 150], [600, 150]);
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 450, height: 100 });
 
-    // The top-left corner past the image's top: the bottom stays at 200
-    drag('nw', [300, -80], [400, 100]);
-    expect(boxOf(selection)).toEqual({ left: 400, top: 0, width: 200, height: 200 });
+    // The left side to the crop area left of the image: the right side stays at 900
+    drag('w', [100, 150], [450, 150]);
+    expect(boxOf(selection)).toEqual({ left: 100, top: 100, width: 800, height: 100 });
+
+    // The top-left corner past the crop area's top: stopped by it, and the bottom stays at 200
+    drag('nw', [300, -80], [100, 100]);
+    expect(boxOf(selection)).toEqual({ left: 300, top: 0, width: 600, height: 200 });
+
+    // The right side 4 pixels past the image's with Ctrl held: it does not snap
+    drag('e', [604, 150], [900, 150], { ctrlKey: true });
+    expect(boxOf(selection)).toEqual({ left: 300, top: 0, width: 304, height: 200 });
   });
 
-  it('A selection started in the crop area beside the image starts at its edge', async () => {
+  it('A selection started in the crop area near the image starts on its side, and further away where it is pressed', async () => {
     const { container, selection } = await openTallImage();
-    container.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
-    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 300, bubbles: true }));
-    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+    drawSelection(container, container, [393, 100], [500, 300]);
     expect(boxOf(selection)).toEqual({ left: 400, top: 100, width: 100, height: 200 });
+
+    drawSelection(container, container, [100, 100], [500, 300]);
+    expect(boxOf(selection)).toEqual({ left: 100, top: 100, width: 400, height: 200 });
   });
 
   it('A selection dragged out of the crop area keeps following the mouse, and ends where it is let go', async () => {
     const { originalImg, selection } = await openTallImage();
     originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 450, clientY: 100, bubbles: true }));
-    // Outside the crop area, the document has the mouse
+    // Outside the crop area, the document has the mouse: stopped by the crop area's bottom
     document.dispatchEvent(new MouseEvent('mousemove', { clientX: 900, clientY: 700, buttons: 1, bubbles: true }));
-    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 400 });
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 450, height: 400 });
     document.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
     expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
 
     // It no longer follows the mouse
     document.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 200, buttons: 1, bubbles: true }));
-    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 150, height: 400 });
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 450, height: 400 });
   });
 
   it('A selection whose mouse button was let go outside the window ends on the next move', async () => {
@@ -911,56 +942,49 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(originalImg.style.transform).toContain('translate(30px, 10px)');
   });
 
-  it('"Constrain to image" is ticked unless the dialog is told otherwise', async () => {
-    expect(constrainBox((await openTallImage()).root).checked).toBe(true);
-    document.body.innerHTML = '';
-    expect(constrainBox((await openTallImage({ options: { constrainToImage: false } })).root).checked).toBe(false);
-  });
-
-  it('Unticked, a selection reaches past the image, and the choice is passed on to be kept', async () => {
-    const onConstrainToImageChange = vi.fn();
-    const { root, container, originalImg, selection } = await openTallImage({ options: { onConstrainToImageChange } });
-    const box = constrainBox(root);
-    box.checked = false;
-    box.dispatchEvent(new Event('change'));
-    expect(onConstrainToImageChange).toHaveBeenLastCalledWith(false);
-
-    // Past the image, and stopped by the crop area
-    drawSelection(container, originalImg, [450, 100], [900, 700]);
-    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 450, height: 400 });
-
-    // Started in the crop area, it starts where it is pressed
-    container.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
-    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 300, bubbles: true }));
-    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
-    expect(boxOf(selection)).toEqual({ left: 100, top: 100, width: 400, height: 200 });
-
-    // Ticked again, it is cut back to the image
-    box.checked = true;
-    box.dispatchEvent(new Event('change'));
-    expect(onConstrainToImageChange).toHaveBeenLastCalledWith(true);
-    expect(boxOf(selection)).toEqual({ left: 400, top: 100, width: 100, height: 200 });
-  });
-
-  it('Unticked, Save keeps the margin past the image: transparent in a PNG, white in a JPEG', async () => {
+  it('Save keeps a margin past the image: transparent in a PNG, white in a JPEG', async () => {
     // 450 to 800 across, 100 to 300 down: 200 pixels of it right of the image
     const rect = { left: 450, top: 100, width: 350, height: 200 };
 
-    const png = await openTallImage({ name: 'pic.png', options: { constrainToImage: false } });
+    const png = await openTallImage({ name: 'pic.png' });
     drawSelection(png.container, png.originalImg, [450, 100], [800, 300]);
     expect(await saveRecording(png.crop, png.selection, rect)).toEqual({ width: 350, height: 200, x: -50, y: -100, fills: 0, fillStyle: '' });
 
     document.body.innerHTML = '';
-    const jpeg = await openTallImage({ name: 'pic.jpg', options: { constrainToImage: false } });
+    const jpeg = await openTallImage({ name: 'pic.jpg' });
     drawSelection(jpeg.container, jpeg.originalImg, [450, 100], [800, 300]);
     expect(await saveRecording(jpeg.crop, jpeg.selection, rect)).toEqual({ width: 350, height: 200, x: -50, y: -100, fills: 1, fillStyle: '#ffffff' });
   });
 
-  it('Ticked, Save keeps only the image, though zooming or panning moved it from under the selection', async () => {
+  it('Save keeps only the image when the selection is on it, with no fill', async () => {
     const { crop, container, originalImg, selection } = await openTallImage({ name: 'pic.jpg' });
     drawSelection(container, originalImg, [450, 100], [550, 300]);
-    // The selection as it is after the image moved left by 100 pixels
-    expect(await saveRecording(crop, selection, { left: 450, top: 100, width: 250, height: 200 })).toEqual({ width: 150, height: 200, x: -50, y: -100, fills: 0, fillStyle: '' });
+    expect(await saveRecording(crop, selection, { left: 450, top: 100, width: 100, height: 200 })).toEqual({ width: 100, height: 200, x: -50, y: -100, fills: 0, fillStyle: '' });
+  });
+
+  it('A selection with none of the image in it is not saved', async () => {
+    const { crop, app, container, selection } = await openTallImage({ name: 'pic.png' });
+    drawSelection(container, container, [700, 100], [900, 300]);
+    setRect(selection, { left: 700, top: 100, width: 200, height: 200 });
+    Object.defineProperty(selection, 'offsetWidth', { value: 200, configurable: true });
+    const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
+    (HTMLCanvasElement.prototype as any).getContext = () => ({ drawImage: vi.fn(), translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn() });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let logged = '';
+    try {
+      await (crop as any).saveImage();
+      logged = String(errorSpy.mock.calls[0]?.[1]);
+    } finally {
+      (HTMLCanvasElement.prototype as any).getContext = realGetContext;
+      errorSpy.mockRestore();
+    }
+    expect((app.vault as any).modifyBinary).not.toHaveBeenCalled();
+    expect(logged).toContain('The selection is outside the image');
+  });
+
+  it('There is no "Constrain to image" checkbox: the selection snaps instead', async () => {
+    const { root } = await openTallImage();
+    expect(root.querySelector('input[type="checkbox"]')).toBeNull();
   });
 });
 

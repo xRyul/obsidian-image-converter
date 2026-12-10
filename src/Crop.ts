@@ -22,14 +22,6 @@ import { refreshImageInView } from './utils/refreshImageInView';
 
 type SupportedImageFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 
-/** What the crop dialog is given besides its image. */
-export interface CropOptions {
-	/** "Constrain to image": a selection stays inside the image. Ticked if not given. */
-	constrainToImage?: boolean;
-	/** Called when "Constrain to image" is ticked or unticked, to keep the choice for next time. */
-	onConstrainToImageChange?: (constrain: boolean) => void;
-}
-
 export class Crop extends Modal {
 	private componentContainer = new Component();
 
@@ -44,7 +36,9 @@ export class Crop extends Modal {
 	// The selection a crop starts from, around the whole image, and not changed since: Save keeps
 	// the whole image, and it follows the image as it turns, flips, zooms or the window resizes
 	private selectionIsWholeImage = false;
-	private constrainToImage: boolean;
+	// How near, in pixels on screen, a side of the selection must come to a side of the image to snap
+	// to it. Dragged further, it goes past: Save keeps that margin. With Ctrl or Cmd held, nothing snaps
+	private readonly SNAP_DISTANCE = 8;
     private startX = 0;
     private startY = 0;
     private originalImage!: HTMLImageElement;
@@ -82,10 +76,9 @@ export class Crop extends Modal {
 	private imageBaked = false;
 	private perspectiveScope: Scope | null = null;
 
-	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode, private options: CropOptions = {}) {
+	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode) {
 		super(app);
 		this.imageFile = imageFile;
-		this.constrainToImage = options.constrainToImage ?? true;
 		this.componentContainer.load();
 		this.containerEl.addClass('crop-tool-modal');
 	}
@@ -110,16 +103,16 @@ export class Crop extends Modal {
                 return;
             }
 
-            // Left button - start drawing selection. Started beside the image, it starts at its edge.
+            // Left button - start drawing selection. Started near a side of the image, it starts on it.
             // Dragged inside the selection around the whole image, it draws a new one
             if (e.button === 0 && (!onSelection || this.selectionIsWholeImage)) {
                 e.preventDefault();
                 this.isDrawing = true;
                 this.setWholeImage(false);
                 const rect = this.cropContainer.getBoundingClientRect();
-                const bounds = this.selectionBounds();
-                this.startX = Math.max(bounds.left, Math.min(e.clientX - rect.left, bounds.right));
-                this.startY = Math.max(bounds.top, Math.min(e.clientY - rect.top, bounds.bottom));
+                const point = this.snapPoint(e.clientX - rect.left, e.clientY - rect.top, this.snaps(e));
+                this.startX = point.x;
+                this.startY = point.y;
 
                 this.selectionArea.show();
                 this.setSelectionBox({ left: this.startX, top: this.startY, width: 0, height: 0 });
@@ -142,9 +135,7 @@ export class Crop extends Modal {
             else if (this.isDrawing) {
                 // Change selection size area
                 const rect = this.cropContainer.getBoundingClientRect();
-                const currentX = e.clientX - rect.left;
-                const currentY = e.clientY - rect.top;
-                this.updateSelectionSize(currentX, currentY);
+                this.updateSelectionSize(e.clientX - rect.left, e.clientY - rect.top, this.snaps(e));
             }
         });
 
@@ -165,8 +156,8 @@ export class Crop extends Modal {
             this.isPanning = false;
         });
 
-        // Dragged out of the crop area, a selection keeps following the mouse, stopped at the edges
-        // selectionBounds allows, and ends wherever the button is let go
+        // Dragged out of the crop area, a selection keeps following the mouse, stopped at the crop
+        // area's edges, and ends wherever the button is let go
         this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mousemove', (e: MouseEvent) => {
             if (!this.isDrawing) {
                 return;
@@ -176,7 +167,7 @@ export class Crop extends Modal {
                 return;
             }
             const rect = this.cropContainer.getBoundingClientRect();
-            this.updateSelectionSize(e.clientX - rect.left, e.clientY - rect.top);
+            this.updateSelectionSize(e.clientX - rect.left, e.clientY - rect.top, this.snaps(e));
         });
         this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'mouseup', (e: MouseEvent) => {
             if (e.button === 0 && this.isDrawing) {
@@ -330,22 +321,6 @@ export class Crop extends Modal {
 		// Add input event listeners for immediate updates
 		this.componentContainer.registerDomEvent(widthInput, 'input', updateCustomRatio);
 		this.componentContainer.registerDomEvent(heightInput, 'input', updateCustomRatio);
-
-		// Unticked, a selection can reach past the image, and Save keeps that margin
-		const constrainLabel = aspectRatioContainer.createEl('label', {
-			cls: 'crop-constrain-toggle',
-			attr: { title: 'Keep the selection inside the image. Unticked, a selection past the image adds a margin: transparent, or white in a JPEG.' },
-		});
-		const constrainBox = constrainLabel.createEl('input', { type: 'checkbox' });
-		constrainBox.checked = this.constrainToImage;
-		constrainLabel.createSpan({ text: 'Constrain to image' });
-		this.componentContainer.registerDomEvent(constrainBox, 'change', () => {
-			this.constrainToImage = constrainBox.checked;
-			if (this.constrainToImage) {
-				this.fitSelectionToBounds();
-			}
-			this.options.onConstrainToImageChange?.(this.constrainToImage);
-		});
 
 		// Add image controls (rotation and zoom)
 		this.createImageControls(modalHeader);
@@ -693,11 +668,15 @@ export class Crop extends Modal {
 			let newLeft = initialLeft + deltaX;
 			let newTop = initialTop + deltaY;
 	
-			// Keep it over the image
-			const bounds = this.selectionBounds();
+			// Its sides snap to the image's, and it stays in the crop area
+			const area = this.areaBounds();
+			const sides = this.imageSides();
+			const snap = this.snaps(e);
 			const selectionRect = this.selectionArea.getBoundingClientRect();
-			newLeft = Math.max(bounds.left, Math.min(newLeft, bounds.right - selectionRect.width));
-			newTop = Math.max(bounds.top, Math.min(newTop, bounds.bottom - selectionRect.height));
+			newLeft = this.snapSpan(newLeft, selectionRect.width, sides.x, snap);
+			newTop = this.snapSpan(newTop, selectionRect.height, sides.y, snap);
+			newLeft = Math.max(area.left, Math.min(newLeft, area.right - selectionRect.width));
+			newTop = Math.max(area.top, Math.min(newTop, area.bottom - selectionRect.height));
 	
 			// Apply new position
 			this.selectionArea.setCssStyles({
@@ -711,11 +690,9 @@ export class Crop extends Modal {
 		}, true);
 	}
 
-	// Add this method to handle aspect ratio constraints during drawing
-	private updateSelectionSize(pointerX: number, pointerY: number) {
-		const bounds = this.selectionBounds();
-		const currentX = Math.max(bounds.left, Math.min(pointerX, bounds.right));
-		const currentY = Math.max(bounds.top, Math.min(pointerY, bounds.bottom));
+	// Draws the selection from where it started to the mouse: snapped to the image's sides, inside the crop area
+	private updateSelectionSize(pointerX: number, pointerY: number, snap: boolean) {
+		const { x: currentX, y: currentY } = this.snapPoint(pointerX, pointerY, snap);
 		let width = currentX - this.startX;
 		let height = currentY - this.startY;
 
@@ -836,15 +813,19 @@ export class Crop extends Modal {
 				return;
 			}
 	
-			// The edges the handle moves stop at the image's edges
-			const bounds = this.selectionBounds();
+			// The sides the handle moves snap to the image's sides, and stop at the crop area's
+			const area = this.areaBounds();
+			const sides = this.imageSides();
+			const snap = this.snaps(e);
 			const handle = currentHandle ?? '';
+			const moveSide = (from: number, by: number, to: number[], min: number, max: number) =>
+				Math.max(min, Math.min(this.snapTo(from + by, to, snap), max)) - from;
 			let deltaX = e.clientX - startX;
 			let deltaY = e.clientY - startY;
-			if (handle.includes('w')) deltaX = Math.max(deltaX, bounds.left - startLeft);
-			if (handle.includes('e')) deltaX = Math.min(deltaX, bounds.right - (startLeft + startWidth));
-			if (handle.includes('n')) deltaY = Math.max(deltaY, bounds.top - startTop);
-			if (handle.includes('s')) deltaY = Math.min(deltaY, bounds.bottom - (startTop + startHeight));
+			if (handle.includes('w')) deltaX = moveSide(startLeft, deltaX, sides.x, area.left, area.right);
+			if (handle.includes('e')) deltaX = moveSide(startLeft + startWidth, deltaX, sides.x, area.left, area.right);
+			if (handle.includes('n')) deltaY = moveSide(startTop, deltaY, sides.y, area.top, area.bottom);
+			if (handle.includes('s')) deltaY = moveSide(startTop + startHeight, deltaY, sides.y, area.top, area.bottom);
 
 			let newWidth = startWidth;
 			let newHeight = startHeight;
@@ -913,11 +894,11 @@ export class Crop extends Modal {
 					break;
 			}
 	
-			// Keep it over the image: an aspect ratio can take the other side past an edge
-			newWidth = Math.max(20, Math.min(newWidth, bounds.right - newLeft));
-			newHeight = Math.max(20, Math.min(newHeight, bounds.bottom - newTop));
-			newLeft = Math.max(bounds.left, Math.min(newLeft, bounds.right - newWidth));
-			newTop = Math.max(bounds.top, Math.min(newTop, bounds.bottom - newHeight));
+			// Keep it in the crop area: an aspect ratio can take the other side past its edge
+			newWidth = Math.max(20, Math.min(newWidth, area.right - newLeft));
+			newHeight = Math.max(20, Math.min(newHeight, area.bottom - newTop));
+			newLeft = Math.max(area.left, Math.min(newLeft, area.right - newWidth));
+			newTop = Math.max(area.top, Math.min(newTop, area.bottom - newHeight));
 	
 			// Apply new dimensions
 			this.selectionArea.setCssStyles({
@@ -935,48 +916,63 @@ export class Crop extends Modal {
 	}
 
 
-	/**
-	 * Where a selection may be, in pixels inside the crop container: with
-	 * "Constrain to image" ticked, over the image as shown, and inside the
-	 * container. The crop area around a narrow image is empty, and a selection
-	 * reaching into it saves an empty margin. Unticked, anywhere in the container.
-	 */
-	private selectionBounds() {
+	/** The crop area, in pixels inside the crop container: a selection stays inside it. */
+	private areaBounds() {
 		const container = this.cropContainer.getBoundingClientRect();
-		if (!this.constrainToImage) {
-			return { left: 0, top: 0, right: container.width, bottom: container.height };
+		return { left: 0, top: 0, right: container.width, bottom: container.height };
+	}
+
+	/** The image's sides as shown, in pixels inside the crop container: what a selection snaps to. */
+	private imageSides(): { x: number[]; y: number[] } {
+		if (!this.originalImage?.naturalWidth) {
+			return { x: [], y: [] };
 		}
+		const container = this.cropContainer.getBoundingClientRect();
 		const image = this.originalImage.getBoundingClientRect();
-		const left = Math.max(0, image.left - container.left);
-		const top = Math.max(0, image.top - container.top);
 		return {
-			left,
-			top,
-			right: Math.max(left, Math.min(container.width, image.right - container.left)),
-			bottom: Math.max(top, Math.min(container.height, image.bottom - container.top)),
+			x: [image.left - container.left, image.right - container.left],
+			y: [image.top - container.top, image.bottom - container.top],
 		};
 	}
 
-	/** Cuts the selection back to where selectionBounds allows, or selects the whole image when none of it is left. */
-	private fitSelectionToBounds() {
-		if (this.selectionArea.style.display === 'none' || this.selectionIsWholeImage) {
-			return;
+	/** Whether a mouse event snaps: Ctrl or Cmd held turns snapping off, as in Photoshop. */
+	private snaps(e: MouseEvent) {
+		return !(e.ctrlKey || e.metaKey);
+	}
+
+	/** A position moved onto the nearest of `sides` within SNAP_DISTANCE, or left where it is. */
+	private snapTo(value: number, sides: number[], snap: boolean) {
+		let snapped = value;
+		let nearest = this.SNAP_DISTANCE;
+		if (snap) {
+			for (const side of sides) {
+				const distance = Math.abs(value - side);
+				if (distance <= nearest) {
+					snapped = side;
+					nearest = distance;
+				}
+			}
 		}
-		const bounds = this.selectionBounds();
-		const left = parseFloat(this.selectionArea.style.left) || 0;
-		const top = parseFloat(this.selectionArea.style.top) || 0;
-		const right = Math.min(left + (parseFloat(this.selectionArea.style.width) || 0), bounds.right);
-		const bottom = Math.min(top + (parseFloat(this.selectionArea.style.height) || 0), bounds.bottom);
-		const newLeft = Math.max(left, bounds.left);
-		const newTop = Math.max(top, bounds.top);
-		if (right - newLeft < 2 || bottom - newTop < 2) {
-			this.selectWholeImage();
-			return;
-		}
-		this.setSelectionBox({ left: newLeft, top: newTop, width: right - newLeft, height: bottom - newTop });
-		if (this.currentAspectRatio) {
-			this.adjustSelectionToAspectRatio();
-		}
+		return snapped;
+	}
+
+	/** Where a span from `start`, `size` long, goes when either of its ends snaps to the nearest of `sides`. */
+	private snapSpan(start: number, size: number, sides: number[], snap: boolean) {
+		const byStart = this.snapTo(start, sides, snap) - start;
+		const byEnd = this.snapTo(start + size, sides, snap) - (start + size);
+		if (byStart === 0) return start + byEnd;
+		if (byEnd === 0) return start + byStart;
+		return start + (Math.abs(byStart) <= Math.abs(byEnd) ? byStart : byEnd);
+	}
+
+	/** A point in the crop container, kept inside the crop area and snapped to the image's sides. */
+	private snapPoint(x: number, y: number, snap: boolean) {
+		const area = this.areaBounds();
+		const sides = this.imageSides();
+		return {
+			x: this.snapTo(Math.max(area.left, Math.min(x, area.right)), sides.x, snap),
+			y: this.snapTo(Math.max(area.top, Math.min(y, area.bottom)), sides.y, snap),
+		};
 	}
 
     /** Positions and sizes the crop selection, in pixels inside the crop container. */
@@ -1344,8 +1340,7 @@ export class Crop extends Modal {
 	 * The selection in pixels of the canvas `transformCanvas` makes of the
 	 * image, turned and flipped as shown, through the same mapping as
 	 * perspective correction: the selection is drawn on the image as shown.
-	 * With "Constrain to image" ticked it is kept inside that canvas, as
-	 * zooming or panning after drawing can move the image from under it.
+	 * Past the image, it reaches past that canvas: Save keeps that margin.
 	 */
 	private selectionInCanvas(canvasWidth: number, canvasHeight: number) {
 		const toCanvas = this.containerToTransformedCanvas(canvasWidth, canvasHeight);
@@ -1362,17 +1357,12 @@ export class Crop extends Modal {
 			{ x: left, y: top + selection.height },
 			{ x: left + selection.width, y: top + selection.height },
 		].map(corner => applyH(toCanvas, corner));
-		let minX = Math.min(...corners.map(corner => corner.x));
-		let minY = Math.min(...corners.map(corner => corner.y));
-		let maxX = Math.max(...corners.map(corner => corner.x));
-		let maxY = Math.max(...corners.map(corner => corner.y));
-		if (this.constrainToImage) {
-			minX = Math.max(0, minX);
-			minY = Math.max(0, minY);
-			maxX = Math.min(canvasWidth, maxX);
-			maxY = Math.min(canvasHeight, maxY);
-		}
-		if (!(maxX - minX >= 1 && maxY - minY >= 1)) {
+		const minX = Math.min(...corners.map(corner => corner.x));
+		const minY = Math.min(...corners.map(corner => corner.y));
+		const maxX = Math.max(...corners.map(corner => corner.x));
+		const maxY = Math.max(...corners.map(corner => corner.y));
+		// All margin and none of the image would save an empty picture
+		if (!(Math.min(maxX, canvasWidth) - Math.max(minX, 0) >= 1 && Math.min(maxY, canvasHeight) - Math.max(minY, 0) >= 1)) {
 			throw new Error('The selection is outside the image');
 		}
 		const x = Math.round(minX);
@@ -1452,8 +1442,8 @@ export class Crop extends Modal {
 				finalCanvas.width = crop.width;
 				finalCanvas.height = crop.height;
 
-				// A selection past the image (Constrain to image unticked) keeps that margin:
-				// transparent, or white in a JPEG, which has no transparency
+				// A selection past the image keeps that margin: transparent, or white in a JPEG,
+				// which has no transparency
 				const pastImage = crop.left < 0 || crop.top < 0
 					|| crop.left + crop.width > rotatedCanvas.width || crop.top + crop.height > rotatedCanvas.height;
 				if (pastImage && /^jpe?g$/i.test(this.imageFile.extension)) {
