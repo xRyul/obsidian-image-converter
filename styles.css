@@ -2423,6 +2423,11 @@ button.image-converter-encoder-detected:hover,
 	z-index: 2;
 }
 
+/* Untouched, the selection is the whole image: a drag inside it draws a new one */
+.crop-tool-modal .selection-area.is-whole-image {
+	cursor: crosshair;
+}
+
 .crop-tool-modal .resize-handle {
 	position: absolute;
 	width: 10px;

@@ -41,6 +41,9 @@ export class Crop extends Modal {
     private selectionArea!: HTMLDivElement;
     private isDrawing = false;
 	private selectionMovable = false;
+	// The selection a crop starts from, around the whole image, and not changed since: Save keeps
+	// the whole image, and it follows the image as it turns, flips, zooms or the window resizes
+	private selectionIsWholeImage = false;
 	private constrainToImage: boolean;
     private startX = 0;
     private startY = 0;
@@ -92,8 +95,10 @@ export class Crop extends Modal {
             if (this.perspectiveMode) {
                 return;
             }
-            // On the image or the crop area around it: the selection and its handles take their own presses
-            if (e.target !== this.originalImage && e.target !== this.cropContainer) {
+            // On the image or the crop area around it, or on the selection: a selection that was changed
+            // takes its own left presses, to move it, and its handles theirs
+            const onSelection = e.target === this.selectionArea;
+            if (e.target !== this.originalImage && e.target !== this.cropContainer && !onSelection) {
                 return;
             }
             // Middle button - panning
@@ -105,10 +110,12 @@ export class Crop extends Modal {
                 return;
             }
 
-            // Left button - start drawing selection. Started beside the image, it starts at its edge
-            if (e.button === 0) {
+            // Left button - start drawing selection. Started beside the image, it starts at its edge.
+            // Dragged inside the selection around the whole image, it draws a new one
+            if (e.button === 0 && (!onSelection || this.selectionIsWholeImage)) {
                 e.preventDefault();
                 this.isDrawing = true;
+                this.setWholeImage(false);
                 const rect = this.cropContainer.getBoundingClientRect();
                 const bounds = this.selectionBounds();
                 this.startX = Math.max(bounds.left, Math.min(e.clientX - rect.left, bounds.right));
@@ -217,6 +224,18 @@ export class Crop extends Modal {
 	
 		// Register events early so drawing works even before image load completes
 		this.setupEventListeners();
+
+		// The window resized: the selection around the whole image follows it
+		const view = this.modalEl.ownerDocument.defaultView;
+		if (view?.ResizeObserver) {
+			const observer = new view.ResizeObserver(() => {
+				if (this.selectionIsWholeImage) {
+					this.selectWholeImage();
+				}
+			});
+			observer.observe(this.cropContainer);
+			this.componentContainer.register(() => observer.disconnect());
+		}
 	
 		// Create buttons - Move this inside modalWrapper
 		const buttonContainer = modalWrapper.createDiv('crop-modal-buttons');
@@ -375,6 +394,8 @@ export class Crop extends Modal {
             this.originalImage.onload = () => {
 				this.currentPanX = 0;
 				this.currentPanY = 0;
+				// As in most crop tools, the crop starts as the whole image, to drag in by its handles
+				this.selectWholeImage();
 
                 // Calculate scaling factors
                 this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
@@ -582,18 +603,47 @@ export class Crop extends Modal {
 		// Turned a quarter, the image is as tall as it was wide: styles.css fits it to the crop area that way
 		this.originalImage.toggleClass('is-quarter-turned', Math.abs(this.currentRotation) % 180 === 90);
 
+		if (this.selectionIsWholeImage) {
+			this.selectWholeImage();
+		}
 		if (this.perspectiveMode) {
 			this.updatePerspectivePreview();
 		}
 	}
 
-	/** Ends drawing a selection. A click without a drag leaves none, as its shadow would darken the whole image. */
+	/**
+	 * Selects the whole image as shown: the box a crop starts from, and the
+	 * one a click without a drag, Reset or Escape go back to. With an aspect
+	 * ratio chosen, the largest box of that ratio in the middle of the image.
+	 */
+	private selectWholeImage() {
+		if (!this.originalImage?.naturalWidth) {
+			this.selectionArea.hide();
+			return;
+		}
+		const container = this.cropContainer.getBoundingClientRect();
+		const image = this.originalImage.getBoundingClientRect();
+		this.setSelectionBox({ left: image.left - container.left, top: image.top - container.top, width: image.width, height: image.height });
+		this.selectionArea.show();
+		this.makeSelectionMovable();
+		this.setWholeImage(true);
+		if (this.currentAspectRatio) {
+			this.adjustSelectionToAspectRatio();
+		}
+	}
+
+	private setWholeImage(whole: boolean) {
+		this.selectionIsWholeImage = whole;
+		this.selectionArea.toggleClass('is-whole-image', whole);
+	}
+
+	/** Ends drawing a selection. A click without a drag selects the whole image again. */
 	private finishDrawing() {
 		this.isDrawing = false;
 		const width = parseFloat(this.selectionArea.style.width) || 0;
 		const height = parseFloat(this.selectionArea.style.height) || 0;
 		if (width < 2 || height < 2) {
-			this.selectionArea.hide();
+			this.selectWholeImage();
 			return;
 		}
 		this.makeSelectionMovable();
@@ -615,14 +665,15 @@ export class Crop extends Modal {
 		let initialTop = 0;
 	
 		this.componentContainer.registerDomEvent(this.selectionArea, 'mousedown', (e: MouseEvent) => {
-			if (e.button !== 0) return;
+			// Inside the selection around the whole image, the container's mousedown draws a new one
+			if (e.button !== 0 || this.selectionIsWholeImage) return;
 			e.preventDefault();
 			e.stopPropagation(); // Prevent container's mousedown from firing
 			isDragging = true;
 			
 			// Store the initial positions
-			initialLeft = parseInt(this.selectionArea.style.left) || 0;
-			initialTop = parseInt(this.selectionArea.style.top) || 0;
+			initialLeft = parseFloat(this.selectionArea.style.left) || 0;
+			initialTop = parseFloat(this.selectionArea.style.top) || 0;
 			dragStartX = e.clientX;
 			dragStartY = e.clientY;
 		});
@@ -708,22 +759,23 @@ export class Crop extends Modal {
 		}
 	}
 
-	// Add this method to adjust existing selection to new aspect ratio
+	/** Gives the selection the aspect ratio chosen: the largest box of it inside the selection, in its middle. */
 	private adjustSelectionToAspectRatio() {
 		if (!this.currentAspectRatio) return; // Don't adjust if free form
 
-		const currentWidth = parseInt(this.selectionArea.style.width);
-		const currentHeight = parseInt(this.selectionArea.style.height);
-		
+		const left = parseFloat(this.selectionArea.style.left) || 0;
+		const top = parseFloat(this.selectionArea.style.top) || 0;
+		const currentWidth = parseFloat(this.selectionArea.style.width) || 0;
+		const currentHeight = parseFloat(this.selectionArea.style.height) || 0;
+		let width = currentWidth;
+		let height = currentHeight;
 		if (currentWidth / currentHeight > this.currentAspectRatio) {
-			// Adjust width to match height * ratio
-			const newWidth = currentHeight * this.currentAspectRatio;
-			this.selectionArea.setCssStyles({ width: `${newWidth}px` });
+			width = currentHeight * this.currentAspectRatio;
 		} else {
-			// Adjust height to match width / ratio
-			const newHeight = currentWidth / this.currentAspectRatio;
-			this.selectionArea.setCssStyles({ height: `${newHeight}px` });
+			height = currentWidth / this.currentAspectRatio;
 		}
+		this.setSelectionBox({ left: left + (currentWidth - width) / 2, top: top + (currentHeight - height) / 2, width, height });
+		this.setWholeImage(false);
 	}
 
 
@@ -760,15 +812,19 @@ export class Crop extends Modal {
 				e.preventDefault();
 				e.stopPropagation(); // Prevent dragging from starting
 				isResizing = true;
+				this.setWholeImage(false);
 				const [, handleClass] = handle.className.split(' ');
 				[currentHandle] = handleClass.split('-'); // Get position (nw, n, ne, etc.)
 				
 				startX = e.clientX;
 				startY = e.clientY;
-				startWidth = this.selectionArea.offsetWidth;
-				startHeight = this.selectionArea.offsetHeight;
-				startLeft = this.selectionArea.offsetLeft;
-				startTop = this.selectionArea.offsetTop;
+				// To a fraction of a pixel, as set: the offsets are whole pixels, and would move the sides
+				// the handle leaves, of the selection around the whole image too
+				const { style } = this.selectionArea;
+				startWidth = parseFloat(style.width) || this.selectionArea.offsetWidth;
+				startHeight = parseFloat(style.height) || this.selectionArea.offsetHeight;
+				startLeft = parseFloat(style.left) || this.selectionArea.offsetLeft;
+				startTop = parseFloat(style.top) || this.selectionArea.offsetTop;
 			});
 		});
 	
@@ -901,9 +957,9 @@ export class Crop extends Modal {
 		};
 	}
 
-	/** Cuts the selection back to where selectionBounds allows, or hides it when none of it is left. */
+	/** Cuts the selection back to where selectionBounds allows, or selects the whole image when none of it is left. */
 	private fitSelectionToBounds() {
-		if (this.selectionArea.style.display === 'none') {
+		if (this.selectionArea.style.display === 'none' || this.selectionIsWholeImage) {
 			return;
 		}
 		const bounds = this.selectionBounds();
@@ -914,7 +970,7 @@ export class Crop extends Modal {
 		const newLeft = Math.max(left, bounds.left);
 		const newTop = Math.max(top, bounds.top);
 		if (right - newLeft < 2 || bottom - newTop < 2) {
-			this.selectionArea.hide();
+			this.selectWholeImage();
 			return;
 		}
 		this.setSelectionBox({ left: newLeft, top: newTop, width: right - newLeft, height: bottom - newTop });
@@ -933,15 +989,16 @@ export class Crop extends Modal {
         this.selectionArea.setCssStyles(styles);
     }
 
-    private resetSelection() {
-        this.selectionArea.hide();
-        this.setSelectionBox({ width: 0, height: 0 });
+	/** Selects the whole image again, and undoes the pan. */
+	private resetSelection() {
+		this.isDrawing = false;
 		this.currentPanX = 0;
-        this.currentPanY = 0;
+		this.currentPanY = 0;
+		this.setWholeImage(true);
 		this.applyTransforms();
-    }
+	}
 
-	/** The Reset button: clears the selection and undoes a baked warp. */
+	/** The Reset button: selects the whole image again and undoes a baked warp. */
 	private resetAll() {
 		if (this.perspectiveMode) {
 			this.exitPerspectiveMode();
@@ -1212,8 +1269,8 @@ export class Crop extends Modal {
 			this.isFlippedY = false;
 			this.zoom = 1;
 			this.syncImageControlValues();
-			// Hides a selection drawn before the warp (it no longer matches the
-			// image), clears the pan and re-applies the now-identity transform.
+			// A selection drawn before the warp no longer matches the image: select
+			// the whole warped image, clear the pan and re-apply the now-identity transform.
 			this.resetSelection();
 
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
@@ -1333,6 +1390,9 @@ export class Crop extends Modal {
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
 			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
 			URL.revokeObjectURL(oldUrl);
+			if (this.selectionIsWholeImage) {
+				this.selectWholeImage();
+			}
 		};
 		this.originalImage.src = imageUrl;
 		this.imageBaked = false;
@@ -1386,7 +1446,8 @@ export class Crop extends Modal {
 				throw new Error('Could not get canvas context for cropping');
 			}
 	
-			if (this.selectionArea.style.display !== 'none' && this.selectionArea.offsetWidth) {
+			// The selection around the whole image, untouched, keeps the whole image
+			if (!this.selectionIsWholeImage && this.selectionArea.style.display !== 'none' && this.selectionArea.offsetWidth) {
 				const crop = this.selectionInCanvas(rotatedCanvas.width, rotatedCanvas.height);
 				finalCanvas.width = crop.width;
 				finalCanvas.height = crop.height;
