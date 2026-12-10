@@ -167,8 +167,10 @@ beforeEach(() => {
     };
   }
   if (!proto.createEl) {
-    proto.createEl = function (tag: string, opts?: { cls?: string; text?: string; attr?: Record<string, string> }) {
+    proto.createEl = function (tag: string, opts?: { cls?: string; text?: string; type?: string; attr?: Record<string, string> }) {
       const el = document.createElement(tag);
+      // As Obsidian's createEl: an input's type, such as a checkbox's
+      if (opts?.type) el.setAttribute('type', opts.type);
       if (opts?.cls) el.className = opts.cls;
       if (opts?.text) el.textContent = opts.text;
       if (opts?.attr) {

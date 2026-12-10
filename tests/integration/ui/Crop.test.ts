@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/no-deprecated, prefer-destructuring */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Notice } from 'obsidian';
-import { Crop } from '../../../src/Crop';
+import { Crop, CropOptions } from '../../../src/Crop';
 import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
 
@@ -19,12 +19,12 @@ function setRect(el: Element, rect: Partial<DOMRect>) {
   } as DOMRect);
 }
 
-function openCropWithImage(bytesLen = 32) {
+function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?: string; options?: CropOptions } = {}) {
   const bytes = new ArrayBuffer(bytesLen);
-  const files = [fakeTFile({ path: 'imgs/pic.jpg', name: 'pic.jpg', extension: 'jpg' })];
+  const files = [fakeTFile({ path: `imgs/${name}`, name, extension: name.split('.').pop() })];
   const vault = fakeVault({ files, binaryContents: new Map([[files[0].path, bytes]]) });
   const app = fakeApp({ vault });
-  const crop = new Crop(app as any, files[0], 'keep-all');
+  const crop = new Crop(app as any, files[0], 'keep-all', options);
   return { crop, app };
 }
 
@@ -607,8 +607,8 @@ describe('Crop in a dialog of one size for every image', () => {
 
   // A tall image in a wide crop area: 200 x 500 pixels shown in the middle of 1000 x 500,
   // with empty crop area on either side of it.
-  async function openTallImage() {
-    const { crop } = openCropWithImage();
+  async function openTallImage(open: { name?: string; options?: CropOptions } = {}) {
+    const { crop, app } = openCropWithImage(32, open);
     crop.onOpen();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -618,7 +618,51 @@ describe('Crop in a dialog of one size for every image', () => {
     const selection = root.querySelector('.selection-area') as HTMLDivElement;
     setRect(container, { left: 0, top: 0, width: 1000, height: 500 });
     setRect(originalImg, { left: 400, top: 0, width: 200, height: 500 });
-    return { crop, root, container, originalImg, selection };
+    // Its layout box, for Save's mapping: 200 x 500 pixels shown at 1:1
+    Object.defineProperty(originalImg, 'naturalWidth', { value: 200, configurable: true });
+    Object.defineProperty(originalImg, 'naturalHeight', { value: 500, configurable: true });
+    Object.defineProperty(originalImg, 'offsetLeft', { value: 400, configurable: true });
+    Object.defineProperty(originalImg, 'offsetTop', { value: 0, configurable: true });
+    Object.defineProperty(originalImg, 'offsetWidth', { value: 200, configurable: true });
+    Object.defineProperty(originalImg, 'offsetHeight', { value: 500, configurable: true });
+    return { crop, app, root, container, originalImg, selection };
+  }
+
+  const constrainBox = (root: HTMLElement) => root.querySelector('.crop-constrain-toggle input[type="checkbox"]') as HTMLInputElement;
+
+  // Saves with a canvas that records what is drawn on the saved image
+  async function saveRecording(crop: Crop, selection: HTMLDivElement, rect: Partial<DOMRect>) {
+    setRect(selection, rect);
+    Object.defineProperty(selection, 'offsetWidth', { value: rect.width, configurable: true });
+    const canvases: HTMLCanvasElement[] = [];
+    const contexts = new WeakMap<HTMLCanvasElement, any>();
+    const realCreateElement = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: any) => {
+      const el = realCreateElement(tagName);
+      if (String(tagName).toLowerCase() === 'canvas') canvases.push(el as HTMLCanvasElement);
+      return el;
+    });
+    const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
+    const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
+    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type?: string) {
+      cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: type ?? 'image/png' }));
+    };
+    (HTMLCanvasElement.prototype as any).getContext = function () {
+      const ctx = { drawImage: vi.fn(), translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), fillStyle: '' };
+      contexts.set(this as HTMLCanvasElement, ctx);
+      return ctx;
+    };
+    try {
+      await (crop as any).saveImage();
+    } finally {
+      (HTMLCanvasElement.prototype as any).toBlob = realToBlob;
+      (HTMLCanvasElement.prototype as any).getContext = realGetContext;
+      createSpy.mockRestore();
+    }
+    const saved = canvases[2];
+    const ctx = contexts.get(saved);
+    const [, x, y] = ctx.drawImage.mock.calls[0];
+    return { width: saved.width, height: saved.height, x: x + 0, y: y + 0, fills: ctx.fillRect.mock.calls.length, fillStyle: ctx.fillStyle };
   }
 
   // happy-dom does no layout: the resize handles read the selection's box from these.
@@ -760,6 +804,58 @@ describe('Crop in a dialog of one size for every image', () => {
     drawSelection(container, originalImg, [420, 50], [500, 150]);
     expect(selection.style.display).not.toBe('none');
     expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
+  });
+
+  it('"Constrain to image" is ticked unless the dialog is told otherwise', async () => {
+    expect(constrainBox((await openTallImage()).root).checked).toBe(true);
+    document.body.innerHTML = '';
+    expect(constrainBox((await openTallImage({ options: { constrainToImage: false } })).root).checked).toBe(false);
+  });
+
+  it('Unticked, a selection reaches past the image, and the choice is passed on to be kept', async () => {
+    const onConstrainToImageChange = vi.fn();
+    const { root, container, originalImg, selection } = await openTallImage({ options: { onConstrainToImageChange } });
+    const box = constrainBox(root);
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    expect(onConstrainToImageChange).toHaveBeenLastCalledWith(false);
+
+    // Past the image, and stopped by the crop area
+    drawSelection(container, originalImg, [450, 100], [900, 700]);
+    expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 450, height: 400 });
+
+    // Started in the crop area, it starts where it is pressed
+    container.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 500, clientY: 300, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+    expect(boxOf(selection)).toEqual({ left: 100, top: 100, width: 400, height: 200 });
+
+    // Ticked again, it is cut back to the image
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(onConstrainToImageChange).toHaveBeenLastCalledWith(true);
+    expect(boxOf(selection)).toEqual({ left: 400, top: 100, width: 100, height: 200 });
+  });
+
+  it('Unticked, Save keeps the margin past the image: transparent in a PNG, white in a JPEG', async () => {
+    // 450 to 800 across, 100 to 300 down: 200 pixels of it right of the image
+    const rect = { left: 450, top: 100, width: 350, height: 200 };
+
+    const png = await openTallImage({ name: 'pic.png', options: { constrainToImage: false } });
+    drawSelection(png.container, png.originalImg, [450, 100], [800, 300]);
+    expect(await saveRecording(png.crop, png.selection, rect)).toEqual({ width: 350, height: 200, x: -50, y: -100, fills: 0, fillStyle: '' });
+
+    document.body.innerHTML = '';
+    const jpeg = await openTallImage({ name: 'pic.jpg', options: { constrainToImage: false } });
+    drawSelection(jpeg.container, jpeg.originalImg, [450, 100], [800, 300]);
+    expect(await saveRecording(jpeg.crop, jpeg.selection, rect)).toEqual({ width: 350, height: 200, x: -50, y: -100, fills: 1, fillStyle: '#ffffff' });
+  });
+
+  it('Ticked, Save keeps only the image, though zooming or panning moved it from under the selection', async () => {
+    const { crop, container, originalImg, selection } = await openTallImage({ name: 'pic.jpg' });
+    drawSelection(container, originalImg, [450, 100], [550, 300]);
+    // The selection as it is after the image moved left by 100 pixels
+    expect(await saveRecording(crop, selection, { left: 450, top: 100, width: 250, height: 200 })).toEqual({ width: 150, height: 200, x: -50, y: -100, fills: 0, fillStyle: '' });
   });
 });
 

@@ -22,6 +22,14 @@ import { refreshImageInView } from './utils/refreshImageInView';
 
 type SupportedImageFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 
+/** What the crop dialog is given besides its image. */
+export interface CropOptions {
+	/** "Constrain to image": a selection stays inside the image. Ticked if not given. */
+	constrainToImage?: boolean;
+	/** Called when "Constrain to image" is ticked or unticked, to keep the choice for next time. */
+	onConstrainToImageChange?: (constrain: boolean) => void;
+}
+
 export class Crop extends Modal {
 	private componentContainer = new Component();
 
@@ -33,6 +41,7 @@ export class Crop extends Modal {
     private selectionArea!: HTMLDivElement;
     private isDrawing = false;
 	private selectionMovable = false;
+	private constrainToImage: boolean;
     private startX = 0;
     private startY = 0;
     private originalImage!: HTMLImageElement;
@@ -70,9 +79,10 @@ export class Crop extends Modal {
 	private imageBaked = false;
 	private perspectiveScope: Scope | null = null;
 
-	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode) {
+	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode, private options: CropOptions = {}) {
 		super(app);
 		this.imageFile = imageFile;
+		this.constrainToImage = options.constrainToImage ?? true;
 		this.componentContainer.load();
 		this.containerEl.addClass('crop-tool-modal');
 	}
@@ -301,6 +311,22 @@ export class Crop extends Modal {
 		// Add input event listeners for immediate updates
 		this.componentContainer.registerDomEvent(widthInput, 'input', updateCustomRatio);
 		this.componentContainer.registerDomEvent(heightInput, 'input', updateCustomRatio);
+
+		// Unticked, a selection can reach past the image, and Save keeps that margin
+		const constrainLabel = aspectRatioContainer.createEl('label', {
+			cls: 'crop-constrain-toggle',
+			attr: { title: 'Keep the selection inside the image. Unticked, a selection past the image adds a margin: transparent, or white in a JPEG.' },
+		});
+		const constrainBox = constrainLabel.createEl('input', { type: 'checkbox' });
+		constrainBox.checked = this.constrainToImage;
+		constrainLabel.createSpan({ text: 'Constrain to image' });
+		this.componentContainer.registerDomEvent(constrainBox, 'change', () => {
+			this.constrainToImage = constrainBox.checked;
+			if (this.constrainToImage) {
+				this.fitSelectionToBounds();
+			}
+			this.options.onConstrainToImageChange?.(this.constrainToImage);
+		});
 
 		// Add image controls (rotation and zoom)
 		this.createImageControls(modalHeader);
@@ -854,12 +880,16 @@ export class Crop extends Modal {
 
 
 	/**
-	 * Where a selection may be, in pixels inside the crop container: over the
-	 * image as shown, and inside the container. The crop area around a narrow
-	 * image is empty, and a selection reaching into it would save an empty margin.
+	 * Where a selection may be, in pixels inside the crop container: with
+	 * "Constrain to image" ticked, over the image as shown, and inside the
+	 * container. The crop area around a narrow image is empty, and a selection
+	 * reaching into it saves an empty margin. Unticked, anywhere in the container.
 	 */
 	private selectionBounds() {
 		const container = this.cropContainer.getBoundingClientRect();
+		if (!this.constrainToImage) {
+			return { left: 0, top: 0, right: container.width, bottom: container.height };
+		}
 		const image = this.originalImage.getBoundingClientRect();
 		const left = Math.max(0, image.left - container.left);
 		const top = Math.max(0, image.top - container.top);
@@ -869,6 +899,28 @@ export class Crop extends Modal {
 			right: Math.max(left, Math.min(container.width, image.right - container.left)),
 			bottom: Math.max(top, Math.min(container.height, image.bottom - container.top)),
 		};
+	}
+
+	/** Cuts the selection back to where selectionBounds allows, or hides it when none of it is left. */
+	private fitSelectionToBounds() {
+		if (this.selectionArea.style.display === 'none') {
+			return;
+		}
+		const bounds = this.selectionBounds();
+		const left = parseFloat(this.selectionArea.style.left) || 0;
+		const top = parseFloat(this.selectionArea.style.top) || 0;
+		const right = Math.min(left + (parseFloat(this.selectionArea.style.width) || 0), bounds.right);
+		const bottom = Math.min(top + (parseFloat(this.selectionArea.style.height) || 0), bounds.bottom);
+		const newLeft = Math.max(left, bounds.left);
+		const newTop = Math.max(top, bounds.top);
+		if (right - newLeft < 2 || bottom - newTop < 2) {
+			this.selectionArea.hide();
+			return;
+		}
+		this.setSelectionBox({ left: newLeft, top: newTop, width: right - newLeft, height: bottom - newTop });
+		if (this.currentAspectRatio) {
+			this.adjustSelectionToAspectRatio();
+		}
 	}
 
     /** Positions and sizes the crop selection, in pixels inside the crop container. */
@@ -1235,8 +1287,8 @@ export class Crop extends Modal {
 	 * The selection in pixels of the canvas `transformCanvas` makes of the
 	 * image, turned and flipped as shown, through the same mapping as
 	 * perspective correction: the selection is drawn on the image as shown.
-	 * It is kept inside that canvas, as zooming or panning after drawing can
-	 * move the image from under it.
+	 * With "Constrain to image" ticked it is kept inside that canvas, as
+	 * zooming or panning after drawing can move the image from under it.
 	 */
 	private selectionInCanvas(canvasWidth: number, canvasHeight: number) {
 		const toCanvas = this.containerToTransformedCanvas(canvasWidth, canvasHeight);
@@ -1257,10 +1309,12 @@ export class Crop extends Modal {
 		let minY = Math.min(...corners.map(corner => corner.y));
 		let maxX = Math.max(...corners.map(corner => corner.x));
 		let maxY = Math.max(...corners.map(corner => corner.y));
-		minX = Math.max(0, minX);
-		minY = Math.max(0, minY);
-		maxX = Math.min(canvasWidth, maxX);
-		maxY = Math.min(canvasHeight, maxY);
+		if (this.constrainToImage) {
+			minX = Math.max(0, minX);
+			minY = Math.max(0, minY);
+			maxX = Math.min(canvasWidth, maxX);
+			maxY = Math.min(canvasHeight, maxY);
+		}
 		if (!(maxX - minX >= 1 && maxY - minY >= 1)) {
 			throw new Error('The selection is outside the image');
 		}
@@ -1336,6 +1390,15 @@ export class Crop extends Modal {
 				const crop = this.selectionInCanvas(rotatedCanvas.width, rotatedCanvas.height);
 				finalCanvas.width = crop.width;
 				finalCanvas.height = crop.height;
+
+				// A selection past the image (Constrain to image unticked) keeps that margin:
+				// transparent, or white in a JPEG, which has no transparency
+				const pastImage = crop.left < 0 || crop.top < 0
+					|| crop.left + crop.width > rotatedCanvas.width || crop.top + crop.height > rotatedCanvas.height;
+				if (pastImage && /^jpe?g$/i.test(this.imageFile.extension)) {
+					finalCtx.fillStyle = '#ffffff';
+					finalCtx.fillRect(0, 0, crop.width, crop.height);
+				}
 				finalCtx.drawImage(rotatedCanvas, 0 - crop.left, 0 - crop.top);
 
 			} else {
