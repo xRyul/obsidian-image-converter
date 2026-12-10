@@ -12,7 +12,8 @@
 //   size     the dialog is the same size for every image, tall, wide, square or tiny, and fits in the
 //            window. The image fits in the crop area, keeps its shape and is centred there, a large
 //            one as large as the area allows, a small one at its own size. Save, Cancel and Reset are
-//            in the dialog. Turning the image a quarter, or zooming, leaves the dialog's size
+//            in the dialog. The selection starts around the whole image, with its handles. Turning the
+//            image a quarter, or zooming, leaves the dialog's size, and the selection around the image
 //   narrow   the same in a window 700 pixels wide, where the dialog takes the whole window
 //   popout   the same in a popout window, whose size is not the main window's
 //   save     a selection drawn on a tall and a wide image saves that part of the image, also with
@@ -21,12 +22,16 @@
 //   select   a selection started in the crop area beside or above the image starts at its edge. One
 //            dragged out of the crop area, onto the dialog's buttons, keeps following the mouse,
 //            stopped at the image's edge, and can then be moved and resized
+//   start    the selection a crop starts with, around the whole image: Save then keeps the whole image,
+//            turned as shown too. Its right handle dragged in crops the image there. 1:1 makes it the
+//            largest square in the middle. A drag inside it draws a new selection, and a click on the
+//            image without a drag, or Reset, selects the whole image again
 //   constrain the "Constrain to image" checkbox is ticked. Unticked, which is saved for next time, a
 //            selection reaches past the image, and Save keeps that margin: transparent in a PNG,
 //            white in a JPEG. Ticked again, an outside selection is cut back to the image
 //   general  settings put back, no uncaught errors
 //
-// options.suites runs only some of them: size, narrow, popout, save, select, constrain
+// options.suites runs only some of them: size, narrow, popout, save, select, start, constrain
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -371,7 +376,19 @@
 		const sized = Math.abs(m.image.width - want.width) <= 1.5 && Math.abs(m.image.height - want.height) <= 1.5;
 		rec(ctx, fit < 1 ? "the image is as large as the crop area allows" : "the image shows at its own size", sized, sizeText(m.image), sizeText(want));
 		rec(ctx, "Save, Cancel and Reset are in the dialog", m.buttons.height > 0 && inside(m.buttons, m.modal), `buttons ${R(m.buttons.top)} to ${R(m.buttons.bottom)}, dialog ${R(m.modal.top)} to ${R(m.modal.bottom)}`, "inside the dialog");
+		checkAroundImage(ctx, d, "the selection starts around the whole image, with its handles", m.area);
 		return m;
+	}
+
+	// The selection is around the whole image as shown, to a pixel, with its 8 handles
+	const sameBox = (a, b, slack = 1) => Math.abs(a.left - b.left) <= slack && Math.abs(a.top - b.top) <= slack && Math.abs(a.right - b.right) <= slack && Math.abs(a.bottom - b.bottom) <= slack;
+	function checkAroundImage(ctx, d, check, area = box(d.area)) {
+		const sel = box(d.selection);
+		const img = box(d.image);
+		const handles = d.selection.querySelectorAll(".resize-handle").length;
+		const shown = d.selection.style.display !== "none" && sel.width > 0;
+		const at = (b) => `${sizeText(b)} at ${R(b.left - area.left)}, ${R(b.top - area.top)}`;
+		rec(ctx, check, shown && sameBox(sel, img) && handles === 8, shown ? `${at(sel)}, ${handles} handles` : "no selection", `${at(img)}, 8 handles`);
 	}
 
 	// Turns the image a quarter with the dialog's button, then zooms with the wheel: the dialog keeps its size
@@ -392,12 +409,14 @@
 		const want = { width: nh * fit, height: nw * fit };
 		const fits = inside(shown, a) && Math.abs(shown.width - want.width) <= 1.5 && Math.abs(shown.height - want.height) <= 1.5;
 		rec(ctx, "turned a quarter, the image fits in the crop area", fits, `${sizeText(shown)} at ${R(shown.left - a.left)}, ${R(shown.top - a.top)} in ${sizeText(a)}`, `${sizeText(want)}, inside it`);
+		checkAroundImage(ctx, d, "turned, the selection is still around the whole image", a);
 		await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseWheel", x: R(a.left + a.width / 2), y: R(a.top + a.height / 2), deltaX: 0, deltaY: -100 });
 		await frames(2, d.doc.defaultView);
 		await wait(150);
 		const zoomed = box(d.modal);
 		const zoomText = d.el.querySelector(".zoom-value")?.textContent;
 		rec(ctx, "zooming leaves the dialog's size", zoomText === "110%" && Math.abs(zoomed.width - before.width) <= 1 && Math.abs(zoomed.height - before.height) <= 1, `${sizeText(zoomed)}, zoom ${zoomText}`, `${sizeText(before)}, zoom 110%`);
+		checkAroundImage(ctx, d, "zoomed, the selection is still around the whole image", a);
 	}
 
 	// Opens each shape's dialog in one window and checks it
@@ -748,6 +767,139 @@
 		}
 	}
 
+	// The selection a crop starts with, around the whole image
+	async function startSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "start";
+		const buttonCalled = (d, text) => [...d.el.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+		try {
+			// Save with the selection untouched, straight away and turned a quarter: the whole image
+			const UNTOUCHED = [
+				{ how: "straight away", canvas: [2000, 300], toOriginal: (x, y) => [x, y] },
+				{ how: "turned a quarter clockwise", button: "90° clockwise", canvas: [300, 2000], toOriginal: (x, y) => [y, 299 - x] },
+			];
+			for (const t of UNTOUCHED) {
+				const ctx = { suite, case: `wide · Save ${t.how}, the selection untouched`, what: "2000 × 300 pixels" };
+				setStatus(`${suite} · ${ctx.case}`);
+				let d = null;
+				try {
+					await writeImage("wide");
+					const before = await pixelsOf(imagePath("wide"));
+					d = await openCrop(mainWc, leaf, "wide");
+					if (typeof d === "string") {
+						rec(ctx, "the dialog opens", false, d, "opens");
+						d = null;
+						continue;
+					}
+					if (t.button) await clickTitled(d, t.button);
+					const after = await saveFrom(ctx, d, "wide");
+					if (after) {
+						const samples = [
+							[3, 3],
+							[after.width - 4, after.height - 4],
+						].map(([x, y]) => {
+							const [ox, oy] = t.toOriginal(x, y);
+							const { band, colour } = bandOf("wide", before, ox, oy);
+							const got = after.at(x, y);
+							return { ok: sameColour(got, colour), text: `band ${band} at ${x}, ${y}: ${got.slice(0, 3).join(",")}` };
+						});
+						const sizeOk = after.width === t.canvas[0] && after.height === t.canvas[1];
+						rec(ctx, "Save keeps the whole image", sizeOk && samples.every((x) => x.ok), `${after.width} × ${after.height}; ${samples.map((x) => x.text).join("; ")}`, `${t.canvas.join(" × ")}, each band where it was`);
+					}
+				} catch (error) {
+					rec(ctx, "no error", false, String(error?.stack || error), "no error");
+				} finally {
+					if (d) await closeCrop(d.w, d.doc).catch(() => {});
+				}
+			}
+
+			// Its right handle dragged in to 60% across the wide image: Save keeps the left 60%, all its height
+			const handleCtx = { suite, case: "wide · the selection's right handle dragged in", what: "to 60% across the image" };
+			setStatus(`${suite} · ${handleCtx.case}`);
+			let d = null;
+			try {
+				await writeImage("wide");
+				const before = await pixelsOf(imagePath("wide"));
+				d = await openCrop(mainWc, leaf, "wide");
+				if (typeof d === "string") {
+					rec(handleCtx, "the dialog opens", false, d, "opens");
+					d = null;
+				} else {
+					const img = box(d.image);
+					const handle = d.selection.querySelector(".e-resize");
+					if (!handle) throw new Error("the selection has no right handle");
+					const hb = box(handle);
+					const from = { x: R(hb.left + hb.width / 2), y: R(hb.top + hb.height / 2) };
+					const to = { x: R(img.left + img.width * 0.6), y: from.y };
+					await drag(d.w, from, to, 8);
+					const sel = box(d.selection);
+					// The handle is grabbed a little inside the edge, which keeps that offset: the edge moves as far as the mouse
+					const wantRight = img.right + (to.x - from.x);
+					const kept = sameBox({ ...sel, right: img.right }, img);
+					rec(handleCtx, "the right side moves with the handle, the others stay at the image's edges", near(sel.right, wantRight) && kept, `right ${R(sel.right - img.left)} px across, the others ${kept ? "at the edges" : `${R(sel.left - img.left)}, ${R(sel.top - img.top)}, ${R(sel.bottom - img.bottom)} px off`}`, `right ${R(wantRight - img.left)} px across, the others at the edges`);
+					const after = await saveFrom(handleCtx, d, "wide");
+					if (after) {
+						checkTurnedSave(handleCtx, "wide", { img, sel, before, after }, [2000, 300], (x, y) => [x, y]);
+						rec(handleCtx, "Save keeps all its height", after.height === 300, `${after.height} high`, "300 high");
+					}
+				}
+			} catch (error) {
+				rec(handleCtx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
+			}
+
+			// 1:1: the largest square in the middle of the wide image
+			const ratioCtx = { suite, case: "wide · 1:1 on the untouched selection", what: "2000 × 300 pixels" };
+			setStatus(`${suite} · ${ratioCtx.case}`);
+			d = null;
+			try {
+				d = await openCrop(mainWc, leaf, "wide");
+				if (typeof d === "string") {
+					rec(ratioCtx, "the dialog opens", false, d, "opens");
+					d = null;
+				} else {
+					await clickEl(d.w, buttonCalled(d, "1:1"));
+					await wait(100);
+					const img = box(d.image);
+					const sel = box(d.selection);
+					const square = near(sel.width, img.height) && near(sel.height, img.height) && near(sel.top, img.top) && near(sel.left + sel.width / 2, img.left + img.width / 2);
+					rec(ratioCtx, "the selection is the largest square, in the middle", square, `${sizeText(sel)}, its middle ${R(sel.left + sel.width / 2 - (img.left + img.width / 2))} px from the image's`, `${R(img.height)} × ${R(img.height)}, its middle on the image's`);
+				}
+			} catch (error) {
+				rec(ratioCtx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
+			}
+
+			// A drag inside the untouched selection draws a new one; a click on the image, or Reset, brings
+			// the whole image back
+			const backCtx = { suite, case: "tall · a new selection, then a click, then Reset", what: "300 × 2000 pixels" };
+			setStatus(`${suite} · ${backCtx.case}`);
+			let r = null;
+			try {
+				r = await openAndDrag(backCtx, "tall", [0.3, 0.1], [0.7, 0.3]);
+				if (r) {
+					rec(backCtx, "a drag inside the untouched selection draws a new one", near(r.sel.left, r.from.x) && near(r.sel.top, r.from.y) && near(r.sel.right, r.to.x) && near(r.sel.bottom, r.to.y), `${R(r.sel.left)}, ${R(r.sel.top)} to ${R(r.sel.right)}, ${R(r.sel.bottom)}`, `${r.from.x}, ${r.from.y} to ${r.to.x}, ${r.to.y}`);
+					// On the image below the selection
+					await click(r.d.w, R(r.img.left + r.img.width / 2), R(r.img.top + r.img.height * 0.8));
+					await wait(100);
+					checkAroundImage(backCtx, r.d, "a click on the image without a drag selects the whole image again");
+					await drag(r.d.w, { x: R(r.img.left + r.img.width * 0.3), y: R(r.img.top + r.img.height * 0.5) }, { x: R(r.img.left + r.img.width * 0.6), y: R(r.img.top + r.img.height * 0.7) });
+					await clickEl(r.d.w, buttonCalled(r.d, "Reset"));
+					await wait(100);
+					checkAroundImage(backCtx, r.d, "Reset selects the whole image again");
+				}
+			} catch (error) {
+				rec(backCtx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (r) await closeCrop(r.d.w, r.d.doc).catch(() => {});
+			}
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	async function constrainSuite() {
 		leaf = app.workspace.getLeaf("tab");
 		const suite = "constrain";
@@ -888,7 +1040,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, constrain: constrainSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, constrain: constrainSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
