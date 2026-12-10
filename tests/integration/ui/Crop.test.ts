@@ -169,7 +169,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     expect(Math.abs(w2 / Math.max(h2,1) - 4/3) < 0.2).toBe(true);
   }, 20000);
 
-  it('21.6 Rotate: Given a selection and 90° rotation, When saving, Then output uses the rotated selection bounding box dimensions', async () => {
+  it('21.6 Rotate: a selection on an image turned a quarter saves what it covers as shown', async () => {
     // Arrange
     const { crop, app } = openCropWithImage();
     crop.onOpen();
@@ -179,25 +179,29 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     const container = root.querySelector('.crop-container') as HTMLDivElement;
     const originalImg = root.querySelector('.crop-original-image') as HTMLImageElement;
 
-    // Use a 1:1 scale between DOM and natural pixels for easy math
+    // A 1000 x 500 image laid out at 1:1 in the middle of a 1000 x 1000 crop area, then turned
+    // clockwise: it shows 500 x 1000, its left end at the top. happy-dom does no layout or transforms.
     Object.defineProperty(originalImg, 'naturalWidth', { value: 1000, configurable: true });
     Object.defineProperty(originalImg, 'naturalHeight', { value: 500, configurable: true });
+    Object.defineProperty(originalImg, 'offsetLeft', { value: 0, configurable: true });
+    Object.defineProperty(originalImg, 'offsetTop', { value: 250, configurable: true });
+    Object.defineProperty(originalImg, 'offsetWidth', { value: 1000, configurable: true });
+    Object.defineProperty(originalImg, 'offsetHeight', { value: 500, configurable: true });
+    setRect(container, { left: 0, top: 0, width: 1000, height: 1000 });
+    setRect(originalImg, { left: 250, top: 0, width: 500, height: 1000 });
+    (root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement).click();
+    expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
 
-    setRect(container, { left: 0, top: 0, width: 1000, height: 500 });
-    setRect(originalImg, { left: 0, top: 0, width: 1000, height: 500 });
-
-    // Draw a 100x50 selection
-    originalImg.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, clientY: 100, bubbles: true }));
-    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 200, clientY: 150, bubbles: true }));
+    // A selection across the top tenth of the image as shown: 500 x 100
+    originalImg.dispatchEvent(new MouseEvent('mousedown', { clientX: 250, clientY: 0, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 750, clientY: 100, bubbles: true }));
     container.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
 
     const selection = root.querySelector('.selection-area') as HTMLDivElement;
-    setRect(selection, { left: 100, top: 100, width: 100, height: 50 });
-    Object.defineProperty(selection, 'offsetWidth', { value: 100, configurable: true });
-    Object.defineProperty(selection, 'offsetHeight', { value: 50, configurable: true });
-
-    // Rotate 90 degrees clockwise
-    (crop as any).currentRotation = 90;
+    expect(selection.style.width).toBe('500px');
+    expect(selection.style.height).toBe('100px');
+    setRect(selection, { left: 250, top: 0, width: 500, height: 100 });
+    Object.defineProperty(selection, 'offsetWidth', { value: 500, configurable: true });
 
     // Track canvases created during save (original, rotated, final)
     const createdCanvases: HTMLCanvasElement[] = [];
@@ -228,6 +232,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
         rotate: vi.fn(),
         scale: vi.fn(),
         clearRect: vi.fn(),
+        fillRect: vi.fn(),
       };
       ctxByCanvas.set(this as HTMLCanvasElement, ctx);
       return ctx as any;
@@ -241,13 +246,17 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
       expect((app.vault as any).modifyBinary).toHaveBeenCalled();
       expect(createdCanvases.length).toBeGreaterThanOrEqual(3);
 
-      const finalCanvas = createdCanvases[2];
-      // 100x50 selection rotated 90° should produce a 50x100 bounding box
-      expect(finalCanvas.width).toBe(50);
-      expect(finalCanvas.height).toBe(100);
+      // The turned canvas is 500 x 1000, and the saved part is its top 500 x 100, as shown
+      const [, turnedCanvas, finalCanvas] = createdCanvases;
+      expect([turnedCanvas.width, turnedCanvas.height]).toEqual([500, 1000]);
+      expect([finalCanvas.width, finalCanvas.height]).toEqual([500, 100]);
 
       const finalCtx = ctxByCanvas.get(finalCanvas);
-      expect(finalCtx?.drawImage).toHaveBeenCalled();
+      const [source, x, y] = finalCtx.drawImage.mock.calls[0];
+      expect(source).toBe(turnedCanvas);
+      expect(x).toBeCloseTo(0);
+      expect(y).toBeCloseTo(0);
+      expect(finalCtx.fillRect).not.toHaveBeenCalled();
     } finally {
       // Restore stubs
       (HTMLCanvasElement.prototype as any).toBlob = realToBlob;

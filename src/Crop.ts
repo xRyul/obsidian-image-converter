@@ -1136,6 +1136,28 @@ export class Crop extends Modal {
 	}
 
 	/**
+	 * The image's box before its CSS transform, to a fraction of a pixel:
+	 * offsetWidth and offsetLeft are whole pixels, and on a large image shown
+	 * small half a pixel moves a crop by several of the image's pixels. Its
+	 * centre is the centre of its box on screen, as the image turns, flips and
+	 * zooms about its centre; it includes the pan.
+	 */
+	private imageLayoutBox() {
+		const img = this.originalImage;
+		const style = img.ownerDocument.defaultView?.getComputedStyle(img);
+		const width = parseFloat(style?.width ?? '') || img.offsetWidth;
+		const height = parseFloat(style?.height ?? '') || img.offsetHeight;
+		const container = this.cropContainer.getBoundingClientRect();
+		const shown = img.getBoundingClientRect();
+		return {
+			width,
+			height,
+			centreX: shown.left + shown.width / 2 - container.left,
+			centreY: shown.top + shown.height / 2 - container.top,
+		};
+	}
+
+	/**
 	 * Maps crop-container coordinates to pixels of the rotated/flipped
 	 * canvas that `transformCanvas` produces, by inverting the image's CSS
 	 * transform (pan, zoom, rotation and flips about the element centre).
@@ -1144,14 +1166,15 @@ export class Crop extends Modal {
 	 */
 	private containerToTransformedCanvas(canvasWidth: number, canvasHeight: number): Mat3 | null {
 		const img = this.originalImage;
-		const centre = { x: img.offsetWidth / 2, y: img.offsetHeight / 2 };
+		const layout = this.imageLayoutBox();
+		const centre = { x: layout.width / 2, y: layout.height / 2 };
 		const rotateFlip = mat3Multiply(
 			mat3Rotate(this.currentRotation),
 			mat3Scale(this.isFlippedX ? -1 : 1, this.isFlippedY ? -1 : 1),
 		);
-		// Element-local pixels → container coordinates.
+		// Element-local pixels → container coordinates. The pan is in the centre shown.
 		const display = mat3Multiply(
-			mat3Translate(img.offsetLeft + centre.x + this.currentPanX, img.offsetTop + centre.y + this.currentPanY),
+			mat3Translate(layout.centreX, layout.centreY),
 			mat3Multiply(
 				mat3Scale(this.zoom, this.zoom),
 				mat3Multiply(rotateFlip, mat3Translate(-centre.x, -centre.y)),
@@ -1162,12 +1185,50 @@ export class Crop extends Modal {
 			return null;
 		}
 		// Element-local pixels → natural pixels → transformed canvas.
-		const toNatural = mat3Scale(img.naturalWidth / img.offsetWidth, img.naturalHeight / img.offsetHeight);
+		const toNatural = mat3Scale(img.naturalWidth / layout.width, img.naturalHeight / layout.height);
 		const toCanvas = mat3Multiply(
 			mat3Translate(canvasWidth / 2, canvasHeight / 2),
 			mat3Multiply(rotateFlip, mat3Translate(-img.naturalWidth / 2, -img.naturalHeight / 2)),
 		);
 		return mat3Multiply(toCanvas, mat3Multiply(toNatural, fromContainer));
+	}
+
+	/**
+	 * The selection in pixels of the canvas `transformCanvas` makes of the
+	 * image, turned and flipped as shown, through the same mapping as
+	 * perspective correction: the selection is drawn on the image as shown.
+	 * It is kept inside that canvas, as zooming or panning after drawing can
+	 * move the image from under it.
+	 */
+	private selectionInCanvas(canvasWidth: number, canvasHeight: number) {
+		const toCanvas = this.containerToTransformedCanvas(canvasWidth, canvasHeight);
+		if (!toCanvas) {
+			throw new Error('Image display transform is not invertible');
+		}
+		const container = this.cropContainer.getBoundingClientRect();
+		const selection = this.selectionArea.getBoundingClientRect();
+		const left = selection.left - container.left;
+		const top = selection.top - container.top;
+		const corners = [
+			{ x: left, y: top },
+			{ x: left + selection.width, y: top },
+			{ x: left, y: top + selection.height },
+			{ x: left + selection.width, y: top + selection.height },
+		].map(corner => applyH(toCanvas, corner));
+		let minX = Math.min(...corners.map(corner => corner.x));
+		let minY = Math.min(...corners.map(corner => corner.y));
+		let maxX = Math.max(...corners.map(corner => corner.x));
+		let maxY = Math.max(...corners.map(corner => corner.y));
+		minX = Math.max(0, minX);
+		minY = Math.max(0, minY);
+		maxX = Math.min(canvasWidth, maxX);
+		maxY = Math.min(canvasHeight, maxY);
+		if (!(maxX - minX >= 1 && maxY - minY >= 1)) {
+			throw new Error('The selection is outside the image');
+		}
+		const x = Math.round(minX);
+		const y = Math.round(minY);
+		return { left: x, top: y, width: Math.max(1, Math.round(maxX) - x), height: Math.max(1, Math.round(maxY) - y) };
 	}
 
 	private restoreOriginalImage() {
@@ -1234,58 +1295,11 @@ export class Crop extends Modal {
 			}
 	
 			if (this.selectionArea.style.display !== 'none' && this.selectionArea.offsetWidth) {
-				const selectionRect = this.selectionArea.getBoundingClientRect();
-				const imageRect = this.originalImage.getBoundingClientRect();
-	
-				// Calculate the crop region on the *original* image
-				const cropLeftOriginal = (selectionRect.left - imageRect.left) * (this.originalImage.naturalWidth / imageRect.width);
-				const cropTopOriginal = (selectionRect.top - imageRect.top) * (this.originalImage.naturalHeight / imageRect.height);
-				const cropWidthOriginal = selectionRect.width * (this.originalImage.naturalWidth / imageRect.width);
-				const cropHeightOriginal = selectionRect.height * (this.originalImage.naturalHeight / imageRect.height);
-	
-				// Calculate the bounding box of the rotated *crop selection*
-				const angleRad = this.currentRotation * Math.PI / 180;
-				const corners = [
-					{ x: cropLeftOriginal, y: cropTopOriginal },
-					{ x: cropLeftOriginal + cropWidthOriginal, y: cropTopOriginal },
-					{ x: cropLeftOriginal, y: cropTopOriginal + cropHeightOriginal },
-					{ x: cropLeftOriginal + cropWidthOriginal, y: cropTopOriginal + cropHeightOriginal },
-				];
-	
-				const rotatedCorners = corners.map(corner => {
-					const relativeX = corner.x - originalCanvas.width / 2;
-					const relativeY = corner.y - originalCanvas.height / 2;
-					const rotatedX = relativeX * Math.cos(angleRad) - relativeY * Math.sin(angleRad);
-					const rotatedY = relativeX * Math.sin(angleRad) + relativeY * Math.cos(angleRad);
-					return { x: rotatedX + rotatedCanvas.width / 2, y: rotatedY + rotatedCanvas.height / 2 };
-				});
-	
-				const minX = Math.min(...rotatedCorners.map(corner => corner.x));
-				const maxX = Math.max(...rotatedCorners.map(corner => corner.x));
-				const minY = Math.min(...rotatedCorners.map(corner => corner.y));
-				const maxY = Math.max(...rotatedCorners.map(corner => corner.y));
-	
-				const cropXRotated = minX;
-				const cropYRotated = minY;
-				const cropWidthRotated = maxX - minX;
-				const cropHeightRotated = maxY - minY;
-	
-				finalCanvas.width = Math.round(cropWidthRotated);
-				finalCanvas.height = Math.round(cropHeightRotated);
-	
-				// Draw the cropped portion from the rotated canvas
-				finalCtx.drawImage(
-					rotatedCanvas,
-					Math.round(cropXRotated),
-					Math.round(cropYRotated),
-					Math.round(cropWidthRotated),
-					Math.round(cropHeightRotated),
-					0,
-					0,
-					Math.round(cropWidthRotated),
-					Math.round(cropHeightRotated)
-				);
-	
+				const crop = this.selectionInCanvas(rotatedCanvas.width, rotatedCanvas.height);
+				finalCanvas.width = crop.width;
+				finalCanvas.height = crop.height;
+				finalCtx.drawImage(rotatedCanvas, 0 - crop.left, 0 - crop.top);
+
 			} else {
 				// No cropping, just use the rotated image
 				finalCanvas.width = rotatedCanvas.width;
