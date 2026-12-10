@@ -134,232 +134,6 @@ describe('editor-drop/editor-paste defaultPrevented guard', () => {
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(handlePaste).not.toHaveBeenCalled();
   });
-
-  it('does not consume the one-shot skip request for an event Obsidian already handled', async () => {
-    const { app, plugin } = makePluginForDropPaste();
-    const handlePaste = vi.fn().mockResolvedValue(undefined);
-    (plugin as any).handlePaste = handlePaste;
-    (plugin as any).dropPasteRegisterEvents();
-    (plugin as any).imageProcessingPauseState.armSkipNextPaste();
-    const handler = getRegisteredWorkspaceHandler(app, 'editor-paste');
-    const imageFile = makeImageFile();
-
-    await handler({
-      defaultPrevented: true,
-      clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => imageFile }] },
-      preventDefault: vi.fn(),
-    }, { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) });
-
-    await handler({
-      defaultPrevented: false,
-      clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => imageFile }] },
-      preventDefault: vi.fn(),
-    }, { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) });
-
-    expect(handlePaste).toHaveBeenCalledTimes(1);
-    expect(handlePaste.mock.calls[0][3]).toBe(imageFile);
-  });
-
-  it('consumes one-shot skip only on a supported image paste and skips just the first supported image', async () => {
-    const { app, plugin } = makePluginForDropPaste();
-    const firstImage = makeImageFile();
-    const secondImage = new File([new Uint8Array([1, 2, 3])], 'second.png', { type: 'image/png' });
-    const handlePaste = vi.fn().mockResolvedValue(undefined);
-    (plugin as any).handlePaste = handlePaste;
-    (plugin as any).supportedImageFormats.isSupported = vi.fn((_type: string, name: string) => name.endsWith('.png'));
-    (plugin as any).dropPasteRegisterEvents();
-    (plugin as any).imageProcessingPauseState.armSkipNextPaste();
-    const handler = getRegisteredWorkspaceHandler(app, 'editor-paste');
-    const editor = { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) };
-
-    const textOnlyPaste = { defaultPrevented: false, clipboardData: { items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }] }, preventDefault: vi.fn() };
-    await handler(textOnlyPaste, editor);
-    expect(textOnlyPaste.preventDefault).not.toHaveBeenCalled();
-    expect(handlePaste).not.toHaveBeenCalled();
-    expect(Notice.instances).toHaveLength(0);
-
-    const spreadsheetPaste = {
-      defaultPrevented: false,
-      clipboardData: {
-        items: [{ kind: 'file', type: 'image/png', getAsFile: () => firstImage }],
-        getData: (type: string) => type === 'text/html' ? '<table></table>' : '',
-      },
-      preventDefault: vi.fn(),
-    };
-    await handler(spreadsheetPaste, editor);
-    expect(spreadsheetPaste.preventDefault).not.toHaveBeenCalled();
-    expect(handlePaste).not.toHaveBeenCalled();
-
-    const imagePaste = {
-      defaultPrevented: false,
-      clipboardData: { items: [
-        { kind: 'file', type: 'image/png', getAsFile: () => firstImage },
-        { kind: 'file', type: 'image/png', getAsFile: () => secondImage },
-      ] },
-      preventDefault: vi.fn(),
-    };
-    await handler(imagePaste, editor);
-    expect(imagePaste.preventDefault).toHaveBeenCalledOnce();
-    expect(handlePaste.mock.calls[0][3]).toBe(firstImage);
-    expect(Notice.instances).toHaveLength(1);
-    expect(Notice.instances[0].message).toContain('Automatic processing resumes with the next image');
-
-    await handler({
-      defaultPrevented: false,
-      clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => secondImage }] },
-      preventDefault: vi.fn(),
-    }, editor);
-    expect(handlePaste.mock.calls[1][3]).toBeUndefined();
-    expect(Notice.instances).toHaveLength(1);
-  });
-
-  it('keeps one-shot skip armed after unsupported and never-process image pastes', async () => {
-    const { app, plugin } = makePluginForDropPaste();
-    const skippedImage = new File([new Uint8Array([1])], 'skip.png', { type: 'image/png' });
-    const eligibleImage = makeImageFile();
-    const handlePaste = vi.fn().mockResolvedValue(undefined);
-    (plugin as any).handlePaste = handlePaste;
-    (plugin as any).supportedImageFormats.isSupported = vi.fn((_type: string, name: string) => name.endsWith('.png'));
-    (plugin as any).folderAndFilenameManagement.matchesPatterns = vi.fn((name: string) => name === 'skip.png');
-    (plugin as any).dropPasteRegisterEvents();
-    (plugin as any).imageProcessingPauseState.armSkipNextPaste();
-    const handler = getRegisteredWorkspaceHandler(app, 'editor-paste');
-    const editor = { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) };
-
-    for (const [name, file, type] of [
-      ['unsupported.gif', new File([new Uint8Array([1])], 'unsupported.gif', { type: 'image/gif' }), 'image/gif'],
-      ['skip.png', skippedImage, 'image/png'],
-    ] as const) {
-      const event = {
-        defaultPrevented: false,
-        clipboardData: { items: [{ kind: 'file', type, getAsFile: () => file }] },
-        preventDefault: vi.fn(),
-      };
-      await handler(event, editor);
-      expect(event.preventDefault, name).not.toHaveBeenCalled();
-    }
-
-    await handler({
-      defaultPrevented: false,
-      clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => eligibleImage }] },
-      preventDefault: vi.fn(),
-    }, editor);
-    expect(handlePaste).toHaveBeenCalledOnce();
-    expect(handlePaste.mock.calls[0][3]).toBe(eligibleImage);
-  });
-
-  it('consumes one-shot skip synchronously across overlapping paste events', async () => {
-    const { app, plugin } = makePluginForDropPaste();
-    const handlePaste = vi.fn(() => new Promise<void>(() => undefined));
-    (plugin as any).handlePaste = handlePaste;
-    (plugin as any).dropPasteRegisterEvents();
-    (plugin as any).imageProcessingPauseState.armSkipNextPaste();
-    const handler = getRegisteredWorkspaceHandler(app, 'editor-paste');
-    const editor = { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) };
-    const eventFor = (file: File) => ({
-      defaultPrevented: false,
-      clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] },
-      preventDefault: vi.fn(),
-    });
-
-    void handler(eventFor(makeImageFile()), editor);
-    void handler(eventFor(new File([new Uint8Array([2])], 'second.png', { type: 'image/png' })), editor);
-
-    expect(handlePaste).toHaveBeenCalledTimes(2);
-    expect(handlePaste.mock.calls[0][3]).toBeTruthy();
-    expect(handlePaste.mock.calls[1][3]).toBeUndefined();
-  });
-
-  it('leaves paste and drop to Obsidian while persistent automatic processing is paused', async () => {
-    const { app, plugin } = makePluginForDropPaste();
-    (plugin as any).settings.autoImageProcessingPaused = true;
-    const handlePaste = vi.fn().mockResolvedValue(undefined);
-    const handleDrop = vi.fn().mockResolvedValue(undefined);
-    (plugin as any).handlePaste = handlePaste;
-    (plugin as any).handleDrop = handleDrop;
-    (plugin as any).dropPasteRegisterEvents();
-
-    const paste = { defaultPrevented: false, clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => makeImageFile() }] }, preventDefault: vi.fn() };
-    const drop = { defaultPrevented: false, dataTransfer: { files: [makeImageFile()] }, preventDefault: vi.fn() };
-    await getRegisteredWorkspaceHandler(app, 'editor-paste')(paste, { getCursor: vi.fn(() => ({ line: 0, ch: 0 })) });
-    await getRegisteredWorkspaceHandler(app, 'editor-drop')(drop, { posAtMouse: vi.fn(() => ({ line: 0, ch: 0 })) });
-
-    expect(paste.preventDefault).not.toHaveBeenCalled();
-    expect(drop.preventDefault).not.toHaveBeenCalled();
-    expect(handlePaste).not.toHaveBeenCalled();
-    expect(handleDrop).not.toHaveBeenCalled();
-    expect(Notice.instances.map(notice => notice.message)).toEqual([
-      'Automatic image processing is paused. Images will be added without compression.',
-      'Automatic image processing is paused. Images will be added without compression.',
-    ]);
-  });
-
-  it('does not show paused notices for text or unsupported imports', async () => {
-    const { app, plugin } = makePluginForDropPaste();
-    (plugin as any).settings.autoImageProcessingPaused = true;
-    (plugin as any).supportedImageFormats.isSupported = vi.fn(() => false);
-    (plugin as any).dropPasteRegisterEvents();
-    const paste = getRegisteredWorkspaceHandler(app, 'editor-paste');
-    const drop = getRegisteredWorkspaceHandler(app, 'editor-drop');
-    const preventDefault = vi.fn();
-    await paste({ defaultPrevented: false, clipboardData: { items: [{ kind: 'string', type: 'text/plain' }] }, preventDefault }, {});
-    await paste({ defaultPrevented: false, clipboardData: { items: [{ kind: 'file', type: 'application/pdf', getAsFile: () => new File(['pdf'], 'test.pdf') }] }, preventDefault }, {});
-    await drop({ defaultPrevented: false, dataTransfer: { files: [new File(['pdf'], 'test.pdf')] }, preventDefault }, {});
-    expect(Notice.instances).toHaveLength(0);
-    expect(preventDefault).not.toHaveBeenCalled();
-  });
-
-  it('explicit pause and resume commands persist their state without toggling on repeated calls', async () => {
-    const { app } = makeAppWithNote();
-    const plugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
-    let savedData: any;
-    const savedStates: boolean[] = [];
-    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
-    vi.spyOn(plugin as any, 'saveData').mockImplementation(async (data: any) => {
-      savedData = structuredClone(data);
-      savedStates.push(data.autoImageProcessingPaused);
-    });
-    const commands: any[] = [];
-    (plugin as any).addCommand = vi.fn((command: any) => commands.push(command));
-    await plugin.onload();
-    savedStates.length = 0;
-    const pause = commands.find(command => command.id === 'pause-auto-image-processing');
-    const resume = commands.find(command => command.id === 'resume-auto-image-processing');
-    expect(pause).toBeTruthy();
-    expect(resume).toBeTruthy();
-    for (const [command, expected] of [[pause, true], [pause, true], [resume, false], [resume, false]] as const) {
-      await command.callback();
-      expect(plugin.settings.autoImageProcessingPaused).toBe(expected);
-      expect(savedData.autoImageProcessingPaused).toBe(expected);
-    }
-    expect(savedStates).toEqual([true, true, false, false]);
-
-    const reloadedPlugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
-    vi.spyOn(reloadedPlugin as any, 'loadData').mockImplementation(async () => savedData);
-    await reloadedPlugin.loadSettings();
-    expect(reloadedPlugin.settings.autoImageProcessingPaused).toBe(false);
-  });
-
-  it('persists the automatic processing toggle across settings reloads', async () => {
-    const { app } = makeAppWithNote();
-    const plugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
-    let savedData: any;
-    vi.spyOn(plugin as any, 'loadData').mockImplementation(async () => savedData ?? null);
-    vi.spyOn(plugin as any, 'saveData').mockImplementation(async (data: any) => { savedData = structuredClone(data); });
-    const commands: any[] = [];
-    (plugin as any).addCommand = vi.fn((command: any) => commands.push(command));
-
-    await plugin.onload();
-    const toggleCommand = commands.find((command) => command.id === 'toggle-auto-image-processing');
-    expect(toggleCommand).toBeTruthy();
-    await toggleCommand.callback();
-    expect(savedData.autoImageProcessingPaused).toBe(true);
-
-    const reloadedPlugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
-    vi.spyOn(reloadedPlugin as any, 'loadData').mockImplementation(async () => savedData);
-    await reloadedPlugin.loadSettings();
-    expect((reloadedPlugin as any).settings.autoImageProcessingPaused).toBe(true);
-  });
 });
 
 describe('Enable drop/paste setting', () => {
@@ -431,6 +205,229 @@ describe('Enable drop/paste setting', () => {
 
     expect(event.preventDefault).toHaveBeenCalledTimes(1);
     expect(handlePaste).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Skip conversion for next drop/paste, in the drop and paste handlers', () => {
+  let originalMobile: boolean;
+
+  beforeEach(() => {
+    originalMobile = Platform.isMobile;
+    Platform.isMobile = false;
+    Notice.instances.length = 0;
+  });
+
+  afterEach(() => {
+    Platform.isMobile = originalMobile;
+  });
+
+  const SKIPPED = 'Conversion skipped for this drop/paste.';
+  const editor = { getCursor: vi.fn(() => ({ line: 0, ch: 0 })), posAtMouse: vi.fn(() => ({ line: 0, ch: 0 })) };
+  const pasteOf = (items: any[], getData: (type: string) => string = () => '') => ({
+    defaultPrevented: false,
+    clipboardData: { items, getData },
+    preventDefault: vi.fn(),
+  });
+  const imageItem = (file: File = makeImageFile()) => ({ kind: 'file', type: file.type, getAsFile: () => file });
+
+  /** A plugin whose handlers are registered, with handlePaste and handleDrop stubbed to record whether each was skipped. */
+  function makeArmedPlugin() {
+    const { app, plugin } = makePluginForDropPaste();
+    const handlePaste = vi.fn().mockResolvedValue(undefined);
+    const handleDrop = vi.fn().mockResolvedValue(undefined);
+    (plugin as any).handlePaste = handlePaste;
+    (plugin as any).handleDrop = handleDrop;
+    (plugin as any).dropPasteRegisterEvents();
+    (plugin as any).conversionSkip.toggle();
+    return {
+      plugin,
+      handlePaste,
+      handleDrop,
+      paste: getRegisteredWorkspaceHandler(app, 'editor-paste'),
+      drop: getRegisteredWorkspaceHandler(app, 'editor-drop'),
+      armed: () => (plugin as any).conversionSkip.isArmed as boolean,
+    };
+  }
+
+  it('Given the skip is armed, When an image is pasted, Then that paste is skipped, a notice says so, and the next paste is not', async () => {
+    const { paste, handlePaste, armed } = makeArmedPlugin();
+
+    await paste(pasteOf([imageItem(), imageItem()]), editor);
+    await paste(pasteOf([imageItem()]), editor);
+
+    expect(handlePaste.mock.calls.map((call) => call[3])).toEqual([true, false]);
+    expect(armed()).toBe(false);
+    expect(Notice.instances.map((notice) => notice.message)).toEqual([SKIPPED]);
+  });
+
+  it('Given the skip is armed, When an image is dropped, Then that drop is skipped', async () => {
+    const { drop, handleDrop, armed } = makeArmedPlugin();
+
+    await drop({ defaultPrevented: false, dataTransfer: { files: [makeImageFile()] }, preventDefault: vi.fn() }, editor);
+
+    expect(handleDrop.mock.calls[0][4]).toBe(true);
+    expect(armed()).toBe(false);
+  });
+
+  it('Given the skip is armed, When text, a table, a never-processed or empty image, or a paste Obsidian already handled comes first, Then the skip waits for the next image', async () => {
+    const { plugin, paste, handlePaste, armed } = makeArmedPlugin();
+    (plugin as any).folderAndFilenameManagement.matchesPatterns = vi.fn((name: string) => name === 'never.png');
+
+    await paste(pasteOf([{ kind: 'string', type: 'text/plain', getAsFile: () => null }]), editor);
+    await paste(pasteOf([imageItem()], (type) => (type === 'text/html' ? '<table></table>' : '')), editor);
+    await paste(pasteOf([imageItem(new File([new Uint8Array([1])], 'never.png', { type: 'image/png' }))]), editor);
+    await paste(pasteOf([imageItem(new File([], 'image.png', { type: 'image/png' }))]), editor);
+    await paste({ ...pasteOf([imageItem()]), defaultPrevented: true }, editor);
+
+    expect(armed()).toBe(true);
+    // The empty image goes on to handlePaste, which tells it is empty
+    expect(handlePaste.mock.calls.map((call) => call[3])).toEqual([false]);
+
+    await paste(pasteOf([imageItem()]), editor);
+
+    expect(handlePaste.mock.calls.map((call) => call[3])).toEqual([false, true]);
+    expect(armed()).toBe(false);
+  });
+
+  it('Given the skip is armed, When two pastes come before the first is saved, Then only the first is skipped', async () => {
+    const { paste, handlePaste } = makeArmedPlugin();
+    handlePaste.mockImplementation(() => new Promise<void>(() => undefined));
+
+    void paste(pasteOf([imageItem()]), editor);
+    void paste(pasteOf([imageItem()]), editor);
+
+    expect(handlePaste.mock.calls.map((call) => call[3])).toEqual([true, false]);
+  });
+
+  it('Given the skip is armed and drop/paste is off, When an image is pasted, Then Obsidian gets the paste and the skip stays armed', async () => {
+    const { plugin, paste, handlePaste, armed } = makeArmedPlugin();
+    (plugin as any).settings.enableDropPaste = false;
+    const event = pasteOf([imageItem()]);
+
+    await paste(event, editor);
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(handlePaste).not.toHaveBeenCalled();
+    expect(armed()).toBe(true);
+  });
+});
+
+describe('Drop/paste commands', () => {
+  /** A loaded plugin, its commands by id, and the settings it last saved. */
+  async function makePluginWithCommands(saved?: any) {
+    const { app } = makeAppWithNote();
+    const plugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
+    const store = { data: saved };
+    vi.spyOn(plugin as any, 'loadData').mockImplementation(async () => store.data);
+    vi.spyOn(plugin as any, 'saveData').mockImplementation(async (data: any) => { store.data = structuredClone(data); });
+    const commands = new Map<string, any>();
+    (plugin as any).addCommand = vi.fn((command: any) => commands.set(command.id, command));
+    await plugin.onload();
+    const run = async (id: string) => {
+      const command = commands.get(id);
+      expect(command, `expected the ${id} command`).toBeTruthy();
+      await command.callback();
+    };
+    return { app, plugin, commands, store, run };
+  }
+
+  const messages = () => Notice.instances.map((notice) => notice.message);
+
+  beforeEach(() => {
+    Notice.instances.length = 0;
+  });
+
+  it('names its three commands', async () => {
+    const { commands } = await makePluginWithCommands();
+
+    expect([...commands.values()]
+      .filter((command) => ['toggle-drop-paste', 'toggle-drop-paste-conversion', 'skip-conversion-next-drop-paste'].includes(command.id))
+      .map((command) => command.name)).toEqual([
+      'Toggle drop/paste',
+      'Toggle conversion on drop/paste',
+      'Skip conversion for next drop/paste',
+    ]);
+  });
+
+  it('Toggle drop/paste turns "Enable drop/paste" off and on, and saves it', async () => {
+    const { plugin, store, run } = await makePluginWithCommands();
+
+    await run('toggle-drop-paste');
+    expect(plugin.settings.enableDropPaste).toBe(false);
+    expect(store.data.enableDropPaste).toBe(false);
+
+    await run('toggle-drop-paste');
+    expect(plugin.settings.enableDropPaste).toBe(true);
+    expect(store.data.enableDropPaste).toBe(true);
+
+    expect(messages()).toEqual([
+      'Drop/paste turned off. Obsidian will handle dropped and pasted images.',
+      'Drop/paste turned on.',
+    ]);
+  });
+
+  it('Toggle conversion on drop/paste turns "Convert images" off and on, and a reload keeps it off', async () => {
+    const { app, plugin, store, run } = await makePluginWithCommands();
+    expect(plugin.settings.enableDropPasteConversion).toBe(true);
+
+    await run('toggle-drop-paste-conversion');
+    expect(plugin.settings.enableDropPasteConversion).toBe(false);
+
+    const reloaded = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
+    vi.spyOn(reloaded as any, 'loadData').mockResolvedValue(store.data);
+    await reloaded.loadSettings();
+    expect(reloaded.settings.enableDropPasteConversion).toBe(false);
+
+    await run('toggle-drop-paste-conversion');
+    expect(plugin.settings.enableDropPasteConversion).toBe(true);
+    expect(messages()).toEqual([
+      'Conversion turned off. Dropped and pasted images are saved as they are. Folder, filename and link presets still apply.',
+      'Conversion turned on.',
+    ]);
+  });
+
+  it('Given settings saved before "Convert images" existed, When they load, Then conversion is on', async () => {
+    const { plugin } = await makePluginWithCommands({ enableDropPaste: true, modalBehavior: 'never' });
+
+    expect(plugin.settings.enableDropPasteConversion).toBe(true);
+  });
+
+  it('Skip conversion for next drop/paste arms the skip, and running it again cancels it', async () => {
+    const { plugin, run } = await makePluginWithCommands();
+
+    await run('skip-conversion-next-drop-paste');
+    expect((plugin as any).conversionSkip.isArmed).toBe(true);
+    await run('skip-conversion-next-drop-paste');
+    expect((plugin as any).conversionSkip.isArmed).toBe(false);
+
+    expect(messages()).toEqual([
+      'The next drop or paste will be saved without conversion.',
+      'Skip cancelled.',
+    ]);
+  });
+
+  it.each([
+    ['conversion is off', 'enableDropPasteConversion', 'Conversion is already off.'],
+    ['drop/paste is off', 'enableDropPaste', 'Drop/paste is off.'],
+  ] as const)('Given %s, When Skip conversion for next drop/paste runs, Then it says so and is not armed', async (_state, key, message) => {
+    const { plugin, run } = await makePluginWithCommands();
+    (plugin.settings as any)[key] = false;
+
+    await run('skip-conversion-next-drop-paste');
+
+    expect((plugin as any).conversionSkip.isArmed).toBe(false);
+    expect(messages()).toEqual([message]);
+  });
+
+  it('Given the skip is armed and conversion is then turned off, When Skip conversion for next drop/paste runs, Then it cancels the skip', async () => {
+    const { plugin, run } = await makePluginWithCommands();
+
+    await run('skip-conversion-next-drop-paste');
+    await run('toggle-drop-paste-conversion');
+    await run('skip-conversion-next-drop-paste');
+
+    expect((plugin as any).conversionSkip.isArmed).toBe(false);
+    expect(messages().at(-1)).toBe('Skip cancelled.');
   });
 });
 

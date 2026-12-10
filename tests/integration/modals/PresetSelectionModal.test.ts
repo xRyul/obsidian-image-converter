@@ -280,6 +280,30 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     expect(variablesBtn).toBeTruthy();
   });
 
+  it.each([
+    [false, 'Format', 'WEBP (75, no resizing) 75% • Default (Wikilink, Shortest) • Default (No Resize)'],
+    [true, 'Format (conversion is off)', 'Conversion is off • Default (Wikilink, Shortest) • Default (No Resize)'],
+  ])('Given conversion off is %s, When the window opens, Then its format and quality say so', async (conversionOff, header, summary) => {
+    const app = makeAppWithVault(['img.png']);
+    const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    plugin.settings.selectedConversionPreset = 'WEBP (75, no resizing)';
+    plugin.settings.nonDestructiveResizeSettings.selectedResizePreset = 'Default (No Resize)';
+
+    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings), undefined, conversionOff);
+    modal.onOpen();
+    const container = (modal as any).contentEl as HTMLElement;
+
+    const headers = Array.from(container.querySelectorAll('.image-converter-grid-header')).map((element) => element.textContent);
+    expect(headers).toContain(header);
+    expect((container.querySelector('select.image-converter-format-dropdown') as HTMLSelectElement).disabled).toBe(conversionOff);
+    expect((container.querySelector('input.image-converter-quality-slider') as HTMLInputElement).disabled).toBe(conversionOff);
+    expect((container.querySelector('select.image-converter-link-dropdown') as HTMLSelectElement).disabled).toBe(false);
+    expect((container.querySelector('select.image-converter-resize-dropdown') as HTMLSelectElement).disabled).toBe(false);
+    expect(container.querySelector('.image-converter-processing-preview-text')?.textContent).toBe(summary);
+  });
+
   it('18.1 Fresh install preselects the "WebP 75" global preset in the modal header', async () => {
     const app = makeAppWithVault(['img.png']);
     const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);

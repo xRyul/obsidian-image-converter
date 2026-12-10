@@ -253,6 +253,7 @@ export class DropdownComponent {
     this.selectEl = document.createElement('select');
     containerEl.appendChild(this.selectEl);
   }
+  setDisabled(disabled: boolean): this { this.selectEl.disabled = disabled; return this; }
   addOption(value: string, label: string): this {
     const opt = document.createElement('option');
     opt.value = value; opt.textContent = label;
@@ -285,6 +286,7 @@ export class SliderComponent {
     this.sliderEl.type = 'range';
     containerEl.appendChild(this.sliderEl);
   }
+  setDisabled(disabled: boolean): this { this.sliderEl.disabled = disabled; return this; }
   setLimits(min: number, max: number, step: number): this {
     this.sliderEl.min = String(min);
     this.sliderEl.max = String(max);

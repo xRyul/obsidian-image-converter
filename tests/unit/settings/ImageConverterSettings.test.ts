@@ -1111,7 +1111,7 @@ describe('Declarative settings tab', () => {
 
     expect(general.items.map((item: any) => item.control.key)).toEqual(['metadataMode']);
     expect(dropPaste.items.map((item: any) => item.name)).toEqual([
-      'Enable drop/paste', 'Preset',
+      'Enable drop/paste', 'Convert images', 'Preset',
       'Show window', 'Cursor position', 'Show size change', 'Never process these filenames',
     ]);
     expect(definitionNamed(tab, 'Show size change').control).toMatchObject({ type: 'toggle', key: 'showSpaceSavedNotification' });
@@ -1151,15 +1151,15 @@ describe('Declarative settings tab', () => {
   });
 
   it('shows the drop/paste presets and options only while drop/paste is on', () => {
-    const dropPasteRows = ['Preset', 'Show window', 'Cursor position', 'Show size change', 'Never process these filenames'];
+    const dropPasteRows = ['Convert images', 'Preset', 'Show window', 'Cursor position', 'Show size change', 'Never process these filenames'];
     expect(definitionNamed(tab, 'Enable drop/paste').control).toMatchObject({ type: 'toggle', key: 'enableDropPaste' });
     expect(plugin.settings.enableDropPaste).toBe(true);
-    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([true, true, true, true, true]);
+    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([true, true, true, true, true, true]);
 
     plugin.settings.enableDropPaste = false;
 
     expect(isVisible(definitionNamed(tab, 'Enable drop/paste'))).toBe(true);
-    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([false, false, false, false, false]);
+    expect(dropPasteRows.map(name => isVisible(definitionNamed(tab, name)))).toEqual([false, false, false, false, false, false]);
   });
 
   it('turns drop/paste off and on without asking for a reload', async () => {
@@ -1169,6 +1169,19 @@ describe('Declarative settings tab', () => {
     await tab.setControlValue('enableDropPaste', false);
 
     expect(plugin.settings.enableDropPaste).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(Notice.instances).toHaveLength(0);
+  });
+
+  it('turns conversion of dropped and pasted images off and on with "Convert images", without asking for a reload', async () => {
+    const save = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    Notice.instances.length = 0;
+    expect(definitionNamed(tab, 'Convert images').control).toMatchObject({ type: 'toggle', key: 'enableDropPasteConversion' });
+    expect(plugin.settings.enableDropPasteConversion).toBe(true);
+
+    await tab.setControlValue('enableDropPasteConversion', false);
+
+    expect(plugin.settings.enableDropPasteConversion).toBe(false);
     expect(save).toHaveBeenCalledTimes(1);
     expect(Notice.instances).toHaveLength(0);
   });

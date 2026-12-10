@@ -119,9 +119,9 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     resizeCursorLocation: "none",
     dropPasteCursorLocation: "back",
     enableDropPaste: true,
+    enableDropPasteConversion: true,
     neverProcessFilenames: "",
     modalBehavior: "never",
-    autoImageProcessingPaused: false,
 
     singleImageModalSettings: undefined,
 

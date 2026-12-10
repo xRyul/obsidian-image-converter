@@ -130,9 +130,13 @@ export interface ImageConverterSettings {
 
     /** Whether the plugin processes images dropped or pasted into a note. Off, Obsidian adds them itself. */
     enableDropPaste: boolean;
+    /**
+     * Whether a dropped or pasted image is converted, compressed and resized with its conversion
+     * preset. Off, it is saved as it is, and its folder, filename and link presets still apply.
+     */
+    enableDropPasteConversion: boolean;
     neverProcessFilenames: string;
     modalBehavior: ModalBehavior;
-    autoImageProcessingPaused?: boolean;
 
     /** What the "Process image" window keeps. Settings saved before it had a value fill in what it has no value for. */
     singleImageModalSettings?: Partial<SingleImageModalSettings>;
