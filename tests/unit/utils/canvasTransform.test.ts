@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { transformCanvas, transformForOrientation } from '../../../src/utils/canvasTransform';
+import { transformCanvas, transformForOrientation, turnedSize } from '../../../src/utils/canvasTransform';
 
 type Point = { x: number; y: number };
 
@@ -127,13 +127,30 @@ describe('canvasTransform', () => {
       expect(result.height).toBe(4);
     });
 
-    it.each([0, 180, 45])('Given a rotation of %s degrees, When transformed, Then the canvas keeps the size of the source', (degrees) => {
+    it.each([0, 180, -180, 360])('Given a rotation of %s degrees, When transformed, Then the canvas keeps the size of the source', (degrees) => {
       mockCanvasCreation();
 
       const result = transformCanvas(SOURCE, { degrees, flipX: false, flipY: false });
 
       expect(result.width).toBe(4);
       expect(result.height).toBe(2);
+    });
+
+    // The crop dialog's rotation slider turns by any angle. The canvas kept the source's size,
+    // so Save cut off the corners the dialog showed.
+    it.each([30, 45, -30, 330])('Given a rotation of %s degrees, When transformed, Then the canvas holds all four corners of the image', (degrees) => {
+      const canvas = mockCanvasCreation();
+
+      const result = transformCanvas(SOURCE, { degrees, flipX: false, flipY: false });
+
+      expect([result.width, result.height]).toEqual(Object.values(turnedSize(4, 2, degrees)));
+      for (const corner of [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 0, y: 2 }]) {
+        const shown = canvas.locate(corner);
+        expect(shown.x).toBeGreaterThanOrEqual(-1e-9);
+        expect(shown.x).toBeLessThanOrEqual(result.width + 1e-9);
+        expect(shown.y).toBeGreaterThanOrEqual(-1e-9);
+        expect(shown.y).toBeLessThanOrEqual(result.height + 1e-9);
+      }
     });
 
     it('Given a vertical flip, When transformed, Then the first stored pixel goes to the bottom-left', () => {
@@ -152,6 +169,30 @@ describe('canvasTransform', () => {
       );
 
       expect(() => transformCanvas(SOURCE, { degrees: 90, flipX: false, flipY: false })).toThrow();
+    });
+  });
+
+  describe('turnedSize', () => {
+    it.each([
+      [0, 1200, 800],
+      [90, 800, 1200],
+      [180, 1200, 800],
+      [270, 800, 1200],
+      [-90, 800, 1200],
+      [450, 800, 1200],
+    ])('Given a turn of %s degrees, When sized, Then the canvas is exactly %s × %s', (degrees, width, height) => {
+      expect(turnedSize(1200, 800, degrees)).toEqual({ width, height });
+    });
+
+    it.each([
+      // 1200 cos 30° + 800 sin 30° = 1439.2, 1200 sin 30° + 800 cos 30° = 1292.8
+      [30, 1440, 1293],
+      [-30, 1440, 1293],
+      [150, 1440, 1293],
+      // (1200 + 800) cos 45° = 1414.2
+      [45, 1415, 1415],
+    ])('Given a turn of %s degrees, When sized, Then the canvas is the turned image\'s box, rounded up: %s × %s', (degrees, width, height) => {
+      expect(turnedSize(1200, 800, degrees)).toEqual({ width, height });
     });
   });
 });

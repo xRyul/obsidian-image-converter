@@ -982,6 +982,45 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(logged).toContain('The selection is outside the image');
   });
 
+  // The rotation slider turns by any angle. Save kept the image's own size then, and cut off
+  // the corners the dialog showed.
+  describe('Turned by the rotation slider, between quarter turns', () => {
+    const ANGLE = 30;
+    const radians = ANGLE * Math.PI / 180;
+    // The tall image's 200 x 500 turned: its box on screen, around the same centre (500, 250)
+    const turnedWidth = 200 * Math.cos(radians) + 500 * Math.sin(radians);
+    const turnedHeight = 200 * Math.sin(radians) + 500 * Math.cos(radians);
+    const TURNED = { left: 500 - turnedWidth / 2, top: 250 - turnedHeight / 2, width: turnedWidth, height: turnedHeight };
+
+    async function openTurned() {
+      const opened = await openTallImage();
+      await loaded(opened.originalImg);
+      setRect(opened.originalImg, TURNED);
+      const slider = opened.root.querySelector('.rotation-slider') as HTMLInputElement;
+      slider.value = String(ANGLE);
+      slider.dispatchEvent(new Event('input'));
+      return opened;
+    }
+
+    it('Save with the selection around the whole image keeps the whole turned image, its corners too', async () => {
+      const { crop, selection } = await openTurned();
+      expect(selection.classList.contains('is-whole-image')).toBe(true);
+
+      // 423.2 x 533.0, rounded up
+      expect(await saveRecording(crop, selection, TURNED)).toMatchObject({ width: 424, height: 534, x: 0, y: 0, fills: 0 });
+    });
+
+    it('A selection on a corner that the turn takes past the image\'s old box keeps that corner', async () => {
+      const { crop, container, selection } = await openTurned();
+      // The image's bottom-left corner turns to (288.4, 416.5), left of its old box, 400 to 600 across
+      drawSelection(container, container, [289, 400], [329, 440], { ctrlKey: true });
+
+      // On the turned canvas, 424 x 534 with its centre at (212, 267): 1 to 41 across, 417 to 457 down
+      expect(await saveRecording(crop, selection, { left: 289, top: 400, width: 40, height: 40 }))
+        .toEqual({ width: 40, height: 40, x: -1, y: -417, fills: 0, fillStyle: '' });
+    });
+  });
+
   it('There is no "Constrain to image" checkbox: the selection snaps instead', async () => {
     const { root } = await openTallImage();
     expect(root.querySelector('input[type="checkbox"]')).toBeNull();
@@ -1159,8 +1198,8 @@ describe('Crop perspective correction', () => {
       x: 300 + (x - 300) * Math.cos(angle) - (y - 200) * Math.sin(angle),
       y: 200 + (x - 300) * Math.sin(angle) + (y - 200) * Math.cos(angle),
     });
-    // transformCanvas keeps the 600x400 size and rotates about the
-    // centre, so a displayed point lands on the same rotated pixel.
+    // On a 600x400 canvas turned about its centre, a displayed point
+    // lands on the same rotated pixel.
     const mapped = applyHForTest(toCanvas, displayed(150, 100));
     const expected = displayed(150, 100);
     expect(mapped.x).toBeCloseTo(expected.x, 6);

@@ -35,11 +35,34 @@ export function transformForOrientation(orientation: number): CanvasTransform | 
 }
 
 /**
+ * The size of the smallest canvas that holds an image turned by `degrees`
+ * about its centre: the same for a half turn, the width and the height
+ * exchanged for a quarter turn, and larger at the angles between, so that no
+ * corner of the image is cut off. Those sizes are rounded up.
+ */
+export function turnedSize(width: number, height: number, degrees: number): { width: number; height: number } {
+    const turn = ((degrees % 360) + 360) % 360;
+    if (turn % 180 === 0) {
+        return { width, height };
+    }
+    if (turn % 90 === 0) {
+        return { width: height, height: width };
+    }
+    const radians = (turn * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(radians));
+    const sin = Math.abs(Math.sin(radians));
+    // Less a hair, so that a size a rounding error past a whole pixel is not one pixel more
+    const roundUp = (size: number) => Math.ceil(size - 1e-9);
+    return { width: roundUp(width * cos + height * sin), height: roundUp(width * sin + height * cos) };
+}
+
+/**
  * Draws a source onto a new canvas, flipped and then rotated about its centre.
  *
- * For a rotation of 90 or 270 degrees, the new canvas has the width and the
- * height exchanged. For all other angles, it keeps the size of the source, so
- * the corners of the image can be cut off.
+ * The new canvas holds the whole rotated image (see `turnedSize`): for 90 or
+ * 270 degrees it has the width and the height exchanged, and at the angles
+ * between quarter turns it is larger than the source, transparent where the
+ * image does not reach.
  *
  * @throws If the browser gives no 2D context.
  */
@@ -55,9 +78,9 @@ export function transformCanvas(
         throw new Error('Could not get canvas context for rotation');
     }
 
-    const quarterTurn = Math.abs(degrees) === 90 || Math.abs(degrees) === 270;
-    canvas.width = quarterTurn ? source.height : source.width;
-    canvas.height = quarterTurn ? source.width : source.height;
+    const size = turnedSize(source.width, source.height, degrees);
+    canvas.width = size.width;
+    canvas.height = size.height;
 
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((degrees * Math.PI) / 180);
