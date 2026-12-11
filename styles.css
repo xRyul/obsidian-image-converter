@@ -2743,6 +2743,25 @@ button.image-converter-encoder-detected:hover,
 	background: var(--background-modifier-hover);
 }
 
+/* In perspective mode the turn, flip, rotation and zoom controls do nothing: dimmed, they do not move */
+.crop-tool-modal .transform-button:disabled,
+.crop-tool-modal .control-group:has(.slider:disabled) {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+.crop-tool-modal .transform-button:disabled:hover {
+	background: var(--background-secondary);
+}
+
+.crop-tool-modal .slider:disabled::-webkit-slider-thumb {
+	cursor: not-allowed;
+}
+
+.crop-tool-modal .slider:disabled::-moz-range-thumb {
+	cursor: not-allowed;
+}
+
 /* Rotate / Zoom slider */
 .crop-tool-modal .image-controls {
 	display: flex;

@@ -839,7 +839,7 @@ describe('Crop in a dialog of one size for every image', () => {
     turnLeft.click();
     turnLeft.click();
     turnLeft.click();
-    // -90 degrees
+    // 270 degrees: a quarter turn back
     expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
 
     const slider = root.querySelector('.rotation-slider') as HTMLInputElement;
@@ -849,6 +849,48 @@ describe('Crop in a dialog of one size for every image', () => {
     slider.value = '270';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     expect(originalImg.classList.contains('is-quarter-turned')).toBe(true);
+  });
+
+  it('The rotation slider and its value show a turn by the buttons, and the slider goes on from there', async () => {
+    const { root, originalImg } = await openTallImage();
+    const turnRight = root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement;
+    const turnLeft = root.querySelector('button[title="90° counter clockwise"]') as HTMLButtonElement;
+    const slider = root.querySelector('.rotation-slider') as HTMLInputElement;
+    const value = root.querySelector('.rotation-value') as HTMLElement;
+    const shown = () => ({ slider: slider.value, value: value.textContent, image: originalImg.style.transform });
+
+    turnRight.click();
+    expect(shown()).toEqual({ slider: '90', value: '90°', image: 'rotate(90deg)' });
+    // A quarter turn back from 0 is 270, which the slider, from 0 to 360, can show
+    turnLeft.click();
+    turnLeft.click();
+    expect(shown()).toEqual({ slider: '270', value: '270°', image: 'rotate(270deg)' });
+
+    // The slider goes on from the turn shown, and the buttons from the slider's
+    slider.value = '280';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(shown()).toEqual({ slider: '280', value: '280°', image: 'rotate(280deg)' });
+    turnRight.click();
+    expect(shown()).toEqual({ slider: '10', value: '10°', image: 'rotate(10deg)' });
+  });
+
+  it('The zoom slider and its value show a zoom by the wheel, and the slider goes on from there', async () => {
+    const { root, container, originalImg } = await openTallImage();
+    const slider = root.querySelector('.zoom-slider') as HTMLInputElement;
+    const value = root.querySelector('.zoom-value') as HTMLElement;
+    const wheel = (deltaY: number) => container.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+
+    wheel(-100);
+    wheel(-100);
+    expect([slider.value, value.textContent]).toEqual(['120', '120%']);
+    expect(originalImg.style.transform).toContain('scale(1.2');
+
+    slider.value = '50';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect([slider.value, value.textContent]).toEqual(['50', '50%']);
+    wheel(-100);
+    expect([slider.value, value.textContent]).toEqual(['60', '60%']);
+    expect(originalImg.style.transform).toContain('scale(0.6');
   });
 
   it('A selection drawn just past the image snaps to its sides; further, it goes past them, in the crop area', async () => {
@@ -1596,6 +1638,25 @@ describe('Crop perspective correction', () => {
     expect(mapped.y).toBeCloseTo(expected.y, 6);
   });
 
+  it('In perspective mode the turn, flip, rotation and zoom controls are off, and back on after it', async () => {
+    const { root, button } = await openPerspectiveReady();
+    const controls = [
+      ...root.querySelectorAll<HTMLButtonElement>('.rotate-container button, .flip-container button'),
+      root.querySelector('.rotation-slider') as HTMLInputElement,
+      root.querySelector('.zoom-slider') as HTMLInputElement,
+    ];
+    expect(controls).toHaveLength(6);
+    expect(controls.map((control) => control.disabled)).toEqual(Array(6).fill(false));
+
+    button.click();
+    expect(controls.map((control) => control.disabled)).toEqual(Array(6).fill(true));
+    // The perspective button stays on, to leave the mode
+    expect(button.disabled).toBe(false);
+
+    button.click();
+    expect(controls.map((control) => control.disabled)).toEqual(Array(6).fill(false));
+  });
+
   it('Save is blocked while in perspective mode', async () => {
     const { crop, app, button } = await openPerspectiveReady();
     button.click();
@@ -1609,8 +1670,10 @@ describe('Crop perspective correction', () => {
 
   it('Apply bakes the warped image, resets transforms and exits the mode', async () => {
     const { crop, root, button, originalImg } = await openPerspectiveReady();
-    (crop as any).currentRotation = 90;
-    (crop as any).applyTransforms();
+    (root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement).click();
+    const rotationSlider = root.querySelector('.rotation-slider') as HTMLInputElement;
+    const rotationValue = root.querySelector('.rotation-value') as HTMLElement;
+    expect([rotationSlider.value, rotationValue.textContent]).toEqual(['90', '90°']);
 
     const restore = stubCanvas();
     try {
@@ -1625,6 +1688,9 @@ describe('Crop perspective correction', () => {
       expect((crop as any).imageBaked).toBe(true);
       expect((crop as any).perspectiveMode).toBe(false);
       expect((crop as any).currentRotation).toBe(0);
+      // The sliders show the baked image's turn and zoom, and are on again
+      expect([rotationSlider.value, rotationValue.textContent, rotationSlider.disabled]).toEqual(['0', '0°', false]);
+      expect((root.querySelector('.zoom-value') as HTMLElement).textContent).toBe('100%');
       expect(root.querySelector('.perspective-overlay')).toBeNull();
     } finally {
       restore();

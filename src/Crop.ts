@@ -118,6 +118,14 @@ export class Crop extends Modal {
 	private perspectiveScope: Scope | null = null;
 	private escapeScope: Scope | null = null;
 
+	// The sliders and the values beside them show the image's turn and zoom, whatever changed them
+	private rotationSlider: HTMLInputElement | null = null;
+	private rotationValue: HTMLElement | null = null;
+	private zoomSlider: HTMLInputElement | null = null;
+	private zoomValue: HTMLElement | null = null;
+	// The turn, flip, rotation and zoom controls, which do nothing in perspective mode
+	private viewControls: (HTMLButtonElement | HTMLInputElement)[] = [];
+
 	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode, private options: CropOptions = {}) {
 		super(app);
 		this.imageFile = imageFile;
@@ -477,6 +485,7 @@ export class Crop extends Modal {
 			}
 		});
 		this.perspectiveButton = perspectiveBtn;
+		this.viewControls.push(rotateLeftBtn, rotateRightBtn, flipHorizontalBtn, flipVerticalBtn);
 	}
 
 	private rotate(degrees: number) {
@@ -484,8 +493,10 @@ export class Crop extends Modal {
 			return;
 		}
 		this.changeView(() => {
-			this.currentRotation = (this.currentRotation + degrees) % 360;
+			// From 0 to 359, as the rotation slider shows it: a quarter turn back from 0 is 270
+			this.currentRotation = (((this.currentRotation + degrees) % 360) + 360) % 360;
 		});
+		this.syncImageControls();
 	}
 
 	private flip(direction: 'horizontal' | 'vertical') {
@@ -547,6 +558,12 @@ export class Crop extends Modal {
 			}
 		});
 
+		this.rotationSlider = rotationSlider;
+		this.rotationValue = rotationValue;
+		this.zoomSlider = zoomSlider;
+		this.zoomValue = zoomValue;
+		this.viewControls.push(rotationSlider, zoomSlider);
+
 		// Add event listeners
 		this.componentContainer.registerDomEvent(rotationSlider, 'input', (e: Event) => {
 			if (this.perspectiveMode) {
@@ -554,7 +571,7 @@ export class Crop extends Modal {
 			}
 			const value = parseInt((e.target as HTMLInputElement).value);
 			this.currentRotation = value;
-			rotationValue.textContent = `${value}°`;
+			this.syncImageControls();
 			// The selection stays where it is, and the image turns under it, as under a straightening
 			// tool's frame: turned by a few degrees, a box on the image would no longer be one on screen
 			this.applyTransforms();
@@ -565,10 +582,10 @@ export class Crop extends Modal {
 				return;
 			}
 			const value = parseInt((e.target as HTMLInputElement).value);
-			zoomValue.textContent = `${value}%`;
 			this.changeView(() => {
 				this.zoom = value / 100;
 			});
+			this.syncImageControls();
 		});
 
 		// Add mouse wheel zoom
@@ -587,8 +604,7 @@ export class Crop extends Modal {
 					this.changeView(() => {
 						this.zoom = newZoom;
 					});
-					zoomSlider.value = String(this.zoom * 100);
-					zoomValue.textContent = `${Math.round(this.zoom * 100)}%`;
+					this.syncImageControls();
 				}
 			});
 		}
@@ -1148,6 +1164,7 @@ export class Crop extends Modal {
 		}
 		this.perspectiveMode = true;
 		this.perspectiveButton?.addClass('active');
+		this.enableViewControls(false);
 		this.isDrawing = false;
 		this.isPanning = false;
 		this.selectionArea.addClass('is-hidden');
@@ -1188,6 +1205,7 @@ export class Crop extends Modal {
 			this.perspectiveScope = null;
 		}
 		this.perspectiveButton?.removeClass('active');
+		this.enableViewControls(true);
 		this.perspectiveOverlay?.remove();
 		this.perspectiveOverlay = null;
 		this.perspectiveSvg = null;
@@ -1386,7 +1404,7 @@ export class Crop extends Modal {
 			this.isFlippedX = false;
 			this.isFlippedY = false;
 			this.zoom = 1;
-			this.syncImageControlValues();
+			this.syncImageControls();
 			// A selection drawn before the warp no longer matches the image: select
 			// the whole warped image, clear the pan and re-apply the now-identity transform.
 			this.resetSelection();
@@ -1512,22 +1530,20 @@ export class Crop extends Modal {
 		this.imageBaked = false;
 	}
 
-	private syncImageControlValues() {
-		const rotationSlider = this.containerEl.querySelector<HTMLInputElement>('.rotation-slider');
-		const rotationValue = this.containerEl.querySelector('.rotation-value');
-		const zoomSlider = this.containerEl.querySelector<HTMLInputElement>('.zoom-slider');
-		const zoomValue = this.containerEl.querySelector('.zoom-value');
-		if (rotationSlider) {
-			rotationSlider.value = '0';
-		}
-		if (rotationValue) {
-			rotationValue.textContent = '0°';
-		}
-		if (zoomSlider) {
-			zoomSlider.value = '100';
-		}
-		if (zoomValue) {
-			zoomValue.textContent = '100%';
+	/** Shows the image's turn and zoom on the sliders and beside them: the turn buttons, the wheel and a perspective bake change them too. */
+	private syncImageControls() {
+		const degrees = Math.round(this.currentRotation);
+		const percent = Math.round(this.zoom * 100);
+		if (this.rotationSlider) this.rotationSlider.value = String(degrees);
+		if (this.rotationValue) this.rotationValue.textContent = `${degrees}°`;
+		if (this.zoomSlider) this.zoomSlider.value = String(percent);
+		if (this.zoomValue) this.zoomValue.textContent = `${percent}%`;
+	}
+
+	/** Turns the turn, flip, rotation and zoom controls on or off: in perspective mode they do nothing, so they do not move. */
+	private enableViewControls(enabled: boolean) {
+		for (const control of this.viewControls) {
+			control.disabled = !enabled;
 		}
 	}
 
