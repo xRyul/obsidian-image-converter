@@ -40,10 +40,14 @@
 //            Crop/rotate/flip in their menu. An AVIF has, and with no FFmpeg set choosing it opens no
 //            dialog and a notice says to set FFmpeg. With FFmpeg found (or given as options.ffmpeg),
 //            an AVIF turned a quarter saves as an AVIF, turned
+//   window   the window made narrower, then back: the selection around the whole image is drawn around
+//            it again, and one drawn on the image, the image zoomed out and panned too, follows the image
+//            and covers the same part of it, so Save keeps that part. It used to stay where it was on
+//            the screen, over another part of the image
 //   general  settings put back, no uncaught errors
 //
 // options.suites runs only some of them: size, narrow, popout, save, select, start, snap, handles, slider,
-// formats
+// formats, window
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -1270,6 +1274,20 @@
 
 	// ---------- the resize handles
 
+	const handleAt = (d, name) => {
+		const hb = box(d.selection.querySelector(`.${name}-resize`));
+		return { x: R(hb.left + hb.width / 2), y: R(hb.top + hb.height / 2) };
+	};
+	// Drags a handle so the side it moves goes to x or y, by the handle's own offset from that side
+	async function dragHandle(d, name, to) {
+		const from = handleAt(d, name);
+		const sel = box(d.selection);
+		const offX = name.includes("w") ? from.x - sel.left : from.x - sel.right;
+		const offY = name.includes("n") ? from.y - sel.top : from.y - sel.bottom;
+		await drag(d.w, from, { x: to.x === undefined ? from.x : R(to.x + offX), y: to.y === undefined ? from.y : R(to.y + offY) }, 10);
+		return box(d.selection);
+	}
+
 	async function handlesSuite() {
 		leaf = app.workspace.getLeaf("tab");
 		const suite = "handles";
@@ -1277,19 +1295,6 @@
 		const [nw, nh] = shape(key).size;
 		const what = `${nw} × ${nh} pixels`;
 		const buttonCalled = (d, text) => [...d.el.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
-		const handleAt = (d, name) => {
-			const hb = box(d.selection.querySelector(`.${name}-resize`));
-			return { x: R(hb.left + hb.width / 2), y: R(hb.top + hb.height / 2) };
-		};
-		// Drags a handle so the side it moves goes to x or y, by the handle's own offset from that side
-		async function dragHandle(d, name, to) {
-			const from = handleAt(d, name);
-			const sel = box(d.selection);
-			const offX = name.includes("w") ? from.x - sel.left : from.x - sel.right;
-			const offY = name.includes("n") ? from.y - sel.top : from.y - sel.bottom;
-			await drag(d.w, from, { x: to.x === undefined ? from.x : R(to.x + offX), y: to.y === undefined ? from.y : R(to.y + offY) }, 10);
-			return box(d.selection);
-		}
 		// The selection's size as set, without its border
 		const setSize = (d) => ({ width: parseFloat(d.selection.style.width), height: parseFloat(d.selection.style.height) });
 		const off = (sel, img) => `${R(sel.left - img.left)}, ${R(sel.top - img.top)}, ${R(sel.width)} × ${R(sel.height)} from the image's top left`;
@@ -1367,6 +1372,141 @@
 				if (d) await closeCrop(d.w, d.doc).catch(() => {});
 			}
 		} finally {
+			closeLeaf();
+		}
+	}
+
+	// ---------- the window resized
+
+	async function windowSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "window";
+		const key = "landscape";
+		const [nw, nh] = shape(key).size;
+		const what = `${nw} × ${nh} pixels`;
+		// Where a box is on the image, in the image's pixels
+		const onImage = (sel, img) => {
+			const k = nw / img.width;
+			return { left: (sel.left - img.left) * k, top: (sel.top - img.top) * k, width: sel.width * k, height: sel.height * k };
+		};
+		const onImageText = (b) => `${R(b.left)}, ${R(b.top)}, ${R(b.width)} × ${R(b.height)}`;
+		// To a pixel and a half on screen, in the image's pixels
+		const sameOnImage = (a, b, img) => ["left", "top", "width", "height"].every((side) => Math.abs(a[side] - b[side]) <= (1.5 * nw) / img.width);
+		const size = { width: window.innerWidth, height: window.innerHeight };
+		// The window seven tenths as wide and as high, as Obsidian lays it out, or back to its size
+		async function narrower(d) {
+			await cdp(mainWc, "Emulation.setDeviceMetricsOverride", { width: R(size.width * 0.7), height: R(size.height * 0.7), deviceScaleFactor: 0, mobile: false });
+			await wait(600);
+			await frames(2, d.doc.defaultView);
+		}
+		async function back(d) {
+			await cdp(mainWc, "Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
+			await wait(600);
+			if (d) await frames(2, d.doc.defaultView);
+		}
+		// The middle button dragged across the crop area pans the image
+		async function pan(d, dx, dy) {
+			const a = box(d.area);
+			const x = R(a.left + a.width / 2);
+			const y = R(a.top + a.height / 2);
+			await mouseMove(d.w, x, y);
+			await wait(40);
+			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "middle", buttons: 4, clickCount: 1 });
+			for (let i = 1; i <= 8; i++) {
+				await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseMoved", x: R(x + (dx * i) / 8), y: R(y + (dy * i) / 8), button: "middle", buttons: 4 });
+				await wait(16);
+			}
+			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: R(x + dx), y: R(y + dy), button: "middle", buttons: 0, clickCount: 1 });
+			await wait(80);
+		}
+		// Opens the dialog, prepares it, as by drawing a selection, then checks it. prepare gives false
+		// when it could not. The dialog is closed afterwards, if a check left it open, and the window
+		// put back to its size
+		async function run(ctx, prepare, check) {
+			setStatus(`${suite} · ${ctx.case}`);
+			let d = null;
+			try {
+				await writeImage(key);
+				const before = await pixelsOf(imagePath(key));
+				d = await openCrop(mainWc, leaf, key);
+				if (typeof d === "string") {
+					rec(ctx, "the dialog opens", false, d, "opens");
+					d = null;
+					return;
+				}
+				if ((await prepare(d)) === false) return;
+				await check(d, before);
+			} catch (error) {
+				rec(ctx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				await back(null);
+				if (d) await closeCrop(d.w, d.doc).catch(() => {});
+			}
+		}
+		// The window narrower: the image is shown smaller, and the selection covers what it covered.
+		// Gives the image and the selection as they were
+		async function checkNarrower(ctx, d) {
+			const was = { img: box(d.image), sel: box(d.selection) };
+			await narrower(d);
+			const img = box(d.image);
+			rec(ctx, "the window narrower: the image is shown smaller", img.width < was.img.width - 20, `${R(was.img.width)} → ${R(img.width)} px wide`, "smaller");
+			const before = onImage(was.sel, was.img);
+			const now = onImage(box(d.selection), img);
+			rec(ctx, "the selection covers the same part of the image", sameOnImage(now, before, img), onImageText(now), onImageText(before));
+			return was;
+		}
+
+		try {
+			// Untouched: drawn around the whole image again
+			const untouched = { suite, case: `${key} · the selection untouched, the window narrower and back`, what };
+			await run(untouched, () => true, async (d) => {
+				await narrower(d);
+				checkAroundImage(untouched, d, "the window narrower: the selection is around the whole image");
+				await back(d);
+				checkAroundImage(untouched, d, "the window back: the selection is around the whole image");
+			});
+
+			// Its sides dragged in, then Save in the narrower window: the part the selection had covered
+			const drawn = { suite, case: `${key} · a selection, the window narrower, then Save`, what };
+			await run(drawn, async (d) => {
+				const img = box(d.image);
+				await dragHandle(d, "w", { x: img.left + img.width * 0.2 });
+				await dragHandle(d, "e", { x: img.left + img.width * 0.55 });
+				await dragHandle(d, "n", { y: img.top + img.height * 0.25 });
+				await dragHandle(d, "s", { y: img.top + img.height * 0.7 });
+				return true;
+			}, async (d, before) => {
+				const was = await checkNarrower(drawn, d);
+				const after = await saveFrom(drawn, d, key);
+				if (after) checkTurnedSave(drawn, key, { ...was, before, after }, [nw, nh], (x, y) => [x, y]);
+			});
+
+			// Zoomed out to half and panned, a selection drawn with Ctrl held, so nothing snaps: the window
+			// narrower and back, then Save
+			const zoomed = { suite, case: `${key} · zoomed out to half and panned, a selection, the window narrower and back, then Save`, what };
+			await run(zoomed, async (d) => {
+				const zoom = await zoomOut(d, 5);
+				const was = box(d.image);
+				await pan(d, 60, 30);
+				const img = box(d.image);
+				const panned = near(img.left - was.left, 60, 2) && near(img.top - was.top, 30, 2);
+				rec(zoomed, "the image zoomed out to half, and panned", zoom === "50%" && panned, `zoom ${zoom}, moved ${R(img.left - was.left)}, ${R(img.top - was.top)}`, "zoom 50%, moved 60, 30");
+				if (!panned) return false;
+				await drag(d.w, { x: R(img.left + img.width * 0.3), y: R(img.top + img.height * 0.2) }, { x: R(img.left + img.width * 0.65), y: R(img.top + img.height * 0.8) }, 10, 2);
+				return true;
+			}, async (d, before) => {
+				const was = await checkNarrower(zoomed, d);
+				await back(d);
+				const img = box(d.image);
+				rec(zoomed, "the window back: the image is shown as it was", sameBox(img, was.img, 1.5), sizeText(img), sizeText(was.img));
+				const now = onImage(box(d.selection), img);
+				const then = onImage(was.sel, was.img);
+				rec(zoomed, "the window back: the selection is where it was on the image", sameOnImage(now, then, img), onImageText(now), onImageText(then));
+				const after = await saveFrom(zoomed, d, key);
+				if (after) checkTurnedSave(zoomed, key, { ...was, before, after }, [nw, nh], (x, y) => [x, y]);
+			});
+		} finally {
+			await back(null);
 			closeLeaf();
 		}
 	}
@@ -1510,7 +1650,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
