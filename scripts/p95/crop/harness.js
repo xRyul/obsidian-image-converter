@@ -44,10 +44,15 @@
 //            it again, and one drawn on the image, the image zoomed out and panned too, follows the image
 //            and covers the same part of it, so Save keeps that part. It used to stay where it was on
 //            the screen, over another part of the image
+//   view     a selection made with the handles zooms with the image, by the wheel and the slider, and pans
+//            with it, covering the same part of it, and Save keeps that part. Turned a quarter, it turns
+//            with the image, and Save keeps that part turned. Flipped either way, it is mirrored with it.
+//            The rotation slider turns the image under it, the selection staying where it is on the
+//            screen. It used to stay there for all of them, over another part of the image
 //   general  settings put back, no uncaught errors
 //
 // options.suites runs only some of them: size, narrow, popout, save, select, start, snap, handles, slider,
-// formats, window
+// formats, window, view
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -651,7 +656,9 @@
 		const save = [...d.buttons.querySelectorAll("button")].find((b) => b.textContent.trim() === "Save");
 		await clickEl(d.w, save);
 		if (!(await saved)) {
-			rec(ctx, "Save writes the image", false, "not written", "written");
+			// A Save that fails says why in a notice
+			const notices = noticeTexts();
+			rec(ctx, "Save writes the image", false, `not written${notices.length ? `; notices: ${notices.join(" | ")}` : ""}`, "written");
 			return null;
 		}
 		await waitFor(() => !cropModals(d.doc).length, 2000);
@@ -1135,15 +1142,16 @@
 	// ---------- the rotation slider and the formats
 
 	// Zooms out with the wheel, a tenth a notch, so the turned image fits in the crop area
-	async function zoomOut(d, notches) {
+	async function zoomOut(d, notches, deltaY = 100) {
 		const a = box(d.area);
 		for (let i = 0; i < notches; i++) {
-			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseWheel", x: R(a.left + a.width / 2), y: R(a.top + a.height / 2), deltaX: 0, deltaY: 100 });
+			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseWheel", x: R(a.left + a.width / 2), y: R(a.top + a.height / 2), deltaX: 0, deltaY });
 			await wait(40);
 		}
 		await frames(2, d.doc.defaultView);
 		return d.el.querySelector(".zoom-value")?.textContent;
 	}
+	const zoomIn = (d, notches) => zoomOut(d, notches, -100);
 	// Turns the image with the rotation slider, from the keyboard: a click on it, Home for 0°, then a degree a press
 	async function turnBySlider(d, degrees) {
 		await clickEl(d.w, d.el.querySelector(".rotation-slider"));
@@ -1376,6 +1384,158 @@
 		}
 	}
 
+	// ---------- the selection's place on the image
+
+	// Where a box on screen is on the image, in the image's pixels, from the image's box as shown, img
+	function onImage(key, sel, img) {
+		const k = shape(key).size[0] / img.width;
+		return { left: (sel.left - img.left) * k, top: (sel.top - img.top) * k, width: sel.width * k, height: sel.height * k };
+	}
+	// The same, the image turned a quarter clockwise: its top along the right, its left along the top
+	function onTurnedImage(key, sel, img) {
+		const nh = shape(key).size[1];
+		const k = nh / img.width;
+		return { left: (sel.top - img.top) * k, top: nh - (sel.right - img.left) * k, width: sel.height * k, height: sel.width * k };
+	}
+	const onImageText = (b) => `${R(b.left)}, ${R(b.top)}, ${R(b.width)} × ${R(b.height)}`;
+	// To a pixel and a half on screen: perPixel, the image's pixels in one on screen
+	const sameOnImage = (a, b, perPixel) => ["left", "top", "width", "height"].every((side) => Math.abs(a[side] - b[side]) <= 1.5 * perPixel);
+	// The middle button dragged across the crop area pans the image
+	async function pan(d, dx, dy) {
+		const a = box(d.area);
+		const x = R(a.left + a.width / 2);
+		const y = R(a.top + a.height / 2);
+		await mouseMove(d.w, x, y);
+		await wait(40);
+		await cdp(d.w, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "middle", buttons: 4, clickCount: 1 });
+		for (let i = 1; i <= 8; i++) {
+			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseMoved", x: R(x + (dx * i) / 8), y: R(y + (dy * i) / 8), button: "middle", buttons: 4 });
+			await wait(16);
+		}
+		await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: R(x + dx), y: R(y + dy), button: "middle", buttons: 0, clickCount: 1 });
+		await wait(80);
+	}
+	// The selection's sides dragged in by their handles: 20% to 55% across the image, 25% to 70% down
+	async function selectWithHandles(d) {
+		const img = box(d.image);
+		await dragHandle(d, "w", { x: img.left + img.width * 0.2 });
+		await dragHandle(d, "e", { x: img.left + img.width * 0.55 });
+		await dragHandle(d, "n", { y: img.top + img.height * 0.25 });
+		await dragHandle(d, "s", { y: img.top + img.height * 0.7 });
+	}
+	// Opens the dialog on the image, prepares it, as by drawing a selection, then checks it. prepare
+	// gives false when it could not. Afterwards, cleanup runs, and the dialog is closed if a check
+	// left it open
+	async function runCase(ctx, key, prepare, check, cleanup = async () => {}) {
+		setStatus(`${ctx.suite} · ${ctx.case}`);
+		let d = null;
+		try {
+			await writeImage(key);
+			const before = await pixelsOf(imagePath(key));
+			d = await openCrop(mainWc, leaf, key);
+			if (typeof d === "string") {
+				rec(ctx, "the dialog opens", false, d, "opens");
+				d = null;
+				return;
+			}
+			if ((await prepare(d)) === false) return;
+			await check(d, before);
+		} catch (error) {
+			rec(ctx, "no error", false, String(error?.stack || error), "no error");
+		} finally {
+			await cleanup();
+			if (d) await closeCrop(d.w, d.doc).catch(() => {});
+		}
+	}
+
+	// ---------- the image zoomed, panned, turned and flipped under a selection
+
+	async function viewSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "view";
+		const key = "landscape";
+		const [nw, nh] = shape(key).size;
+		const what = `${nw} × ${nh} pixels`;
+		const identity = (x, y) => [x, y];
+		// The selection covers the part of the image it covered, was, the image turned or flipped as shown
+		function checkSamePart(ctx, d, check, was, { turned = false, flipX = false, flipY = false } = {}) {
+			const img = box(d.image);
+			const sel = box(d.selection);
+			let now = turned ? onTurnedImage(key, sel, img) : onImage(key, sel, img);
+			if (flipX) now = { ...now, left: nw - now.left - now.width };
+			if (flipY) now = { ...now, top: nh - now.top - now.height };
+			rec(ctx, check, sameOnImage(now, was, (turned ? nh : nw) / img.width), onImageText(now), onImageText(was));
+		}
+		const shown = (d) => ({ img: box(d.image), sel: box(d.selection) });
+		try {
+			// Zoomed with the wheel and the slider, and panned: the selection zooms and pans with the image.
+			// It used to stay where it was on the screen, over another part of the image
+			const zoomed = { suite, case: `${key} · a selection, zoomed with the wheel and the slider, panned, then Save`, what };
+			await runCase(zoomed, key, selectWithHandles, async (d, before) => {
+				const r0 = shown(d);
+				const was = onImage(key, r0.sel, r0.img);
+				const out = await zoomOut(d, 3);
+				checkSamePart(zoomed, d, `zoomed out to ${out} with the wheel: the selection covers the same part of the image`, was);
+				const inward = await zoomIn(d, 5);
+				checkSamePart(zoomed, d, `zoomed in to ${inward} with the wheel: the same part`, was);
+				d.el.querySelector(".zoom-slider").focus();
+				for (let i = 0; i < 20; i++) await pressKey(d.w, "ArrowLeft", 37);
+				await frames(2, d.doc.defaultView);
+				checkSamePart(zoomed, d, `zoomed to ${d.el.querySelector(".zoom-value")?.textContent} with the slider, from the keyboard: the same part`, was);
+				const from = box(d.image);
+				await pan(d, 60, 30);
+				const img = box(d.image);
+				const moved = `moved ${R(img.left - from.left)}, ${R(img.top - from.top)}`;
+				rec(zoomed, "the middle button pans the image", near(img.left - from.left, 60, 2) && near(img.top - from.top, 30, 2), moved, "moved 60, 30");
+				checkSamePart(zoomed, d, "panned: the same part", was);
+				const after = await saveFrom(zoomed, d, key);
+				if (after) checkTurnedSave(zoomed, key, { ...r0, before, after }, [nw, nh], identity);
+			});
+
+			// Turned a quarter clockwise: the selection turns with the image, and Save keeps that part, turned
+			const turned = { suite, case: `${key} · a selection, turned a quarter clockwise, then Save`, what };
+			await runCase(turned, key, selectWithHandles, async (d, before) => {
+				const r0 = shown(d);
+				const was = onImage(key, r0.sel, r0.img);
+				await clickTitled(d, "90° clockwise");
+				checkSamePart(turned, d, "turned a quarter clockwise: the selection turns with the image, over the same part", was, { turned: true });
+				const r1 = shown(d);
+				const after = await saveFrom(turned, d, key);
+				if (after) {
+					rec(turned, "Save keeps that part, turned: as high as it was wide", near(after.width, was.height, 2) && near(after.height, was.width, 2), `${after.width} × ${after.height}`, `${R(was.height)} × ${R(was.width)}`);
+					checkTurnedSave(turned, key, { ...r1, before, after }, [nh, nw], (x, y) => [y, nh - 1 - x]);
+				}
+			});
+
+			// Turned and back, flipped either way and back, and turned 30° with the slider and back: Save
+			// keeps the part the selection covered at first
+			const flipped = { suite, case: `${key} · a selection, turned and flipped and back, the slider at 30° and back, then Save`, what };
+			await runCase(flipped, key, selectWithHandles, async (d, before) => {
+				const r0 = shown(d);
+				const was = onImage(key, r0.sel, r0.img);
+				await clickTitled(d, "90° clockwise");
+				await clickTitled(d, "90° counter clockwise");
+				checkSamePart(flipped, d, "turned a quarter and back: the same part", was);
+				await clickTitled(d, "Flip horizontally");
+				checkSamePart(flipped, d, "flipped horizontally: the selection is mirrored with the image, over the same part", was, { flipX: true });
+				await clickTitled(d, "Flip vertically");
+				checkSamePart(flipped, d, "flipped vertically too: the same part", was, { flipX: true, flipY: true });
+				await clickTitled(d, "Flip horizontally");
+				await clickTitled(d, "Flip vertically");
+				checkSamePart(flipped, d, "flipped back both ways: the same part", was);
+				const onScreen = box(d.selection);
+				const angle = await turnBySlider(d, 30);
+				rec(flipped, `turned ${angle} with the rotation slider: the selection stays where it is on the screen`, sameBox(box(d.selection), onScreen, 1), sizeText(box(d.selection)), sizeText(onScreen));
+				await turnBySlider(d, 0);
+				checkSamePart(flipped, d, "the slider back at 0°: the same part", was);
+				const after = await saveFrom(flipped, d, key);
+				if (after) checkTurnedSave(flipped, key, { ...r0, before, after }, [nw, nh], identity);
+			});
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	// ---------- the window resized
 
 	async function windowSuite() {
@@ -1384,14 +1544,6 @@
 		const key = "landscape";
 		const [nw, nh] = shape(key).size;
 		const what = `${nw} × ${nh} pixels`;
-		// Where a box is on the image, in the image's pixels
-		const onImage = (sel, img) => {
-			const k = nw / img.width;
-			return { left: (sel.left - img.left) * k, top: (sel.top - img.top) * k, width: sel.width * k, height: sel.height * k };
-		};
-		const onImageText = (b) => `${R(b.left)}, ${R(b.top)}, ${R(b.width)} × ${R(b.height)}`;
-		// To a pixel and a half on screen, in the image's pixels
-		const sameOnImage = (a, b, img) => ["left", "top", "width", "height"].every((side) => Math.abs(a[side] - b[side]) <= (1.5 * nw) / img.width);
 		const size = { width: window.innerWidth, height: window.innerHeight };
 		// The window seven tenths as wide and as high, as Obsidian lays it out, or back to its size
 		async function narrower(d) {
@@ -1404,45 +1556,7 @@
 			await wait(600);
 			if (d) await frames(2, d.doc.defaultView);
 		}
-		// The middle button dragged across the crop area pans the image
-		async function pan(d, dx, dy) {
-			const a = box(d.area);
-			const x = R(a.left + a.width / 2);
-			const y = R(a.top + a.height / 2);
-			await mouseMove(d.w, x, y);
-			await wait(40);
-			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "middle", buttons: 4, clickCount: 1 });
-			for (let i = 1; i <= 8; i++) {
-				await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseMoved", x: R(x + (dx * i) / 8), y: R(y + (dy * i) / 8), button: "middle", buttons: 4 });
-				await wait(16);
-			}
-			await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: R(x + dx), y: R(y + dy), button: "middle", buttons: 0, clickCount: 1 });
-			await wait(80);
-		}
-		// Opens the dialog, prepares it, as by drawing a selection, then checks it. prepare gives false
-		// when it could not. The dialog is closed afterwards, if a check left it open, and the window
-		// put back to its size
-		async function run(ctx, prepare, check) {
-			setStatus(`${suite} · ${ctx.case}`);
-			let d = null;
-			try {
-				await writeImage(key);
-				const before = await pixelsOf(imagePath(key));
-				d = await openCrop(mainWc, leaf, key);
-				if (typeof d === "string") {
-					rec(ctx, "the dialog opens", false, d, "opens");
-					d = null;
-					return;
-				}
-				if ((await prepare(d)) === false) return;
-				await check(d, before);
-			} catch (error) {
-				rec(ctx, "no error", false, String(error?.stack || error), "no error");
-			} finally {
-				await back(null);
-				if (d) await closeCrop(d.w, d.doc).catch(() => {});
-			}
-		}
+		const run = (ctx, prepare, check) => runCase(ctx, key, prepare, check, () => back(null));
 		// The window narrower: the image is shown smaller, and the selection covers what it covered.
 		// Gives the image and the selection as they were
 		async function checkNarrower(ctx, d) {
@@ -1450,9 +1564,9 @@
 			await narrower(d);
 			const img = box(d.image);
 			rec(ctx, "the window narrower: the image is shown smaller", img.width < was.img.width - 20, `${R(was.img.width)} → ${R(img.width)} px wide`, "smaller");
-			const before = onImage(was.sel, was.img);
-			const now = onImage(box(d.selection), img);
-			rec(ctx, "the selection covers the same part of the image", sameOnImage(now, before, img), onImageText(now), onImageText(before));
+			const before = onImage(key, was.sel, was.img);
+			const now = onImage(key, box(d.selection), img);
+			rec(ctx, "the selection covers the same part of the image", sameOnImage(now, before, nw / img.width), onImageText(now), onImageText(before));
 			return was;
 		}
 
@@ -1468,14 +1582,7 @@
 
 			// Its sides dragged in, then Save in the narrower window: the part the selection had covered
 			const drawn = { suite, case: `${key} · a selection, the window narrower, then Save`, what };
-			await run(drawn, async (d) => {
-				const img = box(d.image);
-				await dragHandle(d, "w", { x: img.left + img.width * 0.2 });
-				await dragHandle(d, "e", { x: img.left + img.width * 0.55 });
-				await dragHandle(d, "n", { y: img.top + img.height * 0.25 });
-				await dragHandle(d, "s", { y: img.top + img.height * 0.7 });
-				return true;
-			}, async (d, before) => {
+			await run(drawn, selectWithHandles, async (d, before) => {
 				const was = await checkNarrower(drawn, d);
 				const after = await saveFrom(drawn, d, key);
 				if (after) checkTurnedSave(drawn, key, { ...was, before, after }, [nw, nh], (x, y) => [x, y]);
@@ -1499,9 +1606,9 @@
 				await back(d);
 				const img = box(d.image);
 				rec(zoomed, "the window back: the image is shown as it was", sameBox(img, was.img, 1.5), sizeText(img), sizeText(was.img));
-				const now = onImage(box(d.selection), img);
-				const then = onImage(was.sel, was.img);
-				rec(zoomed, "the window back: the selection is where it was on the image", sameOnImage(now, then, img), onImageText(now), onImageText(then));
+				const now = onImage(key, box(d.selection), img);
+				const then = onImage(key, was.sel, was.img);
+				rec(zoomed, "the window back: the selection is where it was on the image", sameOnImage(now, then, nw / img.width), onImageText(now), onImageText(then));
 				const after = await saveFrom(zoomed, d, key);
 				if (after) checkTurnedSave(zoomed, key, { ...was, before, after }, [nw, nh], (x, y) => [x, y]);
 			});
@@ -1650,7 +1757,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
