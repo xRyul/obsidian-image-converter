@@ -78,6 +78,8 @@ export class Modal {
   constructor(app: App) {
     this.app = app;
     this.scope = new Scope();
+    // As Obsidian's: Escape on the modal's own scope closes it
+    this.scope.register([], 'Escape', () => this.close());
     this.modalEl = document.createElement('div');
     this.containerEl = document.createElement('div');
     this.titleEl = document.createElement('div');

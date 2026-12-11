@@ -113,6 +113,7 @@ export class Crop extends Modal {
 	private perspectivePreviewOn = false;
 	private imageBaked = false;
 	private perspectiveScope: Scope | null = null;
+	private escapeScope: Scope | null = null;
 
 	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode, private options: CropOptions = {}) {
 		super(app);
@@ -363,15 +364,15 @@ export class Crop extends Modal {
 		// Add image controls (rotation and zoom)
 		this.createImageControls(modalHeader);
 
-        // Early Escape key handler so reset works even before image load completes
-        this.componentContainer.registerDomEvent(this.modalEl.ownerDocument, 'keydown', (e: KeyboardEvent) => {
-            // In perspective mode Escape is taken by perspectiveScope.
-            if (e.key === 'Escape' && !this.perspectiveMode) {
-                this.resetSelection();
-                // keep modal open; prevent default close behavior
-                e.stopPropagation();
-            }
-        });
+		// Obsidian's own Escape, on the modal's scope, closes the dialog before any DOM listener runs,
+		// throwing the selection away. A scope of our own on top of it takes Escape first, from the
+		// start, before the image has loaded too. In perspective mode, perspectiveScope takes it
+		this.escapeScope = new Scope(this.scope);
+		this.escapeScope.register([], 'Escape', () => {
+			this.onEscape();
+			return false;
+		});
+		this.app.keymap.pushScope(this.escapeScope);
 
         try {
             await this.loadImage();
@@ -950,6 +951,25 @@ export class Crop extends Modal {
         this.selectionArea.setCssStyles(styles);
     }
 
+	/**
+	 * Escape, outside perspective mode: as Reset, it selects the whole image again and undoes the
+	 * pan, and the dialog stays open. With nothing of those to undo, it closes the dialog, as Cancel.
+	 */
+	private onEscape() {
+		if (!this.originalImage?.naturalWidth) {
+			this.close();
+			return;
+		}
+		const { style } = this.selectionArea;
+		const shown = () => [style.display, style.left, style.top, style.width, style.height].join();
+		const before = shown();
+		const panned = this.currentPanX !== 0 || this.currentPanY !== 0;
+		this.resetSelection();
+		if (!panned && shown() === before) {
+			this.close();
+		}
+	}
+
 	/** Selects the whole image again, and undoes the pan. */
 	private resetSelection() {
 		this.isDrawing = false;
@@ -1489,6 +1509,10 @@ export class Crop extends Modal {
 		if (this.perspectiveScope) {
 			this.app.keymap.popScope(this.perspectiveScope);
 			this.perspectiveScope = null;
+		}
+		if (this.escapeScope) {
+			this.app.keymap.popScope(this.escapeScope);
+			this.escapeScope = null;
 		}
 
 		// Clean up URLs

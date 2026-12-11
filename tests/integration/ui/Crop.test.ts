@@ -28,6 +28,12 @@ function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?
   return { crop, app };
 }
 
+// Escape as Obsidian's keymap gives it: to the scope on top of its stack, before any DOM listener.
+// The modal's own scope, under it, closes the modal on Escape, as Obsidian's does
+function pressEscape(app: any) {
+  app.keymap.activeScope.handle(new KeyboardEvent('keydown', { key: 'Escape' }));
+}
+
 describe('Crop integration behaviors (21.1–21.14)', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
 
@@ -448,7 +454,8 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
   });
 
   it('21.10 Reset/escape: Given selection exists, When Escape is pressed, Then the whole image is selected again and modal remains open', async () => {
-    const { crop } = openCropWithImage();
+    const { crop, app } = openCropWithImage();
+    const close = vi.spyOn(crop, 'close');
     // Do not await onOpen; allow image load microtask to resolve
     crop.onOpen();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -470,15 +477,33 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     expect(selection.style.display).not.toBe('none'); // shown (Crop checks display !== 'none')
     expect(selection.style.width).toBe('120px');
 
-    // trigger reset via Escape key (matches onOpen handler)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    pressEscape(app);
 
-    // the whole image selected again
+    // the whole image selected again, and the dialog still open
     expect(selection.style.display).not.toBe('none');
     expect([selection.style.left, selection.style.top, selection.style.width, selection.style.height]).toEqual(['0px', '0px', '600px', '400px']);
     expect(selection.classList.contains('is-whole-image')).toBe(true);
-    // modal still present
-    expect(root.querySelector('.crop-container')).toBeTruthy();
+    expect(close).not.toHaveBeenCalled();
+
+    // With nothing left to undo, Escape closes the dialog, as Cancel
+    pressEscape(app);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape before the image has loaded closes the dialog', async () => {
+    const { crop, app } = openCropWithImage();
+    const close = vi.spyOn(crop, 'close');
+    crop.onOpen();
+    pressEscape(app);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('Closing the dialog takes its Escape scope off the keymap', async () => {
+    const { crop, app } = openCropWithImage();
+    crop.onOpen();
+    expect((app as any).keymap.stack).toHaveLength(1);
+    crop.onClose();
+    expect((app as any).keymap.stack).toHaveLength(0);
   });
 
   it('21.11 MMB panning: Given image loaded, When middle mouse button pressed and dragged, Then image pans via translate transform', async () => {
@@ -535,7 +560,8 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
 
   it('21.13 Pan reset on ESC/Reset: Given pan applied and selection exists, When Escape pressed, Then pan resets to 0,0', async () => {
     // Arrange
-    const { crop } = openCropWithImage();
+    const { crop, app } = openCropWithImage();
+    const close = vi.spyOn(crop, 'close');
     crop.onOpen();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -545,6 +571,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
 
     setRect(cropContainer, { left: 0, top: 0, width: 600, height: 400 });
     setRect(originalImg, { left: 0, top: 0, width: 600, height: 400 });
+    Object.defineProperty(originalImg, 'naturalWidth', { value: 600, configurable: true });
 
     // Pan via MMB
     originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 1, clientX: 200, clientY: 200, bubbles: true }));
@@ -560,12 +587,13 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     cropContainer.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
 
     // Act - press Escape
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    pressEscape(app);
 
-    // Assert - pan reset
+    // Assert - pan reset, and the dialog still open
     expect((crop as any).currentPanX).toBe(0);
     expect((crop as any).currentPanY).toBe(0);
     expect(originalImg.style.transform).not.toContain('translate');
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('21.14 Panning stops on mouseleave: Given panning in progress, When mouse leaves container, Then panning stops', async () => {
@@ -1278,12 +1306,13 @@ describe('Crop perspective correction', () => {
     // listener; the modal's own scope would close it on Escape.
     const keymap = (app as any).keymap;
     const closeSpy = vi.spyOn(crop, 'close');
-    (crop as any).scope.register([], 'Escape', () => crop.close());
-    keymap.activeScope.handle(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(keymap.stack).toHaveLength(2);
+    pressEscape(app);
 
     expect(closeSpy).not.toHaveBeenCalled();
     expect((crop as any).perspectiveMode).toBe(false);
-    expect(keymap.stack).toHaveLength(0);
+    // The dialog's own Escape scope stays, for Escape outside perspective mode
+    expect(keymap.stack).toHaveLength(1);
     expect(root.querySelector('.perspective-overlay')).toBeNull();
     expect(originalImg.style.transform).not.toContain('matrix3d');
   });
@@ -1291,7 +1320,7 @@ describe('Crop perspective correction', () => {
   it('Closing the modal from perspective mode removes its Escape scope', async () => {
     const { crop, app, button } = await openPerspectiveReady();
     button.click();
-    expect((app as any).keymap.stack).toHaveLength(1);
+    expect((app as any).keymap.stack).toHaveLength(2);
 
     crop.onClose();
 
@@ -1299,7 +1328,8 @@ describe('Crop perspective correction', () => {
   });
 
   it('Reset after Apply restores the original image, Escape does not', async () => {
-    const { crop, button, originalImg } = await openPerspectiveReady();
+    const { crop, app, button, originalImg } = await openPerspectiveReady();
+    const close = vi.spyOn(crop, 'close');
     const restore = stubCanvas();
     try {
       button.click();
@@ -1309,8 +1339,10 @@ describe('Crop perspective correction', () => {
       await applyPromise;
       expect((crop as any).imageBaked).toBe(true);
 
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      // The whole warped image is selected, so Escape has nothing to undo: it closes the dialog, as Cancel
+      pressEscape(app);
       expect((crop as any).imageBaked).toBe(true);
+      expect(close).toHaveBeenCalledTimes(1);
 
       // The Reset button's listener is attached once the image loads;
       // call its handler directly.
