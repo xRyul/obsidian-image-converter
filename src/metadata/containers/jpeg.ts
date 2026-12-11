@@ -10,6 +10,7 @@ const MARKER_SOS = 0xda;
 const MARKER_APP0 = 0xe0;
 const MARKER_APP1 = 0xe1;
 const MARKER_TEM = 0x01;
+const MARKER_DQT = 0xdb;
 
 /**
  * The 16-bit APP1 length (65535) minus the length field itself (2 bytes) and
@@ -100,6 +101,42 @@ function rebuild(bytes: Uint8Array, exif: Uint8Array | null): Uint8Array {
     }
 
     throw new Error("JPEG has no start-of-scan segment");
+}
+
+/**
+ * Reads the quantisation tables of a JPEG's DQT segments, before its first
+ * scan, which set how much detail it keeps: the higher the values, the less.
+ * @returns Each table's 64 values, as stored (in zigzag order), by its id
+ *          (0 to 3). Empty if the file has none.
+ */
+export function readQuantTables(bytes: Uint8Array): Map<number, number[]> {
+    const tables = new Map<number, number[]>();
+    if (!matches(bytes)) {
+        return tables;
+    }
+    for (const segment of walkSegments(bytes)) {
+        if (segment.marker !== MARKER_DQT) {
+            continue;
+        }
+        // One or more tables: precision (high 4 bits: 0 for 8-bit values,
+        // 1 for 16-bit) and id (low 4 bits) in one byte, then 64 values.
+        let offset = segment.payloadStart;
+        while (offset < segment.end) {
+            const valueSize = (bytes[offset] >> 4) === 0 ? 1 : 2;
+            const id = bytes[offset] & 0x0f;
+            const end = offset + 1 + 64 * valueSize;
+            if (end > segment.end) {
+                break;
+            }
+            const values: number[] = [];
+            for (let at = offset + 1; at < end; at += valueSize) {
+                values.push(valueSize === 1 ? bytes[at] : (bytes[at] << 8) | bytes[at + 1]);
+            }
+            tables.set(id, values);
+            offset = end;
+        }
+    }
+    return tables;
 }
 
 /**

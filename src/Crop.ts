@@ -1,5 +1,5 @@
 import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
-import { transformCanvas } from './utils/canvasTransform';
+import { transformCanvas, turnedSize } from './utils/canvasTransform';
 import { ResizeHandle, SelectionBox, boxThrough, followLayout, layoutScale, resizeSelection } from './utils/cropSelection';
 import {
 	Mat3,
@@ -19,6 +19,7 @@ import {
 import { transferMetadata } from './metadata/transferMetadata';
 import { MetadataMode } from './metadata/types';
 import { refreshImageInView } from './utils/refreshImageInView';
+import { saveQuality } from './utils/saveQuality';
 
 
 /** A format Crop/rotate/flip saves an image in: always the image's own. */
@@ -1558,6 +1559,21 @@ export class Crop extends Modal {
 			if (!format) {
 				throw new Error(`Crop/rotate/flip cannot save .${this.imageFile.extension} images`);
 			}
+
+			// What the selection keeps, in pixels of the image turned and flipped as shown. The selection
+			// around the whole image, untouched, keeps the whole image: null
+			const turned = turnedSize(this.originalImage.naturalWidth, this.originalImage.naturalHeight, this.currentRotation);
+			const drawn = !this.selectionIsWholeImage && this.selectionArea.style.display !== 'none' && this.selectionArea.offsetWidth;
+			const crop = drawn ? this.selectionInCanvas(turned.width, turned.height) : null;
+			const keepsWholeImage = !crop
+				|| (crop.left === 0 && crop.top === 0 && crop.width === turned.width && crop.height === turned.height);
+			// Nothing changed: saving the image again would only cost it quality, or make it bigger
+			if (keepsWholeImage && this.showsImageAsStored()) {
+				new Notice('Nothing to save: the image is unchanged');
+				this.close();
+				return;
+			}
+
 			const originalCanvas = createEl('canvas');
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
@@ -1581,9 +1597,7 @@ export class Crop extends Modal {
 				throw new Error('Could not get canvas context for cropping');
 			}
 	
-			// The selection around the whole image, untouched, keeps the whole image
-			if (!this.selectionIsWholeImage && this.selectionArea.style.display !== 'none' && this.selectionArea.offsetWidth) {
-				const crop = this.selectionInCanvas(rotatedCanvas.width, rotatedCanvas.height);
+			if (crop) {
 				finalCanvas.width = crop.width;
 				finalCanvas.height = crop.height;
 
@@ -1622,6 +1636,19 @@ export class Crop extends Modal {
 	}
 
 	/**
+	 * Whether the image is shown as its file stores it: not turned, flipped or
+	 * warped. Turned 180° and flipped both ways is as stored too.
+	 */
+	private showsImageAsStored() {
+		if (this.imageBaked) {
+			return false;
+		}
+		const turn = ((this.currentRotation % 360) + 360) % 360;
+		return (turn === 0 && !this.isFlippedX && !this.isFlippedY)
+			|| (turn === 180 && this.isFlippedX && this.isFlippedY);
+	}
+
+	/**
 	 * Encodes the saved image in the format of the image's file.
 	 * @throws If it cannot be made in that format: a canvas makes PNG of a
 	 *         type it cannot write, and the image must not be saved as that.
@@ -1639,7 +1666,8 @@ export class Crop extends Modal {
 			return avif;
 		}
 
-		const quality = format === 'png' ? 1 : 0.92;
+		// About the quality the image was saved at, and lossless if it was
+		const quality = saveQuality(format, new Uint8Array(this.originalArrayBuffer ?? new ArrayBuffer(0)));
 		const blob = await this.canvasBlob(canvas, `image/${format}`, quality);
 		if (blob.type !== `image/${format}`) {
 			throw new Error(`Could not make a ${format.toUpperCase()} image`);

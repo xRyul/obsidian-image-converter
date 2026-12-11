@@ -4,6 +4,7 @@ import { Notice } from 'obsidian';
 import { Crop, CropOptions } from '../../../src/Crop';
 import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
+import { buildJpegWithTables, buildWebpLossless, buildWebpLossy, libjpegTables } from '../../factories/containers';
 
 function setRect(el: Element, rect: Partial<DOMRect>) {
   (el as any).getBoundingClientRect = () => ({
@@ -29,8 +30,7 @@ function setImageBoxes(originalImg: HTMLImageElement, layout: Partial<DOMRect>, 
   (originalImg as any).getBoundingClientRect = () => (originalImg.classList.contains('is-measured') ? laidOut() : onScreen());
 }
 
-function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?: string; options?: CropOptions } = {}) {
-  const bytes = new ArrayBuffer(bytesLen);
+function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options, bytes = new ArrayBuffer(bytesLen) }: { name?: string; options?: CropOptions; bytes?: ArrayBuffer } = {}) {
   const files = [fakeTFile({ path: `imgs/${name}`, name, extension: name.split('.').pop() })];
   const vault = fakeVault({ files, binaryContents: new Map([[files[0].path, bytes]]) });
   const app = fakeApp({ vault });
@@ -298,7 +298,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     }
   }, 20000);
 
-  it('21.7 Zoom: Given wheel zoom, When zooming, Then UI updates and image transform includes scale, and Save still succeeds', async () => {
+  it('21.7 Zoom: Given wheel zoom, When zooming, Then UI updates and image transform includes scale, and Save writes nothing, a zoom changing only the view', async () => {
     // Arrange
     const { crop, app } = openCropWithImage();
     crop.onOpen();
@@ -343,7 +343,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
 
     try {
       await (crop as any).saveImage();
-      expect((app.vault as any).modifyBinary).toHaveBeenCalled();
+      expect((app.vault as any).modifyBinary).not.toHaveBeenCalled();
     } finally {
       (HTMLCanvasElement.prototype as any).toBlob = realToBlob;
       (HTMLCanvasElement.prototype as any).getContext = realGetContext;
@@ -362,6 +362,10 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
 
     setRect(container, { left: 0, top: 0, width: 600, height: 400 });
     setRect(originalImg, { left: 0, top: 0, width: 600, height: 400 });
+    // 600 x 400 pixels, laid out at 1:1
+    for (const [property, value] of [['naturalWidth', 600], ['naturalHeight', 400], ['offsetWidth', 600], ['offsetHeight', 400]] as const) {
+      Object.defineProperty(originalImg, property, { value, configurable: true });
+    }
 
     // Simulate underlying image load to let onOpen() register listeners
     originalImg.dispatchEvent(new Event('load'));
@@ -371,6 +375,10 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     originalImg.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, clientY: 100, bubbles: true }));
     container.dispatchEvent(new MouseEvent('mousemove', { clientX: 200, clientY: 200, bubbles: true }));
     container.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    // happy-dom does no layout: the drawn selection's box on screen
+    const selection = root.querySelector('.selection-area') as HTMLDivElement;
+    setRect(selection, { left: 100, top: 100, width: 100, height: 100 });
+    Object.defineProperty(selection, 'offsetWidth', { value: 100, configurable: true });
 
     const spy = (app.vault as any).modifyBinary as any;
 
@@ -404,7 +412,7 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     expect(spy).toHaveBeenCalled();
   }, 20000);
 
-  it('21.9 No selection: full image saved without cropping', async () => {
+  it('21.9 Nothing changed: Given the selection untouched and the image not turned or flipped, When Save is clicked, Then nothing is written and the dialog closes', async () => {
     const { crop, app } = openCropWithImage();
     crop.onOpen();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -439,6 +447,9 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
       } as any;
     };
 
+    const closeSpy = vi.spyOn(crop, 'close');
+    const noticesBefore = Notice.instances.length;
+
     // Directly invoke save to avoid UI wiring races
     await (crop as any).saveImage();
 
@@ -446,7 +457,9 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     (HTMLCanvasElement.prototype as any).toBlob = realToBlob;
     (HTMLCanvasElement.prototype as any).getContext = realGetContext;
 
-    expect(spy).toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(Notice.instances.slice(noticesBefore).map((notice) => notice.message)).toEqual(['Nothing to save: the image is unchanged']);
   });
 
   it('21.10 Cancel: Given modal open, When Cancel is clicked, Then it closes without writing', async () => {
@@ -1064,8 +1077,8 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
   });
 
-  it('The selection starts around the whole image, with its handles, and Save then keeps the whole image', async () => {
-    const { crop, originalImg, selection } = await openTallImage();
+  it('The selection starts around the whole image, with its handles, and Save with it untouched writes nothing', async () => {
+    const { crop, app, originalImg, selection } = await openTallImage();
     expect(selection.style.display).toBe('none');
     await loaded(originalImg);
 
@@ -1074,8 +1087,75 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(selection.querySelectorAll('.resize-handle').length).toBe(8);
     expect(selection.classList.contains('is-whole-image')).toBe(true);
 
+    expect(await savesNothing(crop, app)).toBe(true);
+  });
+
+  // Saves, and gives whether Save wrote nothing and closed the dialog, saying so
+  async function savesNothing(crop: Crop, app: any) {
+    const closeSpy = vi.spyOn(crop, 'close');
+    const noticesBefore = Notice.instances.length;
+    await (crop as any).saveImage();
+    const notices = Notice.instances.slice(noticesBefore).map((notice) => notice.message);
+    return !app.vault.modifyBinary.mock.calls.length && closeSpy.mock.calls.length === 1
+      && notices.length === 1 && notices[0] === 'Nothing to save: the image is unchanged';
+  }
+
+  const click = (root: HTMLElement, title: string) => (root.querySelector(`button[title="${title}"]`) as HTMLButtonElement).click();
+
+  it('Turned and back, flipped twice, zoomed and panned, Save writes nothing: the image is as stored', async () => {
+    const { crop, app, root, container, originalImg } = await openTallImage();
+    await loaded(originalImg);
+
+    click(root, '90° clockwise');
+    click(root, '90° counter clockwise');
+    click(root, 'Flip horizontally');
+    click(root, 'Flip horizontally');
+    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
+    originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 1, clientX: 200, clientY: 200, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 240, clientY: 220, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mouseup', { button: 1, bubbles: true }));
+    expect(originalImg.style.transform).toContain('translate(40px, 20px)');
+
+    expect(await savesNothing(crop, app)).toBe(true);
+  });
+
+  it('Turned 180° and flipped both ways, which shows the image as stored, Save writes nothing', async () => {
+    const { crop, app, root, originalImg } = await openTallImage();
+    await loaded(originalImg);
+
+    click(root, '90° clockwise');
+    click(root, '90° clockwise');
+    click(root, 'Flip horizontally');
+    click(root, 'Flip vertically');
+
+    expect(await savesNothing(crop, app)).toBe(true);
+  });
+
+  it('A selection drawn around exactly the whole image, Save writes nothing', async () => {
+    const { crop, app, container, originalImg, selection } = await openTallImage();
+    await loaded(originalImg);
+
+    // Started and ended near its corners, it snaps to them
+    selection.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 403, clientY: 3, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mousemove', { clientX: 597, clientY: 497, bubbles: true }));
+    container.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+    expect(boxOf(selection)).toEqual(WHOLE_TALL);
+    expect(selection.classList.contains('is-whole-image')).toBe(false);
+    setRect(selection, WHOLE_TALL);
+    Object.defineProperty(selection, 'offsetWidth', { value: WHOLE_TALL.width, configurable: true });
+
+    expect(await savesNothing(crop, app)).toBe(true);
+  });
+
+  it('Flipped, with the selection untouched, Save writes the whole image', async () => {
+    const { crop, app, root, originalImg, selection } = await openTallImage();
+    await loaded(originalImg);
+
+    click(root, 'Flip horizontally');
     const saved = await saveRecording(crop, selection, WHOLE_TALL);
+
     expect(saved).toMatchObject({ width: 200, height: 500, x: 0, y: 0, fills: 0 });
+    expect((app.vault as any).modifyBinary).toHaveBeenCalledTimes(1);
   });
 
   it('A drag inside the selection around the whole image draws a new one, which then moves', async () => {
@@ -1346,17 +1426,23 @@ describe('Crop saves an image in its own format, or not at all', () => {
   const AVIF_BYTES = new Uint8Array([0, 0, 0, 28, ...ascii('ftypavif'), 0, 0, 0, 0]);
   const PNG_BYTES = new Uint8Array([0x89, ...ascii('PNG'), 13, 10, 26, 10]);
 
-  /** Saves the image of this name. `canvasType` is the type the canvas makes, whatever is asked of it. */
-  async function save(name: string, { options, canvasType }: { options?: CropOptions; canvasType?: string } = {}) {
-    const { crop, app } = openCropWithImage(32, { name, options });
+  /**
+   * Saves the image of this name, flipped, so there is something to save. `canvasType` is the type the
+   * canvas makes, whatever is asked of it. `bytes`, the file's.
+   */
+  async function save(name: string, { options, canvasType, bytes }: { options?: CropOptions; canvasType?: string; bytes?: Uint8Array } = {}) {
+    const { crop, app } = openCropWithImage(32, { name, options, bytes: bytes?.slice().buffer });
     crop.onOpen();
     await new Promise((resolve) => setTimeout(resolve, 0));
+    (crop.contentEl.querySelector('button[title="Flip horizontally"]') as HTMLButtonElement).click();
 
     const asked: string[] = [];
+    const qualities: number[] = [];
     const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
     const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
-    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type: string) {
+    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type: string, quality: number) {
       asked.push(type);
+      qualities.push(quality);
       const made = canvasType ?? type;
       cb(new Blob([made === 'image/png' ? PNG_BYTES : new Uint8Array([1, 2, 3, 4])], { type: made }));
     };
@@ -1371,7 +1457,7 @@ describe('Crop saves an image in its own format, or not at all', () => {
     const logged = String(errorSpy.mock.calls[0]?.[1] ?? '');
     errorSpy.mockRestore();
     const [call] = (app.vault as any).modifyBinary.mock.calls;
-    return { written: call ? new Uint8Array(call[1]) : null, asked, logged };
+    return { written: call ? new Uint8Array(call[1]) : null, asked, qualities, logged };
   }
 
   it.each([
@@ -1383,6 +1469,20 @@ describe('Crop saves an image in its own format, or not at all', () => {
     const { written, asked } = await save(name);
 
     expect(asked).toEqual([type]);
+    expect(written).not.toBeNull();
+  });
+
+  it.each([
+    ['a JPEG saved at 60', 0.6, 'pic.jpg', buildJpegWithTables(libjpegTables(60))],
+    ['a JPEG saved at 97', 0.97, 'pic.jpg', buildJpegWithTables(libjpegTables(97))],
+    ['a JPEG whose bytes give no quality', 0.92, 'pic.jpg', undefined],
+    ['a lossless WebP', 1, 'pic.webp', buildWebpLossless()],
+    ['a lossy WebP', 0.92, 'pic.webp', buildWebpLossy()],
+    ['a PNG', 1, 'pic.png', undefined],
+  ])('Given %s, When saved, Then it is written at quality %s, its own', async (_what, quality, name, bytes) => {
+    const { written, qualities } = await save(name, { bytes });
+
+    expect(qualities).toEqual([quality]);
     expect(written).not.toBeNull();
   });
 

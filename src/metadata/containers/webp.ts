@@ -165,6 +165,18 @@ export function removeExif(bytes: Uint8Array): Uint8Array {
 }
 
 /**
+ * True when a WebP's image is lossless: VP8L image data, and no lossy VP8.
+ * An animation keeps its frames in ANMF chunks, so it is not.
+ */
+export function isLossless(bytes: Uint8Array): boolean {
+    if (!matches(bytes)) {
+        return false;
+    }
+    const types = parseChunks(bytes).chunks.map((chunk) => chunk.type);
+    return types.includes(CHUNK_VP8L) && !types.includes(CHUNK_VP8);
+}
+
+/**
  * Reads the canvas size from the VP8X chunk or the image data of a WebP.
  * @returns The dimensions, or null if no chunk gives a size.
  */

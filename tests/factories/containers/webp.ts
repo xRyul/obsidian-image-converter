@@ -50,21 +50,28 @@ export function buildWebpLossless(
   const width = options.width ?? 100;
   const height = options.height ?? 80;
 
+  return riff([riffChunk('VP8L', vp8lPayload(width, height, options.alpha ?? false))]);
+}
+
+/** A lossless header: the signature, then the size and the alpha bit. */
+function vp8lPayload(width: number, height: number, alpha: boolean): Uint8Array {
   const payload = new Uint8Array(16);
   payload[0] = 0x2f; // VP8L signature
 
   const bits = ((width - 1) & 0x3fff)
     | (((height - 1) & 0x3fff) << 14)
-    | ((options.alpha ? 1 : 0) << 28);
+    | ((alpha ? 1 : 0) << 28);
   new DataView(payload.buffer).setUint32(1, bits >>> 0, true);
 
-  return riff([riffChunk('VP8L', payload)]);
+  return payload;
 }
 
 /**
  * Extended WebP that already has a VP8X chunk. The ICCP, EXIF and XMP chunks
  * are optional. If `animated` is true, the image is one ANMF frame after an
- * ANIM chunk, and not a `VP8 ` chunk at the top level.
+ * ANIM chunk, and not a `VP8 ` chunk at the top level. If `lossless` is true,
+ * the image is a `VP8L` chunk; if not and `alpha` is true, an `ALPH` chunk
+ * comes before the `VP8 ` one, as lossy WebP keeps its transparency.
  */
 export function buildWebpExtended(
   options: {
@@ -75,6 +82,7 @@ export function buildWebpExtended(
     iccp?: Uint8Array;
     xmp?: Uint8Array;
     animated?: boolean;
+    lossless?: boolean;
   } = {}
 ): Uint8Array {
   const width = options.width ?? 100;
@@ -95,7 +103,9 @@ export function buildWebpExtended(
     body.push(riffChunk('ICCP', options.iccp));
   }
 
-  const image = riffChunk('VP8 ', vp8Payload(width, height));
+  const image = options.lossless
+    ? riffChunk('VP8L', vp8lPayload(width, height, options.alpha ?? false))
+    : riffChunk('VP8 ', vp8Payload(width, height));
 
   if (options.animated) {
     // ANIM: background colour (4 bytes) and loop count (2 bytes).
@@ -109,6 +119,9 @@ export function buildWebpExtended(
     frame.set(image, 16);
     body.push(riffChunk('ANMF', frame));
   } else {
+    if (options.alpha && !options.lossless) {
+      body.push(riffChunk('ALPH', new Uint8Array([0, 0, 0, 0])));
+    }
     body.push(image);
   }
 

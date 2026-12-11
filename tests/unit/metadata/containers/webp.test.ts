@@ -185,3 +185,17 @@ describe('WebP container', () => {
     });
   }
 });
+
+describe('WebP lossless or lossy', () => {
+  it.each([
+    ['a simple lossless WebP', buildWebpLossless(), true],
+    ['a lossless WebP with transparency', buildWebpLossless({ alpha: true }), true],
+    ['an extended lossless WebP, with EXIF', buildWebpExtended({ lossless: true, exif: exifBlockFrom({ make: 'Cam' }) }), true],
+    ['a simple lossy WebP', buildWebpLossy(), false],
+    ['an extended lossy WebP with transparency, its ALPH chunk first', buildWebpExtended({ alpha: true }), false],
+    ['an animation, its frames in ANMF chunks', buildWebpExtended({ animated: true }), false],
+    ['bytes that are not a WebP', new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), false],
+  ])('Given %s, When asked, Then lossless is %s', (_what, bytes, lossless) => {
+    expect(webp.isLossless(bytes)).toBe(lossless);
+  });
+});
