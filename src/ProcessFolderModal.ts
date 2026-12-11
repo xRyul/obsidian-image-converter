@@ -15,6 +15,7 @@ import ImageConverterPlugin from './main';
 import { BatchImageProcessor } from './BatchImageProcessor';
 import { CanvasData } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
+import { renderBatchWindowHeader } from './utils/batchWindowHeader';
 import { extensionMatchesFormat } from './utils/imageExtension';
 
 enum ImageSource {
@@ -97,9 +98,11 @@ export class ProcessFolderModal extends Modal {
     // --- UI Creation Methods ---
 
     private async createUI(contentEl: HTMLElement) {
-        this.createHeader(contentEl);
-        // --- Warning Message ---
-        this.createWarningMessage(contentEl);
+        renderBatchWindowHeader(contentEl, {
+            title: "Convert, compress and resize",
+            subtitle: `all images in: /${this.folderPath.split("/").pop() || this.folderPath}`,
+            warning: "⚠️ This will modify all images in the selected folder and subfolders (if recursive is enabled). Please ensure you have backups.",
+        });
 
 
         // --- Image Counts ---
@@ -138,28 +141,6 @@ export class ProcessFolderModal extends Modal {
 
         this.createProcessButton(settingsContainer);
 
-    }
-
-    private createHeader(contentEl: HTMLElement) {
-        const folderName = this.folderPath.split("/").pop() || this.folderPath;
-        const headerContainer = contentEl.createDiv({ cls: "modal-header" });
-
-        // Main title
-        headerContainer.createEl("h2", { text: "Convert, compress and resize" });
-
-        // Subtitle
-        headerContainer.createEl("h6", {
-            text: `all images in: /${folderName}`,
-            cls: "modal-subtitle", // Add a class for styling
-        });
-    }
-
-    // --- Warning Message ---
-    private createWarningMessage(contentEl: HTMLElement) {
-        contentEl.createEl("p", {
-            cls: "modal-warning",
-            text: "⚠️ This will modify all images in the selected folder and subfolders (if recursive is enabled). Please ensure you have backups.",
-        });
     }
 
     // --- Image Counts Display ---

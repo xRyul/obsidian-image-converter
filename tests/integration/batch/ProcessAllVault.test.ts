@@ -305,7 +305,7 @@ describe('ProcessAllVaultModal UI basics (Phase 7: 10.1–10.7 subset)', () => {
     const modal = new ProcessAllVaultModal(app as any, plugin as any, processor);
     await modal.onOpen();
 
-    const warning = ((modal as any).contentEl.querySelector('.modal-warning') as HTMLElement).textContent || '';
+    const warning = ((modal as any).contentEl.querySelector('.image-converter-batch-warning') as HTMLElement).textContent || '';
     expect(warning).toContain('This will modify all images in the vault');
   });
 

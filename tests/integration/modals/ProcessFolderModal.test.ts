@@ -43,7 +43,7 @@ describe('ProcessFolderModal UI flows (Phase 7: 8.1–8.12 subset)', () => {
     const modal = new ProcessFolderModal(app, plugin as any, folder.path, processor);
 
     await modal.onOpen();
-    const subtitle = ((modal as any).contentEl.querySelector('.modal-subtitle') as HTMLElement).textContent || '';
+    const subtitle = ((modal as any).contentEl.querySelector('.image-converter-batch-subtitle') as HTMLElement).textContent || '';
     expect(subtitle).toContain('/images');
   });
 

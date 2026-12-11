@@ -3444,25 +3444,32 @@ button.image-converter-encoder-detected:hover,
 	text-align: center;
 }
 
-.image-convert-modal .modal-subtitle {
-	font-size: 0.9em;
-	color: #666;
-}
-
-.image-convert-modal .modal-header {
+/* The top of the batch windows: the title, what the window works on, and under them the warning.
+   Their classes are the plugin's own: Obsidian styles its own .modal-header, and on phones lays it
+   out as a row, which put these side by side in narrow columns (#564) */
+.image-convert-modal .image-converter-batch-header {
 	text-align: center;
-	margin-bottom: 1rem;
+	margin-bottom: 0.5rem;
 }
 
-.image-convert-modal .modal-subtitle {
-	margin-top: -18px;
+.image-convert-modal .image-converter-batch-title {
+	margin-bottom: 0;
 }
 
-.image-convert-modal .modal-warning {
-	margin-top: -10px;
+.image-convert-modal .image-converter-batch-subtitle {
+	margin: 0.25em 0 0;
+	font-size: 0.9em;
+	color: var(--text-muted);
+	/* A long note or folder name with no spaces wraps, rather than widening the window */
+	overflow-wrap: anywhere;
+}
+
+.image-convert-modal .image-converter-batch-warning {
+	margin: 0 0 var(--p-spacing, 1rem);
 	padding: 20px;
 	border-radius: 10px;
 	background-color: var(--background-secondary);
+	text-align: center;
 }
 
 .image-convert-modal .settings-container {
