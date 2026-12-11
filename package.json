@@ -21,7 +21,8 @@
 		"test:variables": "node scripts/p95/variables/run.mjs",
 		"test:captions": "node scripts/p95/captions/run.mjs",
 		"test:drop-paste": "node scripts/p95/drop-paste/run.mjs",
-		"test:crop": "node scripts/p95/crop/run.mjs"
+		"test:crop": "node scripts/p95/crop/run.mjs",
+		"test:batch-windows": "node scripts/p95/batch-windows/run.mjs"
 	},
 	"keywords": [],
 	"author": "",

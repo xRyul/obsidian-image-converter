@@ -4,7 +4,7 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Seven checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Eight checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
@@ -14,6 +14,7 @@ npm run test:variables       # the folder variables, {counter}, the drop/paste d
 npm run test:captions        # the right-click menu's caption and size fields, captioned images' width, and web images' captions (about three minutes)
 npm run test:drop-paste      # the drop/paste commands, and conversion turned off (about half a minute)
 npm run test:crop            # the crop dialog: its size, selections, snapping to the image's edges, the resize handles, the rotation slider, the formats it saves, the window resized, the image zoomed, panned, turned and flipped under a selection, the rotation and zoom sliders, what Save keeps, and that it writes nothing with nothing changed and keeps the image's quality, saves once when double-clicked and lets go of its canvases (about two minutes)
+npm run test:batch-windows   # the top of the three batch windows on a desktop, a tablet and a phone (about half a minute)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -185,6 +186,34 @@ npm run test:drop-paste -- --suites skip,window --skip-build
 | `general` | The plugin's settings put back, and no uncaught errors. |
 
 The test notes are in `IC Drop Paste`, and their images go to `IC Drop Paste Images`. Each run deletes both first, and leaves them afterwards to look at, but deletes the image Obsidian saves itself. Each case turns the plugin off and on first, so it starts as Obsidian does. A dialog left open is closed first, as it would take the first paste. The presets it uses are added to the plugin's settings in memory only, and the settings and the clipboard are put back afterwards. Each run writes `_pi/drop-paste/report.json` in the test vault and keeps the one before as `report.previous.json`. Against 1.5.12, which has none of the commands, every case fails except the first, a converted paste.
+
+## Batch windows, end to end
+
+`batch-windows/run.mjs` checks, in a real Obsidian, the top of the three **Convert, compress and resize** windows: **Process all images in current note** and **Process all images in vault**, run as the command palette does, and **Process all images in Folder**, from a folder's menu. It checks them on a desktop, a tablet and a phone. On phones Obsidian lays out its own `.modal-header` as a row, and the windows' header had that class, so their title, what they work on and the warning stood side by side in narrow columns, a word or two per line (#564). It takes the same options as the image alignment checks, except `--themes` and `--perf-images`, and takes about half a minute.
+
+```bash
+npm run test:batch-windows
+npm run test:batch-windows -- --skip-build
+npm run test:batch-windows -- --modes phone --windows note --skip-build
+```
+
+The suites are the modes, which `--modes` picks from: `desktop`, the window as it is; `tablet`, 820 × 1180; and `phone`, 360 × 780, a small Android phone. Tablet and phone are Obsidian's mobile emulation, the CLI's `dev:mobile`, in a viewport of that size, set through the DevTools protocol with `dev:debug` and `dev:cdp`. Obsidian picks phone or tablet as it loads, so each mode reloads the test window. `--windows` picks some of the windows: `note`, `folder` and `vault`. The notes are named `未命名 2`, as in the issue, a long Chinese name and a long name with no spaces; the folders are a short one and one with a long name and no spaces.
+
+For each window, in each mode, it checks that:
+
+- the title, what the window works on and the warning are one under another, in that order, each as wide as the window's column
+- no text overlaps other text, or the warning's box
+- all their text is inside the window, a long name with no spaces too, and the window does not scroll sideways
+- Obsidian's close button covers none of it
+- the subtitle names the note or folder in full
+- none of the window's own parts has a class of Obsidian's (`modal-…`), and no rule of the plugin's `styles.css` applies to Obsidian's window frame, its header or its title
+- the folder and vault windows' title is where the note window's is, at the same size
+
+and, in `general`, that Obsidian runs in the mode asked for, so the checks cannot pass for the wrong reason, and that nothing threw.
+
+Obsidian keeps mobile emulation in local storage, which every vault window shares: a vault opened or reloaded while it is on opens as a phone or tablet. So the run always puts the test window back to desktop at the end, also when it fails or is stopped with Ctrl+C. If it could not, it says so: run `obsidian vault=image-converter-e2e dev:mobile off`. Leave the test window alone while it runs.
+
+The test notes and folders are in `IC Batch Windows`, which each run makes and deletes. Nothing is processed and the plugin's settings are not changed. Each run writes `_pi/batch-windows/report.json` in the test vault, with all the modes' checks, and keeps the one before as `report.previous.json`; each mode's report and a screenshot of each window are in `_pi/batch-windows/<mode>/`. Against 1.5.13, on the phone each window's title and subtitle stand side by side, the note window's warning beside them, and a long name with no spaces makes the note window scroll sideways; in every mode each window's subtitle overlaps its title, the windows' parts have Obsidian's classes, the vault window's styles apply to Obsidian's window frame, and its title is not where the note window's is.
 
 ## Crop dialog, end to end
 
