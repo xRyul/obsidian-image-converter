@@ -1,6 +1,6 @@
 import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
 import { transformCanvas } from './utils/canvasTransform';
-import { ResizeHandle, resizeSelection } from './utils/cropSelection';
+import { ResizeHandle, SelectionBox, followLayout, layoutScale, resizeSelection } from './utils/cropSelection';
 import {
 	Mat3,
 	PerspectiveQuad,
@@ -77,6 +77,9 @@ export class Crop extends Modal {
 	private readonly SNAP_DISTANCE = 8;
 	// The smallest width and height a resize handle leaves the selection, in pixels on screen
 	private readonly MIN_SELECTION = 20;
+	// The image's box before its CSS transform, as last laid out, in pixels inside the crop container:
+	// when the crop area changes size, the selection follows the image from it to the new one
+	private imageLayout: SelectionBox | null = null;
     private startX = 0;
     private startY = 0;
     private originalImage!: HTMLImageElement;
@@ -255,14 +258,10 @@ export class Crop extends Modal {
 		// Register events early so drawing works even before image load completes
 		this.setupEventListeners();
 
-		// The window resized: the selection around the whole image follows it
+		// The window resized: the image is laid out again, and the selection follows it
 		const view = this.modalEl.ownerDocument.defaultView;
 		if (view?.ResizeObserver) {
-			const observer = new view.ResizeObserver(() => {
-				if (this.selectionIsWholeImage) {
-					this.selectWholeImage();
-				}
-			});
+			const observer = new view.ResizeObserver(() => this.followImageLayout());
 			observer.observe(this.cropContainer);
 			this.componentContainer.register(() => observer.disconnect());
 		}
@@ -410,6 +409,7 @@ export class Crop extends Modal {
 				this.currentPanY = 0;
 				// As in most crop tools, the crop starts as the whole image, to drag in by its handles
 				this.selectWholeImage();
+				this.rememberImageLayout();
 
                 // Calculate scaling factors
                 this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
@@ -614,8 +614,13 @@ export class Crop extends Modal {
 		}
 		
 		this.originalImage.setCssStyles({ transform: transforms.join(' ') });
-		// Turned a quarter, the image is as tall as it was wide: styles.css fits it to the crop area that way
-		this.originalImage.toggleClass('is-quarter-turned', Math.abs(this.currentRotation) % 180 === 90);
+		// Turned a quarter, the image is as tall as it was wide: styles.css fits it to the crop area that way.
+		// Its box changes, and a selection stays where it is, over what the image shows there now
+		const quarterTurned = Math.abs(this.currentRotation) % 180 === 90;
+		if (quarterTurned !== this.originalImage.hasClass('is-quarter-turned')) {
+			this.originalImage.toggleClass('is-quarter-turned', quarterTurned);
+			this.rememberImageLayout();
+		}
 
 		if (this.selectionIsWholeImage) {
 			this.selectWholeImage();
@@ -899,6 +904,67 @@ export class Crop extends Modal {
 			x: [image.left - container.left, image.right - container.left],
 			y: [image.top - container.top, image.bottom - container.top],
 		};
+	}
+
+	/**
+	 * The image's box before its CSS transform, in pixels inside the crop container, to a fraction
+	 * of a pixel: where the crop area lays it out. Null before it has loaded.
+	 */
+	private layoutBox(): SelectionBox | null {
+		const img = this.originalImage;
+		if (!img?.naturalWidth) {
+			return null;
+		}
+		// Taken off and put back before the page is drawn again: nothing shows it
+		img.addClass('is-measured');
+		const container = this.cropContainer.getBoundingClientRect();
+		const box = img.getBoundingClientRect();
+		img.removeClass('is-measured');
+		return { left: box.left - container.left, top: box.top - container.top, width: box.width, height: box.height };
+	}
+
+	/** Notes where the image is laid out now, without moving the selection: it loaded or turned a quarter. */
+	private rememberImageLayout() {
+		this.imageLayout = this.layoutBox();
+	}
+
+	/**
+	 * The crop area changed size, as when the window resizes, and the image was laid out again: the
+	 * selection, the pan and the perspective corners follow it, scaled, so they show the same part of
+	 * the image, and Save keeps what it kept. The selection around the whole image is drawn around it again.
+	 */
+	private followImageLayout() {
+		const from = this.imageLayout;
+		const to = this.layoutBox();
+		this.imageLayout = to;
+		if (!from || !to) {
+			return;
+		}
+		const moved = (['left', 'top', 'width', 'height'] as const).some(side => Math.abs(to[side] - from[side]) > 0.01);
+		if (!moved) {
+			return;
+		}
+
+		const scale = layoutScale(from, to);
+		this.currentPanX *= scale;
+		this.currentPanY *= scale;
+		const { style } = this.selectionArea;
+		if (!this.selectionIsWholeImage && style.width && style.height) {
+			this.setSelectionBox(followLayout({
+				left: parseFloat(style.left) || 0,
+				top: parseFloat(style.top) || 0,
+				width: parseFloat(style.width) || 0,
+				height: parseFloat(style.height) || 0,
+			}, from, to));
+		}
+		if (this.perspectiveQuad) {
+			this.perspectiveQuad = this.perspectiveQuad.map(corner => {
+				const { left, top } = followLayout({ left: corner.x, top: corner.y, width: 0, height: 0 }, from, to);
+				return { x: left, y: top };
+			}) as PerspectiveQuad;
+			this.updatePerspectiveOverlay();
+		}
+		this.applyTransforms();
 	}
 
 	/** Whether a mouse event snaps: Ctrl or Cmd held turns snapping off, as in Photoshop. */
@@ -1253,6 +1319,7 @@ export class Crop extends Modal {
 			// A selection drawn before the warp no longer matches the image: select
 			// the whole warped image, clear the pan and re-apply the now-identity transform.
 			this.resetSelection();
+			this.rememberImageLayout();
 
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
 			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
@@ -1365,6 +1432,7 @@ export class Crop extends Modal {
 			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
 			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
 			URL.revokeObjectURL(oldUrl);
+			this.rememberImageLayout();
 			if (this.selectionIsWholeImage) {
 				this.selectWholeImage();
 			}

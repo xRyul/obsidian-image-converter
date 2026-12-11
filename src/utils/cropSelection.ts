@@ -1,5 +1,6 @@
-// What a resize handle does to the crop dialog's selection, apart from the page: the crop modal
-// gives it the box, the handle and where the mouse took the handle's sides, and sets the box it gives.
+// What a resize handle or a new layout does to the crop dialog's selection, apart from the page: the
+// crop modal gives it the boxes, the handle and where the mouse took the handle's sides, and sets the
+// box it gives.
 
 /** A box in pixels inside the crop container. */
 export interface SelectionBox {
@@ -90,4 +91,29 @@ export function resizeSelection(start: SelectionBox, handle: ResizeHandle, optio
 	if (south) newTop = top;
 	else if (north) newTop = bottom - height;
 	return { left: newLeft, top: newTop, width, height };
+}
+
+/**
+ * How much bigger the image is shown when it is laid out again, from the box `from` to the box
+ * `to`, its boxes before its CSS transform: they have the image's shape, so one scale fits both.
+ */
+export function layoutScale(from: SelectionBox, to: SelectionBox): number {
+	const before = from.width + from.height;
+	return before > 0 ? (to.width + to.height) / before : 1;
+}
+
+/**
+ * A box over the image, after the image is laid out again from the box `from` to the box `to`, as when
+ * the window resizes: it covers the same part of the image. The image's CSS transform turns, flips and
+ * zooms it about the middle of its box, which keeps its place on the box as the box scales, and the
+ * pan scales with it: so a point keeps its place from the corner of the image's box, scaled.
+ */
+export function followLayout(box: SelectionBox, from: SelectionBox, to: SelectionBox): SelectionBox {
+	const scale = layoutScale(from, to);
+	return {
+		left: to.left + (box.left - from.left) * scale,
+		top: to.top + (box.top - from.top) * scale,
+		width: box.width * scale,
+		height: box.height * scale,
+	};
 }

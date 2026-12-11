@@ -2409,6 +2409,11 @@ button.image-converter-encoder-detected:hover,
 	max-height: 100cqw;
 }
 
+/* For a moment, while the crop dialog measures where the image is laid out */
+.crop-tool-modal .crop-original-image.is-measured {
+	transform: none !important;
+}
+
 /* Remove the separate overlay div since we're using box-shadow */
 .crop-tool-modal .crop-overlay {
 	display: none;

@@ -1,14 +1,15 @@
 /**
- * Unit tests for what a resize handle does to the crop dialog's selection.
+ * Unit tests for what a resize handle, or the image laid out again, does to the crop dialog's selection.
  *
  * The crop area is 1000 x 500, as a wide crop area in the dialog. The handles used to move the
  * side across from the one dragged, once dragged past it, and with an aspect ratio to break the
- * ratio and take the selection past the crop area.
+ * ratio and take the selection past the crop area. When the window resized, a selection drawn on
+ * the image used to stay where it was on screen, over another part of the image.
  */
 
 import { describe, it, expect } from 'vitest';
 
-import { ResizeHandle, SelectionBox, resizeSelection } from '../../../src/utils/cropSelection';
+import { ResizeHandle, SelectionBox, followLayout, layoutScale, resizeSelection } from '../../../src/utils/cropSelection';
 
 const AREA = { left: 0, top: 0, right: 1000, bottom: 500 };
 const MIN = 20;
@@ -136,5 +137,57 @@ describe('resizeSelection, with an aspect ratio', () => {
 				}
 			}
 		}
+	});
+});
+
+describe('followLayout, the image laid out again as the window resizes', () => {
+	// A 1200 x 800 image shown 600 x 400 in the middle of a 1000 x 500 crop area, then 450 x 300 in
+	// the middle of a 700 x 350 one: three quarters of its size
+	const FROM = { left: 200, top: 50, width: 600, height: 400 };
+	const TO = { left: 125, top: 25, width: 450, height: 300 };
+	// Which of the image's pixels a box covers
+	const onImage = (box: SelectionBox, image: SelectionBox) => {
+		const scale = 1200 / image.width;
+		return { left: (box.left - image.left) * scale, top: (box.top - image.top) * scale, width: box.width * scale, height: box.height * scale };
+	};
+
+	it('scales by the image\'s new size over its old one', () => {
+		expect(layoutScale(FROM, TO)).toBeCloseTo(0.75);
+		expect(layoutScale(FROM, FROM)).toBe(1);
+		expect(layoutScale({ left: 0, top: 0, width: 0, height: 0 }, TO)).toBe(1);
+	});
+
+	it('keeps a selection over the same part of the image', () => {
+		const box = { left: 320, top: 110, width: 200, height: 160 };
+		const moved = followLayout(box, FROM, TO);
+		expect(moved).toEqual({ left: 215, top: 70, width: 150, height: 120 });
+		const before = onImage(box, FROM);
+		const after = onImage(moved, TO);
+		for (const side of ['left', 'top', 'width', 'height'] as const) {
+			expect(after[side]).toBeCloseTo(before[side]);
+		}
+	});
+
+	it('keeps a selection past the image, and its margin, over the same place beside it', () => {
+		const box = { left: 100, top: 20, width: 200, height: 100 };
+		expect(followLayout(box, FROM, TO)).toEqual({ left: 50, top: 2.5, width: 150, height: 75 });
+	});
+
+	it('moves a selection with the image alone when the image keeps its size', () => {
+		const moved = { left: 260, top: 80, width: 600, height: 400 };
+		expect(followLayout({ left: 320, top: 110, width: 200, height: 160 }, FROM, moved)).toEqual({ left: 380, top: 140, width: 200, height: 160 });
+	});
+
+	it('gives the box back when it goes back to the old layout', () => {
+		const box = { left: 333.3, top: 123.4, width: 210.7, height: 98.1 };
+		const back = followLayout(followLayout(box, FROM, TO), TO, FROM);
+		for (const side of ['left', 'top', 'width', 'height'] as const) {
+			expect(back[side]).toBeCloseTo(box[side], 9);
+		}
+	});
+
+	it('keeps the shape of a selection of an aspect ratio', () => {
+		const square = followLayout({ left: 300, top: 50, width: 400, height: 400 }, FROM, TO);
+		expect(square.width).toBeCloseTo(square.height, 12);
 	});
 });

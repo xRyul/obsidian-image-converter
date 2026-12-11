@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-floating-promises, @typescript-eslint/no-deprecated, prefer-destructuring */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Notice } from 'obsidian';
 import { Crop, CropOptions } from '../../../src/Crop';
 import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
@@ -32,6 +32,23 @@ function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?
 // The modal's own scope, under it, closes the modal on Escape, as Obsidian's does
 function pressEscape(app: any) {
   app.keymap.activeScope.handle(new KeyboardEvent('keydown', { key: 'Escape' }));
+}
+
+// happy-dom's ResizeObserver never calls back: this one calls back when a test resizes the window
+function fakeResizeObserver() {
+  const view = document.defaultView as any;
+  const real = view.ResizeObserver;
+  const callbacks: Array<() => void> = [];
+  view.ResizeObserver = class {
+    constructor(callback: () => void) { callbacks.push(callback); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  return {
+    resized: () => callbacks.forEach((callback) => callback()),
+    restore: () => { view.ResizeObserver = real; },
+  };
 }
 
 describe('Crop integration behaviors (21.1–21.14)', () => {
@@ -721,6 +738,77 @@ describe('Crop in a dialog of one size for every image', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
+  describe('When the window resizes', () => {
+    let observer: ReturnType<typeof fakeResizeObserver>;
+    beforeEach(() => { observer = fakeResizeObserver(); });
+    afterEach(() => { observer.restore(); });
+
+    // The window narrower: the crop area 600 x 300, the tall image laid out 120 x 300 in its middle,
+    // six tenths of its size
+    function narrower(container: HTMLDivElement, originalImg: HTMLImageElement) {
+      setRect(container, { left: 0, top: 0, width: 600, height: 300 });
+      setRect(originalImg, { left: 240, top: 0, width: 120, height: 300 });
+      Object.defineProperty(originalImg, 'offsetLeft', { value: 240, configurable: true });
+      Object.defineProperty(originalImg, 'offsetWidth', { value: 120, configurable: true });
+      Object.defineProperty(originalImg, 'offsetHeight', { value: 300, configurable: true });
+      observer.resized();
+    }
+
+    it('a selection drawn on the image follows it, and Save keeps the part it covered', async () => {
+      const { crop, container, originalImg, selection } = await openTallImage();
+      await loaded(originalImg);
+      drawSelection(container, originalImg, [450, 100], [550, 250]);
+      expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 100, height: 150 });
+
+      // Called back with nothing changed, as when it starts observing: the selection stays
+      observer.resized();
+      expect(boxOf(selection)).toEqual({ left: 450, top: 100, width: 100, height: 150 });
+
+      narrower(container, originalImg);
+      // It used to stay where it was on screen, over the crop area past the image
+      expect(boxOf(selection)).toEqual({ left: 270, top: 60, width: 60, height: 90 });
+
+      // The image's pixels from 50, 100, 100 x 150: what it covered before the window resized
+      const saved = await saveRecording(crop, selection, { left: 270, top: 60, width: 60, height: 90 });
+      expect(saved).toMatchObject({ width: 100, height: 150, x: -50, y: -100 });
+    });
+
+    it('the pan scales with the image, and the selection around the whole image is drawn around it again', async () => {
+      const { root, container, originalImg, selection } = await openTallImage();
+      await loaded(originalImg);
+      originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 1, clientX: 500, clientY: 250, bubbles: true }));
+      container.dispatchEvent(new MouseEvent('mousemove', { clientX: 540, clientY: 270, bubbles: true }));
+      container.dispatchEvent(new MouseEvent('mouseup', { button: 1, bubbles: true }));
+      expect(originalImg.style.transform).toContain('translate(40px, 20px)');
+
+      narrower(container, originalImg);
+      expect(originalImg.style.transform).toContain('translate(24px, 12px)');
+      expect(boxOf(selection)).toEqual({ left: 240, top: 0, width: 120, height: 300 });
+      expect(selection.classList.contains('is-whole-image')).toBe(true);
+      expect(root.querySelector('.crop-original-image.is-measured')).toBeNull();
+    });
+
+    it('after a quarter turn lays the image out anew, a selection follows it from there', async () => {
+      const { root, container, originalImg, selection } = await openTallImage();
+      // 400 x 1000 pixels: 200 x 500 in the 1000 x 500 crop area, and turned a quarter, styles.css
+      // lets it be 500 wide and 1000 high before the turn, so its box is 400 x 1000, shown 1000 x 400
+      Object.defineProperty(originalImg, 'naturalWidth', { value: 400, configurable: true });
+      Object.defineProperty(originalImg, 'naturalHeight', { value: 1000, configurable: true });
+      await loaded(originalImg);
+      setRect(originalImg, { left: 300, top: -250, width: 400, height: 1000 });
+      (root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement).click();
+      drawSelection(container, originalImg, [100, 100], [300, 200], { ctrlKey: true });
+      expect(boxOf(selection)).toEqual({ left: 100, top: 100, width: 200, height: 100 });
+
+      // In a 600 x 300 crop area, the turned image's box is 240 x 600, six tenths of its size. From
+      // the box before the turn, 200 x 500, the selection would grow by a fifth, over another part
+      setRect(container, { left: 0, top: 0, width: 600, height: 300 });
+      setRect(originalImg, { left: 180, top: -150, width: 240, height: 600 });
+      observer.resized();
+      expect(boxOf(selection)).toEqual({ left: 60, top: 60, width: 120, height: 60 });
+    });
+  });
+
   it('A quarter turn marks the image, so styles.css fits it to the crop area turned', async () => {
     const { root, originalImg } = await openTallImage();
     const turnRight = root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement;
@@ -1276,6 +1364,32 @@ describe('Crop perspective correction', () => {
     previewBtn.click();
     expect(img.style.transform).not.toContain('matrix3d');
     expect((crop as any).perspectivePreviewOn).toBe(false);
+  });
+
+  it('The corners follow the image when the window resizes', async () => {
+    const observer = fakeResizeObserver();
+    try {
+      const { crop, root, container, originalImg, button } = await openPerspectiveReady();
+      (originalImg as any).onload();
+      button.click();
+      // (240,160)-(360,240) on the image at 0, 0, 600 x 400
+
+      // The window narrower: the image laid out 300 x 200 in the middle of a 400 x 300 crop area
+      setRect(container, { left: 0, top: 0, width: 400, height: 300 });
+      setRect(originalImg, { left: 50, top: 50, width: 300, height: 200 });
+      observer.resized();
+
+      const quad = (crop as any).perspectiveQuad;
+      expect(quad[0].x).toBeCloseTo(170);
+      expect(quad[0].y).toBeCloseTo(130);
+      expect(quad[2].x).toBeCloseTo(230);
+      expect(quad[2].y).toBeCloseTo(170);
+      const handle = root.querySelectorAll('.perspective-handle')[0] as HTMLDivElement;
+      expect(handle.style.left).toBe('170px');
+      expect(handle.style.top).toBe('130px');
+    } finally {
+      observer.restore();
+    }
   });
 
   it('Dragging a handle updates the quad and the polygon', async () => {
