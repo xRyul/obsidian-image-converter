@@ -25,7 +25,8 @@
 //   start    the selection a crop starts with, around the whole image: Save then keeps the whole image,
 //            turned as shown too. Its right handle dragged in crops the image there. 1:1 makes it the
 //            largest square in the middle. A drag inside it draws a new selection, and a click on the
-//            image without a drag, or Reset, selects the whole image again
+//            image without a drag, or Reset, selects the whole image again. So does Escape, the dialog
+//            staying open; with nothing to undo, Escape closes the dialog, saving nothing
 //   snap     a side of the selection dragged near a side of the image snaps to it, and dragged further
 //            goes past it: Save keeps that margin, transparent in a PNG, white in a JPEG. With Ctrl
 //            held nothing snaps. The dialog has no "Constrain to image" checkbox
@@ -884,8 +885,10 @@
 				}
 			}
 
-			// Its right handle dragged in to 60% across the wide image: Save keeps the left 60%, all its height
-			const handleCtx = { suite, case: "wide · the selection's right handle dragged in", what: "to 60% across the image" };
+			// Its right handle dragged in to 55% across the wide image, the middle of its 6th band: Save keeps
+			// the left 55%, all its height. At 60%, the 6th band's end, a few pixels past it at some window
+			// sizes put the last pixels Save kept in the 7th band
+			const handleCtx = { suite, case: "wide · the selection's right handle dragged in", what: "to 55% across the image" };
 			setStatus(`${suite} · ${handleCtx.case}`);
 			let d = null;
 			try {
@@ -901,7 +904,7 @@
 					if (!handle) throw new Error("the selection has no right handle");
 					const hb = box(handle);
 					const from = { x: R(hb.left + hb.width / 2), y: R(hb.top + hb.height / 2) };
-					const to = { x: R(img.left + img.width * 0.6), y: from.y };
+					const to = { x: R(img.left + img.width * 0.55), y: from.y };
 					await drag(d.w, from, to, 8);
 					const sel = box(d.selection);
 					// The handle is grabbed a little inside the edge, which keeps that offset: the edge moves as far as the mouse
@@ -963,6 +966,42 @@
 				}
 			} catch (error) {
 				rec(backCtx, "no error", false, String(error?.stack || error), "no error");
+			} finally {
+				if (r) await closeCrop(r.d.w, r.d.doc).catch(() => {});
+			}
+
+			// Escape with a new selection selects the whole image again, the dialog staying open. With
+			// nothing to undo, Escape closes it, saving nothing, and the window's keymap scope is the one
+			// it had. Obsidian's own Escape once closed the dialog straight away
+			const escCtx = { suite, case: "tall · a new selection, then Escape twice", what: "300 × 2000 pixels" };
+			setStatus(`${suite} · ${escCtx.case}`);
+			r = null;
+			try {
+				await writeImage("tall");
+				const bytesOf = async () => new Uint8Array(await app.vault.readBinary(app.vault.getAbstractFileByPath(imagePath("tall"))));
+				const before = await bytesOf();
+				// Obsidian's own, not in its API: the scope on top of the main window's keymap
+				const topScope = () => app.keymap.windowScopes?.get?.(window)?.scope;
+				const scopeBefore = topScope();
+				r = await openAndDrag(escCtx, "tall", [0.3, 0.1], [0.7, 0.3]);
+				if (r) {
+					await pressEscape(r.d.w);
+					await wait(150);
+					const open = cropModals(r.d.doc).length === 1;
+					rec(escCtx, "Escape with a new selection keeps the dialog open", open, open ? "open" : "closed", "open");
+					if (open) {
+						checkAroundImage(escCtx, r.d, "and selects the whole image again");
+						await pressEscape(r.d.w);
+						const closed = await waitFor(() => !cropModals(r.d.doc).length, 1500);
+						rec(escCtx, "Escape again, with nothing to undo, closes the dialog", closed, closed ? "closed" : "open", "closed");
+						const after = await bytesOf();
+						const same = after.length === before.length && after.every((b, i) => b === before[i]);
+						rec(escCtx, "and saves nothing", same, same ? "the image as it was" : `${after.length} bytes, ${before.length} before`, "the image as it was");
+						if (scopeBefore) rec(escCtx, "the window's keymap scope is the one before the dialog", topScope() === scopeBefore, topScope() === scopeBefore ? "the same" : "another", "the same");
+					}
+				}
+			} catch (error) {
+				rec(escCtx, "no error", false, String(error?.stack || error), "no error");
 			} finally {
 				if (r) await closeCrop(r.d.w, r.d.doc).catch(() => {});
 			}
