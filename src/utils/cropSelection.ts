@@ -1,6 +1,8 @@
-// What a resize handle or a new layout does to the crop dialog's selection, apart from the page: the
-// crop modal gives it the boxes, the handle and where the mouse took the handle's sides, and sets the
-// box it gives.
+// What a resize handle, a new layout or a new view of the image does to the crop dialog's selection,
+// apart from the page: the crop modal gives it the boxes, the handle and where the mouse took the
+// handle's sides, or how the image moved on screen, and sets the box it gives.
+
+import { Mat3, applyH } from './perspectiveTransform';
 
 /** A box in pixels inside the crop container. */
 export interface SelectionBox {
@@ -115,5 +117,33 @@ export function followLayout(box: SelectionBox, from: SelectionBox, to: Selectio
 		top: to.top + (box.top - from.top) * scale,
 		width: box.width * scale,
 		height: box.height * scale,
+	};
+}
+
+/**
+ * A box over the image after the image moves on screen by `moved`, a matrix from where its pixels were
+ * shown to where they are: zoomed, panned, turned or flipped. It covers the same part of the image.
+ *
+ * Null when the box would no longer be one, its sides slanting: the image turned other than by
+ * quarter turns, or flipped while turned so.
+ */
+export function boxThrough(moved: Mat3, box: SelectionBox): SelectionBox | null {
+	const [xx, xy, , yx, yy] = moved;
+	const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
+	const flat = (value: number) => Math.abs(value) <= size * 1e-9;
+	if (!(flat(xy) && flat(yx)) && !(flat(xx) && flat(yy))) {
+		return null;
+	}
+	const corners = [
+		{ x: box.left, y: box.top },
+		{ x: box.left + box.width, y: box.top + box.height },
+	].map(corner => applyH(moved, corner));
+	const left = Math.min(corners[0].x, corners[1].x);
+	const top = Math.min(corners[0].y, corners[1].y);
+	return {
+		left,
+		top,
+		width: Math.max(corners[0].x, corners[1].x) - left,
+		height: Math.max(corners[0].y, corners[1].y) - top,
 	};
 }

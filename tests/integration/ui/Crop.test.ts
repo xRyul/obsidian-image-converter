@@ -19,6 +19,16 @@ function setRect(el: Element, rect: Partial<DOMRect>) {
   } as DOMRect);
 }
 
+// happy-dom does no layout or transforms: the image's box as laid out, which the dialog measures with
+// its transform taken off, and as shown, turned, flipped or zoomed
+function setImageBoxes(originalImg: HTMLImageElement, layout: Partial<DOMRect>, shown: Partial<DOMRect>) {
+  setRect(originalImg, layout);
+  const laidOut = originalImg.getBoundingClientRect;
+  setRect(originalImg, shown);
+  const onScreen = originalImg.getBoundingClientRect;
+  (originalImg as any).getBoundingClientRect = () => (originalImg.classList.contains('is-measured') ? laidOut() : onScreen());
+}
+
 function openCropWithImage(bytesLen = 32, { name = 'pic.jpg', options }: { name?: string; options?: CropOptions } = {}) {
   const bytes = new ArrayBuffer(bytesLen);
   const files = [fakeTFile({ path: `imgs/${name}`, name, extension: name.split('.').pop() })];
@@ -729,6 +739,14 @@ describe('Crop in a dialog of one size for every image', () => {
     height: parseFloat(selection.style.height),
   });
 
+  // The selection's box, to a fraction of a pixel, for boxes turned with the image
+  function expectBox(selection: HTMLDivElement, box: { left: number; top: number; width: number; height: number }) {
+    const got = boxOf(selection);
+    for (const side of ['left', 'top', 'width', 'height'] as const) {
+      expect(got[side], `${side} of ${JSON.stringify(got)}`).toBeCloseTo(box[side], 6);
+    }
+  }
+
   // The tall image's box in the crop area
   const WHOLE_TALL = { left: 400, top: 0, width: 200, height: 500 };
 
@@ -1052,26 +1070,117 @@ describe('Crop in a dialog of one size for every image', () => {
     expect(saved).toMatchObject({ width: 100, height: 500, x: 0, y: 0 });
   });
 
-  it('Untouched, the selection follows the image as it turns, and Reset brings it back; a changed one stays', async () => {
+  it('Untouched, the selection follows the image as it turns, and Reset brings it back; a drawn one turns with it', async () => {
     const { root, originalImg, selection, container } = await openTallImage();
     await loaded(originalImg);
     const turnRight = root.querySelector('button[title="90° clockwise"]') as HTMLButtonElement;
 
-    // Turned, the image shows 500 x 200 in the middle of the crop area
-    setRect(originalImg, { left: 250, top: 150, width: 500, height: 200 });
+    // Turned, the image shows 500 x 200 in the middle of the crop area; laid out, it is still 200 x 500
+    setImageBoxes(originalImg, WHOLE_TALL, { left: 250, top: 150, width: 500, height: 200 });
     turnRight.click();
     expect(boxOf(selection)).toEqual({ left: 250, top: 150, width: 500, height: 200 });
 
+    // Drawn on the turned image, it turns with it again, about the image's middle, 500, 250
     drawSelection(container, originalImg, [300, 200], [400, 300]);
-    const drawn = boxOf(selection);
-    setRect(originalImg, { left: 400, top: 0, width: 200, height: 500 });
+    expect(boxOf(selection)).toEqual({ left: 300, top: 200, width: 100, height: 100 });
+    setImageBoxes(originalImg, WHOLE_TALL, WHOLE_TALL);
     turnRight.click();
-    expect(boxOf(selection)).toEqual(drawn);
+    expectBox(selection, { left: 450, top: 50, width: 100, height: 100 });
 
     const reset = [...root.querySelectorAll('.crop-modal-buttons button')].find((b) => b.textContent === 'Reset') as HTMLButtonElement;
     reset.click();
     expect(boxOf(selection)).toEqual(WHOLE_TALL);
     expect(selection.classList.contains('is-whole-image')).toBe(true);
+  });
+
+  describe('A selection drawn on the image stays on the part it covered', () => {
+    // On the tall image's pixels 20 to 100 across and 100 to 300 down
+    const DRAWN = { left: 420, top: 100, width: 80, height: 200 };
+    // The tall image turned a quarter, shown 500 x 200 in the middle of the crop area
+    const TURNED = { left: 250, top: 150, width: 500, height: 200 };
+    async function openWithSelection() {
+      const opened = await openTallImage();
+      await loaded(opened.originalImg);
+      drawSelection(opened.container, opened.originalImg, [420, 100], [500, 300], { ctrlKey: true });
+      expect(boxOf(opened.selection)).toEqual(DRAWN);
+      return opened;
+    }
+    const button = (root: HTMLElement, title: string) => root.querySelector(`button[title="${title}"]`) as HTMLButtonElement;
+
+    it('as the image zooms, with the wheel or the slider, about its middle; Save keeps that part', async () => {
+      const { crop, root, container, originalImg, selection } = await openWithSelection();
+
+      // Zoomed in a tenth, about the image's middle, 500, 250. It used to stay where it was
+      container.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
+      expectBox(selection, { left: 412, top: 85, width: 88, height: 220 });
+
+      const slider = root.querySelector('.zoom-slider') as HTMLInputElement;
+      slider.value = '50';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      expectBox(selection, { left: 460, top: 175, width: 40, height: 100 });
+
+      setImageBoxes(originalImg, WHOLE_TALL, { left: 450, top: 125, width: 100, height: 250 });
+      const saved = await saveRecording(crop, selection, { left: 460, top: 175, width: 40, height: 100 });
+      expect(saved).toMatchObject({ width: 80, height: 200, x: -20, y: -100 });
+    });
+
+    it('as the image pans; the rotation slider turns the image under it, and a flip then leaves it', async () => {
+      const { root, container, originalImg, selection } = await openWithSelection();
+
+      originalImg.dispatchEvent(new MouseEvent('mousedown', { button: 1, clientX: 500, clientY: 250, bubbles: true }));
+      container.dispatchEvent(new MouseEvent('mousemove', { clientX: 540, clientY: 270, bubbles: true }));
+      container.dispatchEvent(new MouseEvent('mouseup', { button: 1, bubbles: true }));
+      expectBox(selection, { left: 460, top: 120, width: 80, height: 200 });
+
+      // Turned 30°, a box on the image would slant: it stays, as under a straightening tool's frame
+      const slider = root.querySelector('.rotation-slider') as HTMLInputElement;
+      slider.value = '30';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      expectBox(selection, { left: 460, top: 120, width: 80, height: 200 });
+      button(root, 'Flip horizontally').click();
+      expectBox(selection, { left: 460, top: 120, width: 80, height: 200 });
+    });
+
+    it('as the image turns a quarter and flips; Save keeps that part, turned', async () => {
+      const { crop, root, originalImg, selection } = await openWithSelection();
+
+      // Turned clockwise about its middle, 500, 250: the image's top along the right
+      setImageBoxes(originalImg, WHOLE_TALL, TURNED);
+      button(root, '90° clockwise').click();
+      expectBox(selection, { left: 450, top: 170, width: 200, height: 80 });
+
+      // The image's pixels 20 to 100 across and 100 to 300 down, turned: 200 to 400 across, 20 to 100 down
+      const saved = await saveRecording(crop, selection, { left: 450, top: 170, width: 200, height: 80 });
+      expect(saved).toMatchObject({ width: 200, height: 80, x: -200, y: -20 });
+    });
+
+    it('as the image turns back, and flips either way', async () => {
+      const { root, originalImg, selection } = await openWithSelection();
+
+      setImageBoxes(originalImg, WHOLE_TALL, TURNED);
+      button(root, '90° clockwise').click();
+      setImageBoxes(originalImg, WHOLE_TALL, WHOLE_TALL);
+      button(root, '90° counter clockwise').click();
+      expectBox(selection, DRAWN);
+
+      // Mirrored about the image's middle: 100 to 180 across, then 200 to 400 down
+      button(root, 'Flip horizontally').click();
+      expectBox(selection, { left: 500, top: 100, width: 80, height: 200 });
+      button(root, 'Flip vertically').click();
+      expectBox(selection, { left: 500, top: 200, width: 80, height: 200 });
+    });
+
+    it('keeps its aspect ratio as the image turns a quarter: the largest box of it inside the part', async () => {
+      const { root, originalImg, selection } = await openTallImage();
+      await loaded(originalImg);
+      (root.querySelectorAll('.aspect-ratio-button')[3] as HTMLButtonElement).click(); // 4:3
+      expect(boxOf(selection)).toEqual({ left: 400, top: 175, width: 200, height: 150 });
+
+      // Turned, the part it covered shows 150 x 200: 3:4. The largest 4:3 box in its middle
+      setImageBoxes(originalImg, WHOLE_TALL, TURNED);
+      button(root, '90° clockwise').click();
+      expectBox(selection, { left: 425, top: 193.75, width: 150, height: 112.5 });
+    });
   });
 
   it('An aspect ratio on the selection around the whole image gives the largest box of it, in the middle', async () => {

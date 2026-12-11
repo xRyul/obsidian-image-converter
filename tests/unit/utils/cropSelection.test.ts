@@ -3,13 +3,15 @@
  *
  * The crop area is 1000 x 500, as a wide crop area in the dialog. The handles used to move the
  * side across from the one dragged, once dragged past it, and with an aspect ratio to break the
- * ratio and take the selection past the crop area. When the window resized, a selection drawn on
- * the image used to stay where it was on screen, over another part of the image.
+ * ratio and take the selection past the crop area. When the window resized, or the image zoomed,
+ * panned, turned a quarter or flipped, a selection drawn on the image used to stay where it was on
+ * screen, over another part of the image.
  */
 
 import { describe, it, expect } from 'vitest';
 
-import { ResizeHandle, SelectionBox, followLayout, layoutScale, resizeSelection } from '../../../src/utils/cropSelection';
+import { ResizeHandle, SelectionBox, boxThrough, followLayout, layoutScale, resizeSelection } from '../../../src/utils/cropSelection';
+import { Mat3, mat3Multiply, mat3Rotate, mat3Scale, mat3Translate } from '../../../src/utils/perspectiveTransform';
 
 const AREA = { left: 0, top: 0, right: 1000, bottom: 500 };
 const MIN = 20;
@@ -189,5 +191,47 @@ describe('followLayout, the image laid out again as the window resizes', () => {
 	it('keeps the shape of a selection of an aspect ratio', () => {
 		const square = followLayout({ left: 300, top: 50, width: 400, height: 400 }, FROM, TO);
 		expect(square.width).toBeCloseTo(square.height, 12);
+	});
+});
+
+describe('boxThrough, the image zoomed, panned, turned or flipped under a selection', () => {
+	const BOX = { left: 420, top: 100, width: 80, height: 200 };
+	// About the image's middle, at 500, 250
+	const aboutMiddle = (matrix: Mat3) => [mat3Translate(500, 250), matrix, mat3Translate(-500, -250)].reduce((outer, inner) => mat3Multiply(outer, inner));
+	const expectBox = (got: SelectionBox | null, want: SelectionBox) => {
+		expect(got).not.toBeNull();
+		for (const side of ['left', 'top', 'width', 'height'] as const) {
+			expect(got?.[side], side).toBeCloseTo(want[side], 9);
+		}
+	};
+
+	it('zooms the box with the image', () => {
+		expectBox(boxThrough(aboutMiddle(mat3Scale(0.5, 0.5)), BOX), { left: 460, top: 175, width: 40, height: 100 });
+	});
+
+	it('pans the box with the image', () => {
+		expectBox(boxThrough(mat3Translate(40, -20), BOX), { left: 460, top: 80, width: 80, height: 200 });
+	});
+
+	it('turns the box a quarter with the image, either way, and half a turn', () => {
+		expectBox(boxThrough(aboutMiddle(mat3Rotate(90)), BOX), { left: 450, top: 170, width: 200, height: 80 });
+		expectBox(boxThrough(aboutMiddle(mat3Rotate(-90)), BOX), { left: 350, top: 250, width: 200, height: 80 });
+		expectBox(boxThrough(aboutMiddle(mat3Rotate(180)), BOX), { left: 500, top: 200, width: 80, height: 200 });
+	});
+
+	it('flips the box with the image', () => {
+		expectBox(boxThrough(aboutMiddle(mat3Scale(-1, 1)), BOX), { left: 500, top: 100, width: 80, height: 200 });
+		expectBox(boxThrough(aboutMiddle(mat3Scale(1, -1)), BOX), { left: 420, top: 200, width: 80, height: 200 });
+	});
+
+	it('gives null where the box would slant: turned 30°, or flipped while turned so', () => {
+		expect(boxThrough(aboutMiddle(mat3Rotate(30)), BOX)).toBeNull();
+		const flippedTurned = [mat3Rotate(30), mat3Scale(-1, 1), mat3Rotate(-30)].reduce((outer, inner) => mat3Multiply(outer, inner));
+		expect(boxThrough(aboutMiddle(flippedTurned), BOX)).toBeNull();
+	});
+
+	it('turns the box a quarter while turned 30°: a quarter turn keeps it a box', () => {
+		const quarterMore = [mat3Rotate(120), mat3Rotate(-30)].reduce((outer, inner) => mat3Multiply(outer, inner));
+		expectBox(boxThrough(aboutMiddle(quarterMore), BOX), { left: 450, top: 170, width: 200, height: 80 });
 	});
 });

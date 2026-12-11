@@ -1,6 +1,6 @@
 import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
 import { transformCanvas } from './utils/canvasTransform';
-import { ResizeHandle, SelectionBox, followLayout, layoutScale, resizeSelection } from './utils/cropSelection';
+import { ResizeHandle, SelectionBox, boxThrough, followLayout, layoutScale, resizeSelection } from './utils/cropSelection';
 import {
 	Mat3,
 	PerspectiveQuad,
@@ -168,11 +168,12 @@ export class Crop extends Modal {
                 e.preventDefault();
                 const deltaX = e.clientX - this.panStartX;
                 const deltaY = e.clientY - this.panStartY;
-                this.currentPanX += deltaX;
-                this.currentPanY += deltaY;
                 this.panStartX = e.clientX;
                 this.panStartY = e.clientY;
-                this.applyTransforms();
+                this.changeView(() => {
+                    this.currentPanX += deltaX;
+                    this.currentPanY += deltaY;
+                });
             }
             else if (this.isDrawing) {
                 // Change selection size area
@@ -482,20 +483,22 @@ export class Crop extends Modal {
 		if (this.perspectiveMode) {
 			return;
 		}
-		this.currentRotation = (this.currentRotation + degrees) % 360;
-		this.applyTransforms();
+		this.changeView(() => {
+			this.currentRotation = (this.currentRotation + degrees) % 360;
+		});
 	}
 
 	private flip(direction: 'horizontal' | 'vertical') {
 		if (this.perspectiveMode) {
 			return;
 		}
-		if (direction === 'horizontal') {
-			this.isFlippedX = !this.isFlippedX;
-		} else {
-			this.isFlippedY = !this.isFlippedY;
-		}
-		this.applyTransforms();
+		this.changeView(() => {
+			if (direction === 'horizontal') {
+				this.isFlippedX = !this.isFlippedX;
+			} else {
+				this.isFlippedY = !this.isFlippedY;
+			}
+		});
 	}
 	
 
@@ -552,6 +555,8 @@ export class Crop extends Modal {
 			const value = parseInt((e.target as HTMLInputElement).value);
 			this.currentRotation = value;
 			rotationValue.textContent = `${value}°`;
+			// The selection stays where it is, and the image turns under it, as under a straightening
+			// tool's frame: turned by a few degrees, a box on the image would no longer be one on screen
 			this.applyTransforms();
 		});
 
@@ -560,9 +565,10 @@ export class Crop extends Modal {
 				return;
 			}
 			const value = parseInt((e.target as HTMLInputElement).value);
-			this.zoom = value / 100;
 			zoomValue.textContent = `${value}%`;
-			this.applyTransforms();
+			this.changeView(() => {
+				this.zoom = value / 100;
+			});
 		});
 
 		// Add mouse wheel zoom
@@ -578,10 +584,11 @@ export class Crop extends Modal {
 					Math.min(this.MAX_ZOOM, this.zoom + delta));
 
 				if (newZoom !== this.zoom) {
-					this.zoom = newZoom;
+					this.changeView(() => {
+						this.zoom = newZoom;
+					});
 					zoomSlider.value = String(this.zoom * 100);
 					zoomValue.textContent = `${Math.round(this.zoom * 100)}%`;
-					this.applyTransforms();
 				}
 			});
 		}
@@ -615,7 +622,7 @@ export class Crop extends Modal {
 		
 		this.originalImage.setCssStyles({ transform: transforms.join(' ') });
 		// Turned a quarter, the image is as tall as it was wide: styles.css fits it to the crop area that way.
-		// Its box changes, and a selection stays where it is, over what the image shows there now
+		// Its box changes: noted, for changeView and the window resizing
 		const quarterTurned = Math.abs(this.currentRotation) % 180 === 90;
 		if (quarterTurned !== this.originalImage.hasClass('is-quarter-turned')) {
 			this.originalImage.toggleClass('is-quarter-turned', quarterTurned);
@@ -950,12 +957,7 @@ export class Crop extends Modal {
 		this.currentPanY *= scale;
 		const { style } = this.selectionArea;
 		if (!this.selectionIsWholeImage && style.width && style.height) {
-			this.setSelectionBox(followLayout({
-				left: parseFloat(style.left) || 0,
-				top: parseFloat(style.top) || 0,
-				width: parseFloat(style.width) || 0,
-				height: parseFloat(style.height) || 0,
-			}, from, to));
+			this.setSelectionBox(followLayout(this.selectionBox(), from, to));
 		}
 		if (this.perspectiveQuad) {
 			this.perspectiveQuad = this.perspectiveQuad.map(corner => {
@@ -965,6 +967,75 @@ export class Crop extends Modal {
 			this.updatePerspectiveOverlay();
 		}
 		this.applyTransforms();
+	}
+
+	/**
+	 * Where the image's pixels are shown, in pixels inside the crop container: its box as laid out,
+	 * turned, flipped and zoomed about its middle, then panned, as applyTransforms has CSS show it.
+	 * Null before the image has loaded.
+	 */
+	private viewMatrix(): Mat3 | null {
+		const layout = this.imageLayout;
+		const img = this.originalImage;
+		if (!layout || !img?.naturalWidth) {
+			return null;
+		}
+		return [
+			mat3Translate(layout.left + layout.width / 2 + this.currentPanX, layout.top + layout.height / 2 + this.currentPanY),
+			mat3Scale(this.zoom, this.zoom),
+			mat3Rotate(this.currentRotation),
+			mat3Scale(this.isFlippedX ? -1 : 1, this.isFlippedY ? -1 : 1),
+			mat3Translate(-layout.width / 2, -layout.height / 2),
+			mat3Scale(layout.width / img.naturalWidth, layout.height / img.naturalHeight),
+		].reduce((outer, inner) => mat3Multiply(outer, inner));
+	}
+
+	/**
+	 * Zooms, pans, turns or flips the image with `change`, and keeps the selection on the part of the
+	 * image it covered: it zooms, pans, turns or flips with it. These only change how the image is
+	 * shown, and Save keeps what the selection covered. Turned a quarter, a selection of an aspect
+	 * ratio keeps that ratio: it becomes the largest box of it inside the part it covered.
+	 *
+	 * Flipped while turned other than by quarter turns, the selection would slant: it stays where it is.
+	 */
+	private changeView(change: () => void) {
+		const before = this.viewMatrix();
+		change();
+		this.applyTransforms();
+		const after = this.viewMatrix();
+		const shown = before && mat3Invert(before);
+		if (!after || !shown) {
+			return;
+		}
+		const moved = mat3Multiply(after, shown);
+		if (this.isDrawing) {
+			const start = applyH(moved, { x: this.startX, y: this.startY });
+			this.startX = start.x;
+			this.startY = start.y;
+		}
+		if (this.selectionIsWholeImage || this.selectionArea.style.display === 'none' || !this.selectionArea.style.width) {
+			return;
+		}
+		const box = boxThrough(moved, this.selectionBox());
+		if (!box) {
+			return;
+		}
+		this.setSelectionBox(box);
+		const ratio = this.currentAspectRatio;
+		if (ratio && !this.isDrawing && box.height > 0 && Math.abs(box.width / box.height - ratio) > 1e-6 * ratio) {
+			this.adjustSelectionToAspectRatio();
+		}
+	}
+
+	/** The selection's box as set, in pixels inside the crop container. */
+	private selectionBox(): SelectionBox {
+		const { style } = this.selectionArea;
+		return {
+			left: parseFloat(style.left) || 0,
+			top: parseFloat(style.top) || 0,
+			width: parseFloat(style.width) || 0,
+			height: parseFloat(style.height) || 0,
+		};
 	}
 
 	/** Whether a mouse event snaps: Ctrl or Cmd held turns snapping off, as in Photoshop. */
