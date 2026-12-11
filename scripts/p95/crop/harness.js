@@ -5,8 +5,8 @@
 // It is plain JavaScript because Obsidian evaluates it as it is.
 //
 // Each case opens the dialog the way people do: it right-clicks an image in a note, in Live Preview,
-// and picks "Crop/rotate/flip". The images are PNGs (one a JPEG) of 10 coloured bands along their
-// longer side, each band labelled.
+// and picks "Crop/rotate/flip". The images are PNGs (some JPEGs and WebPs) of 10 coloured bands along
+// their longer side, each band labelled.
 //
 // Suites:
 //   size     the dialog is the same size for every image, tall, wide, square or tiny, and fits in the
@@ -22,8 +22,8 @@
 //   select   a selection started in the crop area near the image starts on its edge, and further away
 //            where it was pressed. One dragged out of the crop area, onto the dialog's buttons, keeps
 //            following the mouse, stopped at the crop area's edge, and can then be moved and resized
-//   start    the selection a crop starts with, around the whole image: Save then keeps the whole image,
-//            turned as shown too. Its right handle dragged in crops the image there. 1:1 makes it the
+//   start    the selection a crop starts with, around the whole image: Save with the image turned keeps
+//            the whole image, turned as shown. Its right handle dragged in crops the image there. 1:1 makes it the
 //            largest square in the middle. A drag inside it draws a new selection, and a click on the
 //            image without a drag, or Reset, selects the whole image again. So does Escape, the dialog
 //            staying open; with nothing to undo, Escape closes the dialog, saving nothing
@@ -54,10 +54,15 @@
 //            perspective mode the turn, flip, rotation and zoom controls are off and dimmed, so nothing
 //            moves, and on again after it. The buttons used to leave the slider at 0°, and in perspective
 //            mode the sliders moved but did nothing
+//   quality  Save with nothing changed writes nothing, closes the dialog and says so: straight away, after
+//            zooming, panning, turning and back and flipping twice, and turned 180° and flipped both ways,
+//            which shows the image as stored. It used to save the image again, losing quality. A crop of
+//            a JPEG saved at quality 60 is saved at 60, its quantisation tables a canvas's at 60, not 92's;
+//            of a lossless WebP, lossless, each pixel as it was; of a lossy WebP, lossy
 //   general  settings put back, no uncaught errors
 //
 // options.suites runs only some of them: size, narrow, popout, save, select, start, snap, handles, slider,
-// formats, window, view, controls
+// formats, window, view, controls, quality
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -76,6 +81,10 @@
 		{ key: "portrait", size: [1000, 1600], width: 250 },
 		{ key: "tiny", size: [120, 80], width: 120 },
 		{ key: "photo", size: [1200, 300], width: 400, ext: "jpg" },
+		// The quality suite's: saved at these qualities by a canvas
+		{ key: "q60", size: [800, 500], width: 400, ext: "jpg", quality: 0.6 },
+		{ key: "lossless", size: [800, 500], width: 400, ext: "webp", quality: 1 },
+		{ key: "lossy", size: [800, 500], width: 400, ext: "webp", quality: 0.8 },
 		// The formats suite's: made by bytes(), each red on its left half and blue on its right
 		{ key: "vector", size: [300, 200], width: 300, ext: "svg", bytes: svgBytes },
 		{ key: "animation", size: [60, 40], width: 300, ext: "gif", bytes: () => base64Bytes(GIF_BASE64) },
@@ -131,7 +140,7 @@
 	// ---------- fixtures and settings
 
 	const bandColour = (i) => `hsl(${i * 36}, 65%, 45%)`;
-	async function drawBands(width, height, type = "image/png") {
+	async function drawBands(width, height, type = "image/png", quality = 0.95) {
 		const canvas = document.createElement("canvas");
 		canvas.width = width;
 		canvas.height = height;
@@ -151,7 +160,7 @@
 			const at = (i + 0.5) * step;
 			g.fillText(`${i + 1} of ${BANDS}`, tall ? width / 2 : at, tall ? at : height / 2);
 		}
-		const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95));
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 		return blob.arrayBuffer();
 	}
 	// Two frames, red then blue, 60 × 40, made with FFmpeg: a canvas writes no GIF
@@ -201,7 +210,8 @@
 	}
 	async function writeImage(key) {
 		const [w, h] = shape(key).size;
-		const data = shape(key).bytes ? await shape(key).bytes() : await drawBands(w, h, extOf(key) === "jpg" ? "image/jpeg" : "image/png");
+		const type = { jpg: "image/jpeg", webp: "image/webp" }[extOf(key)] || "image/png";
+		const data = shape(key).bytes ? await shape(key).bytes() : await drawBands(w, h, type, shape(key).quality);
 		const file = app.vault.getAbstractFileByPath(imagePath(key));
 		if (file) await app.vault.modifyBinary(file, data);
 		else await app.vault.createBinary(imagePath(key), data);
@@ -865,9 +875,9 @@
 		const suite = "start";
 		const buttonCalled = (d, text) => [...d.el.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
 		try {
-			// Save with the selection untouched, straight away and turned a quarter: the whole image
+			// Save with the selection untouched, the image turned a quarter: the whole image, turned. Straight
+			// away, nothing changed, Save writes nothing: the quality suite checks that
 			const UNTOUCHED = [
-				{ how: "straight away", canvas: [2000, 300], toOriginal: (x, y) => [x, y] },
 				{ how: "turned a quarter clockwise", button: "90° clockwise", canvas: [300, 2000], toOriginal: (x, y) => [y, 299 - x] },
 			];
 			for (const t of UNTOUCHED) {
@@ -1619,6 +1629,142 @@
 		}
 	}
 
+	// ---------- what Save writes: nothing when nothing changed, else at the image's own quality
+
+	const fileBytes = async (key) => new Uint8Array(await app.vault.readBinary(app.vault.getAbstractFileByPath(imagePath(key))));
+	// The types of a WebP's RIFF chunks, in order
+	function webpChunks(bytes) {
+		const types = [];
+		const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+		for (let at = 12; at + 8 <= bytes.length; ) {
+			types.push(String.fromCharCode(...bytes.slice(at, at + 4)));
+			const size = v.getUint32(at + 4, true);
+			at += 8 + size + (size % 2);
+		}
+		return types;
+	}
+	// A JPEG's 8-bit quantisation tables before its first scan, each its id and 64 values, as stored
+	function jpegTables(bytes) {
+		const tables = [];
+		for (let at = 2; at + 4 <= bytes.length && bytes[at] === 0xff; ) {
+			const marker = bytes[at + 1];
+			const length = (bytes[at + 2] << 8) | bytes[at + 3];
+			if (marker === 0xda) break;
+			if (marker === 0xdb) {
+				for (let t = at + 4; t + 65 <= at + 2 + length; t += 65) tables.push([...bytes.slice(t, t + 65)].join(","));
+			}
+			at += 2 + length;
+		}
+		return tables;
+	}
+	// The tables of a JPEG a canvas makes at this quality
+	async function canvasJpegTables(quality) {
+		const canvas = document.createElement("canvas");
+		canvas.width = canvas.height = 16;
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+		return jpegTables(new Uint8Array(await blob.arrayBuffer()));
+	}
+
+	async function qualitySuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "quality";
+		const what = (key) => `${shape(key).size.join(" × ")} pixels, .${extOf(key)}`;
+		// Clicks Save, with nothing changed: the file is not written, the dialog closes and a notice says why
+		async function savesNothing(ctx, d, key) {
+			const before = await fileBytes(key);
+			let written = false;
+			const ref = app.vault.on("modify", (f) => {
+				if (f.path === imagePath(key)) written = true;
+			});
+			try {
+				const save = [...d.buttons.querySelectorAll("button")].find((b) => b.textContent.trim() === "Save");
+				await clickEl(d.w, save);
+				const closed = await waitFor(() => !cropModals(d.doc).length, 2000);
+				const notice = await waitFor(() => noticeTexts().find((t) => t.includes("Nothing to save")), 1000);
+				// Long enough for a save to have written
+				await wait(1000);
+				const after = await fileBytes(key);
+				const same = !written && after.length === before.length && after.every((b, i) => b === before[i]);
+				rec(ctx, "Save writes nothing, closes the dialog and says so", same && closed && Boolean(notice), `${same ? "not written" : "written"}; ${closed ? "closed" : "still open"}; ${notice ? `"${notice}"` : "no notice"}`, `not written; closed; "Nothing to save: the image is unchanged"`);
+			} finally {
+				app.vault.offref(ref);
+			}
+		}
+		// The selection's right side dragged in to 55% across the image, then Save: its left part, whole height
+		async function cropAndSave(ctx, d, key) {
+			const img = box(d.image);
+			await dragHandle(d, "e", { x: img.left + img.width * 0.55 });
+			return saveFrom(ctx, d, key);
+		}
+		try {
+			// Nothing changed: Save used to save the image again, a JPEG or a WebP losing quality each time
+			const key = "landscape";
+			const straight = { suite, case: `${key} · Save straight away`, what: what(key) };
+			await runCase(straight, key, async () => {}, (d) => savesNothing(straight, d, key));
+
+			const view = { suite, case: `${key} · zoomed in, panned, turned and back, flipped twice, then Save`, what: what(key) };
+			await runCase(view, key, async (d) => {
+				await zoomIn(d, 2);
+				await pan(d, 60, 30);
+				await clickTitled(d, "90° clockwise");
+				await clickTitled(d, "90° counter clockwise");
+				await clickTitled(d, "Flip horizontally");
+				await clickTitled(d, "Flip horizontally");
+			}, (d) => savesNothing(view, d, key));
+
+			const half = { suite, case: `${key} · turned 180° and flipped both ways, as stored, then Save`, what: what(key) };
+			await runCase(half, key, async (d) => {
+				await clickTitled(d, "90° clockwise");
+				await clickTitled(d, "90° clockwise");
+				await clickTitled(d, "Flip horizontally");
+				await clickTitled(d, "Flip vertically");
+			}, (d) => savesNothing(half, d, key));
+
+			// A JPEG saved at 60 keeps 60. Save used to write every JPEG at 92: bigger, and no better
+			const jpeg = { suite, case: "q60 · a JPEG saved at quality 60, cropped", what: what("q60") };
+			await runCase(jpeg, "q60", async () => {}, async (d) => {
+				const after = await cropAndSave(jpeg, d, "q60");
+				if (!after) return;
+				const tables = jpegTables(await fileBytes("q60"));
+				const at60 = await canvasJpegTables(0.6);
+				const at92 = await canvasJpegTables(0.92);
+				const same = (a, b) => a.length === b.length && a.every((t, i) => t === b[i]);
+				const got = same(tables, at60) ? "a canvas's at 60" : same(tables, at92) ? "a canvas's at 92" : `${tables.length} other tables`;
+				rec(jpeg, "Save writes it at 60: its quantisation tables are a canvas's at 60", same(tables, at60), got, "a canvas's at 60");
+			});
+
+			// A lossless WebP stays lossless, each pixel kept as it was. Save used to write it lossy, at 92
+			const lossless = { suite, case: "lossless · a lossless WebP, cropped", what: what("lossless") };
+			await runCase(lossless, "lossless", async () => {}, async (d, before) => {
+				const after = await cropAndSave(lossless, d, "lossless");
+				if (!after) return;
+				const chunks = webpChunks(await fileBytes("lossless"));
+				rec(lossless, "Save writes it lossless: a VP8L chunk, no VP8", chunks.includes("VP8L") && !chunks.includes("VP8 "), chunks.join(", "), "VP8L, no VP8");
+				// Its left and top sides stayed at the image's: each pixel is the original's at the same place
+				let changed = 0;
+				for (let y = 0; y < after.height; y++) {
+					for (let x = 0; x < after.width; x++) {
+						const a = after.at(x, y);
+						const b = before.at(x, y);
+						if (a.some((v, i) => v !== b[i])) changed++;
+					}
+				}
+				rec(lossless, "each pixel it kept is the original's", changed === 0 && after.height === shape("lossless").size[1], `${changed} of ${after.width * after.height} changed, ${after.width} × ${after.height}`, `none changed, ${shape("lossless").size[1]} high`);
+			});
+
+			// A lossy WebP stays lossy: the canvas writes lossless only at quality 1
+			const lossy = { suite, case: "lossy · a lossy WebP, cropped", what: what("lossy") };
+			await runCase(lossy, "lossy", async () => {}, async (d) => {
+				const after = await cropAndSave(lossy, d, "lossy");
+				if (!after) return;
+				const chunks = webpChunks(await fileBytes("lossy"));
+				rec(lossy, "Save writes it lossy: a VP8 chunk, no VP8L", chunks.includes("VP8 ") && !chunks.includes("VP8L"), chunks.join(", "), "VP8, no VP8L");
+			});
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	// ---------- the window resized
 
 	async function windowSuite() {
@@ -1840,7 +1986,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite, controls: controlsSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite, controls: controlsSuite, quality: qualitySuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
