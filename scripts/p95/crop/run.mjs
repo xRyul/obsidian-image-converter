@@ -3,7 +3,8 @@
 // for every image and fits in its window, the image fits and is centred in it, the resize handles keep
 // the side across from them and the aspect ratio, Save keeps what was selected, turned by the rotation
 // slider too, and when the window resizes or the image zooms, pans, turns or flips, and images Save cannot
-// write in their own format are not offered. An AVIF is saved through FFmpeg when one is found.
+// write in their own format are not offered. An AVIF is saved through FFmpeg when one is found. The
+// rotation and zoom sliders show the image's turn and zoom, and are off in perspective mode.
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
@@ -30,7 +31,7 @@ const DIR = "_pi/crop";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["size", "narrow", "popout", "save", "select", "start", "snap", "handles", "slider", "formats", "window", "view"];
+const SUITES = ["size", "narrow", "popout", "save", "select", "start", "snap", "handles", "slider", "formats", "window", "view", "controls"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {

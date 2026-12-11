@@ -49,10 +49,15 @@
 //            with the image, and Save keeps that part turned. Flipped either way, it is mirrored with it.
 //            The rotation slider turns the image under it, the selection staying where it is on the
 //            screen. It used to stay there for all of them, over another part of the image
+//   controls the rotation slider and its value show a turn by the ↺ and ↻ buttons, 270° for a quarter
+//            back, and the slider goes on from there; the zoom slider shows a zoom by the wheel. In
+//            perspective mode the turn, flip, rotation and zoom controls are off and dimmed, so nothing
+//            moves, and on again after it. The buttons used to leave the slider at 0°, and in perspective
+//            mode the sliders moved but did nothing
 //   general  settings put back, no uncaught errors
 //
 // options.suites runs only some of them: size, narrow, popout, save, select, start, snap, handles, slider,
-// formats, window, view
+// formats, window, view, controls
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -656,9 +661,13 @@
 		const save = [...d.buttons.querySelectorAll("button")].find((b) => b.textContent.trim() === "Save");
 		await clickEl(d.w, save);
 		if (!(await saved)) {
-			// A Save that fails says why in a notice
+			// A Save that fails says why in a notice. With none, the click may have missed the button
 			const notices = noticeTexts();
-			rec(ctx, "Save writes the image", false, `not written${notices.length ? `; notices: ${notices.join(" | ")}` : ""}`, "written");
+			const r = save.getBoundingClientRect();
+			const hit = d.doc.elementFromPoint(R(r.left + r.width / 2), R(r.top + r.height / 2));
+			const under = hit === save ? "the Save button" : hit ? `${hit.tagName.toLowerCase()}.${[...hit.classList].join(".")}` : "nothing";
+			const open = cropModals(d.doc).length ? "the dialog open" : "the dialog closed";
+			rec(ctx, "Save writes the image", false, `not written; ${open}; under the Save button: ${under}${notices.length ? `; notices: ${notices.join(" | ")}` : ""}`, "written");
 			return null;
 		}
 		await waitFor(() => !cropModals(d.doc).length, 2000);
@@ -1536,6 +1545,80 @@
 		}
 	}
 
+	// ---------- the rotation and zoom controls
+
+	async function controlsSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "controls";
+		const key = "landscape";
+		const what = `${shape(key).size.join(" × ")} pixels`;
+		// What the sliders, the values beside them and the image show
+		const shown = (d) => ({
+			slider: d.el.querySelector(".rotation-slider").value,
+			value: d.el.querySelector(".rotation-value")?.textContent,
+			zoomSlider: d.el.querySelector(".zoom-slider").value,
+			zoom: d.el.querySelector(".zoom-value")?.textContent,
+			image: d.image.style.transform || "none",
+		});
+		const shownText = (s) => `slider ${s.slider}, ${s.value}; zoom slider ${s.zoomSlider}, ${s.zoom}; image ${s.image}`;
+		const expectShown = (ctx, d, check, want) => {
+			const now = shown(d);
+			rec(ctx, check, Object.keys(want).every((k) => now[k] === want[k]), shownText(now), shownText({ ...now, ...want }));
+		};
+		const keys = async (d, name, keyCode, times = 1) => {
+			for (let i = 0; i < times; i++) await pressKey(d.w, name, keyCode);
+			await frames(2, d.doc.defaultView);
+		};
+		try {
+			// The turn buttons and the wheel move the sliders, and the slider goes on from the turn shown. The
+			// buttons used to leave the slider at 0°, and its next touch turned the image back near 0°
+			const buttons = { suite, case: `${key} · turned with the buttons, then with the slider from the keyboard; zoomed with the wheel`, what };
+			await runCase(buttons, key, async () => {}, async (d) => {
+				await clickTitled(d, "90° counter clockwise");
+				expectShown(buttons, d, "turned a quarter back with ↺: the rotation slider and its value show 270°", { slider: "270", value: "270°", image: "rotate(270deg)" });
+				d.el.querySelector(".rotation-slider").focus();
+				await keys(d, "ArrowRight", 39);
+				expectShown(buttons, d, "then the slider a degree on, from the keyboard: it goes on from 270°, and the image turns a degree", { slider: "271", value: "271°", image: "rotate(271deg)" });
+				await keys(d, "ArrowLeft", 37);
+				await clickTitled(d, "90° clockwise");
+				await clickTitled(d, "90° clockwise");
+				expectShown(buttons, d, "the slider a degree back, then two quarters on with ↻: 90°", { slider: "90", value: "90°", image: "rotate(90deg)" });
+				const zoom = await zoomOut(d, 3);
+				expectShown(buttons, d, `zoomed out three notches with the wheel, to ${zoom}: the zoom slider and its value show 70%`, { zoomSlider: "70", zoom: "70%" });
+			});
+
+			// In perspective mode the turn, flip, rotation and zoom controls do nothing: they are off and
+			// dimmed. The sliders used to move there, the image not, and stay moved after it
+			const perspective = { suite, case: `${key} · perspective mode: the turn, flip, rotation and zoom controls are off, and on after it`, what };
+			await runCase(perspective, key, async () => {}, async (d) => {
+				const controls = [...d.el.querySelectorAll(".rotate-container button, .flip-container button, .rotation-slider, .zoom-slider")];
+				const off = () => controls.filter((c) => c.disabled).length;
+				const before = shown(d);
+				await clickTitled(d, "Perspective correction");
+				rec(perspective, "in perspective mode: the turn, flip, rotation and zoom controls are off", controls.length === 6 && off() === 6, `${off()} of ${controls.length} off`, "6 of 6 off");
+				const dim = [...d.el.querySelectorAll(".control-group")].map((g) => Number(d.doc.defaultView.getComputedStyle(g).opacity));
+				rec(perspective, "the sliders, with their names and values, are dimmed", dim.length === 2 && dim.every((o) => o < 1), `opacity ${dim.join(", ")}`, "below 1");
+				const toggle = d.el.querySelector('button[title="Perspective correction"]');
+				rec(perspective, "the perspective button stays on, to leave the mode", !toggle.disabled, toggle.disabled ? "off" : "on", "on");
+				await clickEl(d.w, d.el.querySelector(".rotation-slider"));
+				await clickEl(d.w, d.el.querySelector(".zoom-slider"));
+				await clickTitled(d, "90° clockwise");
+				expectShown(perspective, d, "the rotation and zoom sliders clicked, and ↻: neither they nor the image move", before);
+				await pressEscape(d.w);
+				await frames(2, d.doc.defaultView);
+				await wait(100);
+				const left = d.el.isConnected && !d.el.querySelector(".perspective-overlay");
+				rec(perspective, "Escape leaves perspective mode, the dialog staying open", left, left ? "left it" : "still in it, or the dialog closed", "left it");
+				rec(perspective, "then the controls are on again", off() === 0, `${off()} off`, "0 off");
+				d.el.querySelector(".rotation-slider").focus();
+				await keys(d, "ArrowRight", 39);
+				expectShown(perspective, d, "and the slider a degree on turns the image from where it was: 1°", { slider: "1", value: "1°", image: "rotate(1deg)" });
+			});
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	// ---------- the window resized
 
 	async function windowSuite() {
@@ -1757,7 +1840,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite, controls: controlsSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
