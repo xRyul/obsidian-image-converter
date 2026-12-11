@@ -59,10 +59,15 @@
 //            which shows the image as stored. It used to save the image again, losing quality. A crop of
 //            a JPEG saved at quality 60 is saved at 60, its quantisation tables a canvas's at 60, not 92's;
 //            of a lossless WebP, lossless, each pixel as it was; of a lossy WebP, lossy
+//   details  Save double-clicked saves once, and is off while the save is under way. Save, then Cancel
+//            at once: the save goes on, and the JPEG keeps its EXIF. A perspective corner whose mouse
+//            button was let go outside the window stops following the mouse. Free clears the custom
+//            ratio's W and H boxes, and the selection is free. Save and Apply let go of each canvas they
+//            make: it is 0 × 0 after. Each of these went the other way before
 //   general  settings put back, no uncaught errors
 //
 // options.suites runs only some of them: size, narrow, popout, save, select, start, snap, handles, slider,
-// formats, window, view, controls, quality
+// formats, window, view, controls, quality, details
 //
 // The checks send real mouse input through the DevTools protocol, so leave the window alone while they
 // run. The test notes and images are in "IC Crop", which each run deletes first. The plugin's settings
@@ -85,6 +90,8 @@
 		{ key: "q60", size: [800, 500], width: 400, ext: "jpg", quality: 0.6 },
 		{ key: "lossless", size: [800, 500], width: 400, ext: "webp", quality: 1 },
 		{ key: "lossy", size: [800, 500], width: 400, ext: "webp", quality: 0.8 },
+		// The details suite's: a JPEG whose EXIF gives its camera's make, "Cam"
+		{ key: "exif", size: [800, 500], width: 400, ext: "jpg", bytes: async () => withExif(await drawBands(800, 500, "image/jpeg", 0.9)) },
 		// The formats suite's: made by bytes(), each red on its left half and blue on its right
 		{ key: "vector", size: [300, 200], width: 300, ext: "svg", bytes: svgBytes },
 		{ key: "animation", size: [60, 40], width: 300, ext: "gif", bytes: () => base64Bytes(GIF_BASE64) },
@@ -170,6 +177,17 @@
 	const RED = [214, 40, 40];
 	const BLUE = [29, 78, 216];
 	const base64Bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
+	// A JPEG with an EXIF segment after its start: big-endian, one tag, Make "Cam"
+	function withExif(jpeg) {
+		const bytes = new Uint8Array(jpeg);
+		const payload = [...Array.from("Exif\0\0", (c) => c.charCodeAt(0)), 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x0f, 0, 2, 0, 0, 0, 4, 0x43, 0x61, 0x6d, 0, 0, 0, 0, 0];
+		const length = payload.length + 2;
+		const out = new Uint8Array(bytes.length + length + 2);
+		out.set(bytes.slice(0, 2));
+		out.set([0xff, 0xe1, length >> 8, length & 0xff, ...payload], 2);
+		out.set(bytes.slice(2), length + 4);
+		return out.buffer;
+	}
 	function svgBytes() {
 		return new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200"><rect width="150" height="200" fill="rgb(${RED})"/><rect x="150" width="150" height="200" fill="rgb(${BLUE})"/></svg>`).buffer;
 	}
@@ -1765,6 +1783,177 @@
 		}
 	}
 
+	// ---------- the smaller fixes: Save twice, closed mid-save, a perspective corner, Free, canvases
+
+	async function detailsSuite() {
+		leaf = app.workspace.getLeaf("tab");
+		const suite = "details";
+		const key = "landscape";
+		const what = (k) => `${shape(k).size.join(" × ")} pixels, .${extOf(k)}`;
+		const buttonCalled = (d, text) => [...d.el.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+		// Counts the writes to the image until stop()
+		function countWrites(k) {
+			let count = 0;
+			const ref = app.vault.on("modify", (f) => {
+				if (f.path === imagePath(k)) count++;
+			});
+			return { count: () => count, stop: () => app.vault.offref(ref) };
+		}
+		// The canvases made in the main window until stop(): their sizes now
+		function collectCanvases() {
+			const real = Document.prototype.createElement;
+			const made = [];
+			Document.prototype.createElement = function (tag, ...rest) {
+				const el = real.call(this, tag, ...rest);
+				if (String(tag).toLowerCase() === "canvas") made.push(el);
+				return el;
+			};
+			return {
+				stop: () => {
+					Document.prototype.createElement = real;
+				},
+				sizes: () => made.map((c) => `${c.width} × ${c.height}`),
+			};
+		}
+		const allReleased = (sizes) => sizes.length > 0 && sizes.every((t) => t === "0 × 0");
+		const centre = (el) => {
+			const b = box(el);
+			return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+		};
+		const at = (p) => `${R(p.x)}, ${R(p.y)}`;
+		try {
+			// A double-click on Save used to save twice, the second save starting while the first was under way
+			const twice = { suite, case: `${key} · flipped, then Save double-clicked`, what: what(key) };
+			await runCase(twice, key, (d) => clickTitled(d, "Flip horizontally"), async (d) => {
+				const writes = countWrites(key);
+				try {
+					const save = buttonCalled(d, "Save");
+					const r = save.getBoundingClientRect();
+					const x = R(r.left + r.width / 2);
+					const y = R(r.top + r.height / 2);
+					await mouseMove(d.w, x, y);
+					await wait(50);
+					await cdp(d.w, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+					await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+					const offDuring = save.disabled;
+					await cdp(d.w, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 2 });
+					await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 2 });
+					rec(twice, "after the first click, Save is off while the save is under way", offDuring, offDuring ? "off" : "on", "off");
+					const closed = await waitFor(() => !cropModals(d.doc).length, 6000);
+					// Long enough for a second save to have written
+					await wait(1500);
+					rec(twice, "the image is written once, and the dialog closes", writes.count() === 1 && closed, `written ${writes.count()} times; ${closed ? "closed" : "still open"}`, "written 1 times; closed");
+				} finally {
+					writes.stop();
+				}
+			});
+
+			// Cancel straight after Save: the save goes on. It used to lose the image's EXIF, the dialog having
+			// let go of the file's bytes when it closed
+			const cancelled = { suite, case: "exif · a JPEG with EXIF, flipped, then Save and Cancel at once", what: what("exif") };
+			await runCase(cancelled, "exif", (d) => clickTitled(d, "Flip horizontally"), async (d) => {
+				const writes = countWrites("exif");
+				try {
+					// In one go, as no mouse can: the save is under way when the dialog closes
+					buttonCalled(d, "Save").click();
+					buttonCalled(d, "Cancel").click();
+					const closed = !cropModals(d.doc).length;
+					const written = await waitFor(() => writes.count() > 0, 6000);
+					const text = String.fromCharCode(...(await fileBytes("exif")));
+					const exif = text.indexOf("Exif\0\0");
+					const make = exif >= 0 && text.indexOf("Cam\0", exif) > exif;
+					rec(cancelled, "the dialog closes at once", closed, closed ? "closed" : "still open", "closed");
+					rec(cancelled, "the save goes on: the image is written, with its EXIF and its camera's make", Boolean(written) && make, `${written ? "written" : "not written"}; ${exif >= 0 ? (make ? "EXIF with Make Cam" : "EXIF without Make Cam") : "no EXIF"}`, "written; EXIF with Make Cam");
+				} finally {
+					writes.stop();
+				}
+			});
+
+			// A perspective corner dragged, its button let go outside the window, where no mouseup comes: the
+			// next moves, the button up, used to keep dragging the corner
+			const corner = { suite, case: `${key} · perspective: a corner dragged, its button let go outside the window`, what: what(key) };
+			await runCase(corner, key, (d) => clickTitled(d, "Perspective correction"), async (d) => {
+				const handle = d.el.querySelector(".perspective-handle");
+				if (!handle) {
+					rec(corner, "perspective mode shows its corners", false, "no corner", "4 corners");
+					return;
+				}
+				const start = centre(handle);
+				const from = { x: R(start.x), y: R(start.y) };
+				await mouseMove(d.w, from.x, from.y);
+				await wait(40);
+				await cdp(d.w, "Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
+				for (let i = 1; i <= 8; i++) {
+					await mouseMove(d.w, from.x + R((60 * i) / 8), from.y + R((40 * i) / 8), 1);
+					await wait(16);
+				}
+				const dragged = centre(handle);
+				rec(corner, "the corner follows the mouse, its button held", near(dragged.x, from.x + 60, 2) && near(dragged.y, from.y + 40, 2), at(dragged), at({ x: from.x + 60, y: from.y + 40 }));
+				// Back in the window with the button up: moves with no button
+				for (let i = 1; i <= 4; i++) {
+					await mouseMove(d.w, from.x + 60 + 15 * i, from.y + 40 + 10 * i, 0);
+					await wait(16);
+				}
+				const after = centre(handle);
+				rec(corner, "the button up, the mouse moved on: the corner stays where it was let go", near(after.x, dragged.x, 1) && near(after.y, dragged.y, 1), at(after), at(dragged));
+				await cdp(d.w, "Input.dispatchMouseEvent", { type: "mouseReleased", x: from.x + 120, y: from.y + 80, button: "left", buttons: 0, clickCount: 1 });
+			});
+
+			// A custom ratio, then Free: the W and H boxes used to keep the ratio Free had replaced
+			const free = { suite, case: `${key} · a custom ratio 3:2 typed, then Free`, what: what(key) };
+			await runCase(free, key, async () => {}, async (d) => {
+				const [width, height] = d.el.querySelectorAll(".custom-ratio-input");
+				await clickEl(d.w, width);
+				await cdp(d.w, "Input.insertText", { text: "3" });
+				await clickEl(d.w, height);
+				await cdp(d.w, "Input.insertText", { text: "2" });
+				await frames(2, d.doc.defaultView);
+				const typed = box(d.selection);
+				rec(free, "3:2 typed: the selection is 3:2", near(typed.width / typed.height, 1.5, 0.02), `${R(typed.width)} × ${R(typed.height)}`, "3:2");
+				await clickEl(d.w, buttonCalled(d, "Free"));
+				await frames(2, d.doc.defaultView);
+				const boxes = `"${width.value}" : "${height.value}"`;
+				rec(free, "Free clears the W and H boxes", width.value === "" && height.value === "", boxes, '"" : ""');
+				const was = box(d.selection);
+				const moved = await dragHandle(d, "e", { x: was.left + was.width * 0.6 });
+				rec(free, "then the right handle dragged in moves only the right side: the selection is free", near(moved.height, was.height, 1) && moved.width < was.width - 20, `${R(was.width)} × ${R(was.height)} → ${R(moved.width)} × ${R(moved.height)}`, `narrower, ${R(was.height)} high`);
+			});
+
+			// Apply and Save let go of each canvas they make, a hundred megabytes for a large photo. The
+			// dialog used to look for them when it closed, where they never were
+			const canvases = { suite, case: `${key} · perspective Apply, then Save: their canvases let go of`, what: what(key) };
+			await runCase(canvases, key, (d) => clickTitled(d, "Perspective correction"), async (d) => {
+				const applied = collectCanvases();
+				try {
+					const src = d.image.src;
+					await clickEl(d.w, d.el.querySelector(".perspective-apply-button"));
+					const baked = await waitFor(() => d.image.src !== src && d.image.complete && !d.el.querySelector(".perspective-overlay"), 8000);
+					rec(canvases, "Apply warps the image", Boolean(baked), baked ? "warped" : "not warped", "warped");
+				} finally {
+					applied.stop();
+				}
+				const appliedSizes = applied.sizes();
+				rec(canvases, "Apply: each canvas it made is 0 × 0 after", allReleased(appliedSizes), appliedSizes.join(", ") || "none made", "each 0 × 0");
+				await frames(2, d.doc.defaultView);
+				const writes = countWrites(key);
+				const saved = collectCanvases();
+				try {
+					await clickEl(d.w, buttonCalled(d, "Save"));
+					await waitFor(() => writes.count() > 0, 8000);
+					await waitFor(() => !cropModals(d.doc).length, 2000);
+				} finally {
+					saved.stop();
+					writes.stop();
+				}
+				const savedSizes = saved.sizes();
+				rec(canvases, "Save writes the warped image", writes.count() === 1, `written ${writes.count()} times`, "written 1 times");
+				rec(canvases, "Save: each canvas it made is 0 × 0 after", allReleased(savedSizes), savedSizes.join(", ") || "none made", "each 0 × 0");
+			});
+		} finally {
+			closeLeaf();
+		}
+	}
+
 	// ---------- the window resized
 
 	async function windowSuite() {
@@ -1986,7 +2175,7 @@
 			await makeFixtures();
 			await useSettings(SETTINGS);
 
-			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite, controls: controlsSuite, quality: qualitySuite };
+			const suites = { size: sizeSuite, narrow: narrowSuite, popout: popoutSuite, save: saveSuite, select: selectSuite, start: startSuite, snap: snapSuite, handles: handlesSuite, slider: sliderSuite, formats: formatsSuite, window: windowSuite, view: viewSuite, controls: controlsSuite, quality: qualitySuite, details: detailsSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
