@@ -1,5 +1,5 @@
 import { App, Component, Modal, Notice, Scope, TFile } from 'obsidian';
-import { transformCanvas, turnedSize } from './utils/canvasTransform';
+import { releaseCanvases, transformCanvas, turnedSize } from './utils/canvasTransform';
 import { ResizeHandle, SelectionBox, boxThrough, followLayout, layoutScale, resizeSelection } from './utils/cropSelection';
 import {
 	Mat3,
@@ -84,7 +84,6 @@ export class Crop extends Modal {
     private startX = 0;
     private startY = 0;
     private originalImage!: HTMLImageElement;
-    private imageScale: { x: number, y: number } = { x: 1, y: 1 };
 
 	private currentAspectRatio: number | null = null;
 
@@ -126,6 +125,9 @@ export class Crop extends Modal {
 	private zoomValue: HTMLElement | null = null;
 	// The turn, flip, rotation and zoom controls, which do nothing in perspective mode
 	private viewControls: (HTMLButtonElement | HTMLInputElement)[] = [];
+	// A save under way: Save is off until it ends, so a second click does not save again
+	private saving = false;
+	private saveButton: HTMLButtonElement | null = null;
 
 	constructor(app: App, imageFile: TFile, private metadataMode: MetadataMode, private options: CropOptions = {}) {
 		super(app);
@@ -232,6 +234,11 @@ export class Crop extends Modal {
             if (!this.perspectiveMode || this.draggingHandle < 0 || !this.perspectiveQuad) {
                 return;
             }
+            // The button let go outside the window, where no mouseup comes: the corner stays where it is
+            if ((e.buttons & 1) === 0) {
+                this.draggingHandle = -1;
+                return;
+            }
             const rect = this.cropContainer.getBoundingClientRect();
             this.perspectiveQuad[this.draggingHandle] = {
                 x: Math.max(0, Math.min(e.clientX - rect.left, rect.width)),
@@ -279,6 +286,7 @@ export class Crop extends Modal {
 		// Create buttons - Move this inside modalWrapper
 		const buttonContainer = modalWrapper.createDiv('crop-modal-buttons');
 		const saveButton = buttonContainer.createEl('button', { text: 'Save' });
+		this.saveButton = saveButton;
 		const cancelButton = buttonContainer.createEl('button', { text: 'Cancel' });
 		const resetButton = buttonContainer.createEl('button', { text: 'Reset' });
 		
@@ -312,11 +320,9 @@ export class Crop extends Modal {
 				// Add active class to clicked button
 				button.addClass('active');
 				
-				// Clear custom inputs when selecting a preset
-				if (ratio !== null) {
-					widthInput.value = '';
-					heightInput.value = '';
-				}
+				// A preset, Free too, replaces a custom ratio: its boxes are cleared
+				widthInput.value = '';
+				heightInput.value = '';
 				
 				this.currentAspectRatio = ratio;
 				
@@ -420,10 +426,6 @@ export class Crop extends Modal {
 				// As in most crop tools, the crop starts as the whole image, to drag in by its handles
 				this.selectWholeImage();
 				this.rememberImageLayout();
-
-                // Calculate scaling factors
-                this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
-                this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
                 resolve();
             };
             this.originalImage.onerror = reject;
@@ -1244,6 +1246,7 @@ export class Crop extends Modal {
 			const handle = this.perspectiveOverlay.createDiv('perspective-handle');
 			const index = i;
 			this.componentContainer.registerDomEvent(handle, 'mousedown', (e: MouseEvent) => {
+				if (e.button !== 0) return;
 				e.preventDefault();
 				e.stopPropagation();
 				this.draggingHandle = index;
@@ -1356,12 +1359,15 @@ export class Crop extends Modal {
 			return;
 		}
 
+		// Each canvas is let go of once the next is made from it, and all of them however this ends
+		const canvases: HTMLCanvasElement[] = [];
 		try {
 			// Leave perspective mode first so the image shows its base
 			// transform again.
 			this.exitPerspectiveMode();
 
 			const originalCanvas = createEl('canvas');
+			canvases.push(originalCanvas);
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
 				throw new Error('Could not get canvas context');
@@ -1375,6 +1381,8 @@ export class Crop extends Modal {
 				flipX: this.isFlippedX,
 				flipY: this.isFlippedY,
 			});
+			canvases.push(rotatedCanvas);
+			releaseCanvases(originalCanvas);
 
 			const toCanvas = this.containerToTransformedCanvas(rotatedCanvas.width, rotatedCanvas.height);
 			if (!toCanvas) {
@@ -1383,6 +1391,8 @@ export class Crop extends Modal {
 			const naturalQuad = quad.map(point => applyH(toCanvas, point)) as PerspectiveQuad;
 
 			const warped = warpPerspectiveWholeImage(rotatedCanvas, naturalQuad);
+			canvases.push(warped);
+			releaseCanvases(rotatedCanvas);
 
 			const blob = await new Promise<Blob>((resolve, reject) => {
 				warped.toBlob(
@@ -1390,6 +1400,7 @@ export class Crop extends Modal {
 					'image/png',
 				);
 			});
+			releaseCanvases(warped);
 
 			const oldUrl = this.originalImage.src;
 			const newUrl = URL.createObjectURL(blob);
@@ -1410,13 +1421,12 @@ export class Crop extends Modal {
 			// the whole warped image, clear the pan and re-apply the now-identity transform.
 			this.resetSelection();
 			this.rememberImageLayout();
-
-			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
-			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
 			new Notice('Perspective corrected');
 		} catch (error) {
 			console.error('Perspective correction error:', error);
 			new Notice('Perspective correction failed');
+		} finally {
+			releaseCanvases(...canvases);
 		}
 	}
 
@@ -1519,8 +1529,6 @@ export class Crop extends Modal {
 		const oldUrl = this.originalImage.src;
 		const imageUrl = URL.createObjectURL(new Blob([this.originalArrayBuffer]));
 		this.originalImage.onload = () => {
-			this.imageScale.x = this.originalImage.naturalWidth / this.originalImage.clientWidth;
-			this.imageScale.y = this.originalImage.naturalHeight / this.originalImage.clientHeight;
 			URL.revokeObjectURL(oldUrl);
 			this.rememberImageLayout();
 			if (this.selectionIsWholeImage) {
@@ -1549,10 +1557,23 @@ export class Crop extends Modal {
 	}
 
 	async saveImage() {
+		// A save under way, from a second click on Save: it saves once
+		if (this.saving) {
+			return;
+		}
 		if (this.perspectiveMode) {
 			new Notice('Apply or cancel the perspective correction first');
 			return;
 		}
+		// The file's bytes, for its quality and metadata: closing the dialog lets go of them, and the
+		// save goes on
+		const source = this.originalArrayBuffer;
+		if (!source) {
+			return;
+		}
+		this.setSaving(true);
+		// Each canvas is let go of once the next is made from it, and all of them however this ends
+		const canvases: HTMLCanvasElement[] = [];
 		try {
 			// Before any work: an image it cannot save in its own format stays as it is
 			const format = cropSaveFormat(this.imageFile.extension);
@@ -1575,6 +1596,7 @@ export class Crop extends Modal {
 			}
 
 			const originalCanvas = createEl('canvas');
+			canvases.push(originalCanvas);
 			const originalCtx = originalCanvas.getContext('2d');
 			if (!originalCtx) {
 				throw new Error('Could not get canvas context');
@@ -1589,9 +1611,12 @@ export class Crop extends Modal {
 				flipX: this.isFlippedX,
 				flipY: this.isFlippedY
 			});
+			canvases.push(rotatedCanvas);
+			releaseCanvases(originalCanvas);
 
 			// Step 2: Apply Cropping to the Rotated Image
 			const finalCanvas = createEl('canvas');
+			canvases.push(finalCanvas);
 			const finalCtx = finalCanvas.getContext('2d');
 			if (!finalCtx) {
 				throw new Error('Could not get canvas context for cropping');
@@ -1617,9 +1642,11 @@ export class Crop extends Modal {
 				finalCanvas.height = rotatedCanvas.height;
 				finalCtx.drawImage(rotatedCanvas, 0, 0);
 			}
+			releaseCanvases(rotatedCanvas);
 	
-			const arrayBuffer = await this.encode(finalCanvas, format);
-			const withMetadata = await transferMetadata(new Blob([this.originalArrayBuffer!]), arrayBuffer, true, this.metadataMode);
+			const arrayBuffer = await this.encode(finalCanvas, format, source);
+			releaseCanvases(finalCanvas);
+			const withMetadata = await transferMetadata(new Blob([source]), arrayBuffer, true, this.metadataMode);
 			await this.app.vault.modifyBinary(this.imageFile, withMetadata);
 	
 			new Notice('Image saved successfully');
@@ -1628,10 +1655,21 @@ export class Crop extends Modal {
 
 			this.close();
 	
-	} catch (error) {
+		} catch (error) {
 			console.error('Save error:', error);
 			const message = error instanceof Error ? error.message : String(error);
 			new Notice(`Error saving image: ${message}`);
+		} finally {
+			releaseCanvases(...canvases);
+			this.setSaving(false);
+		}
+	}
+
+	/** Turns Save off while a save is under way, and on again after it. */
+	private setSaving(saving: boolean) {
+		this.saving = saving;
+		if (this.saveButton) {
+			this.saveButton.disabled = saving;
 		}
 	}
 
@@ -1653,7 +1691,7 @@ export class Crop extends Modal {
 	 * @throws If it cannot be made in that format: a canvas makes PNG of a
 	 *         type it cannot write, and the image must not be saved as that.
 	 */
-	private async encode(canvas: HTMLCanvasElement, format: CropSaveFormat): Promise<ArrayBuffer> {
+	private async encode(canvas: HTMLCanvasElement, format: CropSaveFormat, source: ArrayBuffer): Promise<ArrayBuffer> {
 		if (format === 'avif') {
 			if (!this.options.encodeAvif) {
 				throw new Error('Saving an AVIF image needs FFmpeg');
@@ -1667,7 +1705,7 @@ export class Crop extends Modal {
 		}
 
 		// About the quality the image was saved at, and lossless if it was
-		const quality = saveQuality(format, new Uint8Array(this.originalArrayBuffer ?? new ArrayBuffer(0)));
+		const quality = saveQuality(format, new Uint8Array(source));
 		const blob = await this.canvasBlob(canvas, `image/${format}`, quality);
 		if (blob.type !== `image/${format}`) {
 			throw new Error(`Could not make a ${format.toUpperCase()} image`);
@@ -1702,20 +1740,8 @@ export class Crop extends Modal {
 		if (this.originalImage?.src) {
 			URL.revokeObjectURL(this.originalImage.src);
 		}
-		
-		// Clean up canvases
-		const canvases = this.containerEl.querySelectorAll('canvas');
-		canvases.forEach(canvas => {
-			const ctx = canvas.getContext('2d');
-			if (ctx) {
-				ctx.clearRect(0, 0, canvas.width, canvas.height);
-			}
-			canvas.width = 0;
-			canvas.height = 0;
-		});
-		
-		// Clear references
-		// this.originalImage = null;
+
+		// The canvases Save and Apply make are let go of there, as soon as they are done with
 		this.originalArrayBuffer = null;
 		
 		// Existing cleanup

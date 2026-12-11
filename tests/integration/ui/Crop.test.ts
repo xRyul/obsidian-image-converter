@@ -4,7 +4,8 @@ import { Notice } from 'obsidian';
 import { Crop, CropOptions } from '../../../src/Crop';
 import { applyH as applyHForTest } from '../../../src/utils/perspectiveTransform';
 import { fakeApp, fakeTFile, fakeVault } from '../../factories/obsidian';
-import { buildJpegWithTables, buildWebpLossless, buildWebpLossy, libjpegTables } from '../../factories/containers';
+import { buildJpeg, buildJpegWithTables, buildWebpLossless, buildWebpLossy, countApp1ExifSegments, libjpegTables } from '../../factories/containers';
+import { exifBlockFrom } from '../../factories/exif';
 
 function setRect(el: Element, rect: Partial<DOMRect>) {
   (el as any).getBoundingClientRect = () => ({
@@ -202,6 +203,37 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     expect(Math.abs(w2 / Math.max(h2,1) - 4/3) < 0.2).toBe(true);
   }, 20000);
 
+  it('Free, like the other presets, clears the custom ratio\'s W and H boxes, and leaves the selection free', async () => {
+    const { crop } = openCropWithImage();
+    crop.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const root = (crop as any).contentEl as HTMLElement;
+    const presets = [...root.querySelectorAll('.aspect-ratio-button')] as HTMLButtonElement[];
+    const [width, height] = [...root.querySelectorAll('.custom-ratio-input')] as HTMLInputElement[];
+    const typeRatio = (w: string, h: string) => {
+      width.value = w;
+      height.value = h;
+      width.dispatchEvent(new Event('input', { bubbles: true }));
+      height.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const shown = () => ({
+      boxes: [width.value, height.value],
+      active: presets.filter((button) => button.classList.contains('active')).map((button) => button.textContent),
+      ratio: (crop as any).currentAspectRatio,
+    });
+
+    typeRatio('3', '2');
+    expect(shown()).toEqual({ boxes: ['3', '2'], active: [], ratio: 1.5 });
+
+    presets.find((button) => button.textContent === 'Free')!.click();
+    expect(shown()).toEqual({ boxes: ['', ''], active: ['Free'], ratio: null });
+
+    typeRatio('5', '4');
+    presets.find((button) => button.textContent === '1:1')!.click();
+    expect(shown()).toEqual({ boxes: ['', ''], active: ['1:1'], ratio: 1 });
+  });
+
   it('21.6 Rotate: a selection on an image turned a quarter saves what it covers as shown', async () => {
     // Arrange
     const { crop, app } = openCropWithImage();
@@ -248,19 +280,24 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
     });
 
     const ctxByCanvas = new WeakMap<HTMLCanvasElement, any>();
+    // Each canvas's size when it was drawn from or encoded: Save lets go of its pixels after
+    const sizes = new Map<HTMLCanvasElement, number[]>();
 
     // Stub toBlob + getContext for deterministic save
     const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
     const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
 
-    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type?: string) {
+    (HTMLCanvasElement.prototype as any).toBlob = function (this: HTMLCanvasElement, cb: any, type?: string) {
+      sizes.set(this, [this.width, this.height]);
       const mime = typeof type === 'string' ? type : 'image/png';
       cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: mime }));
     };
 
     (HTMLCanvasElement.prototype as any).getContext = function (_type: string) {
       const ctx = {
-        drawImage: vi.fn(),
+        drawImage: vi.fn((source: unknown) => {
+          if (source instanceof HTMLCanvasElement) sizes.set(source, [source.width, source.height]);
+        }),
         translate: vi.fn(),
         rotate: vi.fn(),
         scale: vi.fn(),
@@ -281,8 +318,10 @@ describe('Crop integration behaviors (21.1–21.14)', () => {
 
       // The turned canvas is 500 x 1000, and the saved part is its top 500 x 100, as shown
       const [, turnedCanvas, finalCanvas] = createdCanvases;
-      expect([turnedCanvas.width, turnedCanvas.height]).toEqual([500, 1000]);
-      expect([finalCanvas.width, finalCanvas.height]).toEqual([500, 100]);
+      expect(sizes.get(turnedCanvas)).toEqual([500, 1000]);
+      expect(sizes.get(finalCanvas)).toEqual([500, 100]);
+      // Each canvas has let go of its pixels
+      expect(createdCanvases.map((canvas) => [canvas.width, canvas.height])).toEqual(createdCanvases.map(() => [0, 0]));
 
       const finalCtx = ctxByCanvas.get(finalCanvas);
       const [source, x, y] = finalCtx.drawImage.mock.calls[0];
@@ -708,7 +747,10 @@ describe('Crop in a dialog of one size for every image', () => {
     });
     const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
     const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
-    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type?: string) {
+    // The canvas encoded, and its size then: Save lets go of its pixels after
+    let encoded: { canvas: HTMLCanvasElement; width: number; height: number } | null = null;
+    (HTMLCanvasElement.prototype as any).toBlob = function (this: HTMLCanvasElement, cb: any, type?: string) {
+      encoded = { canvas: this, width: this.width, height: this.height };
       cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: type ?? 'image/png' }));
     };
     (HTMLCanvasElement.prototype as any).getContext = function () {
@@ -723,10 +765,11 @@ describe('Crop in a dialog of one size for every image', () => {
       (HTMLCanvasElement.prototype as any).getContext = realGetContext;
       createSpy.mockRestore();
     }
-    const saved = canvases[2];
-    const ctx = contexts.get(saved);
+    const saved = encoded as { canvas: HTMLCanvasElement; width: number; height: number } | null;
+    expect(saved?.canvas).toBe(canvases[2]);
+    const ctx = contexts.get(saved!.canvas);
     const [, x, y] = ctx.drawImage.mock.calls[0];
-    return { width: saved.width, height: saved.height, x: x + 0, y: y + 0, fills: ctx.fillRect.mock.calls.length, fillStyle: ctx.fillStyle };
+    return { width: saved!.width, height: saved!.height, x: x + 0, y: y + 0, fills: ctx.fillRect.mock.calls.length, fillStyle: ctx.fillStyle };
   }
 
   // happy-dom does no layout: the resize handles read the selection's box from these.
@@ -1648,8 +1691,8 @@ describe('Crop perspective correction', () => {
     button.click();
 
     const handle = root.querySelectorAll('.perspective-handle')[0] as HTMLDivElement;
-    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 24, clientY: 16, bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40, clientY: 30, bubbles: true }));
+    handle.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 24, clientY: 16, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: 40, clientY: 30, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
 
     const quad = (crop as any).perspectiveQuad;
@@ -1660,6 +1703,36 @@ describe('Crop perspective correction', () => {
     expect(polygon.getAttribute('points')).toContain('40,30');
     expect(handle.style.left).toBe('40px');
     expect(handle.style.top).toBe('30px');
+  });
+
+  it('A corner whose mouse button was let go outside the window, where no mouseup comes, stops following the mouse', async () => {
+    const { crop, root, button } = await openPerspectiveReady();
+    button.click();
+
+    const handle = root.querySelectorAll('.perspective-handle')[0] as HTMLDivElement;
+    const corner = () => ({ ...(crop as any).perspectiveQuad[0] });
+    handle.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 24, clientY: 16, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: 40, clientY: 30, bubbles: true }));
+    expect(corner()).toEqual({ x: 40, y: 30 });
+
+    // Back in the window, with the button up
+    document.dispatchEvent(new MouseEvent('mousemove', { buttons: 0, clientX: 80, clientY: 60, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: 100, clientY: 90, bubbles: true }));
+    expect(corner()).toEqual({ x: 40, y: 30 });
+    expect((crop as any).draggingHandle).toBe(-1);
+  });
+
+  it('A corner pressed with the right button is not dragged', async () => {
+    const { crop, root, button } = await openPerspectiveReady();
+    button.click();
+
+    const handle = root.querySelectorAll('.perspective-handle')[0] as HTMLDivElement;
+    const before = { ...(crop as any).perspectiveQuad[0] };
+    handle.dispatchEvent(new MouseEvent('mousedown', { button: 2, clientX: before.x, clientY: before.y, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { buttons: 2, clientX: 100, clientY: 90, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: 110, clientY: 95, bubbles: true }));
+
+    expect((crop as any).perspectiveQuad[0]).toEqual(before);
   });
 
   it('Escape exits perspective mode, keeps the modal open and restores the base transform', async () => {
@@ -1776,6 +1849,13 @@ describe('Crop perspective correction', () => {
     expect([rotationSlider.value, rotationValue.textContent]).toEqual(['90', '90°']);
 
     const restore = stubCanvas();
+    const canvases: HTMLCanvasElement[] = [];
+    const realCreateElement = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: any) => {
+      const el = realCreateElement(tagName);
+      if (String(tagName).toLowerCase() === 'canvas') canvases.push(el as HTMLCanvasElement);
+      return el;
+    });
     try {
       button.click();
       expect((crop as any).perspectiveMode).toBe(true);
@@ -1792,6 +1872,117 @@ describe('Crop perspective correction', () => {
       expect([rotationSlider.value, rotationValue.textContent, rotationSlider.disabled]).toEqual(['0', '0°', false]);
       expect((root.querySelector('.zoom-value') as HTMLElement).textContent).toBe('100%');
       expect(root.querySelector('.perspective-overlay')).toBeNull();
+      // The image, the image turned and the image warped: each has let go of its pixels
+      expect(canvases.length).toBe(3);
+      expect(canvases.map((canvas) => [canvas.width, canvas.height])).toEqual(canvases.map(() => [0, 0]));
+    } finally {
+      createSpy.mockRestore();
+      restore();
+    }
+  });
+});
+
+describe('Crop\'s Save, under way', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  /**
+   * Opens the image of this name, loaded and flipped, so there is something to save, with a canvas
+   * that holds each encode until `encoded()` lets it go, making `made` of it.
+   */
+  async function openFlipped(name: string, bytes?: Uint8Array, made: () => Uint8Array = () => new Uint8Array([1, 2, 3, 4])) {
+    const { crop, app } = openCropWithImage(32, { name, bytes: bytes?.slice().buffer });
+    crop.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const root = (crop as any).contentEl as HTMLElement;
+    const originalImg = root.querySelector('.crop-original-image') as HTMLImageElement;
+    Object.defineProperty(originalImg, 'naturalWidth', { value: 60, configurable: true });
+    Object.defineProperty(originalImg, 'naturalHeight', { value: 40, configurable: true });
+    (originalImg as any).onload();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    (root.querySelector('button[title="Flip horizontally"]') as HTMLButtonElement).click();
+
+    const waiting: Array<() => void> = [];
+    const canvases: HTMLCanvasElement[] = [];
+    const realToBlob = (HTMLCanvasElement.prototype as any).toBlob;
+    const realGetContext = (HTMLCanvasElement.prototype as any).getContext;
+    const realCreateElement = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: any) => {
+      const el = realCreateElement(tagName);
+      if (String(tagName).toLowerCase() === 'canvas') canvases.push(el as HTMLCanvasElement);
+      return el;
+    });
+    (HTMLCanvasElement.prototype as any).toBlob = function (cb: any, type: string) {
+      waiting.push(() => cb(new Blob([made()], { type })));
+    };
+    (HTMLCanvasElement.prototype as any).getContext = () => ({ drawImage: vi.fn(), translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), fillRect: vi.fn() });
+    const restore = () => {
+      (HTMLCanvasElement.prototype as any).toBlob = realToBlob;
+      (HTMLCanvasElement.prototype as any).getContext = realGetContext;
+      createSpy.mockRestore();
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // Lets the encodes waiting go on, and the saves to their end
+    const encoded = async () => {
+      waiting.splice(0).forEach((go) => go());
+      await settle();
+      await settle();
+    };
+    const saveButton = root.querySelector('.crop-modal-buttons button') as HTMLButtonElement;
+    expect(saveButton.textContent).toBe('Save');
+    return { crop, app, saveButton, waiting, canvases, encoded, restore };
+  }
+
+  it('Save clicked again while a save is under way saves once, and is off until the save ends', async () => {
+    const { app, saveButton, waiting, encoded, restore } = await openFlipped('pic.png');
+    try {
+      saveButton.click();
+      expect(saveButton.disabled).toBe(true);
+      saveButton.click();
+      saveButton.click();
+      expect(waiting).toHaveLength(1);
+
+      await encoded();
+      expect((app.vault as any).modifyBinary).toHaveBeenCalledTimes(1);
+      expect(saveButton.disabled).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('A save that fails turns Save on again, to try again, and lets go of its canvases', async () => {
+    const { app, saveButton, waiting, canvases, encoded, restore } = await openFlipped('pic.png');
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    (app.vault as any).modifyBinary.mockRejectedValueOnce(new Error('disk full'));
+    try {
+      saveButton.click();
+      await encoded();
+      expect(saveButton.disabled).toBe(false);
+      expect(Notice.instances.at(-1)?.message).toBe('Error saving image: disk full');
+      expect(canvases.length).toBe(3);
+      expect(canvases.map((canvas) => [canvas.width, canvas.height])).toEqual(canvases.map(() => [0, 0]));
+
+      saveButton.click();
+      expect(waiting).toHaveLength(1);
+      await encoded();
+      expect((app.vault as any).modifyBinary).toHaveBeenCalledTimes(2);
+    } finally {
+      errorSpy.mockRestore();
+      restore();
+    }
+  });
+
+  it('The dialog closed while a save is under way: the save goes on, keeping the image\'s metadata', async () => {
+    const exif = exifBlockFrom({ make: 'Cam' });
+    const { crop, app, saveButton, encoded, restore } = await openFlipped('pic.jpg', buildJpeg({ exif }), () => buildJpeg());
+    try {
+      saveButton.click();
+      // Cancel, or a click outside the dialog: Obsidian closes it, and lets go of the file's bytes
+      crop.onClose();
+      await encoded();
+
+      const [call] = (app.vault as any).modifyBinary.mock.calls;
+      expect(call).toBeDefined();
+      expect(countApp1ExifSegments(new Uint8Array(call[1]))).toBe(1);
     } finally {
       restore();
     }

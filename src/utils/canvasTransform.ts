@@ -57,6 +57,20 @@ export function turnedSize(width: number, height: number, degrees: number): { wi
 }
 
 /**
+ * Lets go of canvases' pixels now, not when the canvases are collected: a
+ * canvas the size of a large photo holds a hundred megabytes or more.
+ * A canvas given more than once, or none, is fine.
+ */
+export function releaseCanvases(...canvases: (HTMLCanvasElement | null | undefined)[]): void {
+    for (const canvas of canvases) {
+        if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    }
+}
+
+/**
  * Draws a source onto a new canvas, flipped and then rotated about its centre.
  *
  * The new canvas holds the whole rotated image (see `turnedSize`): for 90 or

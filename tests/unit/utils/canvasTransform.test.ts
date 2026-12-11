@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { transformCanvas, transformForOrientation, turnedSize } from '../../../src/utils/canvasTransform';
+import { releaseCanvases, transformCanvas, transformForOrientation, turnedSize } from '../../../src/utils/canvasTransform';
 
 type Point = { x: number; y: number };
 
@@ -194,5 +194,16 @@ describe('canvasTransform', () => {
     ])('Given a turn of %s degrees, When sized, Then the canvas is the turned image\'s box, rounded up: %s × %s', (degrees, width, height) => {
       expect(turnedSize(1200, 800, degrees)).toEqual({ width, height });
     });
+  });
+});
+
+describe('releaseCanvases', () => {
+  it('Given canvases, some given twice, and none, When released, Then each is 0 × 0, holding no pixels', () => {
+    const big = Object.assign(document.createElement('canvas'), { width: 4000, height: 3000 });
+    const small = Object.assign(document.createElement('canvas'), { width: 10, height: 20 });
+
+    releaseCanvases(big, null, small, undefined, big);
+
+    expect([big.width, big.height, small.width, small.height]).toEqual([0, 0, 0, 0]);
   });
 });

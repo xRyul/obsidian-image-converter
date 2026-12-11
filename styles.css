@@ -2637,6 +2637,14 @@ button.image-converter-encoder-detected:hover,
 	background-color: var(--interactive-accent-hover);
 }
 
+/* Save is off while a save is under way */
+.crop-tool-modal .crop-modal-buttons button:first-child:disabled,
+.crop-tool-modal .crop-modal-buttons button:first-child:disabled:hover {
+	opacity: 0.5;
+	cursor: progress;
+	background-color: var(--interactive-accent);
+}
+
 .crop-tool-modal .crop-modal-content {
 	min-height: 0;
 	overflow: hidden;
