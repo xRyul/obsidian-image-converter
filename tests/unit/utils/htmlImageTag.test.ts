@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findHtmlImageTags, htmlImageTagSize, setHtmlImageTagSize } from '../../../src/utils/htmlImageTag';
+import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from '../../../src/utils/htmlImageTag';
 
 const DATA = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -86,5 +86,42 @@ describe('setHtmlImageTagSize', () => {
     const src = `data:image/png;base64,${'A'.repeat(200_000)}`;
     const result = setHtmlImageTagSize(`<img src="${src}">`, 64, null);
     expect(result).toBe(`<img width="64" src="${src}">`);
+  });
+});
+
+describe('setHtmlImageTagSize with removeMissing, as the menu\'s size field gives a size', () => {
+  it.each([
+    ['takes the height attribute off when no height is given', '<img src="a.png" width="280" height="210">', 300, null, '<img src="a.png" width="300">'],
+    ['takes the width and height off when neither is given', '<img width=280 src="a.png" height=\'210\' alt="x">', null, null, '<img src="a.png" alt="x">'],
+    ['takes a style\'s height off, and the ";" with it', '<img style="border: 0; width: 200px; height: 150px" src="a.png">', 240, null, '<img style="border: 0; width: 240px" src="a.png">'],
+    ['takes the first declaration of a style off with the ";" after it', '<img style="height: 150px; border: 0" src="a.png">', 240, null, '<img width="240" style="border: 0" src="a.png">'],
+    ['takes a style left empty off altogether', '<img style="width: 200px" src="a.png">', null, null, '<img src="a.png">'],
+    ['takes a bare style left empty off, not the attribute after it', '<img style=width:200px src="a.png">', null, null, '<img src="a.png">'],
+    ['takes a height off both the style and the attributes', '<img height="90" style="height: 150px" src="a.png">', 240, null, '<img width="240" src="a.png">'],
+    ['keeps max-height', '<img style="max-height: 400px" height="90" src="a.png">', 240, null, '<img width="240" style="max-height: 400px" src="a.png">'],
+    ['adds a height when one is given', '<img src="a.png">', 240, 180, '<img width="240" height="180" src="a.png">'],
+  ])('%s', (_name, tag, width, height, want) => {
+    expect(setHtmlImageTagSize(tag, width, height, { removeMissing: true })).toBe(want);
+  });
+
+  it('without removeMissing leaves a size it is not given as it is', () => {
+    expect(setHtmlImageTagSize('<img width="280" height="210" src="a.png">', null, 100)).toBe('<img width="280" height="100" src="a.png">');
+  });
+});
+
+describe('htmlTagShowsImage', () => {
+  it.each([
+    ['the same data: URL', DATA, DATA, true],
+    ['another data: URL', 'data:image/png;base64,OTHER', DATA, false],
+    ['the same web address', 'https://x.test/a.png?w=1&h=2', 'https://x.test/a.png?w=1&h=2', true],
+    ['another web address of the same file name', 'https://y.test/a.png', 'https://x.test/a.png', false],
+    ['a vault path, against the app:// address it is drawn with', 'img/Shot (1).png', 'app://123abc/C:/vault/img/Shot%20(1).png?1700000000000', true],
+    ['a vault path, against its file name', 'img/Shot%20(1).png', 'Shot (1).png', true],
+    ['a vault path with backslashes', 'img\\Shot.png', 'app://123abc/vault/img/Shot.png', true],
+    ['another file name', 'img/Other.png', 'app://123abc/vault/img/Shot.png', false],
+    ['a web address, against a vault image of its name', 'https://x.test/Shot.png', 'app://123abc/vault/img/Shot.png', false],
+    ['no src', '', DATA, false],
+  ])('%s: %s', (_name, tagSrc, imageSrc, want) => {
+    expect(htmlTagShowsImage(tagSrc, imageSrc)).toBe(want);
   });
 });

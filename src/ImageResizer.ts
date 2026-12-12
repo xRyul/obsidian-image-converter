@@ -6,7 +6,7 @@ import { hasUnescapedPipe } from './utils/markdownPipes';
 import { findMarkdownImageLinks } from './utils/markdownImageLinks';
 import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 import { isNoteImage } from './utils/noteImage';
-import { findHtmlImageTags, htmlImageTagSize, setHtmlImageTagSize } from './utils/htmlImageTag';
+import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from './utils/htmlImageTag';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
@@ -1818,7 +1818,7 @@ export class ImageResizer extends Component {
 
         this.forEachLineOutsideFrontmatter(editor, (lineContent, line, lineContext) => {
             for (const tag of findHtmlImageTags(lineContent)) {
-                if (!this.isHtmlTagOfImage(tag.src, imageName, normalizedTargetName)) continue;
+                if (!htmlTagShowsImage(tag.src, imageName)) continue;
                 const height = reshaped || htmlImageTagSize(tag.fullMatch).height !== null ? resolvedHeight : null;
                 const updatedTag = setHtmlImageTagSize(tag.fullMatch, resolvedWidth, height);
                 if (updatedTag !== tag.fullMatch) addChange(line, tag.index, tag.index + tag.fullMatch.length, updatedTag);
@@ -2323,23 +2323,6 @@ export class ImageResizer extends Component {
      */
     private isExternalLink(imageName: string): boolean {
         return imageName.startsWith("http://") || imageName.startsWith("https://");
-    }
-
-    /**
-     * Whether an <img> tag's src is the resized image's: the same data: URL or web address, or for a
-     * file, the same file name, as a Markdown link's path is matched.
-     *
-     * @param src - The tag's src, as the browser reads it.
-     * @param imageName - The resized image's name, from getImageName().
-     * @param fileName - The file name a file's path is matched by.
-     */
-    private isHtmlTagOfImage(src: string, imageName: string, fileName: string): boolean {
-        if (!src) return false;
-        if (this.isBase64Image(imageName) || this.isExternalLink(imageName)) return src === imageName;
-        if (this.isBase64Image(src) || this.isExternalLink(src)) return false;
-        // Without a query or fragment, as getImageName() reads the image's name
-        const [path] = src.split(/[?#]/);
-        return this.getFilenameFromPath(path ?? src) === fileName;
     }
 
     /**

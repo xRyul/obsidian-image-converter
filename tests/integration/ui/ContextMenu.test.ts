@@ -1262,6 +1262,105 @@ describe('14.18 The caption and size fields change only the right-clicked image\
   });
 });
 
+describe('14.18b The size field changes an image\'s HTML <img> tags, and a data: URL\'s links (#402)', () => {
+  let app: any;
+  let plugin: any;
+  let contextMenuCls: any;
+  const note = fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' });
+  const DATA = 'data:image/png;base64,iVBORw0KGgo=';
+
+  beforeEach(async () => {
+    contextMenuCls = (await import('../../../src/ContextMenu')).ContextMenu;
+    const vault = fakeVault({ files: [note] });
+    app = fakeApp({ vault });
+    const manifest = fakePluginManifest({ id: 'image-converter', name: 'Image Converter' });
+    plugin = new ImageConverterPlugin(app as any, manifest as any);
+    plugin.manifest = manifest as any;
+    plugin.settings = { enableContextMenu: true, isImageAlignmentEnabled: false, enableImageCaptions: true } as any;
+    plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+  });
+
+  // The menu for an image drawn with src, which is a vault file at imagePath or none, in a note holding text
+  function menuFor(src: string, imagePath: string | null, text: string, mode: 'source' | 'preview' = 'source') {
+    const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => imagePath } as any, {} as any);
+    const editor = makeEditor(text);
+    app.workspace.getActiveViewOfType = () => ({ editor, getMode: () => mode, file: note });
+    app.workspace.getActiveFile = () => note;
+    const img = document.createElement('img');
+    img.setAttribute('src', src);
+    return { ctx, editor, img };
+  }
+  const input = (value: string) => Object.assign(document.createElement('input'), { value });
+  const confirm = (ctx: any, img: HTMLImageElement, caption: string | null, width: string, height: string) =>
+    ctx.handleDimensionsAndCaptionUpdate({ hide: vi.fn() }, caption === null ? null : input(caption), input(width), input(height), img);
+
+  it('14.18b.1 shows the size an <img> tag gives, and no caption field: a tag takes no caption', async () => {
+    const { ctx, img } = menuFor(DATA, null, `Text\n<img src="${DATA}" width=280 height="210">\n`);
+
+    expect(await ctx.loadCurrentDimensions(img, note)).toEqual({ width: '280', height: '210' });
+    expect(await ctx.loadCurrentCaption(img, note)).toBeNull();
+    ctx.onunload?.();
+  });
+
+  it('14.18b.2 writes the size typed into the tag, taking off a height left empty, and leaves other tags alone', async () => {
+    const other = '<img src="data:image/png;base64,OTHER" width="90">';
+    const { ctx, editor, img } = menuFor(DATA, null, `Text\nBefore <img src="${DATA}" width=280 height="210" alt="x"> ${other} after\n`);
+
+    await confirm(ctx, img, 'A caption', '300', '');
+
+    expect(editor.text()).toBe(`Text\nBefore <img src="${DATA}" width=300 alt="x"> ${other} after\n`);
+    ctx.onunload?.();
+  });
+
+  it('14.18b.3 writes into the style when the style gives the width', async () => {
+    const { ctx, editor, img } = menuFor('https://x.test/a.png', null, '<img style="border: 1px solid; width: 260px" src="https://x.test/a.png">');
+
+    await confirm(ctx, img, null, '220', '165');
+
+    expect(editor.text()).toBe('<img height="165" style="border: 1px solid; width: 220px" src="https://x.test/a.png">');
+    ctx.onunload?.();
+  });
+
+  it('14.18b.4 an image with a link and a tag: the link takes the caption and size, the tag the size', async () => {
+    const { ctx, editor, img } = menuFor('app://abc/vault/pic.png?1', 'pic.png', '![[pic.png|Old|200]]\n<img src="pic.png">');
+
+    expect(await ctx.loadCurrentCaption(img, note)).toBe('Old');
+    // Two matches: the menu asks before it changes both, as for two links
+    const matches = [...(await ctx.findLinksToImage(editor, img)), ...ctx.findTagsOfImage(editor, img)];
+    expect(matches.map((found: any) => found.fullMatch)).toEqual(['![[pic.png|Old|200]]', '<img src="pic.png">']);
+    await ctx.applyLinkUpdates(editor, matches, 'New', '250', '');
+
+    expect(editor.text()).toBe('![[pic.png|New|250]]\n<img width="250" src="pic.png">');
+    ctx.onunload?.();
+  });
+
+  it('14.18b.5 a Markdown image with a data: URL, as Zotero\'s notes have them: its caption and size are read and changed', async () => {
+    const { ctx, editor, img } = menuFor(DATA, null, `![Old|200](${DATA})\n![](data:image/png;base64,OTHER)`);
+
+    expect(await ctx.loadCurrentCaption(img, note)).toBe('Old');
+    expect(await ctx.loadCurrentDimensions(img, note)).toEqual({ width: '200', height: '' });
+    await confirm(ctx, img, 'Zotero figure', '260', '');
+
+    expect(editor.text()).toBe(`![Zotero figure|260](${DATA})\n![](data:image/png;base64,OTHER)`);
+    ctx.onunload?.();
+  });
+
+  it('14.18b.6 in Reading view, the tag\'s new size goes to the file', async () => {
+    const { ctx, editor, img } = menuFor(DATA, null, `Top\n<img src="${DATA}">\n`, 'preview');
+    let saved = '';
+    app.vault.process = vi.fn(async (_file: unknown, change: (data: string) => string) => {
+      saved = change(`Top\n<img src="${DATA}">\n`);
+      return saved;
+    });
+
+    await confirm(ctx, img, null, '210', '');
+
+    expect(saved).toBe(`Top\n<img width="210" src="${DATA}">\n`);
+    expect(editor.cm.dispatch).not.toHaveBeenCalled();
+    ctx.onunload?.();
+  });
+});
+
 describe('14.19 Cut and Delete image and link take out the right links, and save them in Reading view', () => {
   let app: any;
   let plugin: any;

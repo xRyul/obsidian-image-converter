@@ -25,6 +25,7 @@ import { Crop, cropSaveFormat } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { getVaultConfigBoolean } from "./utils/vaultConfig";
 import { isNoteImage } from "./utils/noteImage";
+import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from "./utils/htmlImageTag";
 import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
@@ -43,6 +44,8 @@ interface ImageMatch {
 	fullMatch: string;
 	/** Where fullMatch starts in line: another image's link may share the line */
 	index: number;
+	/** An HTML <img> tag, which takes a size and no caption, not a link */
+	tag?: boolean;
 }
 
 /** A line of the note to change: what it holds, and what it is to hold, or null to take it out */
@@ -542,10 +545,11 @@ export class ContextMenu extends Component {
 		return "";
 	}
 
+	/** The caption the image's first link gives, or null when only HTML <img> tags show it, which take none */
 	private async loadCurrentCaption(
 		img: HTMLImageElement,
 		activeFile: TFile
-	): Promise<string> {
+	): Promise<string | null> {
 		try {
 			const activeView =
 				this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -558,7 +562,7 @@ export class ContextMenu extends Component {
 				const inTable = this.isTableRow(firstMatch.line);
 				return this.getCaptionFromFullMatch(firstMatch.fullMatch, inTable);
 			}
-			return "";
+			return this.findTagsOfImage(activeView.editor, img).length > 0 ? null : "";
 		} catch (error) {
 			console.error("Error loading caption:", error);
 			return "";
@@ -575,6 +579,13 @@ export class ContextMenu extends Component {
 			if (!activeView) return { width: "", height: "" };
 
 			const matches = await this.findLinksToImage(activeView.editor, img);
+
+			// An image only HTML <img> tags show: the size its first tag gives
+			const [firstTag] = matches.length === 0 ? this.findTagsOfImage(activeView.editor, img) : [];
+			if (firstTag) {
+				const { width, height } = htmlImageTagSize(firstTag.fullMatch);
+				return { width: width === null ? "" : `${width}`, height: height === null ? "" : `${height}` };
+			}
 
 			if (matches && matches.length > 0) {
 				const [firstMatch] = matches;
@@ -688,6 +699,19 @@ export class ContextMenu extends Component {
 		return `${line.slice(0, index)}${updatedLink}${line.slice(index + fullMatch.length)}`;
 	}
 
+	/**
+	 * The line with the matched HTML <img> tag given exactly the size typed: a width or height left empty
+	 * is taken off it, as from a link. A tag takes no caption.
+	 */
+	private updateImageTagWithDimensions(match: ImageMatch, width: string, height: string): string {
+		const { line, fullMatch, index } = match;
+		// The line changed since the tag was found: leave it as it is
+		if (!line.startsWith(fullMatch, index)) return line;
+		const size = (value: string) => (value ? Number(value) : null);
+		const updatedTag = setHtmlImageTagSize(fullMatch, size(width), size(height), { removeMissing: true });
+		return `${line.slice(0, index)}${updatedTag}${line.slice(index + fullMatch.length)}`;
+	}
+
 	/** One image link, wiki or Markdown, with the new caption and size */
 	private rewriteImageLink(
 		link: string,
@@ -775,7 +799,9 @@ export class ContextMenu extends Component {
 			const before = editor.getLine(lineNumber);
 			let after = before;
 			for (const match of [...lineMatches].sort((left, right) => right.index - left.index)) {
-				after = await this.updateImageLinkWithDimensions(editor, { ...match, line: after }, newCaption, width, height);
+				after = match.tag
+					? this.updateImageTagWithDimensions({ ...match, line: after }, width, height)
+					: await this.updateImageLinkWithDimensions(editor, { ...match, line: after }, newCaption, width, height);
 			}
 			if (after !== before) changes.push({ lineNumber, before, after });
 		}
@@ -844,7 +870,8 @@ export class ContextMenu extends Component {
 		if (!activeView) return;
 
 		const { editor } = activeView;
-		const matches = await this.findLinksToImage(editor, img);
+		// The image's links take the caption and the size, and its HTML <img> tags the size (#402)
+		const matches = [...(await this.findLinksToImage(editor, img)), ...this.findTagsOfImage(editor, img)];
 
 		if (matches.length === 0) {
 			new Notice("Failed to find image link in the current note.");
@@ -995,9 +1022,10 @@ export class ContextMenu extends Component {
 				const shouldShowCaptionInput =
 					this.plugin.settings.enableImageCaptions === true;
 				let captionInput: HTMLInputElement | null = null;
+				let captionGroup: HTMLElement | null = null;
 
 				if (shouldShowCaptionInput) {
-					const captionGroup = inputContainer.createDiv({
+					captionGroup = inputContainer.createDiv({
 						cls: "image-converter-contextmenu-input-group",
 					});
 					setIcon(
@@ -1085,12 +1113,19 @@ export class ContextMenu extends Component {
 					// Load the current caption asynchronously
 					this.loadCurrentCaption(img, activeFile)
 						.then((currentCaption) => {
+							if (currentCaption === null) {
+								// Only HTML <img> tags show the image, and a tag takes no caption (#321): no field for one
+								captionGroup?.remove();
+								captionInput = null;
+								return;
+							}
+							if (!captionInput) return;
 							captionInput.value = currentCaption;
 							captionInput.placeholder = "Enter a custom caption";
 						})
 						.catch((error: unknown) => {
 							console.error("Failed to load caption:", error);
-							captionInput.placeholder = "Enter a custom caption";
+							if (captionInput) captionInput.placeholder = "Enter a custom caption";
 						});
 				}
 
@@ -1540,14 +1575,31 @@ export class ContextMenu extends Component {
 
 	/**
 	 * The links in the note to the image the caption and size fields change: a vault image's by its
-	 * path, a web image's by its address. None for an image that is neither, such as a Base64 one.
+	 * path, a web image's or a data: URL's by its address (#402). None for an image that is neither.
 	 */
 	private async findLinksToImage(editor: Editor, img: HTMLImageElement): Promise<ImageMatch[]> {
 		const imagePath = this.getImagePathSafe(img);
 		if (imagePath) return this.findImageMatches(editor, imagePath, false);
 		const src = img.getAttribute("src") ?? "";
-		if (!/^https?:\/\//i.test(src)) return [];
+		if (!/^(?:https?:\/\/|data:)/i.test(src)) return [];
 		return this.findImageMatches(editor, null, true, src);
+	}
+
+	/**
+	 * The HTML <img> tags in the note that show the image, which the size field changes too: as the
+	 * resizer finds them, by the same data: URL or web address, or the same file name (#402).
+	 */
+	private findTagsOfImage(editor: Editor, img: HTMLImageElement): ImageMatch[] {
+		const src = img.getAttribute("src") ?? "";
+		if (!src) return [];
+		const matches: ImageMatch[] = [];
+		for (let lineNumber = this.findFrontmatterEnd(editor) + 1; lineNumber < editor.lineCount(); lineNumber++) {
+			const line = editor.getLine(lineNumber);
+			for (const tag of findHtmlImageTags(line)) {
+				if (htmlTagShowsImage(tag.src, src)) matches.push({ lineNumber, line, fullMatch: tag.fullMatch, index: tag.index, tag: true });
+			}
+		}
+		return matches;
 	}
 
 	/**
@@ -1675,6 +1727,9 @@ export class ContextMenu extends Component {
 						linkPath.startsWith("https://")) &&
 					(webAddress === undefined || this.isSameWebAddress(linkPath, webAddress))
 				) {
+					addMatch(i, line, fullMatch, index);
+				} else if (isExternal && webAddress?.startsWith("data:") && linkPath === webAddress) {
+					// A data: URL's link, such as Zotero's notes have (#402), by the same URL
 					addMatch(i, line, fullMatch, index);
 				}
 			}

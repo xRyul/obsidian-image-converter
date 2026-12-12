@@ -32,6 +32,9 @@ const ATTRIBUTE = /\s([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+
 interface Attribute {
 	name: string;
 	value: string | null;
+	/** Where the attribute starts in the tag, with the white space before it, and where it ends */
+	start: number;
+	end: number;
 	/** Where the value starts and ends in the tag, quotes left out, when it has one */
 	valueStart: number;
 	valueEnd: number;
@@ -59,8 +62,9 @@ function attributesOf(tag: string): Attribute[] {
 		const value = doubleQuoted ?? singleQuoted ?? bare ?? null;
 		// The value is at the end of the match, before its closing quote if it has one
 		const closing = doubleQuoted !== undefined || singleQuoted !== undefined ? 1 : 0;
-		const valueEnd = TAG_NAME_LENGTH + match.index + whole.length - closing;
-		return { name: name.toLowerCase(), value, valueStart: value === null ? valueEnd : valueEnd - value.length, valueEnd };
+		const start = TAG_NAME_LENGTH + match.index;
+		const valueEnd = start + whole.length - closing;
+		return { name: name.toLowerCase(), value, start, end: start + whole.length, valueStart: value === null ? valueEnd : valueEnd - value.length, valueEnd };
 	});
 }
 
@@ -71,6 +75,34 @@ export function findHtmlImageTags(line: string): HtmlImageTag[] {
 		const src = attributesOf(match[0]).find((attribute) => attribute.name === "src")?.value;
 		return { fullMatch: match[0], index: match.index, src: src ? decodeEntities(src) : "" };
 	});
+}
+
+// The file name a path or address ends with, without its query or fragment, decoded
+function fileNameOf(src: string): string {
+	const [path] = src.split(/[?#]/);
+	const name = (path ?? src).replace(/\\/g, "/").split("/").pop() ?? "";
+	try {
+		return decodeURIComponent(name);
+	} catch {
+		return name;
+	}
+}
+
+const isAddress = (src: string): boolean => /^(?:data:|https?:\/\/)/i.test(src);
+
+/**
+ * Whether an <img> tag's src shows the image: the same data: URL or web address, or for a file, the
+ * same file name, as a Markdown link's path is matched. A vault file's image is drawn with an app://
+ * address the tag does not write, and its name may be given already decoded.
+ *
+ * @param tagSrc - The tag's src, as findHtmlImageTags() gives it.
+ * @param imageSrc - The image's src as drawn, or the name of the file it shows.
+ */
+export function htmlTagShowsImage(tagSrc: string, imageSrc: string): boolean {
+	if (!tagSrc || !imageSrc) return false;
+	if (isAddress(imageSrc)) return tagSrc === imageSrc;
+	if (isAddress(tagSrc)) return false;
+	return fileNameOf(tagSrc) === fileNameOf(imageSrc);
 }
 
 /** A width or height declaration in a style: where its value starts and ends in the style, and the value */
@@ -86,6 +118,15 @@ function styleDeclaration(style: string, name: "width" | "height"): StyleDeclara
 	if (!match || match[3] === "") return null;
 	const start = match.index + match[1].length + match[2].length;
 	return { value: match[3], start, end: start + match[3].length };
+}
+
+// The style without its width or height declaration, and the ";" that went with it
+function withoutDeclaration(style: string, name: "width" | "height"): string {
+	const match = new RegExp(`(^|;)\\s*${name}\\s*:[^;]*`, "i").exec(style);
+	if (!match) return style;
+	// The first declaration takes the ";" after it with it, any other the ";" before it
+	const end = match[1] === "" && style[match[0].length] === ";" ? match[0].length + 1 : match.index + match[0].length;
+	return `${style.slice(0, match.index)}${style.slice(end)}`.replace(/^\s+/, "");
 }
 
 const pixels = (value: string | null | undefined): number | null => {
@@ -113,25 +154,32 @@ export function htmlImageTagSize(tag: string): HtmlImageTagSize {
  * attribute when height is not null, each added after "<img" when the tag has none. Everything else in
  * the tag is kept as written.
  *
+ * @param width - The new width, or null to leave the tag's width as it is
  * @param height - The new height, or null to leave the tag's height as it is, or to add none
+ * @param options.removeMissing - A width or height that is null is taken off the tag instead, from its
+ *        style and its attributes: the tag then gives exactly the size given, as a link's size does
  */
-export function setHtmlImageTagSize(tag: string, width: number, height: number | null): string {
+export function setHtmlImageTagSize(tag: string, width: number | null, height: number | null, { removeMissing = false } = {}): string {
 	const attributes = attributesOf(tag);
 	const edits: { start: number; end: number; text: string }[] = [];
 	const added: string[] = [];
 	const style = attributes.find((attribute) => attribute.name === "style" && attribute.value !== null);
+	let newStyle = style?.value ?? null;
 	const sizes: [name: "width" | "height", value: number | null][] = [["width", width], ["height", height]];
 
 	for (const [name, value] of sizes) {
-		if (value === null) continue;
-		const text = `${Math.round(value)}`;
-		const inStyle = style?.value ? styleDeclaration(style.value, name) : null;
-		if (style && inStyle) {
-			edits.push({ start: style.valueStart + inStyle.start, end: style.valueStart + inStyle.end, text: `${text}px` });
+		if (value === null && !removeMissing) continue;
+		const attribute = attributes.find((candidate) => candidate.name === name);
+		const inStyle = newStyle !== null ? styleDeclaration(newStyle, name) : null;
+		if (value === null) {
+			if (newStyle !== null) newStyle = withoutDeclaration(newStyle, name);
+			if (attribute) edits.push({ start: attribute.start, end: attribute.end, text: "" });
 			continue;
 		}
-		const attribute = attributes.find((candidate) => candidate.name === name);
-		if (attribute?.value !== null && attribute?.value !== undefined) {
+		const text = `${Math.round(value)}`;
+		if (newStyle !== null && inStyle) {
+			newStyle = `${newStyle.slice(0, inStyle.start)}${text}px${newStyle.slice(inStyle.end)}`;
+		} else if (attribute?.value !== null && attribute?.value !== undefined) {
 			edits.push({ start: attribute.valueStart, end: attribute.valueEnd, text });
 		} else if (attribute) {
 			// A bare attribute, with no value: give it one
@@ -139,6 +187,12 @@ export function setHtmlImageTagSize(tag: string, width: number, height: number |
 		} else {
 			added.push(` ${name}="${text}"`);
 		}
+	}
+
+	if (style && newStyle !== null && newStyle !== style.value) {
+		// A style left with nothing in it goes: an empty bare value would take the next attribute for its own
+		if (newStyle.trim() === "") edits.push({ start: style.start, end: style.end, text: "" });
+		else edits.push({ start: style.valueStart, end: style.valueEnd, text: newStyle });
 	}
 
 	let result = tag;
