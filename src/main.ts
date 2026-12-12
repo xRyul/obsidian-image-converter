@@ -44,6 +44,7 @@ import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
 import { PresetSelectionModal } from "./PresetSelectionModal";
 import { ConversionSkip } from "./ConversionSkip";
+import { toggleBodyClass } from './utils/windowBodies';
 
 /** The presets a dropped or pasted image is saved with. */
 interface ChosenPresets {
@@ -94,10 +95,7 @@ export default class ImageConverterPlugin extends Plugin {
     private conversionSkip = new ConversionSkip();
 
     private updateBodyStateClasses() {
-        activeDocument.body.classList.toggle(
-            'image-converter-disable-native-image-selection',
-            this.settings.disableObsidianImageSelectionOnClick
-        );
+        toggleBodyClass(this.app, 'image-converter-disable-native-image-selection', this.settings.disableObsidianImageSelectionOnClick);
     }
 
     private attachImageResizerToMarkdownView(markdownView: MarkdownView, refreshLayout = false) {
@@ -170,6 +168,9 @@ export default class ImageConverterPlugin extends Plugin {
             // Web images in Reading view, callouts and tables, which Obsidian draws without an embed (#321)
             // Obsidian then draws open notes again, so they get it too, and again once it is unregistered
             this.registerMarkdownPostProcessor((el, ctx) => this.captionManager?.wrapWebImages(el, ctx));
+        } else {
+            // A class an earlier version left on a window as it unloaded would still show the captions
+            toggleBodyClass(this.app, 'image-captions-enabled', false);
         }
 
 
@@ -424,8 +425,9 @@ export default class ImageConverterPlugin extends Plugin {
             this.captionManager = undefined;
         }
 
-        activeDocument.body.classList.remove('image-captions-enabled');
-        activeDocument.body.classList.remove('image-converter-disable-native-image-selection');
+        // From every window, not only the one that had the focus last
+        toggleBodyClass(this.app, 'image-captions-enabled', false);
+        toggleBodyClass(this.app, 'image-converter-disable-native-image-selection', false);
     }
 
 

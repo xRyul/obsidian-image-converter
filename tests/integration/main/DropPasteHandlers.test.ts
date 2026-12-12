@@ -431,45 +431,63 @@ describe('Drop/paste commands', () => {
   });
 });
 
-describe('activeDocument body state compatibility', () => {
+describe('body state classes in every window', () => {
+  const CLASSES = ['image-converter-disable-native-image-selection', 'image-captions-enabled'];
   afterEach(() => {
     (globalThis as any).activeDocument = document;
     (window as any).activeDocument = document;
-    document.body.classList.remove('image-converter-disable-native-image-selection');
+    document.body.classList.remove(...CLASSES);
   });
 
-  it('applies body state classes to activeDocument instead of the inactive main document', async () => {
-    const { app } = makeAppWithNote();
+  // A popout window: a document of its own, with a leaf drawn in it
+  function withPopout(app: any) {
     const popoutDocument = document.implementation.createHTMLDocument('popout');
+    const containerEl = popoutDocument.body.appendChild(popoutDocument.createElement('div'));
+    app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { containerEl } });
+    return popoutDocument;
+  }
+
+  it('puts the body state classes on the main window and each popout window, whichever had the focus last', async () => {
+    const { app } = makeAppWithNote();
+    const popoutDocument = withPopout(app);
     (globalThis as any).activeDocument = popoutDocument;
     (window as any).activeDocument = popoutDocument;
 
     const plugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
     (plugin as any).saveData = vi.fn().mockResolvedValue(undefined);
     (plugin as any).settings = { disableObsidianImageSelectionOnClick: true };
-
     await plugin.saveSettings();
 
     expect(popoutDocument.body.classList.contains('image-converter-disable-native-image-selection')).toBe(true);
+    expect(document.body.classList.contains('image-converter-disable-native-image-selection')).toBe(true);
+
+    (plugin as any).settings = { disableObsidianImageSelectionOnClick: false };
+    await plugin.saveSettings();
+
+    expect(popoutDocument.body.classList.contains('image-converter-disable-native-image-selection')).toBe(false);
     expect(document.body.classList.contains('image-converter-disable-native-image-selection')).toBe(false);
   });
 
-  it('removes body state classes from activeDocument on unload', async () => {
+  // activeDocument is the window that had the focus last: a class taken off only there stayed on the
+  // main window, so captions turned off still showed after the plugin loaded again
+  it.each([
+    { what: 'a popout window had the focus last', closed: false },
+    { what: 'the window that had the focus last is closed', closed: true },
+  ])('takes the body state classes off every window on unload when $what', async ({ closed }) => {
     const { app } = makeAppWithNote();
-    const popoutDocument = document.implementation.createHTMLDocument('popout');
-    popoutDocument.body.classList.add(
-      'image-converter-disable-native-image-selection',
-      'image-captions-enabled'
-    );
-    (globalThis as any).activeDocument = popoutDocument;
-    (window as any).activeDocument = popoutDocument;
+    const popoutDocument = withPopout(app);
+    const lastFocused = closed ? document.implementation.createHTMLDocument('closed popout') : popoutDocument;
+    for (const doc of [document, popoutDocument, lastFocused]) doc.body.classList.add(...CLASSES);
+    (globalThis as any).activeDocument = lastFocused;
+    (window as any).activeDocument = lastFocused;
 
     const plugin = new ImageConverterPlugin(app as any, fakePluginManifest({ id: 'image-converter' }));
-
     await plugin.onunload();
 
-    expect(popoutDocument.body.classList.contains('image-converter-disable-native-image-selection')).toBe(false);
-    expect(popoutDocument.body.classList.contains('image-captions-enabled')).toBe(false);
+    for (const className of CLASSES) {
+      expect(document.body.classList.contains(className)).toBe(false);
+      expect(popoutDocument.body.classList.contains(className)).toBe(false);
+    }
   });
 });
 

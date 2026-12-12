@@ -62,3 +62,26 @@ describe('Web image captions in Reading view (#321): the Markdown post-processor
     expect(plugin.markdownPostProcessors).toHaveLength(0);
   });
 });
+
+describe('The image-captions-enabled class, which shows the captions', () => {
+  afterEach(() => {
+    document.body.classList.remove('image-captions-enabled');
+  });
+
+  it('is put on the main window with captions on, and taken off when the plugin unloads', async () => {
+    const plugin = await loadPlugin({ captions: true });
+    plugin.captionManager.refresh();
+    expect(document.body.classList.contains('image-captions-enabled')).toBe(true);
+
+    plugin.onunload();
+    expect(document.body.classList.contains('image-captions-enabled')).toBe(false);
+  });
+
+  it('is taken off when the plugin loads with captions off, as an earlier version could leave it on', async () => {
+    document.body.classList.add('image-captions-enabled');
+    const plugin = await loadPlugin({ captions: false });
+
+    expect(document.body.classList.contains('image-captions-enabled')).toBe(false);
+    plugin.onunload();
+  });
+});

@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import ImageConverterPlugin from "./main";
 import { ALIGNMENT_CLASSES } from "./ImageAlignment";
 import { WrittenImage, decodedAddress, drawnPath, referenceDefinitions, samePath, writtenImages } from "./ImageCaptionSource";
+import { toggleBodyClass } from './utils/windowBodies';
 
 /**
  * Marks an image embed whose caption is hidden: one whose type is in "Skip caption extensions", or
@@ -567,8 +568,8 @@ export class ImageCaptionManager {
         const { enableImageCaptions, skipCaptionExtensions } = this.plugin.settings;
         const excludedExtensions = skipCaptionExtensions.split(',').map(ext => ext.trim().toLowerCase());
 
+        toggleBodyClass(this.plugin.app, 'image-captions-enabled', enableImageCaptions);
         if (enableImageCaptions) {
-            document.body.classList.add('image-captions-enabled');
 
             document.querySelectorAll<HTMLElement>('.image-embed').forEach(embed => {
                 const img = embed.querySelector('img');
@@ -593,8 +594,6 @@ export class ImageCaptionManager {
                     embed.classList.toggle(NO_CAPTION_CLASS, shouldHideCaption);
                 }
             });
-        } else {
-            document.body.classList.remove('image-captions-enabled');
         }
     }
 
