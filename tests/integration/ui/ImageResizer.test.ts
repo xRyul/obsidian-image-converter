@@ -2561,4 +2561,27 @@ describe('ImageResizer leaves the images of editor widgets alone (13.36, #446)',
     (resizer as any).handleImageHover({ target: web, clientX: 1, clientY: 1 } as any);
     expect(web.classList.contains('image-resize-border')).toBe(true);
   });
+
+  it('13.36.5 An HTML <img> tag, which Live Preview draws in a span.cm-html-embed, gets handles and scroll-wheel resizing (#402)', () => {
+    const { resizer, content } = setupEditor();
+    const line = document.createElement('div');
+    line.className = 'cm-line';
+    const html = document.createElement('span');
+    html.className = 'cm-html-embed';
+    const tag = document.createElement('img');
+    tag.setAttribute('src', 'data:image/png;base64,iVBORw0KGgo=');
+    setRect(tag, { left: 0, top: 0, width: 200, height: 100 });
+    html.appendChild(tag);
+    line.appendChild(html);
+    content.appendChild(line);
+
+    (resizer as any).handleImageHover({ target: tag } as any);
+    expect((tag as any).matchParent('.image-resize-container')).toBeTruthy();
+    expect(handles()).toBe(8);
+
+    // The scroll-wheel resize takes the wheel over it, as over a Markdown image
+    const wheel = new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true });
+    tag.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+  });
 });

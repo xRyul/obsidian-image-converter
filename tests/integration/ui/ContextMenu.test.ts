@@ -247,6 +247,35 @@ const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } 
         (ctx as any).onunload?.();
       }
     });
+
+    it('shows for an HTML <img> tag, which Live Preview draws in a span.cm-html-embed (#402)', () => {
+      const showSpy = vi.spyOn((Menu as any).prototype, 'showAtMouseEvent');
+      showSpy.mockClear();
+      (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({ getViewType: () => 'markdown' }));
+      plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+      document.body.innerHTML = '';
+      const view = document.createElement('div');
+      view.className = 'markdown-source-view';
+      const content = view.createDiv({ cls: 'cm-content' });
+      const line = content.createDiv({ cls: 'cm-line' });
+      const html = line.createSpan({ cls: 'cm-html-embed' });
+      const tag = document.createElement('img');
+      tag.src = 'data:image/png;base64,iVBORw0KGgo=';
+      html.appendChild(tag);
+      document.body.appendChild(view);
+
+      const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
+      try {
+        const opened = tag.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }));
+
+        // The plugin takes the right-click and opens its image menu, not Obsidian's editor menu
+        expect(opened).toBe(false);
+        expect(showSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        (ctx as any).onunload?.();
+        showSpy.mockRestore();
+      }
+    });
   });
 
   describe('14.3/14.4 Actions', () => {
