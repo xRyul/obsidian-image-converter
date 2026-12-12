@@ -163,6 +163,56 @@ describe('FolderAndFilenameManagement destination resolution', () => {
     expect(res.destinationPath).toBe('Notes/Topic/assets');
   });
 
+  it.each([
+    ['/', 'img.png'],
+    ['./', 'Notes/Topic/img.png'],
+    ['./assets', 'Notes/Topic/assets/img.png'],
+    ['Attachments', 'Attachments/img.png'],
+  ])('plans an existing image from attachment setting %s without creating folders', async (setting, expected) => {
+    const { ffm, app } = makeDepsDest({ attachmentFolderPath: setting });
+    app.fileManager.getAvailablePathForAttachment = vi.fn(() => { throw new Error('must not be called'); });
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const name: FilenamePreset = { name: 'Original', skipRenamePatterns: '', conflictResolution: 'reuse' };
+    const folder: FolderPreset = { type: 'DEFAULT', name: 'Default' };
+    expect(await ffm.planExistingImageDestination(file, active, name, folder, 'png')).toBe(expected);
+    expect(app.fileManager.getAvailablePathForAttachment).not.toHaveBeenCalled();
+    expect(app.vault.createFolder).not.toHaveBeenCalled();
+  });
+
+  it('does not reserve a new counter for an existing image', async () => {
+    const { ffm } = makeDepsDest();
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const name: FilenamePreset = { name: 'Counter', customTemplate: '{counter:001}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    await expect(ffm.planExistingImageDestination(file, active, name, { type: 'ROOT', name: 'Root' }, 'png'))
+      .rejects.toThrow('Counter templates cannot safely rename an existing image.');
+  });
+
+  it('keeps the same original-name destination on repeated planning', async () => {
+    const { ffm } = makeDepsDest();
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const name: FilenamePreset = { name: 'Original', customTemplate: '{imagename}', skipRenamePatterns: '', conflictResolution: 'increment' };
+    const folder: FolderPreset = { type: 'ROOT', name: 'Root' };
+    expect(await ffm.planExistingImageDestination(file, active, name, folder, 'png')).toBe('img.png');
+    expect(await ffm.planExistingImageDestination(file, active, name, folder, 'png')).toBe('img.png');
+  });
+
+  it('refuses templates that would add a prefix on every run', async () => {
+    const { ffm } = makeDepsDest();
+    const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });
+    const name: FilenamePreset = { name: 'Prefix', customTemplate: 'prefix-{imagename}', skipRenamePatterns: '', conflictResolution: 'reuse' };
+    await expect(ffm.planExistingImageDestination(file, active, name, { type: 'ROOT', name: 'Root' }, 'png'))
+      .rejects.toThrow('cannot be safely repeated');
+  });
+
+  it('treats the source itself as available and refuses case-insensitive collisions', async () => {
+    const image = fakeTFile({ path: 'images/photo.png' });
+    const app = fakeApp({ vault: fakeVault({ files: [image] }) }) as any;
+    const ffm = new FolderAndFilenameManagement(app, { ...DEFAULT_SETTINGS } as any,
+      new SupportedImageFormats(app), new VariableProcessor(app, { ...DEFAULT_SETTINGS } as any));
+    expect(await ffm.existingImageDestinationIsAvailable(image.path, image.path)).toBe(true);
+    expect(await ffm.existingImageDestinationIsAvailable('other.png', 'IMAGES/PHOTO.PNG')).toBe(false);
+  });
+
   it('3.2 ROOT resolves to vault root path', async () => {
     const { ffm } = makeDepsDest();
     const file = new File([new Uint8Array([1])], 'img.png', { type: 'image/png' });

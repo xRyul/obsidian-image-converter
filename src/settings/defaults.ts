@@ -135,6 +135,7 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     ProcessCurrentNoteEnlargeOrReduce: 'Always',
     ProcessCurrentNoteSkipFormats: 'tif,tiff,heic',
     ProcessCurrentNoteIgnoreFolders: '',
+    ProcessCurrentNoteApplyPathPresets: true,
     ProcessCurrentNoteRevertToOriginalIfLarger: false,
     ProcessCurrentNoteMinimumCompressionSavingsInKB: 30,
 

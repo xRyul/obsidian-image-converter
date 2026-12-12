@@ -267,6 +267,53 @@ export class FolderAndFilenameManagement {
     }
 
     /**
+     * Plan an existing image's location without import's reuse/overwrite policy.
+     * Counter templates are refused: importing reserves a new number, but moving
+     * an existing image must not acquire another number on each run.
+     */
+    async planExistingImageDestination(
+        file: File,
+        activeFile: TFile,
+        filenamePreset: FilenamePreset,
+        folderPreset: FolderPreset,
+        extension: string
+    ): Promise<string> {
+        if (filenamePreset.customTemplate && hasCounter(filenamePreset.customTemplate)) {
+            throw new Error("Counter templates cannot safely rename an existing image.");
+        }
+        const nameTemplate = filenamePreset.customTemplate ?? "";
+        const otherNameVariables = nameTemplate.replace(/\{notename\}/gi, "");
+        if (otherNameVariables.includes("{") && otherNameVariables !== "{imagename}") {
+            throw new Error("This filename template cannot be safely repeated for an existing image.");
+        }
+        const folderTemplate = folderPreset.type === "CUSTOM" ? folderPreset.customTemplate
+            : folderPreset.type === "SUBFOLDER" ? this.settings.subfolderTemplate : "";
+        if ((folderTemplate ?? "").replace(/\{notename\}/gi, "").includes("{")) {
+            throw new Error("This folder template cannot be safely repeated for an existing image.");
+        }
+        this.validateTemplates(file, activeFile, filenamePreset, folderPreset);
+        const folderPreview = await this.previewDestinationDirectory(folderPreset, file, activeFile);
+        if ("error" in folderPreview) throw new Error(folderPreview.error);
+        const folder = folderPreview.parts.map(part => part.text).join("/");
+        const name = this.shouldSkipRename(file.name, filenamePreset)
+            ? this.originalName(file)
+            : await this.generateNewFilename(filenamePreset, file, activeFile);
+        if (!name || /[/\\:\0]/.test(name) || !/^[A-Za-z0-9]+$/.test(extension) ||
+            /[:\0]/.test(folder) || folder.split("/").some(part => part === "." || part === "..")) {
+            throw new Error("Invalid image destination.");
+        }
+        return this.combinePath(folder, `${name}.${extension}`);
+    }
+
+    /** Check again immediately before a move; import reuse is not safe here. */
+    async existingImageDestinationIsAvailable(sourcePath: string, targetPath: string): Promise<boolean> {
+        if (sourcePath === targetPath) return true;
+        if (sourcePath.toLowerCase() === targetPath.toLowerCase()) return false;
+        if (this.app.vault.getAllLoadedFiles().some(file => file.path.toLowerCase() === targetPath.toLowerCase())) return false;
+        return !(await this.app.vault.adapter.exists(targetPath));
+    }
+
+    /**
      * The number `{counter:N}` gives an image that the filename template names in `folder`: one
      * more than the highest number a file there has in that place of the name. So each name counts
      * from 1, the count goes on after Obsidian restarts, and a deleted image's number is not given

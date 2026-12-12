@@ -11,6 +11,7 @@ async function makePlugin(app: App) {
   const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
   vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
   await plugin.loadSettings();
+  plugin.settings.ProcessCurrentNoteApplyPathPresets = false;
   (plugin as any).folderAndFilenameManagement = new FolderAndFilenameManagement(
     app as any,
     plugin.settings,
