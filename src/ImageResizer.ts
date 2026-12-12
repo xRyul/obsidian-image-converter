@@ -6,6 +6,7 @@ import { hasUnescapedPipe } from './utils/markdownPipes';
 import { findMarkdownImageLinks } from './utils/markdownImageLinks';
 import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 import { isNoteImage } from './utils/noteImage';
+import { findHtmlImageTags, htmlImageTagSize, setHtmlImageTagSize } from './utils/htmlImageTag';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
@@ -1796,8 +1797,33 @@ export class ImageResizer extends Component {
         let cursorPosition: EditorPosition | null = null; // Initialize cursor position
         const cursorLocation = this.plugin.settings.resizeCursorLocation;
 
+        // Replaces the link or tag at startCh to endCh with text, and puts the cursor where the setting says
+        const addChange = (line: number, startCh: number, endCh: number, text: string) => {
+            changes.push({ from: { line, ch: startCh }, to: { line, ch: endCh }, text });
+            if (cursorLocation === "front") {
+                cursorPosition = { line, ch: startCh };
+            } else if (cursorLocation === "back") {
+                cursorPosition = { line, ch: startCh + text.length };
+            } else if (cursorLocation === "below") {
+                // Below the link, and below the callout it is in
+                const endLine = this.getEndOfCallout(editor, this.getEndLineOfLink(editor, line, startCh, endCh));
+                cursorPosition = { line: endLine + 1, ch: 0 };
+            }
+        };
+
+        // An <img> tag gets the size drawn: its width, and its height when it gives one or the image is
+        // drawn in another shape than its file's, which its width alone would not keep (#402)
+        const naturalHeight = image.naturalWidth > 0 ? (resolvedWidth * image.naturalHeight) / image.naturalWidth : null;
+        const reshaped = naturalHeight !== null && Math.abs(resolvedHeight - naturalHeight) > 1;
 
         this.forEachLineOutsideFrontmatter(editor, (lineContent, line, lineContext) => {
+            for (const tag of findHtmlImageTags(lineContent)) {
+                if (!this.isHtmlTagOfImage(tag.src, imageName, normalizedTargetName)) continue;
+                const height = reshaped || htmlImageTagSize(tag.fullMatch).height !== null ? resolvedHeight : null;
+                const updatedTag = setHtmlImageTagSize(tag.fullMatch, resolvedWidth, height);
+                if (updatedTag !== tag.fullMatch) addChange(line, tag.index, tag.index + tag.fullMatch.length, updatedTag);
+            }
+
             const matches = this.findAllMatches(lineContent, lineContext.isTableRow).filter(match => {
                 const matchFilename = this.isBase64Image(match.path) ? match.path : this.getFilenameFromPath(match.path);
                 return matchFilename === normalizedTargetName;
@@ -1868,22 +1894,7 @@ export class ImageResizer extends Component {
                 }
 
                 if (updatedContent) {
-                    const startCh = match.index;
-                    const endCh = startCh + match.fullMatch.length;
-                    changes.push({ from: { line, ch: startCh }, to: { line, ch: endCh }, text: updatedContent });
-
-                    // Determine cursor position based on settings
-                    let endLine = line; // Initialize endLine with the current line
-                    if (cursorLocation === "front") {
-                        cursorPosition = { line, ch: startCh };
-                    } else if (cursorLocation === "back") {
-                        cursorPosition = { line, ch: startCh + updatedContent.length };
-                    } else if (cursorLocation === "below") {
-                        endLine = this.getEndLineOfLink(editor, line, startCh, endCh);
-                        // NEW: Check for callout and adjust endLine
-                        endLine = this.getEndOfCallout(editor, endLine);
-                        cursorPosition = { line: endLine + 1, ch: 0 };
-                    }
+                    addChange(line, match.index, match.index + match.fullMatch.length, updatedContent);
                 }
             });
         });
@@ -2312,6 +2323,23 @@ export class ImageResizer extends Component {
      */
     private isExternalLink(imageName: string): boolean {
         return imageName.startsWith("http://") || imageName.startsWith("https://");
+    }
+
+    /**
+     * Whether an <img> tag's src is the resized image's: the same data: URL or web address, or for a
+     * file, the same file name, as a Markdown link's path is matched.
+     *
+     * @param src - The tag's src, as the browser reads it.
+     * @param imageName - The resized image's name, from getImageName().
+     * @param fileName - The file name a file's path is matched by.
+     */
+    private isHtmlTagOfImage(src: string, imageName: string, fileName: string): boolean {
+        if (!src) return false;
+        if (this.isBase64Image(imageName) || this.isExternalLink(imageName)) return src === imageName;
+        if (this.isBase64Image(src) || this.isExternalLink(src)) return false;
+        // Without a query or fragment, as getImageName() reads the image's name
+        const [path] = src.split(/[?#]/);
+        return this.getFilenameFromPath(path ?? src) === fileName;
     }
 
     /**

@@ -928,6 +928,72 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     });
   });
 
+  // An HTML <img> tag was drawn at its new size and the note kept the old one, so the size was gone once
+  // the note was opened again (#402). The size drawn goes into the tag, and a height only when the tag
+  // gives one or the image is drawn in another shape than its file's (400×300 here).
+  const DATA = 'data:image/png;base64,iVBORw0KGgo=';
+  it.each([
+    { what: 'a data: URL with no size', src: DATA, tag: `<img src="${DATA}"/>`, size: [200, 150], want: `<img width="200" src="${DATA}"/>` },
+    { what: 'a data: URL with a width', src: DATA, tag: `<img src="${DATA}" width="240">`, size: [200, 150], want: `<img src="${DATA}" width="200">` },
+    { what: 'a web address with a width and a height', src: 'https://x.test/a.png?w=1&h=2', tag: '<img src="https://x.test/a.png?w=1&amp;h=2" width=280 height=210>', size: [200, 150], want: '<img src="https://x.test/a.png?w=1&amp;h=2" width=200 height=150>' },
+    { what: 'a vault file', src: 'app://vault/img/Shot%20(1).png?1700000000000', tag: '<img src="img/Shot (1).png" alt="shot">', size: [200, 150], want: '<img width="200" src="img/Shot (1).png" alt="shot">' },
+    { what: 'a style that gives the width', src: DATA, tag: `<img style="border: 1px solid; width: 260px" src="${DATA}">`, size: [200, 150], want: `<img style="border: 1px solid; width: 200px" src="${DATA}">` },
+    { what: 'the image drawn in another shape', src: DATA, tag: `<img src="${DATA}">`, size: [200, 100], want: `<img width="200" height="100" src="${DATA}">` },
+  ])('13.29p Resize saves the size in an HTML <img> tag with $what (#402)', async ({ src, tag, size: [width, height], want }) => {
+    const other = '<img src="data:image/png;base64,OTHER" width="90">';
+    const line = `before ${tag} between ${other} and ![|300](img/Shot%20(10).png) after`;
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', src);
+    Object.defineProperty(img, 'naturalWidth', { value: 400 });
+    Object.defineProperty(img, 'naturalHeight', { value: 300 });
+
+    await (resizer as any).updateMarkdownLink(img, width, height, 'se');
+
+    expect(transaction).toHaveBeenCalledWith({
+      changes: [{
+        from: { line: 0, ch: line.indexOf(tag) },
+        to: { line: 0, ch: line.indexOf(tag) + tag.length },
+        text: want
+      }]
+    });
+  });
+
+  it('13.29q Resize leaves an <img> tag of another image, and one whose size is already the size drawn, as they are', async () => {
+    const line = `<img src="${DATA}" width="200"> <img src="data:image/png;base64,OTHER">`;
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', DATA);
+    Object.defineProperty(img, 'naturalWidth', { value: 400 });
+    Object.defineProperty(img, 'naturalHeight', { value: 300 });
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
   it('13.29j Active table-cell resize updates the nested editor without corrupting table delimiters', async () => {
     const outerLine = '| ![[image.webp\\|122]] | control |';
     let cellLine = '![[image.webp|122]]';
