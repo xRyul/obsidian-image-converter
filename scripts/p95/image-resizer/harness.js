@@ -18,6 +18,9 @@
 //   highlight      a highlight's colour dot (Obsidian 1.14, ==🔴text==) gets no resize handles, stays
 //                  still under the pointer, a click on it opens the colour menu, and a right-click
 //                  Obsidian's menu, not the plugin's image menu (#446)
+//   html           an HTML <img> tag in Live Preview, which Obsidian draws in a span.cm-html-embed, gets
+//                  resize handles, stays still under the pointer, and a right-click opens the plugin's
+//                  image menu (#402)
 //   general       no resize frame left in any window, no errors
 //
 // The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
@@ -520,9 +523,10 @@
 	}
 	const scrollTop = () => testLeaf.view.editor.cm.scrollDOM.scrollTop;
 	// Real scroll-wheel steps over the image, with the modifier key the setting asks for
-	async function rzWheel(key, steps, up) {
+	// find: how to find the image by its key, for one that is not a vault file
+	async function rzWheel(key, steps, up, find = findImg) {
 		for (let i = 0; i < steps; i++) {
-			const img = findImg(key);
+			const img = find(key);
 			if (!img) return false;
 			const r = rect(img);
 			const x = Math.round(r.left + r.width / 2);
@@ -543,20 +547,20 @@
 	// Hovering can move the page: removing the frame of the image hovered before makes the editor measure
 	// its lines again, and an image above that it had not shown yet takes its height. Then another image is
 	// under the pointer, so aim again, as a person would.
-	async function rzDrag(key, dx) {
+	async function rzDrag(key, dx, find = findImg) {
 		let handle = null;
 		let why = "no image";
 		for (let attempt = 0; attempt < 3 && !handle; attempt++) {
 			await mouseMove(2, 2);
 			await wait(200);
-			const img = findImg(key);
+			const img = find(key);
 			if (!img) return why;
 			const r = rect(img);
 			const hx = Math.round(r.left + r.width / 2);
 			const hy = Math.round(r.top + Math.min(r.height / 2, 60));
 			await mouseMove(hx, hy);
 			await wait(350);
-			handle = findImg(key)?.closest(".image-resize-container")?.querySelector(".image-resize-handle-se") ?? null;
+			handle = find(key)?.closest(".image-resize-container")?.querySelector(".image-resize-handle-se") ?? null;
 			if (!handle) {
 				const framesNow = [...testLeaf.view.containerEl.querySelectorAll(".image-resize-container")].map((f) => srcName(f.querySelector("img")));
 				why = `no handle: under the pointer ${describe(document.elementFromPoint(hx, hy))}, frames on ${framesNow.join(", ") || "none"}, active image ${srcName(plugin().imageResizer?.activeImage)}`;
@@ -1031,6 +1035,157 @@
 		await mouseMove(2, 2);
 	}
 
+	// ---------- suite: html
+
+	// Live Preview draws an HTML <img> tag in a span.cm-html-embed, not in an .image-embed as it does a
+	// Markdown image. The colour dot's fix (#446) counted only images in an .image-embed, so an <img> tag
+	// got no resize handles and a right-click on it opened Obsidian's text menu, not the plugin's image
+	// menu with Copy as Base64. The plugin's own "Copy as Base64 encoded image" pastes such a tag, and
+	// Zotero's notes have them (#402). Each case is hovered with the real pointer for a second, then
+	// right-clicked.
+	const HTML_NOTE = `${DIR}/Html.md`;
+	// height: the tag gives a height, which a resize keeps in the image's shape (400×300)
+	const HTML_CASES = [
+		{ key: "html-own-line", what: "an <img> tag with a data: URL on a line of its own (#402)", line: (src) => `<img src="${src}" alt="html-own-line"/>` },
+		{ key: "html-in-text", what: "an <img> tag with a data: URL and a width, in a line of text", line: (src) => `Text before <img src="${src}" alt="html-in-text" width="240"> and text after.` },
+		{ key: "html-style", what: "an <img> tag whose style gives its width", line: (src) => `<img alt="html-style" style="border: 2px solid gray; width: 260px" src="${src}">` },
+		{ key: "html-height", what: "an <img> tag with a width and a height", line: (src) => `<img src='${src}' width=280 height=210 alt="html-height">`, height: true },
+	];
+	const htmlImg = (key) => testLeaf?.view?.contentEl?.querySelector(`.cm-content img[alt="${key}"]`) || null;
+	// The <img> tag of a case in the note, and the size it gives: its style's, or its attributes'
+	const htmlTag = (key) => {
+		const line = testLeaf.view.editor.getValue().split("\n").find((l) => l.includes(`alt="${key}"`)) || "";
+		return line.match(/<img\b[^>]*>/gi)?.find((t) => t.includes(`alt="${key}"`)) ?? null;
+	};
+	const htmlAttr = (tag, name) => {
+		const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag || "");
+		return m ? (m[1] ?? m[2] ?? m[3]) : null;
+	};
+	const htmlSize = (tag) => {
+		const style = htmlAttr(tag, "style") || "";
+		const fromStyle = (name) => new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*(\\d+)px`, "i").exec(style)?.[1];
+		return {
+			width: Number(fromStyle("width") ?? htmlAttr(tag, "width")) || null,
+			height: Number(fromStyle("height") ?? htmlAttr(tag, "height")) || null,
+			widths: (tag?.match(/\swidth\s*=/gi) || []).length + (style.match(/(?:^|;)\s*width\s*:/gi) || []).length,
+		};
+	};
+
+	async function htmlSuite() {
+		await useSettings({ ...SETTINGS, enableContextMenu: true });
+		// Each case its own image, all 4:3: a resize changes every link to the image it resizes
+		const lines = [];
+		for (const [i, c] of HTML_CASES.entries()) {
+			const png = new Uint8Array(await drawPng(400 + i * 4, 300 + i * 3));
+			let binary = "";
+			for (const byte of png) binary += String.fromCharCode(byte);
+			lines.push(`${c.line(`data:image/png;base64,${btoa(binary)}`)}\n\nText under ${c.key}.`);
+		}
+		const text = `The text cursor stays here.\n\n${lines.join("\n\n")}\n\nEnd.\n`;
+		await openTestNote(HTML_NOTE, text);
+		const { editor } = testLeaf.view;
+		editor.setCursor({ line: 0, ch: 0 });
+		const content = testLeaf.view.contentEl.querySelector(".cm-content");
+
+		for (const c of HTML_CASES) {
+			const ctx = { suite: "html", case: c.key, what: c.what };
+			setStatus(`html: ${c.key}`);
+			await mouseMove(2, 2);
+			await wait(100);
+			let img = htmlImg(c.key);
+			if (img) {
+				img.scrollIntoView({ block: "center" });
+				await frames(2);
+				await imageLoaded(img);
+				img = htmlImg(c.key);
+			}
+			rec(ctx, "drawn by Obsidian in a span.cm-html-embed", Boolean(img?.closest(".cm-html-embed")), img ? (img.closest(".cm-html-embed") ? "in .cm-html-embed" : img.parentElement?.className || "no parent class") : "not drawn", "in .cm-html-embed");
+			if (!img) continue;
+
+			// The pointer comes onto the image from below the note's text and rests there for a second
+			let added = 0;
+			const observer = new MutationObserver((records) => {
+				for (const r of records) added += r.addedNodes.length;
+			});
+			const b = rect(img);
+			const x = Math.round(b.left + b.width / 2);
+			const y = Math.round(b.top + Math.min(b.height / 2, 60));
+			observer.observe(content, { childList: true, subtree: true });
+			await mouseMove(x, y);
+			const places = new Set();
+			let handles = 0;
+			for (let i = 0; i < 20; i++) {
+				await wait(50);
+				const now = htmlImg(c.key);
+				places.add(now ? `${Math.round(rect(now).left)},${Math.round(rect(now).top)}` : "gone");
+				handles = now?.closest(".image-resize-container")?.querySelectorAll(".image-resize-handle").length ?? 0;
+				// a real pointer resting on the image sends a move now and then
+				await mouseMove(x, y);
+			}
+			observer.disconnect();
+			rec(ctx, "hovered: 8 resize handles", handles === 8, handles, 8);
+			rec(ctx, "hovered: the image stays where it is", places.size === 1 && !places.has("gone"), [...places], "one place");
+			// the frame and its 8 handles, and the image moved into it, and no more: an editor drawing the
+			// image again and again adds hundreds
+			rec(ctx, "hovered: the editor's lines stay as they are (nodes added in a second)", added <= 15, added, "15 or fewer");
+			rec(ctx, "hovered: the note's text is as it was", editor.getValue() === text, editor.getValue() === text ? "unchanged" : "changed", "unchanged");
+
+			// A right-click opens Image Converter's image menu, with Copy as Base64
+			await realClick(htmlImg(c.key) || img, "right");
+			const menu = (await waitFor(() => openMenus().length > 0, 1500, 30)) ? openMenus().pop() : null;
+			const ours = Boolean(menu?.querySelector(".image-converter-contextmenu-info-container"));
+			const titles = menu ? [...menu.querySelectorAll(".menu-item-title")].map((t) => t.textContent) : [];
+			rec(ctx, "right-clicked: Image Converter's image menu opens", ours, !menu ? "no menu" : ours ? "Image Converter's image menu" : titles.slice(0, 6), "Image Converter's image menu");
+			rec(ctx, "right-clicked: the menu has Copy as Base64 encoded image", titles.includes("Copy as Base64 encoded image"), titles.includes("Copy as Base64 encoded image") ? "has it" : "missing", "has it");
+			await closeMenus();
+			rec(ctx, "right-clicked: the note's text is as it was", editor.getValue() === text, editor.getValue() === text ? "unchanged" : "changed", "unchanged");
+		}
+		await mouseMove(2, 2);
+
+		// A real drag of the bottom-right handle, then real scroll-wheel steps: each time the tag holds the
+		// width drawn, once, in its style when the style gives it; a height the tag gives keeps the image's
+		// shape; the tag keeps its address and its other attributes, no other line changes, and Obsidian
+		// draws the image at the tag's new width. Before, the image was drawn at its new size until the note
+		// was opened again, and the note kept the old one.
+		for (const c of HTML_CASES) {
+			const ctx = { suite: "html", case: c.key, what: c.what };
+			for (const [when, act] of [
+				["dragged", () => rzDrag(c.key, -80, htmlImg)],
+				["scrolled", () => rzWheel(c.key, 2, true, htmlImg)],
+			]) {
+				setStatus(`html: ${c.key} ${when}`);
+				const img = htmlImg(c.key);
+				if (img) {
+					img.scrollIntoView({ block: "center" });
+					await frames(2);
+				}
+				const before = editor.getValue().split("\n");
+				const tagBefore = htmlTag(c.key);
+				const done = await act();
+				if (done !== true) {
+					rec(ctx, `${when}: resized`, false, done, "resized");
+					continue;
+				}
+				const tag = htmlTag(c.key);
+				const size = htmlSize(tag);
+				const now = htmlImg(c.key);
+				const drawn = now ? Math.round(rect(now).width) : null;
+				rec(ctx, `${when}: the tag holds the width drawn`, size.width !== null && drawn !== null && Math.abs(size.width - drawn) <= 3, size.width, drawn);
+				rec(ctx, `${when}: the tag holds one width`, size.widths === 1, size.widths, 1);
+				if (c.height) rec(ctx, `${when}: the tag's height keeps the image's shape`, size.width !== null && size.height !== null && Math.abs(size.height - (size.width * 3) / 4) <= 1, size.height, size.width ? Math.round((size.width * 3) / 4) : null);
+				else rec(ctx, `${when}: no height is added to the tag`, size.height === null, size.height, null);
+				const kept = ["src", "alt"].every((name) => htmlAttr(tag, name) === htmlAttr(tagBefore, name));
+				rec(ctx, `${when}: the tag keeps its address and alt`, kept, kept ? "kept" : (tag || "no tag").slice(0, 80), "kept");
+				const styleOther = (t) => (htmlAttr(t, "style") || "").replace(/(?:^|;)\s*(?:width|height)\s*:[^;]*/gi, "").trim();
+				rec(ctx, `${when}: the rest of the tag's style is kept`, styleOther(tag) === styleOther(tagBefore), styleOther(tag), styleOther(tagBefore));
+				const after = editor.getValue().split("\n");
+				const others = after.length === before.length && after.every((l, i) => l === before[i] || l.includes(`alt="${c.key}"`));
+				rec(ctx, `${when}: no other line changes`, others, others ? "unchanged" : `${before.length} → ${after.length} lines`, "unchanged");
+			}
+		}
+		await mouseMove(2, 2);
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1239,6 +1394,13 @@
 				await highlightSuite();
 			} catch (error) {
 				rec({ suite: "highlight" }, "no error", false, String(error?.stack || error), "no error");
+			}
+
+			// ---------- html
+			try {
+				await htmlSuite();
+			} catch (error) {
+				rec({ suite: "html" }, "no error", false, String(error?.stack || error), "no error");
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

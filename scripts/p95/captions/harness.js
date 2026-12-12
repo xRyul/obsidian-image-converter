@@ -1491,7 +1491,36 @@
 			settings: { enableImageCaptions: false },
 			images: WEB_IMAGES.map((i) => ({ ...i, caption: "", untouched: !i.vault })),
 		},
+		// The plugin took its body class off the window that had the focus last, a popout window here, and
+		// left it on the main window: captions turned off still showed there
+		{
+			key: "web-captions-off-popout-focused",
+			what: "captions turned off while a popout window had the focus: no caption, and web images are left as Obsidian draws them",
+			settings: { enableImageCaptions: false },
+			popoutFocused: true,
+			images: WEB_IMAGES.map((i) => ({ ...i, caption: "", untouched: !i.vault })),
+		},
 	];
+
+	// Captions on, then the case's settings while a popout window has the focus, so the plugin is turned
+	// off and on again with a popout window as activeDocument
+	async function useSettingsFromPopout(ctx, settings) {
+		await useSettings(SETTINGS);
+		const leaf = app.workspace.openPopoutLeaf();
+		try {
+			await wait(800);
+			const popoutWc = remote.webContents.getAllWebContents().find((w) => w !== mainWc && !w.isDestroyed() && remote.BrowserWindow.fromWebContents(w)?.isVisible());
+			remote.BrowserWindow.fromWebContents(popoutWc)?.focus();
+			const popoutDoc = leaf.view?.containerEl?.ownerDocument;
+			const focused = await waitFor(() => popoutDoc && popoutDoc !== document && activeDocument === popoutDoc, 3000, 50);
+			rec(ctx, "a popout window has the focus as the plugin is turned off and on", Boolean(focused), focused ? "popout window" : activeDocument === document ? "main window" : "another window", "popout window");
+			await useSettings(settings);
+		} finally {
+			leaf.detach();
+			await wait(400);
+			remote.getCurrentWindow().focus();
+		}
+	}
 
 	async function webCase(c, mode) {
 		const ctx = { suite: "web", mode: modeName(mode), case: c.key, what: c.what };
@@ -1671,7 +1700,11 @@
 			for (const mode of c.modes || ["lp", "reading"]) {
 				try {
 					const settings = { ...SETTINGS, ...(c.settings || {}) };
-					if (JSON.stringify(settings) !== JSON.stringify(current)) {
+					if (c.popoutFocused) {
+						setStatus(`web · ${c.key} · settings from a popout window`);
+						await useSettingsFromPopout({ suite: "web", mode: modeName(mode), case: c.key, what: c.what }, settings);
+						current = settings;
+					} else if (JSON.stringify(settings) !== JSON.stringify(current)) {
 						setStatus(`web · ${c.key} · settings`);
 						await useSettings(settings);
 						current = settings;

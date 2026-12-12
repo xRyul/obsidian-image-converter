@@ -546,9 +546,15 @@
 		const copy = { suite: "popout window", case: "copy from the menu" };
 		setStatus("popout window · copy from the menu");
 		detach(mainWc);
+		// The focus moves from the main window to the popout window, as when one clicks into it. A page
+		// is told it lost the focus only when its own window loses it: Windows can count the popout
+		// focused from the moment it opens, while the main window's page still counts itself focused, and
+		// focusing the popout again then changes nothing. Each page hears of a change some 400ms or more
+		// after it, so wait for both.
+		remote.getCurrentWindow().focus();
+		await waitFor(() => document.hasFocus(), 3000, 50);
 		p.bw.focus();
-		await wait(300);
-		const focused = !document.hasFocus() && p.win.document.hasFocus();
+		const focused = await waitFor(() => !document.hasFocus() && p.win.document.hasFocus(), 3000, 50);
 		rec(copy, "the popout window has the focus, the main window not", focused, `popout: ${p.win.document.hasFocus()}, main window: ${document.hasFocus()}`, "popout: true, main window: false");
 		await copyChecks(copy, p.leaf, findImg, SIZE, "popout window · copy from the menu", p.wc);
 
