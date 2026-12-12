@@ -1072,15 +1072,20 @@
 	};
 
 	async function htmlSuite() {
-		await useSettings({ ...SETTINGS, enableContextMenu: true });
+		// Captions on, so the menu has its caption field where a link can take a caption
+		await useSettings({ ...SETTINGS, enableContextMenu: true, enableImageCaptions: true });
 		// Each case its own image, all 4:3: a resize changes every link to the image it resizes
-		const lines = [];
-		for (const [i, c] of HTML_CASES.entries()) {
+		const dataUrl = async (i) => {
 			const png = new Uint8Array(await drawPng(400 + i * 4, 300 + i * 3));
 			let binary = "";
 			for (const byte of png) binary += String.fromCharCode(byte);
-			lines.push(`${c.line(`data:image/png;base64,${btoa(binary)}`)}\n\nText under ${c.key}.`);
-		}
+			return `data:image/png;base64,${btoa(binary)}`;
+		};
+		const lines = [];
+		for (const [i, c] of HTML_CASES.entries()) lines.push(`${c.line(await dataUrl(i))}\n\nText under ${c.key}.`);
+		// A Markdown image with a data: URL, as Zotero's notes have them (#402)
+		const mdData = await dataUrl(HTML_CASES.length);
+		lines.push(`![](${mdData})\n\nText under the Markdown image.`);
 		const text = `The text cursor stays here.\n\n${lines.join("\n\n")}\n\nEnd.\n`;
 		await openTestNote(HTML_NOTE, text);
 		const { editor } = testLeaf.view;
@@ -1182,6 +1187,116 @@
 				const others = after.length === before.length && after.every((l, i) => l === before[i] || l.includes(`alt="${c.key}"`));
 				rec(ctx, `${when}: no other line changes`, others, others ? "unchanged" : `${before.length} → ${after.length} lines`, "unchanged");
 			}
+		}
+		await mouseMove(2, 2);
+
+		// The right-click menu's size field: it shows the size the tag gives, and the size typed goes into
+		// the tag, exactly as typed: a height left empty is taken off. A tag has no caption (#321), so the
+		// menu has no caption field for it. It said "Failed to find image link in the current note." and
+		// changed nothing. Then the same in Reading view, which writes to the file.
+		const MENU_SIZES = { "html-own-line": [240, 180], "html-in-text": [200, null], "html-style": [220, null], "html-height": [300, null] };
+		const fields = (menu) => ({
+			width: menu?.querySelector("#image-converter-width-input"),
+			height: menu?.querySelector("#image-converter-height-input"),
+			caption: menu?.querySelector("#image-converter-caption-input"),
+			confirm: menu?.querySelector(".image-converter-contextmenu-confirm"),
+		});
+		const shown = (el) => Boolean(el && el.isConnected && el.offsetParent !== null);
+		const failedNotices = () => [...document.querySelectorAll(".notice")].map((n) => n.textContent).filter((t) => /failed/i.test(t || ""));
+		const viaMenu = async (ctx, find, key, [width, height], reading) => {
+			const img = find(key);
+			if (!img) return rec(ctx, "drawn", false, "not drawn", "drawn");
+			img.scrollIntoView({ block: "center" });
+			await frames(2);
+			const tagBefore = htmlTag(key);
+			const sizeBefore = htmlSize(tagBefore);
+			const before = editor.getValue().split("\n");
+			const noticesBefore = failedNotices().length;
+			await realClick(find(key) || img, "right");
+			const menu = (await waitFor(() => openMenus().length > 0, 1500, 30)) ? openMenus().pop() : null;
+			const f = fields(menu);
+			if (!f.width || !f.height || !f.confirm) {
+				await closeMenus();
+				return rec(ctx, "the menu has the size field", false, menu ? "no size field" : "no menu", "there");
+			}
+			const want = (n) => (n === null ? "" : `${n}`);
+			const loaded = await waitFor(() => f.width.value === want(sizeBefore.width) && f.height.value === want(sizeBefore.height) && (sizeBefore.width !== null || f.width.value === ""), 2000, 50);
+			await wait(300);
+			rec(ctx, "the size field shows the size the tag gives", Boolean(loaded) && f.width.value === want(sizeBefore.width) && f.height.value === want(sizeBefore.height), `${f.width.value || "-"} × ${f.height.value || "-"}`, `${want(sizeBefore.width) || "-"} × ${want(sizeBefore.height) || "-"}`);
+			rec(ctx, "no caption field: a tag has no caption", !shown(f.caption), shown(f.caption) ? "caption field shown" : "none", "none");
+			f.width.value = want(width);
+			f.height.value = want(height);
+			await realClick(f.confirm);
+			const saved = async () => {
+				const tag = reading ? (await app.vault.read(app.vault.getAbstractFileByPath(HTML_NOTE))).split("\n").find((l) => l.includes(`alt="${key}"`))?.match(/<img\b[^>]*>/gi)?.find((t) => t.includes(`alt="${key}"`)) : htmlTag(key);
+				const size = htmlSize(tag);
+				return size.width === width && size.height === height ? tag : null;
+			};
+			let tag = null;
+			for (let i = 0; i < 40 && !tag; i++) {
+				await wait(75);
+				tag = await saved();
+			}
+			await closeMenus();
+			const got = htmlSize(reading ? (await app.vault.read(app.vault.getAbstractFileByPath(HTML_NOTE))).split("\n").find((l) => l.includes(`alt="${key}"`))?.match(/<img\b[^>]*>/gi)?.find((t) => t.includes(`alt="${key}"`)) : htmlTag(key));
+			rec(ctx, "the tag holds the size typed", Boolean(tag), `${got.width ?? "-"} × ${got.height ?? "-"}`, `${width} × ${height ?? "-"}`);
+			if (tag) {
+				rec(ctx, "the tag holds one width", htmlSize(tag).widths === 1, htmlSize(tag).widths, 1);
+				const kept = ["src", "alt"].every((name) => htmlAttr(tag, name) === htmlAttr(tagBefore, name));
+				rec(ctx, "the tag keeps its address and alt", kept, kept ? "kept" : tag.slice(0, 80), "kept");
+			}
+			const after = (reading ? await app.vault.read(app.vault.getAbstractFileByPath(HTML_NOTE)) : editor.getValue()).split("\n");
+			const others = after.length === before.length && after.every((l, i) => l === before[i] || l.includes(`alt="${key}"`));
+			rec(ctx, "no other line changes", others, others ? "unchanged" : `${before.length} → ${after.length} lines`, "unchanged");
+			const failed = failedNotices().slice(noticesBefore);
+			rec(ctx, "no notice that the link was not found", failed.length === 0, failed.length ? failed : "none", "none");
+		};
+		for (const c of HTML_CASES) {
+			setStatus(`html: ${c.key} menu size`);
+			await viaMenu({ suite: "html", case: c.key, what: `${c.what}: the menu's size field` }, htmlImg, c.key, MENU_SIZES[c.key], false);
+		}
+
+		// The Markdown image with a data: URL: the caption and size typed go into its link
+		{
+			const ctx = { suite: "html", case: "markdown-data", what: "a Markdown image with a data: URL (#402): the menu's caption and size fields" };
+			setStatus("html: markdown-data menu");
+			const mdImg = () => [...(testLeaf.view.contentEl.querySelectorAll(".cm-content img") || [])].find((i) => i.getAttribute("src") === mdData) || null;
+			const mdLine = () => editor.getValue().split("\n").find((l) => l.includes(`](${mdData})`)) ?? null;
+			const img = mdImg();
+			if (!img) rec(ctx, "drawn", false, "not drawn", "drawn");
+			else {
+				img.scrollIntoView({ block: "center" });
+				await frames(2);
+				const noticesBefore = failedNotices().length;
+				await realClick(img, "right");
+				const menu = (await waitFor(() => openMenus().length > 0, 1500, 30)) ? openMenus().pop() : null;
+				const f = fields(menu);
+				rec(ctx, "the menu has the caption field", shown(f.caption), shown(f.caption) ? "shown" : "none", "shown");
+				if (f.width && f.confirm && f.caption) {
+					await waitFor(() => f.caption.placeholder !== "Loading caption...", 2000, 50);
+					f.caption.value = "Zotero figure";
+					f.width.value = "260";
+					f.height.value = "";
+					await realClick(f.confirm);
+					await waitFor(() => mdLine()?.startsWith("![Zotero figure|260]("), 3000, 75);
+				}
+				await closeMenus();
+				const line = mdLine();
+				rec(ctx, "the link holds the caption and size typed", Boolean(line?.startsWith(`![Zotero figure|260](${mdData})`)), (line || "no link").slice(0, 40), "![Zotero figure|260](data:…)");
+				const failed = failedNotices().slice(noticesBefore);
+				rec(ctx, "no notice that the link was not found", failed.length === 0, failed.length ? failed : "none", "none");
+			}
+		}
+
+		// Reading view draws an <img> tag as a bare <img>; the change goes to the file
+		{
+			setStatus("html: reading view menu size");
+			await testLeaf.setViewState({ type: "markdown", state: { file: HTML_NOTE, mode: "preview" }, active: true });
+			await wait(1200);
+			const readingImg = (key) => testLeaf.view.contentEl.querySelector(`.markdown-reading-view img[alt="${key}"], .markdown-preview-view img[alt="${key}"]`);
+			await viaMenu({ suite: "html", case: "html-own-line · Reading view", what: "an <img> tag in Reading view: the menu's size field" }, readingImg, "html-own-line", [210, null], true);
+			await testLeaf.setViewState({ type: "markdown", state: { file: HTML_NOTE, mode: "source", source: false }, active: true });
+			await wait(800);
 		}
 		await mouseMove(2, 2);
 	}
