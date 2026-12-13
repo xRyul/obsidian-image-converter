@@ -12,6 +12,7 @@ import { ImageAlignmentObserver } from "./ImageAlignmentObserver";
 import { AsyncLock } from "./AsyncLock";
 import ImageConverterPlugin from "./main";
 import { SupportedImageFormats } from "./SupportedImageFormats";
+import { findMarkdownImageLinks } from "./utils/markdownImageLinks";
 // import { ImageResizer } from './ImageResizer';
 
 export interface ImagePositionData {
@@ -890,8 +891,8 @@ export class ImageAlignmentManager {
 	private linkedImageKeyPaths(notePath: string, links: string[]): string[] {
 		return links.map((link) => {
 			if (isWebUrl(link)) return link;
-			// A "|" escaped in a table leaves a trailing "\"; markdown links may be <wrapped>
-			const [linkpath] = link.replace(/\\$/, "").replace(/^<(.*)>$/, "$1").split("#");
+			// A "|" escaped in a table leaves a trailing "\"
+			const [linkpath] = link.replace(/\\$/, "").split("#");
 			let decoded = linkpath;
 			try {
 				decoded = decodeURIComponent(linkpath);
@@ -906,30 +907,16 @@ export class ImageAlignmentManager {
 		});
 	}
 
-	// Helper method to extract image links from note content
+	/**
+	 * The paths of the images a note's text links to, as written: a Markdown link's path as Obsidian
+	 * reads it, with brackets, in <…> (without them) or before a title, and a wikilink's. A path read
+	 * up to its first ")", as the plugin did, named no image the note shows, so its saved alignment
+	 * was deleted (#565).
+	 */
 	private extractImageLinks(content: string): string[] {
-		const imageLinks: string[] = [];
-
-		// Match standard markdown images
-		const markdownImageRegex =
-			/!\[[^\]]*?(?:\|\d+(?:\|\d+)?)?\]\(([^)\s"]+)(?:\s+"[^"]*")?\)/g;
-
-		// Match Obsidian wiki-style images
-		const wikiImageRegex = /!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g;
-
-		// Extract standard markdown images
-		let match;
-		while ((match = markdownImageRegex.exec(content)) !== null) {
-			// Capture only the URL part (group 1)
-			imageLinks.push(match[1]);
-		}
-
-		// Extract wiki-style images
-		while ((match = wikiImageRegex.exec(content)) !== null) {
-			imageLinks.push(match[1]);
-		}
-
-		return imageLinks;
+		const markdownLinks = findMarkdownImageLinks(content).map((link) => link.path);
+		const wikiLinks = [...content.matchAll(/!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g)].map((match) => match[1]);
+		return [...markdownLinks, ...wikiLinks];
 	}
 
 	// Add method to remove cache for specific image

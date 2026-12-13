@@ -1424,6 +1424,45 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
     expect(manager.getImageAlignment('Notes/n1.md', imgA)?.position).toBe('right');
   });
 
+  describe('Markdown links with brackets in their path or in <…> (#565)', () => {
+    const paren = 'images/pic (1).png';
+    const angled = 'images/pic (2).png';
+    const webParen = 'https://example.com/pic%20(3).png';
+    // As Obsidian links "pic (1).png", a path in <…> with a title, and a web address with brackets
+    const text = `![|200](images/pic%20(1).png)\n![](<${angled}> "A title")\n![](${webParen})\n`;
+    const bracketPositions = (notePath: string) =>
+      [paren, angled, webParen].map((src) => manager.getImageAlignment(notePath, src)?.position ?? 'gone');
+
+    beforeEach(async () => {
+      app.vault.getFiles().push(fakeTFile({ path: paren }), fakeTFile({ path: angled }));
+      contents.set('Notes/n1.md', text);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', paren, 'right', '', '', true);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', angled, 'left', '', '', true);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', webParen, 'center', '', '', false);
+    });
+
+    it('keeps their alignments when the saved alignments are checked', async () => {
+      await manager.validateNoteCache('Notes/n1.md', text);
+
+      expect(bracketPositions('Notes/n1.md')).toEqual(['right', 'left', 'center']);
+    });
+
+    it('keeps a web image\'s alignment through cleanup', async () => {
+      await manager.cleanCache();
+
+      expect(bracketPositions('Notes/n1.md')).toEqual(['right', 'left', 'center']);
+    });
+
+    it('keeps a web image\'s alignment when the note is renamed', async () => {
+      note.path = 'Notes/renamed.md';
+      contents.set('Notes/renamed.md', text);
+
+      await renameHandler(note, 'Notes/n1.md');
+
+      expect(bracketPositions('Notes/renamed.md')).toEqual(['right', 'left', 'center']);
+    });
+  });
+
   it('still drops the alignment of an image the note no longer links to', async () => {
     await manager.validateNoteCache('Notes/n1.md', `![[${imgA}]]`);
 

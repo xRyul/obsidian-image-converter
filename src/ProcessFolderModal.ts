@@ -17,6 +17,7 @@ import { CanvasData } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 import { renderBatchWindowHeader } from './utils/batchWindowHeader';
 import { extensionMatchesFormat } from './utils/imageExtension';
+import { linkedImageFiles } from './utils/linkedImageFiles';
 
 enum ImageSource {
     DIRECT = "direct",
@@ -810,79 +811,11 @@ export class ProcessFolderModal extends Modal {
         return { directImages, linkedImages };
     }
 
+    // The images Obsidian finds the note links to, as Process processes them. Reading the note's
+    // Markdown links with a regex missed paths with brackets, in <…>, relative to the note or
+    // encoded, as ![](img/Shot%20(1).png) is (#565).
     async getImagesFromMarkdownFile(markdownFile: TFile): Promise<TFile[]> {
-        console.debug("Getting images from Markdown file:", markdownFile.path);
-        const images: TFile[] = [];
-        const content = await this.app.vault.read(markdownFile);
-        const { vault } = this.app;
-
-        // 1. Handle WikiLinks
-        const wikiRegex = /!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g; // Matches ![[image.png]] and ![[image.png|141]]
-        let match;
-        while ((match = wikiRegex.exec(content)) !== null) {
-            const [, linkedFileName] = match;
-            const linkedFile = this.app.metadataCache.getFirstLinkpathDest(
-                linkedFileName,
-                markdownFile.path
-            );
-            if (linkedFile instanceof TFile && this.plugin.supportedImageFormats.isSupported(undefined, linkedFile.name)) {
-                images.push(linkedFile);
-            }
-        }
-
-        // 2. Handle Markdown Links
-        const markdownImageRegex = /!\[.*?\]\(([^)]+?)\)/g; // Matches ![alt text](image.png)
-        while ((match = markdownImageRegex.exec(content)) !== null) {
-            const [, imagePath] = match;
-            if (!imagePath.startsWith("http")) {
-                // Skip external URLs
-                // Resolve the relative path of the image from the root of the vault
-                const absoluteImagePath = normalizePath(
-                    `${vault.getRoot().path}/${imagePath}`
-                );
-
-                const linkedImageFile =
-                    vault.getAbstractFileByPath(absoluteImagePath);
-
-                if (
-                    linkedImageFile instanceof TFile &&
-                    this.plugin.supportedImageFormats.isSupported(undefined, linkedImageFile.name)
-                ) {
-                    console.debug(
-                        "Found relative linked image:",
-                        linkedImageFile.path
-                    );
-                    images.push(linkedImageFile);
-                }
-            }
-        }
-
-        console.debug(
-            "Images found in Markdown file:",
-            images.map((file) => file.path)
-        );
-        return images;
-    }
-
-    // Helper function to extract image names from Markdown content (both Wiki and Markdown links)
-    extractLinkedImageNames(content: string): string[] {
-        const wikiRegex = /!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g; // Matches ![[image.png]] and ![[image.png|141]]
-        const markdownRegex = /!\[.*?\]\(([^)]+?)\)/g; // Matches ![alt text](image.png) and ![alt text](image.png "Title")
-        const imageNames: string[] = [];
-        let match;
-
-        // Find Wiki-style links
-        while ((match = wikiRegex.exec(content)) !== null) {
-            imageNames.push(match[1]);
-        }
-
-        // Find Markdown-style links
-        while ((match = markdownRegex.exec(content)) !== null) {
-            imageNames.push(match[1]);
-        }
-
-        console.debug("Image names extracted from Markdown:", imageNames);
-        return imageNames;
+        return linkedImageFiles(this.app, markdownFile, this.plugin.supportedImageFormats);
     }
 
     // Helper function to get the full path relative to a folder

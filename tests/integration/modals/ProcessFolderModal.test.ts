@@ -255,6 +255,38 @@ describe('ProcessFolderModal UI flows (Phase 7: 8.1–8.12 subset)', () => {
     expect(Number.isFinite(total)).toBe(true);
   });
 
+  it('8.8b Linked counts each image Obsidian finds a note links to, a path with brackets, in <…> or relative to the note too (#565)', async () => {
+    const folder2 = fakeTFolder({ path: 'notes', name: 'notes' });
+    const md = fakeTFile({ path: 'notes/links.md' });
+    const images = ['notes/img/Paren (1).png', 'notes/img/Angle (2).png', 'notes/img/9k= (3).png', 'notes/img/Wiki (4).png'].map((path) => fakeTFile({ path }));
+    const other = fakeTFile({ path: 'notes/other.md' });
+    (folder2 as any).children = [md];
+    const vault = fakeVault({ files: [md, other, ...images], folders: [folder2 as any] }) as any;
+    await vault.modify(md, [
+      '![](notes/img/Paren%20(1).png)',
+      '![](<notes/img/Angle (2).png>)',
+      '![Image|370](./img/9k=%20(3).png)',
+      '![[Wiki (4).png]]',
+      '[[other]]',
+    ].join('\n'));
+    // What Obsidian resolves the note's links to: the images and a note
+    const resolved = Object.fromEntries([...images, other].map((file) => [file.path, 1]));
+    const app2 = fakeApp({ vault, metadataCache: { resolvedLinks: { [md.path]: resolved } } as any }) as any;
+
+    const plugin = await makePlugin(app2 as any);
+    (plugin as any).supportedImageFormats = { isSupported: vi.fn((_m?: string, name?: string) => /\.(png|jpg|jpeg|webp)$/i.test(name || '')) };
+    const processor = { processImagesInFolder: vi.fn() } as unknown as BatchImageProcessor;
+    const modal = new ProcessFolderModal(app2 as any, plugin as any, folder2.path, processor);
+    await modal.onOpen();
+    const container = (modal as any).contentEl as HTMLElement;
+
+    const buttons = Array.from(container.querySelectorAll('.image-source-setting-container button')) as HTMLButtonElement[];
+    buttons[buttons.length - 1].click();
+
+    const total = () => Number((container.querySelector('.image-counts-display-container span:nth-of-type(2)') as HTMLElement).textContent);
+    await vi.waitFor(() => expect(total()).toBe(4));
+  });
+
   it('8.9 Skip target format state toggles without error when Convert to is set', async () => {
     const plugin = await makePlugin(app);
     (plugin as any).supportedImageFormats = { isSupported: vi.fn((_mime?: string, name?: string) => /\.(png|jpg|jpeg|webp)$/i.test(name || '')) };

@@ -21,6 +21,7 @@ import { CanvasData, CanvasNode } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 import { renderBatchWindowHeader } from './utils/batchWindowHeader';
 import { extensionMatchesFormat } from './utils/imageExtension';
+import { linkedImageFiles } from './utils/linkedImageFiles';
 
 export class ProcessCurrentNote extends Modal {
     private imageCount = 0;
@@ -661,11 +662,7 @@ export class ProcessCurrentNote extends Modal {
     }
 
     private getLinkedImageFiles(file: TFile): TFile[] {
-        const { resolvedLinks } = this.app.metadataCache;
-        const linksInCurrentNote = resolvedLinks[file.path];
-        return Object.keys(linksInCurrentNote)
-            .map(link => this.app.vault.getAbstractFileByPath(link))
-            .filter((file): file is TFile => file instanceof TFile && this.plugin.supportedImageFormats.isSupported(undefined, file.name));
+        return linkedImageFiles(this.app, file, this.plugin.supportedImageFormats);
     }
 
     private updateCountDisplays() {
