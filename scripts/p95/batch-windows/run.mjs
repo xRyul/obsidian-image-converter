@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Batch windows end-to-end checks in a real Obsidian, through the Obsidian CLI: the top of the three
 // "Convert, compress and resize" windows (current note, folder, vault) on a desktop, a tablet and a
-// phone (#564).
+// phone (#564), and, as a desktop, the images the folder window counts with Linked images selected (#565).
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it and installs the build. Then, for each mode, it puts the test
@@ -16,6 +16,7 @@
 //   npm run test:batch-windows
 //   npm run test:batch-windows -- --skip-build
 //   npm run test:batch-windows -- --modes phone --windows note --skip-build
+//   npm run test:batch-windows -- --modes desktop --windows linked --skip-build
 //   npm run test:batch-windows -- --plugin-dir <folder with a release's main.js, manifest.json, styles.css>
 //
 // See scripts/p95/README.md for what it needs.
@@ -34,7 +35,8 @@ const DIR = "_pi/batch-windows";
 const KNOWN = [];
 
 const MODES = ["desktop", "tablet", "phone"];
-const WINDOWS = ["note", "folder", "vault"];
+// linked: what the folder window counts with Linked images selected, checked as a desktop only
+const WINDOWS = ["note", "folder", "vault", "linked"];
 // The viewports of the mobile modes, in CSS pixels: a small Android phone, and an iPad Air
 const VIEWPORTS = {
 	phone: { width: 360, height: 780 },

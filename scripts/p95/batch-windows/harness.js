@@ -22,10 +22,14 @@
 //     styles.css applies to Obsidian's window frame, its header or its title
 //   - the folder and vault windows' title is where the note window's is, at the same size
 //
-// options.windows runs only some of them: note, folder, vault. The checks' suite is the mode.
+// As a desktop only, it also checks what "Process all images in Folder" counts with Linked images
+// selected: a folder's note links four images, with brackets in a path, in <…>, relative to the note
+// and as a wikilink, and the window counts all four, as Process processes them (#565).
+//
+// options.windows runs only some of them: note, folder, vault, linked. The checks' suite is the mode.
 // Screenshots of each window go next to the report unless options.screenshots is false.
 //
-// The test notes and folders are in "IC Batch Windows", which each run deletes first. Nothing is
+// The test notes, folders and images are in "IC Batch Windows", which each run deletes first. Nothing is
 // processed and the plugin's settings are not changed.
 (() => {
 	const ID = "image-converter";
@@ -40,6 +44,19 @@
 	const FOLDERS = [
 		{ key: "folder", path: FOLDER, what: "a folder" },
 		{ key: "longfolder", path: `${FOLDER}/${LONG_FOLDER}`, what: "a folder with a long name and no spaces" },
+	];
+	// A folder whose note links each of its images in one of the ways Obsidian reads a link
+	const LINKED = `${FOLDER}/linked`;
+	const LINKED_NOTE = `${LINKED}/Linked images.md`;
+	const LINKED_IMAGES = [
+		// as Obsidian links a file named "Paren (1).png" (#565)
+		{ file: "Paren (1).png", link: `![](${encodeURI(`${LINKED}/img/Paren (1).png`)})` },
+		// a path in <…> (#447)
+		{ file: "Angle (2).png", link: `![](<${LINKED}/img/Angle (2).png>)` },
+		// the issue's link: relative to the note, with a size
+		{ file: "9k= (3).png", link: "![Image|370](./img/9k=%20(3).png)" },
+		// a wikilink, which was always counted
+		{ file: "Wiki (4).png", link: "![[Wiki (4).png]]" },
 	];
 	const H = (window.__icBatchWindowsE2E = window.__icBatchWindowsE2E || {});
 	// A run in progress keeps its own closure: loading this file again must not replace it
@@ -107,6 +124,10 @@
 		await app.vault.createBinary(`${FOLDER}/image.png`, png);
 		await app.vault.createBinary(`${FOLDER}/${LONG_FOLDER}/image.png`, png);
 		for (const n of NOTES) await app.vault.create(`${FOLDER}/${n.name}.md`, `# ${n.what}\n\n![[${FOLDER}/image.png]]\n`);
+		await app.vault.createFolder(LINKED);
+		await app.vault.createFolder(`${LINKED}/img`);
+		for (const image of LINKED_IMAGES) await app.vault.createBinary(`${LINKED}/img/${image.file}`, png);
+		await app.vault.create(LINKED_NOTE, ["# Linked images", "", ...LINKED_IMAGES.flatMap((image) => [image.link, ""])].join("\n"));
 	}
 
 	// ---------- the windows
@@ -373,6 +394,33 @@
 		await closeModals();
 	}
 
+	// "Process all images in Folder" with Linked images selected counts the images the folder's notes
+	// link to, as Process processes them. It read a Markdown link's path up to its first ")", from
+	// the vault's root and still encoded, so it missed all but the wikilink (#565).
+	async function checkLinkedCount(ctx) {
+		const want = LINKED_IMAGES.map((image) => `${LINKED}/img/${image.file}`);
+		// What Obsidian finds the note links to, which is what Process processes
+		const resolved = () => Object.keys(app.metadataCache.resolvedLinks[LINKED_NOTE] || {});
+		await waitFor(() => want.every((p) => resolved().includes(p)), 5000);
+		const missing = want.filter((p) => !resolved().includes(p));
+		rec(ctx, "Obsidian finds each image the note links to", missing.length === 0, missing.length ? `not ${missing.join(", ")}` : `${want.length} images`, `${want.length} images`);
+
+		await closeModals();
+		await openFolderWindow(LINKED);
+		const modalEl = await waitFor(() => batchWindow(), 8000);
+		if (!modalEl) throw new Error("the window did not open");
+		const linkedButton = await waitFor(() => [...modalEl.querySelectorAll(".setting-item")].find((s) => s.querySelector(".setting-item-name")?.textContent.trim() === "Linked images")?.querySelector(".clickable-icon"), 3000);
+		if (!linkedButton) throw new Error('the window has no "Linked images" button');
+		linkedButton.click();
+		const total = () => Number((/Total images found:\s*(\d+)/.exec(modalEl.querySelector(".image-counts-display-container")?.textContent || "") || [])[1]);
+		await waitFor(() => /linked in notes/i.test(modalEl.querySelector(".image-source-description")?.textContent || "") && total() === want.length, 3000);
+		// a count that is still going up
+		await wait(500);
+		rec(ctx, "with Linked images, it counts each image the folder's note links to", total() === want.length, total(), `${want.length}: ${LINKED_IMAGES.map((image) => image.file).join(", ")}`);
+		await screenshot(`${OPTS.mode}-${ctx.case}`);
+		await closeModals();
+	}
+
 	async function runCase(ctx, fn) {
 		setStatus(`${OPTS.mode}: ${ctx.case}`);
 		try {
@@ -420,7 +468,7 @@
 			leaf = app.workspace.getLeaf("tab");
 			app.workspace.setActiveLeaf(leaf, { focus: true });
 
-			const windows = OPTS.windows || ["note", "folder", "vault"];
+			const windows = OPTS.windows || ["note", "folder", "vault", "linked"];
 			if (windows.includes("note")) {
 				for (const n of NOTES) {
 					const ctx = { suite, case: `note ${n.key}`, what: `"Process all images in current note", ${n.what}` };
@@ -436,6 +484,11 @@
 			if (windows.includes("vault")) {
 				const ctx = { suite, case: "vault", what: '"Process all images in vault"' };
 				await runCase(ctx, () => checkWindow(ctx, openVaultWindow, "In the vault", "vault"));
+			}
+			// What the window counts is the same in every mode
+			if (windows.includes("linked") && OPTS.mode === "desktop") {
+				const ctx = { suite, case: "linked", what: '"Process all images in Folder", Linked images, links with brackets, in <…> and relative to the note' };
+				await runCase(ctx, () => checkLinkedCount(ctx));
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

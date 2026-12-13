@@ -9,7 +9,8 @@
 //   captions     the same with captions on, plus where captions sit
 //   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
 //   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
-//                restarting the plugin, renaming and moving notes and images
+//                restarting the plugin, renaming and moving notes and images, and whether links
+//                with brackets in their path or in <…> keep it (#565)
 //   windows      a note in a popout window, the same note in two windows, another note beside it
 //                with the same image, and turning the plugin off with a popout window open
 //   perf         time to open and scroll a long note with many images, plugin on and off
@@ -44,6 +45,14 @@
 	};
 	const R1 = (n) => Math.round(n * 10) / 10;
 	const R2 = (n) => Math.round(n * 100) / 100;
+	// Decoded, or as it is when it holds a "%" that encodes nothing
+	const decodedOr = (text) => {
+		try {
+			return decodeURIComponent(text);
+		} catch {
+			return text;
+		}
+	};
 	const plugin = () => app.plugins.plugins[ID];
 	const mgr = () => plugin()?.ImageAlignmentManager;
 	const aligner = () => mgr()?.imageAlignment;
@@ -206,7 +215,8 @@
 		if (server) return;
 		const http = require("http");
 		server = http.createServer((req, res) => {
-			const match = /^\/(\w+)\.png/.exec(req.url || "");
+			// A key may hold brackets and spaces: /pu%20(3).png serves "pu (3)"
+			const match = /^\/([^/?]+)\.png/.exec(decodedOr(req.url || ""));
 			const data = match && webImages[match[1]];
 			if (!data) {
 				res.writeHead(404);
@@ -370,7 +380,8 @@
 	}
 	// lf: another tab than the test tab, such as one in a popout window
 	const root = (mode, lf = leaf) => lf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-reading-view" : ".markdown-source-view");
-	const keyRe = (key) => new RegExp(`/${key}\\.png(\\?|$)`);
+	// A key may hold brackets and spaces, as "pq (1)" does
+	const keyRe = (key) => new RegExp(`/${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.png(\\?|$)`);
 	const findImg = (mode, key, lf = leaf) => {
 		const r = root(mode, lf);
 		if (!r) return null;
@@ -378,7 +389,8 @@
 		return [...r.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
 	};
 	const noteLines = async (path) => (await app.vault.adapter.read(path)).split("\n");
-	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`));
+	// A link may encode the key's spaces, as ![](img/pq%20(1).png) does
+	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || decodedOr(l).includes(`/${key}.png`));
 	async function scrollToLine(mode, line) {
 		const view = leaf.view;
 		if (mode === "reading") view.previewMode.applyScroll(Math.max(0, line - 1));
@@ -1313,7 +1325,85 @@
 			await mgr().applyAlignmentsToNote(path);
 			await checkImages(path, "lp", "link with a #subpath (#325): after the saved alignments are checked", [ps]);
 		}
+
+		setStatus("persistence · brackets in links");
+		await bracketLinks();
 		closeTestLeaf();
+	}
+
+	// Markdown links whose path has brackets, as Obsidian links a file named "pq (1).png", or is
+	// written in <…>, and a web image whose address has brackets (#565). The plugin read a link's
+	// path up to its first ")", or found no link in <…>, so it took these images for ones the note
+	// no longer shows and deleted their saved alignments: when another file was deleted or renamed
+	// with the note open (a vault image's too), at the cache cleanup and when the note was renamed.
+	// Each step starts with the alignments set again, so a step's result is its own.
+	async function bracketLinks() {
+		const path = `${DIR}/Brackets in links.md`;
+		const renamedPath = `${DIR}/Brackets in links renamed.md`;
+		const scratch = `${DIR}/Deleted with the note open.md`;
+		const images = [
+			{ key: "pq (1)", label: "Markdown link with brackets in its path", align: "right", wrap: true, link: `![|200](${encodeURI(`${IMG}/pq (1).png`)})` },
+			{ key: "pr (2)", label: "Markdown link in <…>", align: "left", wrap: true, link: `![|200](<${IMG}/pr (2).png>)` },
+			{ key: "pu (3)", label: "web image with brackets in its address", align: "center", wrap: false, web: true, link: `![|200](http://127.0.0.1:${port}/pu%20(3).png)` },
+		];
+		for (const [i, p] of images.entries()) {
+			const data = await drawPng(600, 450, p.key, 200 + i * 50);
+			if (p.web) webImages[p.key] = data;
+			else await writeBinary(`${IMG}/${p.key}.png`, data);
+		}
+		for (const notePath of [path, renamedPath]) {
+			mgr().removeNoteFromCache(notePath);
+			await deleteIfExists(notePath);
+		}
+		await writeText(path, ["# Brackets in links", "", ...images.flatMap((p) => [p.link, `${p.label}: ${LOREM}`, ""]), filler(4, "End")].join("\n"));
+		await sleep(500);
+
+		// The src each image is keyed by, as the menu saves it
+		const srcs = {};
+		const setAll = async (notePath) => {
+			await openFresh(notePath, "lp");
+			for (const p of images) {
+				const img = await bringIntoView(notePath, "lp", p.key);
+				if (!img) continue;
+				srcs[p.key] = img.getAttribute("src");
+				await aligner().updateImageAlignment(img, { align: p.align, wrap: p.wrap });
+				await sleep(300);
+			}
+			await sleep(400);
+		};
+		const checkSaved = (notePath, scenario) => {
+			for (const p of images) {
+				const saved = srcs[p.key] ? mgr().getImageAlignment(notePath, srcs[p.key]) : null;
+				rec({ suite: "persistence", case: `brackets in links (#565): ${scenario}` }, p.label, saved?.position === p.align, saved ? saved.position : "deleted", p.align);
+			}
+		};
+
+		await setAll(path);
+		await checkImages(path, "lp", "brackets in links (#565): set", images);
+		checkSaved(path, "set");
+
+		// The plugin checks the open note's saved alignments against its links after any file is deleted
+		await setAll(path);
+		await writeText(scratch, "A note deleted while the note with the images is open.\n");
+		await sleep(300);
+		await app.vault.delete(app.vault.getAbstractFileByPath(scratch));
+		await sleep(900);
+		checkSaved(path, "after another file is deleted with the note open");
+		await openFresh(path, "lp");
+		await mgr().applyAlignmentsToNote(path);
+		await checkImages(path, "lp", "brackets in links (#565): shown after another file is deleted with the note open", images);
+
+		await setAll(path);
+		await mgr().cleanCache();
+		checkSaved(path, "after the cache cleanup");
+
+		await setAll(path);
+		closeTestLeaf();
+		await app.fileManager.renameFile(app.vault.getAbstractFileByPath(path), renamedPath);
+		await sleep(1200);
+		checkSaved(renamedPath, "after renaming the note");
+		await app.fileManager.renameFile(app.vault.getAbstractFileByPath(renamedPath), path);
+		await sleep(800);
 	}
 	const srcOfPath = (path) => app.vault.getResourcePath(app.vault.getAbstractFileByPath(path));
 
