@@ -21,7 +21,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/alignment";
 const DEFAULT_THEMES = ["", "Arcane", "Baseline", "Blue Topaz", "Border", "Cupertino", "Flexoki", "ITS Theme", "Lorens", "Minimal", "Shimmering Focus", "Things", "Tiniri", "Tokyo Night"];
 const QUICK_THEMES = ["", "Minimal", "Blue Topaz"];
-const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "windows", "perf"];
+const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "windows", "icons", "perf"];
 
 // Failures we know about. They are listed apart and do not fail the run. Once none of the checks an
 // entry matches fails any more, the report says so: remove the entry then.
@@ -35,6 +35,16 @@ const KNOWN = [
 		issue: "theme",
 		reason: "Shimmering Focus shows images at half their height too, so the right image ends while a list line is still beside it and the left image below has started: that line gets only the gap between them",
 		match: /^(layout|captions) · Shimmering Focus · lp · g1 · words kept whole$/,
+	},
+	{
+		issue: "theme",
+		reason: "Shimmering Focus caps images at half their container's width (max-width: 50%). With resizing in Reading view on, a hovered <img> tag with a data: URL is in the resizer's frame, as wide as the image, so it shrinks to half; and right-clicked near its far corner, it shrinks away from the mouse and opens no menu. It did so before the list and quote fix too",
+		match: /^(layout · Shimmering Focus · reading · \w+ · hover keeps layout \(resizing in Reading view on\)|mouse · Shimmering Focus · reading · y2 · right-click opens the plugin menu)$/,
+	},
+	{
+		issue: "Live Preview",
+		reason: "a list item holding nothing but a wrapped <img> tag draws its bullet in the image's gap (the line's negative text-indent pulls it back over the float), and right-clicks after the first open the editor's menu (Add link, Add external link), not the plugin's",
+		match: /^(layout|captions) · [^·]+ · lp · y2 · own line clear of image$|^mouse · [^·]+ · lp · y2 · right-click opens the plugin menu$/,
 	},
 	{
 		issue: "theme",
@@ -91,6 +101,7 @@ function printReport(report, previous) {
 	if (env.themes) console.log(`Themes: ${Object.entries(env.themes).map(([n, v]) => (n === "Default" ? n : `${n} ${v}`)).join(", ")}`);
 	const s = printChecks(report, KNOWN, "run.mjs");
 	if (report.perf) printPerf(report.perf, previous?.perf);
+	if (report.iconsPerf) printIconsPerf(report.iconsPerf, previous?.iconsPerf);
 	printChanges(report, previous);
 	return s;
 }
@@ -128,6 +139,43 @@ function printPerf(perf, before) {
 	}
 	const top = perf.lp?.pluginOn?.alignmentCodeTop;
 	if (top?.length) console.log(`Most time in alignment code (Live Preview): ${top.join(", ")}`);
+}
+
+// The icons suite's long note of icons, with the default alignment on (previous run in brackets)
+function printIconsPerf(perf, before) {
+	const cols = [
+		["alignmentCodeMs", "alignment code", "ms"],
+		["frameMedianMs", "frame median", "ms"],
+		["frameP95Ms", "frame p95", "ms"],
+		["frameMaxMs", "frame max", "ms"],
+		["longTasks", "long tasks", ""],
+		["longTaskMs", "long task time", "ms"],
+		["scrollFrames", "scroll steps", ""],
+		["iconsAlignedPct", "icons aligned", "%"],
+	];
+	console.log(`\nIcons: a note of ${perf.lines} lines with icons, opened and scrolled to the bottom with a default alignment (previous run in brackets)`);
+	const widths = cols.map(([, label]) => Math.max(label.length + 2, 14));
+	console.log(`${"".padEnd(34)}${cols.map(([, label], i) => label.padStart(widths[i])).join("")}`);
+	const states = { pluginOn: "on", noDefault: "on, no default", pluginOff: "off" };
+	for (const mode of ["lp", "reading"]) {
+		for (const [which, state] of Object.entries(states)) {
+			const now = perf[mode]?.[which];
+			if (!now) continue;
+			const old = before?.[mode]?.[which];
+			const cells = cols.map(([key, , unit], i) => {
+				const v = now[key];
+				if (v === undefined || v === null) return "".padStart(widths[i]);
+				const o = old?.[key];
+				return `${v}${unit}${o !== undefined && o !== null ? ` (${o})` : ""}`.padStart(widths[i]);
+			});
+			const label = `${mode === "lp" ? "Live Preview" : "Reading view"}, plugin ${state}`;
+			console.log(`${label.padEnd(34)}${cells.join("")}`);
+		}
+	}
+	for (const mode of ["lp", "reading"]) {
+		const top = perf[mode]?.pluginOn?.alignmentCodeTop;
+		if (top?.length) console.log(`Most time in alignment code (${mode === "lp" ? "Live Preview" : "Reading view"}): ${top.join(", ")}`);
+	}
 }
 
 // ---------- main

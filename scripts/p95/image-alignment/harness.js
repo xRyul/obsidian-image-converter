@@ -5,7 +5,8 @@
 // It is plain JavaScript because Obsidian evaluates it as it is.
 //
 // Suites:
-//   layout       where each aligned image sits, whether text wraps, gaps, size, clicks, hover
+//   layout       that the plugin aligns each image by itself, where it sits, whether text wraps, gaps, size,
+//                clicks, and that hovering shows the resizer and moves nothing
 //   captions     the same with captions on, plus where captions sit
 //   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
 //   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
@@ -13,6 +14,8 @@
 //                with brackets in their path or in <…> keep it (#565)
 //   windows      a note in a popout window, the same note in two windows, another note beside it
 //                with the same image, and turning the plugin off with a popout window open
+//   icons        icons other plugins put in a note's text (emoji, favicons) and a highlight's colour dot
+//                stay inline with a default alignment, or one saved for them before (#567)
 //   perf         time to open and scroll a long note with many images, plugin on and off
 (() => {
 	const ID = "image-converter";
@@ -110,8 +113,13 @@
 		{ key: "c1", ctx: "callout", link: "wiki", align: "right", wrap: true, width: 200, text: "c1: ", what: "in a callout, right, wrap" },
 		{ key: "c2", ctx: "callout", link: "wiki", align: "center", wrap: false, width: 200, text: "c2: ", what: "in a callout, centre" },
 		{ key: "c3", ctx: "callout", link: "wiki", align: "left", wrap: true, width: 200, text: "c3: ", what: "in a callout, left, wrap" },
+		// Not aligned, where Obsidian puts the image in no .image-wrapper: in a callout and a table (and in Reading view).
+		// Blue Topaz makes every image in Live Preview a block with auto margins, which centres these. Hovering one put
+		// it in the resizer's frame, an inline block as wide as the image, so the image jumped to the start of its line
+		{ key: "c4", ctx: "callout", link: "wiki", align: "none", wrap: false, width: 200, text: "c4: ", what: "in a callout, not aligned" },
 		{ key: "t1", ctx: "table", group: "t", link: "wiki", align: "center", wrap: false, width: 100, text: null, what: "in a table, centre" },
 		{ key: "t2", ctx: "table", group: "t", link: "wiki", align: "right", wrap: false, width: 100, text: null, what: "in a table, right" },
+		{ key: "t3", ctx: "table", group: "t", link: "wiki", align: "none", wrap: false, width: 100, text: null, what: "in a table, not aligned" },
 		{ key: "s1", ctx: "stack", group: "s", link: "wiki", align: "left", wrap: true, width: 150, text: "s2: ", what: "two stacked, first" },
 		{ key: "s2", ctx: "stack", group: "s", link: "wiki", align: "left", wrap: true, width: 150, text: "s2: ", what: "two stacked, second" },
 		{ key: "p1", ctx: "pair", group: "p", link: "wiki", align: "left", wrap: true, width: 150, text: "p2: ", what: "pair on one line, left" },
@@ -124,11 +132,40 @@
 		{ key: "k5", ctx: "para", link: "web", align: "right", wrap: true, width: 200, text: "k5: ", caption: "Caption k5", what: "captioned web image, right, wrap" },
 		{ key: "r1", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r1", what: "two on one line, first" },
 		{ key: "r2", ctx: "row", group: "r", link: "wiki", align: "none", wrap: false, width: 150, text: null, caption: "Caption r2", what: "two on one line, second" },
+		// HTML <img> tags: in Live Preview a bare <img> in a .cm-html-embed, which the alignment places itself, not an
+		// embed. Hovering one with a data: URL (the resizer frames a web image's differently) put it in the resizer's
+		// frame, which no rule placed: a centred one jumped to the left and up, and the lines after it up, as in #402's
+		// note. inline: the tag starts the line of text beside it. htmlBlock: the tag alone on its line, then an empty
+		// line, as Copy as Base64 encoded image pastes it
+		{ key: "x1", ctx: "inline", link: "data", align: "left", wrap: true, width: 200, text: "x1: ", what: "HTML <img> tag with a data: URL, left, wrap" },
+		{ key: "x2", ctx: "inline", link: "data", align: "right", wrap: true, width: 200, text: "x2: ", what: "HTML <img> tag with a data: URL, right, wrap" },
+		{ key: "x3", ctx: "htmlBlock", link: "html", align: "center", wrap: false, width: 200, text: "x3: ", what: "HTML <img> tag of a web image on a line of its own, centre" },
+		{ key: "x4", ctx: "htmlBlock", link: "data", align: "right", wrap: false, width: 200, text: "x4: ", what: "HTML <img> tag with a data: URL on a line of its own, right" },
+		{ key: "x5", ctx: "htmlBlock", link: "data", align: "center", wrap: false, width: 200, text: "x5: ", what: "HTML <img> tag with a data: URL on a line of its own, centre" },
+		{ key: "x6", ctx: "htmlBlock", link: "data", align: "left", wrap: false, width: 200, text: "x6: ", what: "HTML <img> tag with a data: URL on a line of its own, left" },
+		{ key: "x7", ctx: "htmlBlock", link: "data", align: "none", wrap: false, width: 200, text: "x7: ", what: "HTML <img> tag with a data: URL on a line of its own, not aligned" },
+		// A tall image wrapped on one side, then an HTML <img> tag with a data: URL wrapped on the other, in a list item
+		// or quote beside it. In Reading view the tag goes below the tall image (clear: both), as an embed does. With
+		// resizing in Reading view on, hovering it put it in the resizer's frame, which cleared its own side only, so
+		// it jumped up beside the tall image, out from under the mouse, and back
+		{ key: "y1", ctx: "floatAboveList", group: "y", link: "wiki", align: "right", wrap: true, width: 150, text: null, what: "tall image above a list, right, wrap" },
+		// In Live Preview, a list item holding nothing but a wrapped image draws its bullet in the image's gap (the line's
+		// negative text-indent pulls it back over the float), and right-clicks after the first open the editor's menu:
+		// see run.mjs's known failures
+		{ key: "y2", ctx: "floatAboveList", group: "y", link: "data", align: "left", wrap: true, width: 200, text: null, what: "HTML <img> tag with a data: URL in a list item beside it, left, wrap" },
+		{ key: "z1", ctx: "floatAboveQuote", group: "z", link: "wiki", align: "left", wrap: true, width: 150, text: null, what: "tall image above a quote, left, wrap" },
+		{ key: "z2", ctx: "floatAboveQuote", group: "z", link: "data", align: "right", wrap: true, width: 200, text: null, what: "HTML <img> tag with a data: URL in the quote beside it, right, wrap" },
 	];
 	// natural sizes, by case or by the case's letter
-	const NATURAL = { n: [360, 240], h1: [120, 600] };
+	// x, y and z: kept small, as their data: URLs are in the note
+	const NATURAL = { n: [360, 240], h1: [120, 600], x: [300, 225], y1: [150, 400], y: [300, 225], z1: [150, 400], z: [300, 225] };
 	const naturalSize = (key) => NATURAL[key] || NATURAL[key[0]] || [600, 450];
-	const MOUSE_CASES = ["u1", "w1", "w2", "l1", "c1", "t1", "e1"];
+	const MOUSE_CASES = ["u1", "w1", "w2", "l1", "c1", "c4", "t1", "e1", "x1", "x5", "y2"];
+	// The cases the mouse suite hovers with the real mouse
+	const HOVER_CASES = ["u1", "w1", "w2", "c4", "x1", "x5", "y2"];
+	// The cases the mouse suite checks in Reading view with "Allow resizing in reading mode" on, which is off by
+	// default: y2's hover frame jumped, so a right-click there found no image, and c4's (Blue Topaz) went to the left
+	const READING_RESIZE_CASES = ["y2", "c4"];
 	const RETYPE_CASES = ["l1", "l2", "b1", "b2", "q1", "i1", "i2", "i4", "g1", "h1"];
 
 	let REPORT = null;
@@ -141,6 +178,9 @@
 	let port = 0;
 	let server = null;
 	const webImages = {};
+	// The data: URL of each case whose <img> tag holds its image, as #402's note has one
+	const dataUrls = {};
+	const dataUrlOf = (data) => `data:image/png;base64,${Buffer.from(data).toString("base64")}`;
 
 	function rec(ctx, check, ok, got, want, extra) {
 		REPORT.checks.push({
@@ -243,6 +283,9 @@
 		if (c.link === "wiki") return `![[${linkTarget ? linkTarget.img : IMG}/${c.key}.png${alt}${size}]]`;
 		const mdAlt = `${c.caption || ""}${c.width ? `|${c.width}` : ""}`;
 		if (c.link === "md") return `![${mdAlt}](img/${c.key}.png)`;
+		// A data: URL has no key in it: the alt gives it, for findImg
+		if (c.link === "data") return `<img alt="case ${c.key}" width="${c.width}" src="${dataUrls[c.key]}"/>`;
+		if (c.link === "html") return `<img src="${webSrcOf(c.key)}" width="${c.width}">`;
 		return `![${mdAlt}](${webSrcOf(c.key)})`;
 	}
 
@@ -261,6 +304,8 @@
 			// the heading must not start with a case's text, or it is taken for the text next to the image
 			out.push(`## Case ${c.group ? group.map((g) => g.key).join(" and ") : c.key}, ${c.group ? group.map((g) => g.what).join(" / ") : c.what}`, "");
 			if (c.ctx === "para") out.push(caseLink(c), `${c.text}${LOREM}`);
+			else if (c.ctx === "inline") out.push(`${caseLink(c)}${c.text}${LOREM}`);
+			else if (c.ctx === "htmlBlock") out.push(caseLink(c), "", `${c.text}${LOREM}`);
 			else if (c.ctx === "listItem") out.push(`- ${c.key}a: a list item with an image ${caseLink(c)}`, `- ${c.text}${LOREM}`, "- another item");
 			else if (c.ctx === "afterList") out.push(caseLink(c), `- ${c.text}${LOREM}`, "- a second item", "\t- a nested item with some more words in it");
 			else if (c.ctx === "quote") out.push(caseLink(c), `> ${c.text}${LOREM}`);
@@ -273,13 +318,25 @@
 			}
 			else if (c.ctx === "beside") {
 				const [left, right] = group;
-				out.push(`- ${left.key}a: a list item ${caseLink(left)}`, `\t${left.text}under it ${caseLink(right)}`, "\t- sdfsdfsdf", "\t- sdfsdfsdf", "\t\t- sdfsdf", "", LOREM, "", LOREM);
+				// three paragraphs: with two, h2, placed below the tall h1, reached into Case c1 and narrowed its callout
+				out.push(`- ${left.key}a: a list item ${caseLink(left)}`, `\t${left.text}under it ${caseLink(right)}`, "\t- sdfsdfsdf", "\t- sdfsdfsdf", "\t\t- sdfsdf", "", LOREM, "", LOREM, "", LOREM);
+			}
+			// the paragraphs after the list or quote run past the images, so they do not reach into the next case. In
+			// Reading view the tag goes below the tall image, so it ends lower: with two, y1 and y2 reached Case z1
+			else if (c.ctx === "floatAboveList") {
+				const [above, below] = group;
+				out.push(caseLink(above), "", `- ${below.key}a: a list item beside the image above`, `- ${caseLink(below)}`, `- ${below.key}c: another item`, "", LOREM, "", LOREM, "", LOREM, "", LOREM);
+			}
+			else if (c.ctx === "floatAboveQuote") {
+				const [above, below] = group;
+				out.push(caseLink(above), "", `> ${below.key}a: a quote beside the image above`, `> ${caseLink(below)}`, "", LOREM, "", LOREM, "", LOREM, "", LOREM);
 			}
 			else if (c.ctx === "callout") out.push(`> [!note] Callout ${c.key}`, `> ${caseLink(c)}`, `> ${c.text}${LOREM}`);
 			else if (c.ctx === "table") {
 				out.push("| Image | Text |", "| --- | --- |");
 				for (const g of group) out.push(`| ${caseLink(g, { inTable: true })} | ${g.key}: a table cell |`);
-			} else if (c.ctx === "stack") out.push(...group.map((g) => caseLink(g)), `${c.text}${LOREM}`);
+			// a second paragraph: in Reading view the two stacked images reached Case p1 with one
+			} else if (c.ctx === "stack") out.push(...group.map((g) => caseLink(g)), `${c.text}${LOREM}`, "", LOREM);
 			else if (c.ctx === "pair") out.push(group.map((g) => caseLink(g)).join(" "), `${c.text}${LOREM}`);
 			else if (c.ctx === "row") out.push(group.map((g) => caseLink(g)).join(" "), "", "Text after the two images.");
 			out.push("");
@@ -296,7 +353,8 @@
 		for (const c of CASES) {
 			const [w, h] = naturalSize(c.key);
 			const data = await drawPng(w, h, c.key, (hue += 37) % 360);
-			if (c.link === "web") webImages[c.key] = data;
+			if (c.link === "web" || c.link === "html") webImages[c.key] = data;
+			else if (c.link === "data") dataUrls[c.key] = dataUrlOf(data);
 			else await writeBinary(`${IMG}/${c.key}.png`, data);
 		}
 		mgr().removeNoteFromCache(NOTE);
@@ -310,7 +368,8 @@
 
 	function srcOf(key) {
 		const c = CASES.find((x) => x.key === key);
-		if (c && c.link === "web") return webSrcOf(key);
+		if (c && (c.link === "web" || c.link === "html")) return webSrcOf(key);
+		if (c && c.link === "data") return dataUrls[key];
 		return app.vault.getResourcePath(app.vault.getAbstractFileByPath(`${linkTarget ? linkTarget.img : IMG}/${key}.png`));
 	}
 
@@ -325,16 +384,16 @@
 		for (const c of CASES) {
 			const [w, h] = naturalSize(c.key);
 			const data = await drawPng(w, h, c.key, (hue += 37) % 360);
-			if (c.link !== "web") await writeBinary(`${img}/${c.key}.png`, data);
+			if (c.link === "data") dataUrls[c.key] = dataUrlOf(data);
+			else if (c.link !== "web" && c.link !== "html") await writeBinary(`${img}/${c.key}.png`, data);
 		}
 		linkTarget = { img, web: (key) => webUrl.replace("{key}", key) };
 		try {
 			mgr().removeNoteFromCache(note);
 			await writeText(note, casesNote());
 			await sleep(600);
-			for (const c of CASES) {
-				if (c.align !== "none") await mgr().saveImageAlignmentToCache(note, srcOf(c.key), c.align, "", "", c.wrap);
-			}
+			// "none" saved too, as the menu saves it, so the note shows the same whatever the default alignment
+			for (const c of CASES) await mgr().saveImageAlignmentToCache(note, srcOf(c.key), c.align, "", "", c.wrap);
 		} finally {
 			linkTarget = null;
 		}
@@ -386,11 +445,12 @@
 		const r = root(mode, lf);
 		if (!r) return null;
 		const re = keyRe(key);
-		return [...r.querySelectorAll("img")].find((img) => img.isConnected && re.test(decodeURIComponent(img.getAttribute("src") || ""))) || null;
+		const alt = `case ${key}`;
+		return [...r.querySelectorAll("img")].find((img) => img.isConnected && (img.getAttribute("alt") === alt || (!img.getAttribute("src")?.startsWith("data:") && re.test(decodeURIComponent(img.getAttribute("src") || ""))))) || null;
 	};
 	const noteLines = async (path) => (await app.vault.adapter.read(path)).split("\n");
 	// A link may encode the key's spaces, as ![](img/pq%20(1).png) does
-	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || decodedOr(l).includes(`/${key}.png`));
+	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || l.includes(`alt="case ${key}"`) || decodedOr(l).includes(`/${key}.png`));
 	async function scrollToLine(mode, line) {
 		const view = leaf.view;
 		if (mode === "reading") view.previewMode.applyScroll(Math.max(0, line - 1));
@@ -409,10 +469,10 @@
 		});
 	}
 	// Bring an image into the middle of the view. CodeMirror sometimes drops an image while it
-	// re-measures after a big jump, so try again from a little higher up.
-	async function bringIntoView(path, mode, key) {
-		const lines = await noteLines(path);
-		const line = lineOfImage(lines, key);
+	// re-measures after a big jump, so try again from a little higher up. An image in a note the note
+	// embeds is not on a line of its own: give the embed's line.
+	async function bringIntoView(path, mode, key, atLine = null) {
+		const line = atLine ?? lineOfImage(await noteLines(path), key);
 		for (let attempt = 0; attempt < 4; attempt++) {
 			await scrollToLine(mode, line - (attempt % 2 ? 4 : 0));
 			await sleep(200 + attempt * 300);
@@ -460,8 +520,43 @@
 		await plugin().saveSettings();
 		await reloadPlugin();
 	}
+	// The resizer frames a hovered image, and shows its handles, only with the image resizer and drag resizing on.
+	// The vault's settings are what an earlier run, or a person, left in it: they are turned on for `fn`, then put
+	// back. With them off, nothing framed a hovered image, so the hover checks passed without testing anything
+	async function withResizeOn(fn) {
+		const before = resizeSettings();
+		await setResize({ isImageResizeEnbaled: true, isDragResizeEnabled: true });
+		try {
+			return await fn();
+		} finally {
+			await setResize(before);
+		}
+	}
+	// "Allow resizing in reading mode", off by default, for `fn` alone. The resizer reads it on each hover, so it is
+	// set in memory only, and is not saved
+	async function withReadingResize(fn) {
+		const { settings } = plugin();
+		const before = settings.isResizeInReadingModeEnabled;
+		settings.isResizeInReadingModeEnabled = true;
+		try {
+			return await fn();
+		} finally {
+			settings.isResizeInReadingModeEnabled = before;
+		}
+	}
 
 	// ---------- measuring
+
+	// An image's alignment classes, on it or on its embed, and the ones an alignment gives
+	const alignState = (img) => {
+		if (!img) return "not drawn";
+		const embed = img.closest(".image-embed");
+		return [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => /^image-position|^image-wrap|^image-no-wrap/.test(x)).sort().join(" ") || "none";
+	};
+	const wantState = (p) => [`image-position-${p.align}`, p.wrap ? "image-wrap" : "image-no-wrap"].sort().join(" ");
+	// A check that measures around the floated box, for a wrapped image with none: reported as not run, so the
+	// check does not drop out of the report unseen. The "floated" check fails then
+	const NOT_FLOATED = "not run: nothing is floated";
 
 	const contentBox = (el) => {
 		const r = el.getBoundingClientRect();
@@ -476,7 +571,9 @@
 		if (cell) return contentBox(cell);
 		const callout = img.closest(".callout-content");
 		if (callout) return contentBox(img.closest(".callout-content p") || callout);
-		if (mode === "reading") return contentBox(img.closest("p") || img.closest("li") || img.closest(".markdown-preview-sizer"));
+		// An <img> tag on a line of its own is an HTML block, in no paragraph: its block's box. Minimal makes the
+		// sizer as wide as the pane and each block as wide as the readable column
+		if (mode === "reading") return contentBox(img.closest("p") || img.closest("li") || img.closest(".markdown-preview-sizer > div") || img.closest(".markdown-preview-sizer"));
 		return contentBox(img.closest(".cm-line") || img.closest(".cm-content"));
 	}
 	// The readable column: the box of the note's opening paragraph, which no image sits beside (Minimal keeps
@@ -520,6 +617,29 @@
 		}
 		if (left === Infinity) return { notMeasured: "no text under the case's heading is drawn" };
 		return { pastLeft: R1(col.l - left), pastRight: R1(right - col.r) };
+	}
+	// How far a wrapped image, with its gap below, reaches into the next case. The cases are laid out on their own only
+	// if none does: the next case's text wraps beside it, and a callout, table or embed there, a block of its own, sits
+	// beside it, narrowed for its whole height even when only the image's gap reaches it. That hid nothing from the
+	// checks: in Blue Topaz, h2, below the tall h1, reached Case c1, whose callout was 260px narrower than c2's.
+	// null for the last case, which has no case after it
+	function reachIntoNextCase(mode, c, img) {
+		const F = floatBox(img);
+		if (!F) return { notMeasured: NOT_FLOATED };
+		const headKey = c.group ? CASES.find((g) => g.group === c.group).key : c.key;
+		const blocks = mode === "reading"
+			? [...(root(mode)?.querySelector(".markdown-preview-sizer")?.children || [])]
+			: [...(root(mode)?.querySelector(".cm-content")?.children || [])];
+		const isHeading = (el) => (mode === "reading" ? el.matches(".el-h2") : el.classList.contains("HyperMD-header"));
+		const start = blocks.findIndex((el) => isHeading(el) && CASE_HEADING(headKey).test(el.textContent.trim()));
+		if (start === -1) return { notMeasured: "the case's heading is not drawn" };
+		const next = blocks.findIndex((el, i) => i > start && isHeading(el));
+		if (next === -1) {
+			const isLast = CASES[CASES.length - 1].key === c.key || (c.group && CASES[CASES.length - 1].group === c.group);
+			return isLast ? null : { notMeasured: "the next case's heading is not drawn" };
+		}
+		const bottom = F.getBoundingClientRect().bottom + parseFloat(getComputedStyle(F).marginBottom);
+		return { past: R1(bottom - blocks[next].getBoundingClientRect().top), next: normaliseText(blocks[next].textContent.trim()).replace(/^#+\s*/, "").split(",")[0] };
 	}
 	const normaliseText = (t) => t.replace(/^[\s>\-*+••]+/, "");
 	function textEl(mode, start, lf = leaf) {
@@ -646,6 +766,10 @@
 			const beside = lineRects(tEl).filter((ln) => ln.t < r.bottom - 2 && ln.b > r.top + 2);
 			m.wrapped = beside.length > 0;
 		}
+		// The image's own line, or its paragraph or list item. In a list item, or a line under one, it holds text too
+		const own = (mode === "lp" && img.closest(".cm-line")) || img.closest("p, li");
+		const ownRects = own ? textRects(own) : [];
+		m.ownHasText = ownRects.length > 0;
 		if (F) {
 			const fr = F.getBoundingClientRect();
 			const cs = getComputedStyle(F);
@@ -661,9 +785,6 @@
 			const right = c.align === "right" ? r.right - 1 : edgeR - 1;
 			const overImage = (rects) => rects.filter((t) => t.right > left && t.left < right && t.bottom > r.top + 2 && t.top < r.bottom - 2).length;
 			if (tEl) m.overText = overImage(textBlock(mode, tEl).flatMap((el) => textRects(el)));
-			// The image's own line, or its paragraph or list item. In a list item, or a line under one, it holds text too
-			const own = (mode === "lp" && img.closest(".cm-line")) || img.closest("p, li");
-			const ownRects = own ? textRects(own) : [];
 			if (ownRects.length) m.ownOver = overImage(ownRects);
 		}
 		if (tEl) m.broken = brokenWords(textBlock(mode, tEl));
@@ -694,6 +815,18 @@
 		return m;
 	}
 
+	// The nearest element around img, inside the note, that is a block formatting context: a float outside it stays
+	// outside, so it sits beside the float, and clear in it clears nothing outside
+	function ownBlockAround(img) {
+		for (let e = img.parentElement; e && !e.matches(".markdown-preview-sizer, .cm-content"); e = e.parentElement) {
+			const cs = getComputedStyle(e);
+			if (["flow-root", "flex", "inline-flex", "grid", "inline-grid", "inline-block", "table", "table-cell"].includes(cs.display)) return e;
+			if (![cs.overflowX, cs.overflowY].every((o) => o === "visible" || o === "clip")) return e;
+			if (/layout|paint|content|strict/.test(cs.contain)) return e;
+		}
+		return null;
+	}
+
 	async function syntheticHover(mode, c) {
 		const img = findImg(mode, c.key);
 		const tEl = textEl(mode, c.text);
@@ -702,6 +835,8 @@
 		img.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: ir.left + ir.width / 2, clientY: ir.top + ir.height / 2, view: window }));
 		await frames(2);
 		const img2 = findImg(mode, c.key);
+		// What the resizer put on the image: its frame, with the handles, or for a web image a border
+		const framed = img2.closest(".image-resize-container") ? "frame" : img2.classList.contains("image-resize-border") ? "border" : "nothing";
 		const after = { img: img2.getBoundingClientRect(), lines: lineRects(textEl(mode, c.text)) };
 		// the largest move, and what made it
 		let moved = 0;
@@ -724,7 +859,17 @@
 		if (before.lines.length !== after.lines.length) note(999, `${before.lines.length} text lines became ${after.lines.length}`);
 		(tEl || root(mode)).dispatchEvent(new MouseEvent("mouseover", { bubbles: true, view: window }));
 		await frames(2);
-		return { moved: R1(moved), what };
+		return { moved: R1(moved), what, framed };
+	}
+
+	// Whether the plugin gave the image its saved alignment by itself, as Obsidian drew it: its observer aligns an
+	// image before the browser paints it. Obsidian may draw the image a moment after its line (an embed adds its
+	// <img> later), so it is given up to a second
+	async function alignedBySelf(ctx, mode, c, when) {
+		const want = wantState(c);
+		const ok = Boolean(await waitFor(() => alignState(findImg(mode, c.key)) === want, 1000));
+		rec(ctx, `aligned by itself${when}`, ok, alignState(findImg(mode, c.key)), want);
+		return ok;
 	}
 
 	async function retypeNextTo(c) {
@@ -744,7 +889,10 @@
 
 	// ---------- suite: layout and captions
 
-	async function layoutSuite(themes, captions) {
+	// With the resizer on: the hover checks need its frame
+	const layoutSuite = (themes, captions) => withResizeOn(() => layoutChecks(themes, captions));
+
+	async function layoutChecks(themes, captions) {
 		const suite = captions ? "captions" : "layout";
 		await setCaptions(captions);
 		const still = document.head.createEl("style", { text: "*, *::before, *::after { transition: none !important; animation: none !important; }" });
@@ -764,9 +912,13 @@
 								rec(ctx, "drawn", false, "not drawn", "drawn");
 								continue;
 							}
-							// Layout checks apply alignment first; the persistence suite checks that it gets applied by itself.
-							await mgr().applyAlignmentsToNote(NOTE);
-							await frames(2);
+							// The plugin aligns each image as Obsidian draws it. Alignment is applied here only when it did
+							// not, so the checks below still measure an aligned image: applying it aligns every image drawn,
+							// the next cases' too, before their own check could see whether the plugin did
+							if (c.align !== "none" && !(await alignedBySelf(ctx, mode, c, ""))) {
+								await mgr().applyAlignmentsToNote(NOTE);
+								await frames(2);
+							}
 							const other = mode === "lp" && c.hoverFirst ? findImg(mode, c.hoverFirst) : null;
 							if (other) {
 								const or = other.getBoundingClientRect();
@@ -788,9 +940,17 @@
 								if (!m.textFound) rec(ctx, "text found", false, "missing", c.text);
 								else rec(ctx, "text wraps", m.wrapped === c.wrap, m.wrapped ? "beside" : "below", c.wrap ? "beside" : "below");
 								if (m.overText !== undefined) rec(ctx, "text clear of image and gap", m.overText === 0, m.overText ? `${m.overText} text boxes over it` : "clear", "clear");
+								else if (c.wrap && m.textFound) rec(ctx, "text clear of image and gap", null, NOT_FLOATED, "clear");
 								if (c.wrap && m.broken) rec(ctx, "words kept whole", m.broken.length === 0, m.broken.length ? `${m.broken.length} broken, such as ${m.broken[0]}` : "none", "none");
 							}
-							if (c.wrap) recOwnLine(ctx, m, "");
+							if (c.wrap) {
+								// Text wraps around a floated box. Without one, the checks measured around it are not run
+								rec(ctx, "floated", m.floated !== "none", m.floated, "a floated box");
+								recOwnLine(ctx, m, "");
+								const reach = reachIntoNextCase(mode, c, img);
+								if (reach?.notMeasured) rec(ctx, "ends inside its case", null, reach.notMeasured, "above the next case");
+								else if (reach) rec(ctx, "ends inside its case", reach.past <= 1, reach.past > 1 ? `${reach.past}px into ${reach.next}` : "above the next case", "above the next case");
+							}
 							// a table case has no text outside its table, which this check leaves out
 							if (c.ctx !== "table") {
 								const beyond = readableCol ? textBeyondColumn(mode, c, readableCol) : { notMeasured: "the note's opening paragraph is not drawn" };
@@ -801,18 +961,32 @@
 									rec(ctx, "text inside the readable column", inside, inside ? "inside" : where, "inside");
 								}
 							}
-							if (c.wrap && m.gapEm !== undefined) {
+							if (c.wrap && m.gapEm === undefined) {
+								rec(ctx, "gap beside", null, NOT_FLOATED, "2em");
+								rec(ctx, "gap below", null, NOT_FLOATED, "1em");
+							} else if (c.wrap) {
 								rec(ctx, "gap beside", Math.abs(m.gapEm - 2) <= 0.3, `${m.gapEm}em`, "2em");
 								rec(ctx, "gap below", Math.abs(m.belowEm - 1) <= 0.3, `${m.belowEm}em`, "1em");
 							}
 							rec(ctx, "width", Math.abs(m.imgW - m.wantW) <= 2, m.imgW, m.wantW);
 							if (m.natW && m.natH) rec(ctx, "keeps its shape", shapeOff(m.picW, m.picH, m.natW / m.natH) <= 0.02, `${m.picW}×${m.picH}`, `${m.picW}×${R1((m.picW * m.natH) / m.natW)}`);
+							else rec(ctx, "keeps its shape", null, "not run: the image has not loaded", "its file's shape");
 							rec(ctx, "clicks reach the image", m.clicks >= 62, `${m.clicks}/64`, "64/64");
-							const partner = { s2: "s1", p2: "p1", r2: "r1" }[c.key];
+							const partner = { s2: "s1", p2: "p1", r2: "r1", y2: "y1", z2: "z1" }[c.key];
 							const partnerImg = partner && findImg(mode, partner);
 							if (partner && !partnerImg) rec(ctx, `${partner} drawn next to it`, false, "not drawn", "drawn");
 							else if (c.key === "s2") rec(ctx, "stacked under the first", rect(img).top >= rect(partnerImg).bottom - 1, `${R1(rect(img).top - rect(partnerImg).bottom)}px`, ">= 0px");
-							else if (partnerImg) {
+							else if (partner === "y1" || partner === "z1") {
+								// Reading view's list and quote rule (clear: both). Live Preview has none: the tag stays on its line
+								if (mode === "reading") {
+									const gap = `${R1(rect(img).top - rect(partnerImg).bottom)}px`;
+									// A theme can make the list or quote a block of its own (ITS Theme: display: flow-root). It then sits
+									// beside the image above, and the image in it with it, hovered or not: nothing for clear to do
+									const block = ownBlockAround(img);
+									if (block) rec(ctx, "below the image wrapped on the other side", null, gap, `beside it: the theme makes the ${block.tagName.toLowerCase()} a block of its own (display: ${getComputedStyle(block).display}, overflow: ${getComputedStyle(block).overflow})`);
+									else rec(ctx, "below the image wrapped on the other side", rect(img).top >= rect(partnerImg).bottom - 1, gap, ">= 0px");
+								}
+							} else if (partnerImg) {
 								const same = Math.abs(rect(img).top - rect(partnerImg).top) <= 2;
 								const got = `${R1(rect(img).top - rect(partnerImg).top)}px apart vertically`;
 								const themeKey = `${ctx.theme}|${mode}`;
@@ -835,22 +1009,34 @@
 									rec(ctx, "caption gap", m.captionGap >= 0 && m.captionGap <= 8, `${m.captionGap}px`, "0-8px");
 								}
 							}
-							if (!captions && mode === "lp" && (c.wrap || c.key === "u1") && c.text) {
-								const { moved, what } = await syntheticHover(mode, c);
-								rec(ctx, "hover keeps layout", moved <= 1.5, moved ? `${moved}px (${what})` : "0px", "0px");
+							// Every image: hovering puts it in the resizer's frame, which must take the image's place. An image
+							// with no alignment too, as the theme places it: Blue Topaz centres one in a callout or table with
+							// auto margins, which the frame brought to 0, so it jumped to the left. In Reading view the resizer
+							// frames a hovered image only with resizing in Reading view on. A web image gets a border, no frame.
+							// When nothing framed the image, nothing could move: the layout check is reported as not run
+							if (!captions) {
+								const when = mode === "lp" ? "" : " (resizing in Reading view on)";
+								const hover = mode === "lp" ? await syntheticHover(mode, c) : await withReadingResize(() => syntheticHover(mode, c));
+								const wantFrame = c.link === "web" || c.link === "html" ? "border" : "frame";
+								rec(ctx, `hover shows the resizer${when}`, hover.framed === wantFrame, hover.framed, wantFrame);
+								if (hover.framed === "nothing") rec(ctx, `hover keeps layout${when}`, null, "not run: nothing framed the image", "0px");
+								else rec(ctx, `hover keeps layout${when}`, hover.moved <= 1.5, hover.moved ? `${hover.moved}px (${hover.what})` : "0px", "0px");
 							}
 							if (!captions && mode === "lp" && RETYPE_CASES.includes(c.key)) {
 								if (await retypeNextTo(c)) {
-									// Live Preview redraws the image after an edit nearby
+									// Live Preview redraws the image after an edit nearby, and the plugin must align it again
 									const redrawn = await bringIntoView(NOTE, mode, c.key);
 									if (!redrawn) {
 										rec(ctx, "drawn after typing", false, "not drawn", "drawn");
 										continue;
 									}
-									await mgr().applyAlignmentsToNote(NOTE);
-									await frames(2);
+									if (!(await alignedBySelf(ctx, mode, c, " after typing"))) {
+										await mgr().applyAlignmentsToNote(NOTE);
+										await frames(2);
+									}
 									const again = measure(mode, c, findImg(mode, c.key));
-									rec(ctx, "text clear of image after typing", (again.overText || 0) === 0, again.overText ? `${again.overText} text boxes over it` : "clear", "clear");
+									if (again.overText !== undefined) rec(ctx, "text clear of image after typing", again.overText === 0, again.overText ? `${again.overText} text boxes over it` : "clear", "clear");
+									else rec(ctx, "text clear of image after typing", null, again.textFound ? NOT_FLOATED : "not run: the text is not drawn", "clear");
 									if (c.wrap) recOwnLine(ctx, again, " after typing");
 								}
 							}
@@ -883,6 +1069,7 @@
 	// The text on the image's own line, Obsidian's indent for that line, and whether a line around it was moved down
 	function recOwnLine(ctx, m, when) {
 		if (m.ownOver !== undefined) rec(ctx, `own line clear of image${when}`, m.ownOver === 0, m.ownOver ? `${m.ownOver} text boxes over it` : "clear", "clear");
+		else if (m.ownHasText) rec(ctx, `own line clear of image${when}`, null, NOT_FLOATED, "clear");
 		if (m.indentPx !== undefined) rec(ctx, `line indent leaves the image out${when}`, m.indentPx < m.imgW, `${m.indentPx}px`, `< ${m.imgW}px`);
 		if (m.gapsAbove) rec(ctx, `no line around it moved down${when}`, m.gapsAbove.length === 0, m.gapsAbove.length ? `gaps of ${m.gapsAbove.join(", ")}px` : "none", "none");
 	}
@@ -957,18 +1144,9 @@
 		return { ok, total: handles.length };
 	}
 
-	// The resize handles, which this suite hovers, reaches and drags, appear only with the image resizer and
-	// drag resizing on. The vault's settings are what an earlier run left in it: they are turned on for the
-	// suite, then put back. With them off, the handles were never there, and those checks failed or were skipped
-	async function mouseSuite(themes) {
-		const before = resizeSettings();
-		await setResize({ isImageResizeEnbaled: true, isDragResizeEnabled: true });
-		try {
-			await mouseChecks(themes);
-		} finally {
-			await setResize(before);
-		}
-	}
+	// With the resizer on: this suite hovers, reaches and drags its handles. With it off, the handles were never
+	// there, and those checks failed or were skipped
+	const mouseSuite = (themes) => withResizeOn(() => mouseChecks(themes));
 
 	async function mouseChecks(themes) {
 		try {
@@ -985,6 +1163,10 @@
 					const c = CASES.find((x) => x.key === key);
 					const ctx = { suite: "mouse", theme: themeLabel(theme), mode, case: key, what: c.what };
 					setStatus(`mouse · ${ctx.theme} · ${mode} · ${key}`);
+					// set in memory for this case alone: the resizer reads it on each hover
+					const { settings } = plugin();
+					const readingResizeBefore = settings.isResizeInReadingModeEnabled;
+					if (mode === "reading" && READING_RESIZE_CASES.includes(key)) settings.isResizeInReadingModeEnabled = true;
 					try {
 						let img = await bringIntoView(NOTE, mode, key);
 						if (!img) {
@@ -1049,7 +1231,10 @@
 
 						const ok = got.filter((g) => g === "plugin menu").length;
 						rec(ctx, "right-click opens the plugin menu", ok === got.length, ok === got.length ? `${ok}/${got.length}` : `${ok}/${got.length}: ${got.filter((g) => g !== "plugin menu").join("; ")}`, `${got.length}/${got.length}`);
-						if (["u1", "w1", "w2"].includes(key)) {
+						// A right-click that opened the editor's menu leaves the text cursor on the image's line, where Live
+						// Preview shows the tag's text, not the image
+						if (HOVER_CASES.includes(key) && !findImg(mode, key) && !(await atImageWithCursorAtTop())) rec(ctx, "hover: image drawn", false, "not drawn", "drawn");
+						else if (HOVER_CASES.includes(key)) {
 							const h = await realHover(mode, key);
 							rec(ctx, "hover: no flicker", h.changes < 3, `${h.changes} changes`, "< 3 changes");
 							rec(ctx, "hover: image stays put", h.moved <= 1.5 && !h.mouseOff, h.mouseOff ? "moved out from under the mouse" : `${h.moved}px`, "0px");
@@ -1061,6 +1246,8 @@
 						await mouseMove(2, 2);
 					} catch (error) {
 						rec(ctx, "no error", false, String(error?.message || error), "no error");
+					} finally {
+						settings.isResizeInReadingModeEnabled = readingResizeBefore;
 					}
 				}
 			}
@@ -1135,12 +1322,6 @@
 	// The src the plugin keys an image by: its resource path, or a web image's URL
 	const pSrc = (p) => (p.web ? `http://127.0.0.1:${port}/${p.key}.png` : srcOfPath(`${IMG}/${p.key}.png`));
 	const filler = (n, tag) => Array.from({ length: n }, (_, i) => `${tag} paragraph ${i + 1}. ${LOREM}`).join("\n\n");
-	const alignState = (img) => {
-		if (!img) return "not drawn";
-		const embed = img.closest(".image-embed");
-		return [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => /^image-position|^image-wrap|^image-no-wrap/.test(x)).sort().join(" ") || "none";
-	};
-	const wantState = (p) => [`image-position-${p.align}`, p.wrap ? "image-wrap" : "image-no-wrap"].sort().join(" ");
 
 	async function checkImages(path, mode, scenario, images = P_IMAGES) {
 		for (const p of images) {
@@ -1688,6 +1869,515 @@
 		}
 	}
 
+	// ---------- suite: icons
+
+	// Other plugins and Obsidian put small <img> elements into a note's text: Iconize draws an emoji as a
+	// Twemoji image, Link Favicons puts a site's icon before its link, and Obsidian 1.14 draws a highlight's
+	// colour (`==🔴text==`) as a dot while the text cursor is in it. They are part of the text, not images of
+	// the note. With a default alignment the plugin gave them the default and saved it: each became a block
+	// on a line of its own, and the dot, an SVG with no size of its own, 300px wide. Setting the default back
+	// to none left them so, as their saved alignment still applied (#567). A plugin of the run's own draws
+	// icons as those two plugins do. The note's own images beside them, and an image another plugin draws
+	// for a code block, as a diagram plugin does, get the default as before. An icon in a callout's title gets
+	// none, nor an emoji alone in a table cell, list item or quote, as in a priority column, which stood on
+	// its own as an image does. So do a web image and an <img>
+	// tag beside text in a note the note embeds, which only that note's text writes, and an alignment chosen
+	// for them from the right-click menu stays.
+	const ICONS_PLUGIN = "ic-e2e-inline-icons";
+	const ICONS_DIAGRAM = "ic-e2e-icons-diagram";
+	// A code block whose lines of text hold icons, as the results of a Tasks or Dataview query do
+	const ICONS_QUERY = "ic-e2e-icons-query";
+	const I_NOTE = `${DIR}/Inline icons.md`;
+	// A note the note embeds, with an icon, a web image and an <img> tag beside text
+	const I_EMBEDDED_NAME = "Inline icons embedded";
+	const I_EMBEDDED = `${DIR}/${I_EMBEDDED_NAME}.md`;
+	const PRIORITY = "⏫";
+	const I_IMAGES = [
+		{ key: "ia", label: "vault image" },
+		{ key: "iw", label: "web image", web: true },
+		{ key: "it", label: "HTML <img> tag", web: true },
+		{ key: "ic", label: "web image in a callout", web: true },
+		{ key: "ib", label: "web image in a table", web: true },
+		{ key: "id", label: "image another plugin draws for a code block", web: true },
+		{ key: "ie", label: "web image beside text in an embedded note", web: true, embedded: true },
+		{ key: "ij", label: "HTML <img> tag beside text in an embedded note", web: true, embedded: true },
+	];
+	const I_DEFAULT = { align: "center", wrap: false };
+	const ICON_SELECTOR = "img.emoji, img.link-favicon, img.highlight-swatch";
+	const iconLink = () => `http://127.0.0.1:${port}/site`;
+	const emojiSrc = () => `http://127.0.0.1:${port}/ii.png`;
+	let faviconSrc = "";
+
+	function iconsNote() {
+		const web = (key) => `http://127.0.0.1:${port}/${key}.png`;
+		return [
+			"# Inline icons",
+			"",
+			`- This is an item with high priority; ${PRIORITY}`,
+			`- This is another item with highest priority; ${PRIORITY} ${PRIORITY}`,
+			`- ${iconLink()}`,
+			"",
+			`A paragraph with an icon ${PRIORITY} in its text, and a link ${iconLink()} in it too.`,
+			"",
+			"Some ==\u{1F534}red highlighted text== in a line.",
+			"",
+			`\`\`\`${ICONS_QUERY}`,
+			"A task a query finds",
+			"Another task it finds",
+			"```",
+			"",
+			"> [!note] A callout",
+			`> Priority ${PRIORITY} and a link ${iconLink()}`,
+			"",
+			"| Priority | Link |",
+			"| --- | --- |",
+			`| High ${PRIORITY} | Site ${iconLink()} |`,
+			"",
+			`> [!note] Priority ${PRIORITY} and a link ${iconLink()} in a callout's title`,
+			"> Its text.",
+			"",
+			// An emoji alone, as in a Tasks or Dataview priority column
+			"| Alone |",
+			"| --- |",
+			`| ${PRIORITY} |`,
+			"",
+			`- ${PRIORITY}`,
+			"",
+			`> ${PRIORITY}`,
+			"",
+			`![[${I_EMBEDDED_NAME}]]`,
+			"",
+			`![[${IMG}/ia.png|120]]`,
+			"",
+			`![|120](${web("iw")})`,
+			"",
+			`<img src="${web("it")}" width="120">`,
+			"",
+			"> [!note] A callout with an image",
+			`> ![|120](${web("ic")})`,
+			"",
+			"| Image |",
+			"| --- |",
+			`| ![\\|120](${web("ib")}) |`,
+			"",
+			`\`\`\`${ICONS_DIAGRAM}`,
+			web("id"),
+			"```",
+			"",
+			"The end of the note.",
+			"",
+		].join("\n");
+	}
+
+	function iconsEmbeddedNote() {
+		const web = (key) => `http://127.0.0.1:${port}/${key}.png`;
+		return [
+			`- An embedded note's item with priority; ${PRIORITY}`,
+			"",
+			`A sentence in an embedded note with a web image ![|120](${web("ie")}) in it.`,
+			"",
+			`A sentence with a tag <img src="${web("ij")}" width="120"> in it.`,
+			"",
+			`> ${PRIORITY}`,
+			"",
+		].join("\n");
+	}
+	const embedLine = async () => (await noteLines(I_NOTE)).findIndex((l) => l.startsWith(`![[${I_EMBEDDED_NAME}`));
+
+	function faviconDataUrl() {
+		const canvas = document.createElement("canvas");
+		canvas.width = 32;
+		canvas.height = 32;
+		const g = canvas.getContext("2d");
+		g.fillStyle = "#24292f";
+		g.beginPath();
+		g.arc(16, 16, 15, 0, Math.PI * 2);
+		g.fill();
+		return canvas.toDataURL("image/png");
+	}
+
+	// Draws the icons as Iconize and Link Favicons do. Live Preview: a CodeMirror widget, an emoji's in a
+	// span.cm-iconize-icon. Reading view, and what Live Preview renders as Reading view does (a callout, a
+	// table): a post-processor, an emoji in a span, a favicon at the start of its link
+	async function enableIconsPlugin() {
+		const dir = `${app.vault.configDir}/plugins/${ICONS_PLUGIN}`;
+		const { adapter } = app.vault;
+		if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+		const manifest = { id: ICONS_PLUGIN, name: "Image converter e2e inline icons", version: "1.0.0", minAppVersion: "1.0.0", description: "Draws inline icons as Iconize and Link Favicons do, and an image for a code block, for the alignment checks.", author: "e2e", isDesktopOnly: false };
+		await adapter.write(`${dir}/manifest.json`, JSON.stringify(manifest, null, 2));
+		await adapter.write(
+			`${dir}/styles.css`,
+			[
+				"img.emoji { height: 1em; width: 1em; margin: 0 .05em 0 .1em; vertical-align: -0.1em; }",
+				// Link Favicons' own rule, which gives no display: a theme's display for images applies
+				".link-favicon { margin-bottom: .3em; margin-left: .1em; margin-right: .1em; max-height: 1em; vertical-align: bottom; }",
+				"",
+			].join("\n")
+		);
+		await adapter.write(
+			`${dir}/main.js`,
+			[
+				'const { Plugin } = require("obsidian");',
+				'const { ViewPlugin, Decoration, WidgetType } = require("@codemirror/view");',
+				'const { RangeSetBuilder } = require("@codemirror/state");',
+				`const EMOJI = ${JSON.stringify(emojiSrc())};`,
+				`const FAVICON = ${JSON.stringify(faviconSrc)};`,
+				`const LINK = ${JSON.stringify(iconLink())};`,
+				`const PRIORITY = ${JSON.stringify(PRIORITY)};`,
+				"function iconEl(kind) {",
+				'\tconst span = document.createElement("span");',
+				'\tconst img = document.createElement("img");',
+				'\tif (kind === "emoji") {',
+				'\t\timg.className = "emoji";',
+				"\t\timg.draggable = false;",
+				"\t\timg.alt = PRIORITY;",
+				"\t\timg.src = EMOJI;",
+				"\t} else {",
+				'\t\timg.className = "link-favicon";',
+				'\t\timg.setAttribute("data-host", "127.0.0.1");',
+				"\t\timg.src = FAVICON;",
+				"\t}",
+				"\tspan.appendChild(img);",
+				"\treturn span;",
+				"}",
+				"class Icon extends WidgetType {",
+				"\tconstructor(kind) { super(); this.kind = kind; }",
+				"\teq(other) { return other.kind === this.kind; }",
+				'\ttoDOM() { const el = iconEl(this.kind); if (this.kind === "emoji") el.className = "cm-iconize-icon"; return el; }',
+				"}",
+				"function iconDecorations(view) {",
+				"\tconst found = [];",
+				"\tfor (const { from, to } of view.visibleRanges) {",
+				"\t\tconst text = view.state.doc.sliceString(from, to);",
+				'\t\tfor (let i = text.indexOf(PRIORITY); i !== -1; i = text.indexOf(PRIORITY, i + 1)) found.push([from + i, from + i + PRIORITY.length, "emoji"]);',
+				'\t\tfor (let i = text.indexOf(LINK); i !== -1; i = text.indexOf(LINK, i + 1)) found.push([from + i, from + i, "favicon"]);',
+				"\t}",
+				"\tfound.sort((a, b) => a[0] - b[0]);",
+				"\tconst builder = new RangeSetBuilder();",
+				'\tfor (const [from, to, kind] of found) builder.add(from, to, kind === "emoji" ? Decoration.replace({ widget: new Icon(kind) }) : Decoration.widget({ widget: new Icon(kind), side: -1 }));',
+				"\treturn builder.finish();",
+				"}",
+				"module.exports = class extends Plugin {",
+				"\tonload() {",
+				"\t\tthis.registerEditorExtension(ViewPlugin.fromClass(class {",
+				"\t\t\tconstructor(view) { this.decorations = iconDecorations(view); }",
+				"\t\t\tupdate(update) { if (update.docChanged || update.viewportChanged) this.decorations = iconDecorations(update.view); }",
+				"\t\t}, { decorations: (plugin) => plugin.decorations }));",
+				"\t\tthis.registerMarkdownPostProcessor((el) => {",
+				"\t\t\tconst walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);",
+				"\t\t\tconst nodes = [];",
+				'\t\t\tfor (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeValue.includes(PRIORITY) && !n.parentElement.closest("code, pre")) nodes.push(n);',
+				"\t\t\tfor (const node of nodes) {",
+				"\t\t\t\tconst parts = node.nodeValue.split(PRIORITY);",
+				"\t\t\t\tconst fragment = document.createDocumentFragment();",
+				"\t\t\t\tparts.forEach((part, i) => {",
+				'\t\t\t\t\tif (i > 0) fragment.appendChild(iconEl("emoji"));',
+				"\t\t\t\t\tif (part) fragment.appendChild(document.createTextNode(part));",
+				"\t\t\t\t});",
+				"\t\t\t\tnode.replaceWith(fragment);",
+				"\t\t\t}",
+				'\t\t\tfor (const a of el.querySelectorAll("a.external-link")) {',
+				'\t\t\t\tif (a.getAttribute("href") === LINK && !a.querySelector("img.link-favicon")) a.prepend(iconEl("favicon").firstChild);',
+				"\t\t\t}",
+				"\t\t});",
+				`\t\tthis.registerMarkdownCodeBlockProcessor("${ICONS_QUERY}", (source, el) => {`,
+				'\t\t\tconst list = el.createEl("ul");',
+				'\t\t\tfor (const line of source.trim().split("\\n")) {',
+				'\t\t\t\tconst item = list.createEl("li");',
+				'\t\t\t\titem.appendText(`${line} `);',
+				'\t\t\t\titem.appendChild(iconEl("emoji"));',
+				'\t\t\t\tconst link = item.createEl("a", { cls: "external-link", attr: { href: LINK } });',
+				'\t\t\t\tlink.appendChild(iconEl("favicon").firstChild);',
+				'\t\t\t\tlink.appendText(" site");',
+				"\t\t\t}",
+				"\t\t});",
+				`\t\tthis.registerMarkdownCodeBlockProcessor("${ICONS_DIAGRAM}", (source, el) => {`,
+				'\t\t\tel.createEl("img", { attr: { src: source.trim(), alt: "Diagram", width: "120" } });',
+				"\t\t});",
+				"\t}",
+				"};",
+				"",
+			].join("\n")
+		);
+		await app.plugins.loadManifests();
+		// not saved: the vault's list of plugins stays as it was
+		await app.plugins.enablePlugin(ICONS_PLUGIN);
+		await waitFor(() => app.plugins.plugins[ICONS_PLUGIN], 4000);
+	}
+	async function disableIconsPlugin() {
+		if (app.plugins.plugins[ICONS_PLUGIN]) await app.plugins.disablePlugin(ICONS_PLUGIN);
+	}
+
+	const iconKind = (img) => (img.classList.contains("emoji") ? "emoji" : img.classList.contains("link-favicon") ? "favicon" : "highlight dot");
+	// Each icon drawn in the note's content, in order: its alignment classes, size, display and margins, the
+	// height of its line, and whether its middle is level with text of that line
+	function iconFacts(mode) {
+		const content = root(mode)?.querySelector(mode === "reading" ? ".markdown-preview-sizer" : ".cm-content");
+		if (!content) return [];
+		return [...content.querySelectorAll(ICON_SELECTOR)].map((img) => {
+			const box = img.getBoundingClientRect();
+			const cs = getComputedStyle(img);
+			const line = img.closest(".cm-line, li, p, td, th, .callout-title-inner");
+			const mid = box.top + box.height / 2;
+			const lineTag = line ? (line.classList.contains("cm-line") ? "line" : line.classList.contains("callout-title-inner") ? "callout title" : line.tagName.toLowerCase()) : null;
+			return {
+				where: `${iconKind(img)} in ${line ? `${lineTag} "${normaliseText(line.textContent).trim().slice(0, 22)}"` : "no line"}`,
+				src: img.getAttribute("src") || "",
+				classes: ALIGN_CLASSES.filter((c) => img.classList.contains(c)),
+				display: cs.display,
+				margin: cs.margin,
+				float: cs.float,
+				width: R1(box.width),
+				height: R1(box.height),
+				lineHeight: line ? R1(line.getBoundingClientRect().height) : null,
+				onTextLine: line ? textRects(line).some((r) => r.top - 2 <= mid && mid <= r.bottom + 2) : false,
+			};
+		});
+	}
+	const iconCounts = (facts) => {
+		const n = (kind) => facts.filter((f) => f.where.startsWith(kind)).length;
+		return `${n("emoji")} emoji, ${n("favicon")} favicons, ${n("highlight dot")} highlight dots`;
+	};
+
+	// Opens the note with a default alignment and, if given, alignments saved for some addresses before
+	async function openIconsNote(mode, defaultAlign, savedFor = []) {
+		closeTestLeaf();
+		mgr().removeNoteFromCache(I_NOTE);
+		// removeNoteFromCache finishes later: save only after it has
+		await sleep(600);
+		for (const src of savedFor) await mgr().saveImageAlignmentToCache(I_NOTE, src, I_DEFAULT.align, "", "", I_DEFAULT.wrap);
+		await setDefaultAlignment(defaultAlign);
+		await openFresh(I_NOTE, mode);
+		// The icons, at the top of the note, load. CodeMirror's own <img>s have no address and never do
+		const loading = () => [...(root(mode)?.querySelectorAll(ICON_SELECTOR) || [])].filter((img) => img.getAttribute("src") && !img.complete);
+		await waitFor(() => loading().length === 0, 3000);
+		const dot = () => leaf.view.contentEl.querySelector(".cm-content img.highlight-swatch");
+		if (mode === "lp") {
+			// The highlight's dot is drawn while the text cursor is in it, in a focused editor
+			for (let attempt = 0; attempt < 3 && !dot(); attempt++) {
+				remote.getCurrentWindow().focus();
+				app.workspace.setActiveLeaf(leaf, { focus: true });
+				const { editor } = leaf.view;
+				editor.focus();
+				let line = -1;
+				for (let i = 0; i < editor.lineCount() && line < 0; i++) if (editor.getLine(i).includes("red highlighted")) line = i;
+				if (line < 0) break;
+				editor.setCursor({ line, ch: editor.getLine(line).indexOf("red highlighted") + 2 });
+				await waitFor(dot, 1500);
+			}
+		}
+		await sleep(400);
+		await frames(2);
+		if (mode === "lp") await waitFor(dot, 1000);
+		return iconFacts(mode);
+	}
+
+	function recIconChecks(ctx, base, now) {
+		rec(ctx, "icons drawn", now.length > 0 && now.length === base.length, iconCounts(now), iconCounts(base));
+		if (now.length === 0 || now.length !== base.length) return;
+		const aligned = now.filter((f) => f.classes.length).map((f) => `${f.where}: ${f.classes.join(" ")}`);
+		rec(ctx, "icons get no alignment", aligned.length === 0, aligned.length ? aligned : "none", "none");
+		const offLine = now.filter((f, i) => base[i].onTextLine && !f.onTextLine).map((f) => f.where);
+		rec(ctx, "icons stay on their text's line", offLine.length === 0, offLine.length ? offLine : "all", "all");
+		const taller = now
+			.map((f, i) => (f.lineHeight !== null && Math.abs(f.lineHeight - base[i].lineHeight) > 1 ? `${f.where}: ${f.lineHeight}px (${base[i].lineHeight}px)` : null))
+			.filter(Boolean);
+		rec(ctx, "lines with icons keep their height", taller.length === 0, taller.length ? taller : "all kept", "all kept");
+		const changed = now
+			.map((f, i) => {
+				const b = base[i];
+				const diffs = [];
+				if (Math.abs(f.width - b.width) > 0.5 || Math.abs(f.height - b.height) > 0.5) diffs.push(`size ${f.width}×${f.height} (${b.width}×${b.height})`);
+				if (f.display !== b.display) diffs.push(`display ${f.display} (${b.display})`);
+				if (f.float !== b.float) diffs.push(`float ${f.float} (${b.float})`);
+				if (f.margin !== b.margin) diffs.push(`margin ${f.margin} (${b.margin})`);
+				return diffs.length ? `${f.where}: ${diffs.join(", ")}` : null;
+			})
+			.filter(Boolean);
+		rec(ctx, "icons keep their size, display and margins", changed.length === 0, changed.length ? changed : "all kept", "all kept");
+	}
+
+	async function iconsInView(theme, mode) {
+		const ctx = (scenario) => ({ suite: "icons", theme: themeLabel(theme), mode, case: scenario, what: "icons other plugins put in the text, with the note's own images (#567)" });
+		// Where each icon is without the plugin's alignment is the theme's: Blue Topaz makes images blocks,
+		// Link Favicons' favicons too. The checks below compare with it
+		const base = await openIconsNote(mode, "none");
+		const alignedAtStart = base.filter((f) => f.classes.length).map((f) => `${f.where}: ${f.classes.join(" ")}`);
+		rec(ctx("no default alignment"), "icons drawn, with no alignment", base.length > 0 && alignedAtStart.length === 0, alignedAtStart.length ? alignedAtStart : iconCounts(base), base.length ? iconCounts(base) : "icons drawn");
+
+		// A default alignment: the note's images get it, the icons nothing
+		const now = await openIconsNote(mode, I_DEFAULT.align);
+		recIconChecks(ctx("default alignment centre"), base, now);
+		// One address each: every emoji is the same image, as is every favicon
+		const savedFor = [...new Map(now.map((f) => [f.src, f.where.split(" in ")[0]]))]
+			.filter(([src]) => mgr().getImageAlignment(I_NOTE, src))
+			.map(([, kind]) => kind);
+		rec(ctx("default alignment centre"), "no alignment saved for icons", savedFor.length === 0, savedFor.length ? savedFor : "none", "none");
+		// Live Preview draws only the lines near the screen: scroll each image into view
+		const embedAt = await embedLine();
+		for (const p of I_IMAGES) {
+			const img = await bringIntoView(I_NOTE, mode, p.key, p.embedded ? embedAt : null);
+			const got = alignState(findImg(mode, p.key) || img);
+			rec(ctx("default alignment centre"), `${p.label} gets the default alignment`, got === wantState(I_DEFAULT), got, wantState(I_DEFAULT));
+		}
+
+		// No default, and an alignment saved for each icon before, as the default saved it: not applied
+		const srcs = [...new Set(base.map((f) => f.src))];
+		const later = await openIconsNote(mode, "none", srcs);
+		recIconChecks(ctx("alignment saved for the icons before"), base, later);
+
+		// No default, Obsidian just started, the embedded note's text not read yet: Center from the right-click
+		// menu for its images stays, and after the note is opened again
+		const menuCase = ctx("Center from the menu for an embedded note's images, no default");
+		await reloadPlugin();
+		await openIconsNote(mode, "none");
+		const chosen = I_IMAGES.filter((p) => p.embedded);
+		for (const p of chosen) {
+			const img = await bringIntoView(I_NOTE, mode, p.key, embedAt);
+			if (img) await aligner().updateImageAlignment(img, I_DEFAULT);
+		}
+		await sleep(600);
+		await frames(2);
+		for (const p of chosen) {
+			const got = alignState(findImg(mode, p.key));
+			rec(menuCase, `${p.label} keeps it`, got === wantState(I_DEFAULT), got, wantState(I_DEFAULT));
+		}
+		await openFresh(I_NOTE, mode);
+		for (const p of chosen) {
+			const img = await bringIntoView(I_NOTE, mode, p.key, embedAt);
+			const got = alignState(findImg(mode, p.key) || img);
+			rec(menuCase, `${p.label} keeps it after the note is opened again`, got === wantState(I_DEFAULT), got, wantState(I_DEFAULT));
+		}
+	}
+
+	// The time a long note of icons costs the alignment code: each list item has an emoji and a link with
+	// its favicon, and every 25th line is an image of the note, opened with the default alignment and
+	// scrolled to the bottom. Default theme
+	const I_PERF_NOTE = `${DIR}/Many icons.md`;
+	const I_PERF_LINES = 300;
+	async function iconsPerfRun(mode, pluginOn) {
+		const longTasks = [];
+		const observer = new PerformanceObserver((list) => list.getEntries().forEach((e) => longTasks.push(e.duration)));
+		observer.observe({ entryTypes: ["longtask"] });
+		const prof = pluginOn ? profileAlignment() : null;
+		const result = {};
+		try {
+			await openFresh(I_PERF_NOTE, mode);
+			const scroller = mode === "reading" ? leaf.view.contentEl.querySelector(".markdown-preview-view") : leaf.view.contentEl.querySelector(".cm-scroller");
+			const frameMs = [];
+			let last = performance.now();
+			let aligned = 0;
+			let seen = 0;
+			for (let guard = 0; scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 4 && guard < 3000; guard++) {
+				scroller.scrollTop += 240;
+				await new Promise((resolve) => requestAnimationFrame(resolve));
+				const now = performance.now();
+				frameMs.push(now - last);
+				last = now;
+				for (const img of root(mode)?.querySelectorAll(ICON_SELECTOR) || []) {
+					seen++;
+					if (ALIGN_CLASSES.some((c) => img.classList.contains(c))) aligned++;
+				}
+			}
+			await sleep(300);
+			const sorted = [...frameMs].sort((a, b) => a - b);
+			const pct = (p) => (sorted.length ? R1(sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]) : null);
+			// how many steps the scroll took: icons made blocks make the note taller
+			result.scrollFrames = frameMs.length;
+			result.frameMedianMs = pct(0.5);
+			result.frameP95Ms = pct(0.95);
+			result.frameMaxMs = sorted.length ? R1(sorted[sorted.length - 1]) : null;
+			result.iconsAlignedPct = seen ? Math.round((aligned / seen) * 100) : null;
+		} finally {
+			observer.disconnect();
+			if (prof) {
+				const { totals, outermost } = prof.stop();
+				result.alignmentCodeMs = R1(outermost);
+				result.alignmentCodeTop = Object.entries(totals)
+					.sort((a, b) => b[1] - a[1])
+					.slice(0, 4)
+					.map(([k, v]) => `${k} ${R1(v)}ms`);
+			}
+			result.longTasks = longTasks.length;
+			result.longTaskMs = Math.round(longTasks.reduce((a, b) => a + b, 0));
+		}
+		return result;
+	}
+	async function iconsPerf() {
+		await setTheme("");
+		setStatus("icons · performance");
+		const lines = ["# Many icons", ""];
+		for (let i = 0; i < I_PERF_LINES; i++) {
+			if (i % 25 === 0) lines.push("", `![[${IMG}/ia.png|120]]`, "");
+			lines.push(`- Task ${i} with high priority ${PRIORITY} and a link ${iconLink()}`);
+		}
+		mgr().removeNoteFromCache(I_PERF_NOTE);
+		await writeText(I_PERF_NOTE, `${lines.join("\n")}\n`);
+		await sleep(800);
+		await setDefaultAlignment(I_DEFAULT.align);
+		REPORT.iconsPerf = { lines: I_PERF_LINES };
+		for (const mode of ["lp", "reading"]) {
+			REPORT.iconsPerf[mode] = {};
+			// the first run warms caches: keep the second "on" run
+			for (const pluginOn of [true, false, true]) {
+				if (!pluginOn && app.plugins.enabledPlugins.has(ID)) await app.plugins.disablePlugin(ID);
+				if (pluginOn && !plugin()) {
+					await app.plugins.enablePlugin(ID);
+					await waitFor(() => mgr(), 8000);
+					await sleep(800);
+				}
+				REPORT.iconsPerf[mode][pluginOn ? "pluginOn" : "pluginOff"] = await iconsPerfRun(mode, pluginOn);
+			}
+			// The plugin on without a default alignment, nor one saved for the icons: they are drawn as with
+			// the plugin off, so the frames compare with a build that gives icons the default
+			mgr().removeNoteFromCache(I_PERF_NOTE);
+			await sleep(600);
+			await setDefaultAlignment("none");
+			REPORT.iconsPerf[mode].noDefault = await iconsPerfRun(mode, true);
+			await setDefaultAlignment(I_DEFAULT.align);
+		}
+		closeTestLeaf();
+		mgr().removeNoteFromCache(I_PERF_NOTE);
+	}
+
+	async function iconsSuite(themes) {
+		await ensureFolder(DIR);
+		await ensureFolder(IMG);
+		await startWebServer();
+		await writeBinary(`${IMG}/ia.png`, await drawPng(600, 450, "ia", 140));
+		for (const [i, p] of I_IMAGES.entries()) if (p.web) webImages[p.key] = await drawPng(600, 450, p.key, 20 + i * 55);
+		webImages.ii = await drawPng(72, 72, "!", 210);
+		faviconSrc = faviconDataUrl();
+		await writeText(I_NOTE, iconsNote());
+		await writeText(I_EMBEDDED, iconsEmbeddedNote());
+		const defaultBefore = plugin().settings.imageAlignmentDefaultAlignment;
+		try {
+			await enableIconsPlugin();
+			for (const theme of themes) {
+				setStatus(`icons · ${themeLabel(theme)}`);
+				await setTheme(theme);
+				for (const mode of ["lp", "reading"]) {
+					try {
+						await iconsInView(theme, mode);
+					} catch (error) {
+						rec({ suite: "icons", theme: themeLabel(theme), mode, case: "setup" }, "runs without an error", false, String(error?.message || error), "no error");
+					}
+				}
+			}
+			try {
+				await iconsPerf();
+			} catch (error) {
+				rec({ suite: "icons", case: "performance" }, "runs without an error", false, String(error?.message || error), "no error");
+			}
+		} finally {
+			closeTestLeaf();
+			await disableIconsPlugin();
+			mgr()?.removeNoteFromCache(I_NOTE);
+			await sleep(600);
+			await setDefaultAlignment(defaultBefore);
+		}
+	}
+
 	// ---------- suite: performance
 
 	const PERF_NOTE = `${DIR}/Many images.md`;
@@ -1922,13 +2612,14 @@
 			if (plugin().settings.enableImageCaptions) await setCaptions(false);
 			if (readableBefore !== true) app.vault.setConfig("readableLineLength", true);
 			REPORT.env.readableLineLength = true;
-			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "windows", "perf"];
+			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "windows", "icons", "perf"];
 			if (suites.some((s) => ["layout", "captions", "mouse"].includes(s))) await writeCaseFixtures();
 			if (suites.includes("layout")) await layoutSuite(usable, false);
 			if (suites.includes("captions")) await layoutSuite(usable, true);
 			if (suites.includes("mouse")) await mouseSuite(usable);
 			if (suites.includes("persistence")) await persistenceSuite();
 			if (suites.includes("windows")) await windowsSuite();
+			if (suites.includes("icons")) await iconsSuite(usable);
 			if (suites.includes("perf")) await perfSuite(OPTS.perfImages || 150);
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

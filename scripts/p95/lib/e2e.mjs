@@ -375,12 +375,24 @@ export function printChecks(report, known = [], knownIn = "run.mjs") {
 	return s;
 }
 
+// A check that stops being recorded, or is recorded as not run, fails nothing: a harness that leaves a check
+// out when what it measures is missing would hide a bug that way. So the checks that passed or failed in the
+// previous run and are gone now, for a case that still ran in the same suite, theme and view, are listed too,
+// and those that ran then and did not now. Cases left out of this run, or other themes, are not
+const caseOf = (c) => [c.suite, c.theme, c.mode, c.case].join("\u0000");
+
 export function printChanges(report, previous) {
 	if (!previous) return;
 	const before = new Map(previous.checks.map((c) => [checkId(c), c.ok]));
+	const now = new Set(report.checks.map(checkId));
+	const casesRun = new Set(report.checks.map(caseOf));
 	const newlyFailing = report.checks.filter((c) => c.ok === false && before.get(checkId(c)) === true).map(checkId);
 	const newlyPassing = report.checks.filter((c) => c.ok === true && before.get(checkId(c)) === false).map(checkId);
-	console.log(`\nSince the previous run (${previous.startedAt}): ${newlyFailing.length} newly failing, ${newlyPassing.length} newly passing`);
+	const notRun = report.checks.filter((c) => c.ok === null && [true, false].includes(before.get(checkId(c)))).map(checkId);
+	const gone = [...new Set(previous.checks.filter((c) => c.ok !== null && casesRun.has(caseOf(c)) && !now.has(checkId(c))).map(checkId))];
+	console.log(`\nSince the previous run (${previous.startedAt}): ${newlyFailing.length} newly failing, ${newlyPassing.length} newly passing, ${notRun.length} no longer run, ${gone.length} gone`);
 	for (const id of newlyFailing.slice(0, 30)) console.log(`  now failing: ${id}`);
 	for (const id of newlyPassing.slice(0, 30)) console.log(`  now passing: ${id}`);
+	for (const id of notRun.slice(0, 30)) console.log(`  no longer run: ${id}`);
+	for (const id of gone.slice(0, 30)) console.log(`  gone: ${id}`);
 }
