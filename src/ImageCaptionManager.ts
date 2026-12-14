@@ -4,6 +4,7 @@ import ImageConverterPlugin from "./main";
 import { ALIGNMENT_CLASSES } from "./ImageAlignment";
 import { WrittenImage, decodedAddress, drawnPath, referenceDefinitions, samePath, writtenImages } from "./ImageCaptionSource";
 import { toggleBodyClass } from './utils/windowBodies';
+import { remember } from './utils/remember';
 
 /**
  * Marks an image embed whose caption is hidden: one whose type is in "Skip caption extensions", or
@@ -118,17 +119,6 @@ interface NoteVersion {
 interface WrittenThere {
     images: WrittenImage[];
     exact: boolean;
-}
-
-/**
- * Keeps a value for the last few keys used: for notes, a few, as one is often open in two panes, or
- * embedded in another
- */
-function remember<V>(cache: Map<string, V>, key: string, value: V): V {
-    cache.delete(key);
-    cache.set(key, value);
-    if (cache.size > 8) cache.delete(cache.keys().next().value as string);
-    return value;
 }
 
 /** The first of a sorted list's images on `line` or after it */

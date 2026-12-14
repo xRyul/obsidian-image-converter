@@ -1496,3 +1496,162 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
     expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
   });
 });
+
+describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the text (#567)', () => {
+  const note = 'Notes/n1.md';
+  const emojiSrc = 'https://cdn.example.com/twemoji/2b06.svg';
+  const dotSrc = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
+  const embedSrc = 'imgs/pic.png';
+  const ALIGNED = ['image-converter-aligned', 'image-position-center', 'image-no-wrap'];
+  let app: any;
+  let plugin: any;
+  let manager: ImageAlignmentManager;
+
+  beforeEach(async () => {
+    const vault = fakeVault({ files: [fakeTFile({ path: note, name: 'n1.md', extension: 'md' })] });
+    app = fakeApp({ vault });
+    plugin = new ImageConverterPlugin(app as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
+    plugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
+    plugin.settings = {
+      isImageAlignmentEnabled: true,
+      imageAlignmentDefaultAlignment: 'center',
+      imageAlignmentCacheLocation: 'plugin',
+      imageAlignmentCacheCleanupInterval: 0,
+    } as any;
+    manager = new ImageAlignmentManager(app as any, plugin, new SupportedImageFormats(app as any));
+    await manager.loadCache();
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  // A note open in Live Preview, a line with an emoji Iconize draws and a highlight's colour dot, and an image embed
+  function livePreview() {
+    document.body.innerHTML = '';
+    const viewEl = document.createElement('div');
+    viewEl.className = 'workspace-leaf-content';
+    viewEl.innerHTML = [
+      '<div class="markdown-source-view"><div class="cm-content">',
+      `<div class="cm-line">High <span class="cm-iconize-icon"><img class="emoji" src="${emojiSrc}"></span></div>`,
+      `<div class="cm-line">Some <span class="cm-highlight-color-widget"><img class="highlight-swatch" src='${dotSrc}'></span>red</div>`,
+      `<div class="cm-line"><div class="internal-embed image-embed" src="${embedSrc}"><img src="${embedSrc}"></div></div>`,
+      '</div></div>',
+    ].join('');
+    document.body.appendChild(viewEl);
+    const [emoji, dot, embedImg] = Array.from(viewEl.querySelectorAll('img'));
+    return { emoji, dot, embedImg };
+  }
+
+  const alignedClasses = (el: Element) => ALIGNED.filter((c) => el.classList.contains(c));
+
+  it('gives an emoji and a highlight\'s dot no default alignment and saves none, and the note\'s image the default', async () => {
+    const { emoji, dot, embedImg } = livePreview();
+    expect(manager.alignImage(emoji, note)).toBeNull();
+    expect(manager.alignImage(dot, note)).toBeNull();
+    await manager.alignImage(embedImg, note);
+
+    expect(alignedClasses(emoji)).toEqual([]);
+    expect(alignedClasses(dot)).toEqual([]);
+    expect(alignedClasses(embedImg)).toEqual(ALIGNED);
+    expect(manager.getImageAlignment(note, emojiSrc)).toBeNull();
+    expect(manager.getImageAlignment(note, dotSrc)).toBeNull();
+    expect(manager.getImageAlignment(note, embedSrc)?.position).toBe('center');
+  });
+
+  it('does not apply an alignment saved for an icon before, and takes off the classes it left', async () => {
+    plugin.settings.imageAlignmentDefaultAlignment = 'none';
+    const { emoji, dot } = livePreview();
+    await manager.saveImageAlignmentToCache(note, emojiSrc, 'center', '', '', false);
+    await manager.saveImageAlignmentToCache(note, dotSrc, 'center', '', '', false);
+    emoji.classList.add(...ALIGNED);
+
+    manager.alignImage(emoji, note);
+    manager.alignImage(dot, note);
+
+    expect(alignedClasses(emoji)).toEqual([]);
+    expect(alignedClasses(dot)).toEqual([]);
+  });
+
+  it('in Reading view, gives a web image the note writes the default, and an emoji beside text none', async () => {
+    document.body.innerHTML = '';
+    const viewEl = document.createElement('div');
+    viewEl.className = 'workspace-leaf-content';
+    viewEl.innerHTML = [
+      '<div class="markdown-reading-view"><div class="markdown-preview-view markdown-rendered"><div class="markdown-preview-sizer">',
+      `<div><ul><li>High <span><img class="emoji" src="${emojiSrc}"></span></li></ul></div>`,
+      '<div><p>Web <img src="https://example.com/web.png"></p></div>',
+      '</div></div></div>',
+    ].join('');
+    document.body.appendChild(viewEl);
+    const view = { containerEl: viewEl, file: { path: note }, getMode: () => 'preview', data: '- High ⏫\n\nWeb ![](https://example.com/web.png)\n' };
+    app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view });
+    const [emoji, web] = Array.from(viewEl.querySelectorAll('img'));
+
+    manager.alignImage(emoji, note);
+    await manager.alignImage(web, note);
+
+    expect(alignedClasses(emoji)).toEqual([]);
+    expect(alignedClasses(web)).toEqual(ALIGNED);
+    expect(manager.getImageAlignment(note, emojiSrc)).toBeNull();
+    expect(manager.getImageAlignment(note, 'https://example.com/web.png')?.position).toBe('center');
+  });
+
+  describe('in a note another note embeds', () => {
+    const webSrc = 'https://example.com/embedded.png';
+
+    // A note open in Reading view that embeds Notes/Other.md, which has an emoji and a web image beside text
+    function embedding() {
+      document.body.innerHTML = '';
+      const viewEl = document.createElement('div');
+      viewEl.className = 'workspace-leaf-content';
+      viewEl.innerHTML = [
+        '<div class="markdown-reading-view"><div class="markdown-preview-view markdown-rendered"><div class="markdown-preview-sizer">',
+        '<div><span class="internal-embed markdown-embed" src="Other"><div class="markdown-embed-content"><div class="markdown-preview-view markdown-rendered">',
+        `<div><p>High <span><img class="emoji" src="${emojiSrc}"></span> and <img src="${webSrc}"> beside text</p></div>`,
+        '</div></div></span></div>',
+        '</div></div></div>',
+      ].join('');
+      document.body.appendChild(viewEl);
+      const view = { containerEl: viewEl, file: { path: note }, getMode: () => 'preview', data: 'Host\n\n![[Other]]\n' };
+      app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view });
+      const other = fakeTFile({ path: 'Notes/Other.md', name: 'Other.md', extension: 'md' });
+      app.metadataCache.getFirstLinkpathDest = vi.fn((linkpath: string) => (linkpath === 'Other' ? other : null));
+      app.vault.cachedRead = vi.fn(async () => `High ⏫ and ![](${webSrc}) beside text`);
+      const [emoji, web] = Array.from(viewEl.querySelectorAll('img'));
+      return { emoji, web };
+    }
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('gives a web image beside text the default once that note is read, and an emoji none', async () => {
+      const { emoji, web } = embedding();
+      manager.alignImage(emoji, note);
+      manager.alignImage(web, note);
+      // Not yet: an icon is never aligned for a moment
+      expect(alignedClasses(web)).toEqual([]);
+      await flush();
+      await flush();
+
+      expect(alignedClasses(web)).toEqual(ALIGNED);
+      expect(alignedClasses(emoji)).toEqual([]);
+      expect(manager.getImageAlignment(note, webSrc)?.position).toBe('center');
+      expect(manager.getImageAlignment(note, emojiSrc)).toBeNull();
+    });
+
+    it('keeps an alignment chosen for that image from the right-click menu, with no default, the note not read before', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'none';
+      const { web } = embedding();
+      // As the menu does: the classes, the alignment saved, and the note's images aligned again
+      web.classList.add('image-converter-aligned', 'image-position-right', 'image-no-wrap');
+      await manager.saveImageAlignmentToCache(note, webSrc, 'right', '', '', false);
+      manager.alignImage(web, note);
+      // Left as it is while the embedded note is read, not taken off for a moment
+      expect(web.classList.contains('image-position-right')).toBe(true);
+      await flush();
+      await flush();
+
+      expect(web.classList.contains('image-position-right')).toBe(true);
+      expect(app.vault.cachedRead).toHaveBeenCalledTimes(1);
+    });
+  });
+});

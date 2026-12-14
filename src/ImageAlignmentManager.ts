@@ -9,6 +9,7 @@ import {
 } from "obsidian";
 import { ImageAlignment, ImageAlignmentOptions } from "./ImageAlignment";
 import { ImageAlignmentObserver } from "./ImageAlignmentObserver";
+import { AlignableImages } from "./AlignableImages";
 import { AsyncLock } from "./AsyncLock";
 import ImageConverterPlugin from "./main";
 import { SupportedImageFormats } from "./SupportedImageFormats";
@@ -73,6 +74,8 @@ export class ImageAlignmentManager {
 	private workspaceEventRefs: EventRef[] = [];
 	// app:// and file:// srcs to the paths getRelativePath() resolved them to
 	private relativePaths = new Map<string, string>();
+	// Tells the note's images from the icons other plugins and Obsidian draw in its text (#567)
+	private alignableImages: AlignableImages;
 	private cleanupIntervalId: number | null = null;
 	debouncedValidateNoteCache: Debouncer<
 		[notePath: string, noteContent: string],
@@ -89,6 +92,10 @@ export class ImageAlignmentManager {
 		this.updateCacheFilePath();
 
 		this.imageAlignment = new ImageAlignment(this.app, this.plugin, this);
+		// An image in an embedded note is checked again once that note's text is read
+		this.alignableImages = new AlignableImages(this.app, (img, notePath) => {
+			void this.alignImage(img, notePath);
+		});
 		this.debouncedValidateNoteCache = debounce(
 			this.validateNoteCache.bind(this),
 			300,
@@ -649,10 +656,31 @@ export class ImageAlignmentManager {
 	 * aligned before the browser paints it. An image with no saved alignment gets the default
 	 * alignment, if there is one, which is then saved; the returned promise settles when it is.
 	 * Otherwise any alignment classes left on a reused element are removed.
+	 *
+	 * An <img> that is not one of the note's images, such as an icon another plugin puts in the
+	 * text, gets no alignment, neither one saved for its address nor the default (#567). A bare
+	 * <img> beside text in a note the note embeds is left as it is until that note's text is read,
+	 * then aligned again.
 	 */
 	public alignImage(img: HTMLImageElement, notePath: string): Promise<boolean> | null {
 		const src = img.getAttribute("src");
 		if (!src) return null;
+
+		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
+		const useDefault = isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none";
+		// Asked only when an alignment could apply: in Reading view it may read the note's text. It is
+		// asked before the saved alignment is looked up, which scans the vault for a data: URL
+		if (this.cache[notePath] || useDefault) {
+			const alignable = this.alignableImages.isAlignable(img);
+			// Not known yet (an embedded note's text is being read): left as it is, and aligned once known
+			if (alignable === null) return null;
+			if (!alignable) {
+				if (ImageAlignment.hasAlignmentClasses(img)) {
+					this.imageAlignment.applyAlignmentToImage(img, { position: "none", wrap: false });
+				}
+				return null;
+			}
+		}
 
 		const saved = this.cache[notePath] ? this.getImageAlignment(notePath, src) : null;
 		if (saved) {
@@ -661,8 +689,7 @@ export class ImageAlignmentManager {
 			return null;
 		}
 
-		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
-		if (isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none") {
+		if (useDefault) {
 			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap: false });
 			return this.ensureDefaultAlignment(notePath, src, defaultAlign, false).catch((error) => {
 				console.error("Failed to save the default alignment:", error);
@@ -998,6 +1025,7 @@ export class ImageAlignmentManager {
 		// Clear other references
 		this.cache = {};
 		this.imageStates.clear();
+		this.alignableImages.clear();
 		this.debouncedValidateNoteCache?.cancel(); // Cancel any pending debounced operation
 	}
 }
