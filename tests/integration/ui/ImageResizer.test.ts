@@ -2651,3 +2651,94 @@ describe('ImageResizer leaves the images of editor widgets alone (13.36, #446)',
     expect(wheel.defaultPrevented).toBe(true);
   });
 });
+
+describe('ImageResizer frame takes the place the theme gives an unaligned image (13.33)', () => {
+  let resizer: ImageResizer;
+
+  beforeEach(() => {
+    ({ resizer } = makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: false } }));
+  });
+
+  /** The image's computed style as computedStyleMap() gives it: margins as written, so auto stays auto */
+  function setComputed(img: HTMLImageElement, values: Record<string, string>) {
+    (img as any).computedStyleMap = () => ({ get: (property: string) => (property in values ? { toString: () => values[property] } : undefined) });
+  }
+
+  function hoverFrame(img: HTMLImageElement): HTMLElement {
+    (resizer as any).handleImageHover({ target: img } as any);
+    return (img as any).matchParent('.image-resize-container') as HTMLElement;
+  }
+
+  it('13.33.1 A block with auto margins (Blue Topaz, in a callout): a block frame with both margins auto', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'none', 'margin-left': 'auto', 'margin-right': 'auto' });
+
+    const frame = hoverFrame(img);
+
+    expect(frame.classList.contains('image-resize-container-block')).toBe(true);
+    expect(frame.classList.contains('image-resize-container-auto-left')).toBe(true);
+    expect(frame.classList.contains('image-resize-container-auto-right')).toBe(true);
+  });
+
+  it('13.33.2 A block pushed right by an auto left margin keeps it, and a set right margin stays on the image', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'none', 'margin-left': 'auto', 'margin-right': '0px' });
+
+    const frame = hoverFrame(img);
+
+    expect(frame.classList.contains('image-resize-container-block')).toBe(true);
+    expect(frame.classList.contains('image-resize-container-auto-left')).toBe(true);
+    expect(frame.classList.contains('image-resize-container-auto-right')).toBe(false);
+  });
+
+  it('13.33.3 An inline image keeps the inline frame, at the bottom of the line as an embed\'s image is', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'inline', float: 'none', 'margin-left': '0px', 'margin-right': '0px', 'vertical-align': 'bottom' });
+
+    const frame = hoverFrame(img);
+
+    expect(frame.classList.contains('image-resize-container-block')).toBe(false);
+    expect(frame.style.verticalAlign).toBe('');
+  });
+
+  it('13.33.3b An inline image on the text\'s baseline (an HTML <img> tag) puts the frame there, keeping the room for descenders', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'inline', float: 'none', 'margin-left': '0px', 'margin-right': '0px', 'vertical-align': 'baseline' });
+
+    const frame = hoverFrame(img);
+
+    expect(frame.classList.contains('image-resize-container-block')).toBe(false);
+    expect(frame.style.verticalAlign).toBe('baseline');
+  });
+
+  it('13.33.4 An aligned image, or one in an aligned embed, is left to the alignment\'s rules', () => {
+    const { img, embed } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'none', 'margin-left': 'auto', 'margin-right': 'auto' });
+    embed.classList.add('image-converter-aligned', 'image-position-center', 'image-no-wrap');
+
+    const frame = hoverFrame(img);
+
+    expect(frame.classList.contains('image-resize-container-block')).toBe(false);
+    expect(frame.classList.contains('image-resize-container-auto-left')).toBe(false);
+  });
+
+  it('13.33.5 A floated image keeps the inline frame', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'left', 'margin-left': '0px', 'margin-right': 'auto' });
+
+    const frame = hoverFrame(img);
+
+    expect(frame.classList.contains('image-resize-container-block')).toBe(false);
+  });
+
+  it('13.33.6 The frame\'s classes go with it, and the image keeps none of them', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'none', 'margin-left': 'auto', 'margin-right': 'auto' });
+
+    hoverFrame(img);
+    (resizer as any).cleanupHandles();
+
+    expect((img as any).matchParent('.image-resize-container')).toBeNull();
+    expect(img.className).not.toMatch(/image-resize-container/);
+  });
+});

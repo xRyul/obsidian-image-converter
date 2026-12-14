@@ -1039,6 +1039,36 @@ export class ImageResizer extends Component {
     }
 
     /**
+     * How the theme places an image that has no alignment, so the resize frame can take that place and
+     * the image fill the frame. An aligned image's frame is placed by the alignment's rules (styles.css),
+     * and a floated one's by the frame's own.
+     * - A block: which of its side margins are auto. Blue Topaz makes every image in Live Preview a block
+     *   with auto margins, which centres one that Obsidian puts in no .image-wrapper: in callouts, tables
+     *   and embedded notes, and in Reading view. The frame, an inline block only as wide as the image,
+     *   brought those margins to 0, so the image jumped to the start of its line on hover.
+     * - Inline: its vertical-align. A bare <img>, such as an HTML <img> tag, sits on the text's baseline,
+     *   with room for descenders below it, and the frame sat at the bottom of the line, which left that
+     *   room out, so the lines after it moved up. An image in an embed has vertical-align: bottom, as the
+     *   frame does.
+     * computedStyleMap() gives a margin as written, auto, where getComputedStyle() gives the pixels it came to.
+     */
+    private static themePlacement(image: HTMLImageElement): { block: boolean; autoLeft: boolean; autoRight: boolean; verticalAlign: string } | null {
+        if (image.closest(".image-converter-aligned")) return null;
+        if (typeof image.computedStyleMap !== "function") return null;
+        const styles = image.computedStyleMap();
+        if ((styles.get("float")?.toString() ?? "none") !== "none") return null;
+        const display = styles.get("display")?.toString() ?? "";
+        if (!display || display === "none" || display === "contents") return null;
+        const block = !display.startsWith("inline");
+        return {
+            block,
+            autoLeft: block && styles.get("margin-left")?.toString() === "auto",
+            autoRight: block && styles.get("margin-right")?.toString() === "auto",
+            verticalAlign: block ? "" : (styles.get("vertical-align")?.toString() ?? ""),
+        };
+    }
+
+    /**
      * Creates resize handles for internal images and attaches them to the image.
      *
      * @param image - The HTMLImageElement for which to create handles.
@@ -1049,7 +1079,16 @@ export class ImageResizer extends Component {
 
         const parent = image.parentElement;
         if (!parent) return;
+        // Read before the frame is added: the theme's rules for the image can change once it has a sibling
+        const placement = ImageResizer.themePlacement(image);
         const container = parent.createDiv({ cls: "image-resize-container" });
+        if (placement?.block) {
+            container.addClass("image-resize-container-block");
+            container.toggleClass("image-resize-container-auto-left", placement.autoLeft);
+            container.toggleClass("image-resize-container-auto-right", placement.autoRight);
+        } else if (placement?.verticalAlign && placement.verticalAlign !== "bottom") {
+            container.setCssStyles({ verticalAlign: placement.verticalAlign });
+        }
 
         // Check for and apply existing alignment classes
         const alignmentClasses = [
