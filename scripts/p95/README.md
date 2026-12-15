@@ -7,7 +7,7 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 Eight checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
-npm run test:alignment       # image alignment, 14 themes (about 30 minutes)
+npm run test:alignment       # image alignment, 14 themes (about 40 minutes)
 npm run test:image-resizer   # the image resizer (about two minutes)
 npm run test:context-menu    # the right-click menu (about a minute)
 npm run test:variables       # the folder variables, {counter}, the drop/paste dialogs and names that start with a dot (about two minutes)
@@ -18,6 +18,8 @@ npm run test:batch-windows   # the top of the three batch windows on a desktop, 
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
+
+Each report records the build it tested: the commit checked out, how many files weren't committed, and a short hash of the `main.js` copied into the vault, so two runs of builds with the same version can be told apart. The report prints it as **Plugin tested**. What changed since the previous run starts with what changed around the plugin: Obsidian, Chromium, the window, the zoom, the themes' versions and the build. A check that fails in several themes is listed once, with the number of themes it failed in and what it got in each, the checks failing in most themes first: one failing in every theme is more likely the plugin's, one failing in a single theme more likely the theme's.
 
 What they need:
 
@@ -40,9 +42,10 @@ Obsidian's CLI drops `eval` code longer than a few thousand characters (seen wit
 `image-alignment/run.mjs` checks image alignment the way people see it: in a real Obsidian, across themes, in Live Preview and Reading view.
 
 ```bash
-npm run test:alignment                                 # every suite, 14 themes (about 30 minutes)
-npm run test:alignment -- --themes quick               # Default, Minimal and Blue Topaz
+npm run test:alignment                                 # every suite, 14 themes (about 40 minutes)
+npm run test:alignment -- --themes quick               # Default, Minimal and Blue Topaz (about 11 minutes)
 npm run test:alignment -- --themes "Default,Minimal" --suites layout,persistence --skip-build
+npm run test:alignment -- --cases y2,x5 --views lp --themes Default   # two cases, Live Preview, about half a minute
 ```
 
 ### What it does
@@ -53,7 +56,11 @@ npm run test:alignment -- --themes "Default,Minimal" --suites layout,persistence
 4. Copies `harness.js` into the vault and runs it with `obsidian eval`. The harness draws its own images, writes its notes under `_pi/alignment/`, and serves web images from a small local server, so nothing depends on files you have.
 5. Prints what failed, the known failures, the speed figures, and what changed since the previous run, then exits non-zero if anything unexpected failed.
 
-Leave the test window alone while it runs: the mouse checks send real clicks to it. Only one run can go at a time in a vault: a second one stops with an error. To stop a run, reload the test window (Ctrl+R). A run stopped that way doesn't put back what it changed: the theme, Obsidian's **Readable line length**, and the plugin's settings and saved alignments.
+`--cases` checks only the cases named, by their keys in `CASES` in `image-alignment/harness.js` (and `d1`, the mouse suite's handle drags), in `layout`, `captions` and `mouse`; with no `--suites` it runs only those three. The note still holds every case, so each case is laid out as in a full run. `--views lp` or `--views reading` checks one view; `persistence`, and turning the plugin off in `windows`, switch views, so they run in both.
+
+The harness measures a view once it is still, not after fixed waits: once the theme's CSS is in Obsidian's `<style>` and its fonts have loaded, and once nothing in view is loading and its blocks, images and scroll position stayed the same for 150 ms (50 ms after a plain scroll). Live Preview draws a note it opens, or a line the editor scrolls to, in passes about 0.1 s apart, so a shorter wait would measure between them. `--settle-ms <n>` sets the 150 ms: raise it to see whether a failure comes from measuring too early. The report gives the time each suite took, per theme, and how many waits gave up after two seconds with the view still moving.
+
+Leave the test window alone while it runs: the mouse checks send real clicks to it, and a window resized or snapped mid-run moves the readable column and every image after it, so dozens of checks fail for that alone. The run checks that the window kept its size, and if it didn't, says so before anything else, with the case it was on. Only one run can go at a time in a vault: a second one stops with an error. To stop a run, reload the test window (Ctrl+R). A run stopped that way doesn't put back what it changed: the theme, Obsidian's **Readable line length**, and the plugin's settings and saved alignments.
 
 ### Suites
 

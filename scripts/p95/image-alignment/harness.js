@@ -167,6 +167,8 @@
 	// default: y2's hover frame jumped, so a right-click there found no image, and c4's (Blue Topaz) went to the left
 	const READING_RESIZE_CASES = ["y2", "c4"];
 	const RETYPE_CASES = ["l1", "l2", "b1", "b2", "q1", "i1", "i2", "i4", "g1", "h1"];
+	// The mouse suite's handle drags, in a note of their own: a case --cases can name too
+	const DRAG_CASE = "d1";
 
 	let REPORT = null;
 	// whether a theme shows two images on one line side by side without captions, per theme and view
@@ -201,6 +203,11 @@
 	};
 	// Uncaught errors, in the main window and in a popout window the checks open
 	const recordUncaught = (e) => REPORT?.errors.push(String(e?.error?.stack || e?.reason?.stack || e?.message || e?.reason || e));
+	// --cases: only the cases named, in the suites that check the cases note. --views: only these views
+	const chosen = (key) => !OPTS.cases || OPTS.cases.includes(key);
+	const views = () => OPTS.views || ["lp", "reading"];
+	// Time spent per suite (theme null), and per theme in the suites run in each theme
+	const timeSpent = (suite, theme, since) => REPORT.timings.push({ suite, theme: theme === null ? null : themeLabel(theme), ms: Math.round(performance.now() - since) });
 
 	// ---------- fixtures
 
@@ -425,20 +432,92 @@
 		await newTestLeaf();
 		await leaf.setViewState({ type: "markdown", state: { file: path, mode: mode === "reading" ? "preview" : "source", source: false }, active: true });
 		app.workspace.setActiveLeaf(leaf, { focus: true });
-		await waitFor(() => root(mode), 3000);
-		await sleep(700);
-		await frames(2);
+		await waitFor(() => drawn(mode), 3000);
+		await settle(mode);
 	}
 	async function switchMode(mode) {
 		const state = leaf.getViewState();
 		state.state.mode = mode === "reading" ? "preview" : "source";
 		state.state.source = false;
 		await leaf.setViewState(state);
-		await sleep(700);
-		await frames(2);
+		await waitFor(() => drawn(mode), 3000);
+		await settle(mode);
 	}
 	// lf: another tab than the test tab, such as one in a popout window
 	const root = (mode, lf = leaf) => lf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-reading-view" : ".markdown-source-view");
+	// The note's text, drawn in the view shown: a tab keeps the other view's container, hidden
+	const drawn = (mode, lf = leaf) => {
+		const r = root(mode, lf);
+		return Boolean(r && r.getClientRects().length && r.querySelector(mode === "reading" ? ".markdown-preview-sizer" : ".cm-content")?.textContent.trim());
+	};
+
+	// ---------- waiting for the view to settle
+
+	// How long the view must stay still before it is measured, after opening a note, scrolling the editor to a
+	// line, typing or changing theme: Obsidian draws those in passes about 0.1 s apart (Live Preview draws the
+	// lines around the one scrolled to, then about 0.12 s later scrolls again and draws more). --settle-ms
+	const quietMs = () => OPTS.settleMs ?? 150;
+	// After a plain scroll, as scrollIntoView does, it draws at once
+	const SHORT_QUIET_MS = 50;
+	const SETTLE_TIMEOUT_MS = 2000;
+	// What the view looks like: its scroll position and the place and size of its blocks and images. null while
+	// something is loading: a font, or an image in view, as either moves what is drawn once it has. CodeMirror's
+	// gaps, which stand for lines it has not drawn, are left out: it corrects their estimated heights for a while
+	// after a scroll, off screen, which moves nothing in view
+	function viewShape(mode, lf = leaf) {
+		const r = root(mode, lf);
+		if (!r) return "no view";
+		if (r.ownerDocument.fonts && r.ownerDocument.fonts.status !== "loaded") return null;
+		const scroller = r.querySelector(".cm-scroller") || r.querySelector(".markdown-preview-view");
+		if (!scroller) return "no scroller";
+		const inView = scroller.getBoundingClientRect();
+		const box = (b) => `${Math.round(b.left)},${Math.round(b.top)},${Math.round(b.width)},${Math.round(b.height)}`;
+		const parts = [Math.round(scroller.scrollTop)];
+		for (const el of r.querySelector(mode === "reading" ? ".markdown-preview-sizer" : ".cm-content")?.children || []) {
+			if (!el.classList.contains("cm-gap")) parts.push(box(el.getBoundingClientRect()));
+		}
+		for (const img of r.querySelectorAll("img")) {
+			const b = img.getBoundingClientRect();
+			if (img.getAttribute("src") && !img.complete && img.getClientRects().length && b.top < inView.bottom && b.bottom > inView.top) return null;
+			parts.push(box(b));
+		}
+		return parts.join("|");
+	}
+	// Waits until the view is still: nothing in it loading, and its shape the same for `quiet` ms and 3 frames or
+	// more. Returns false when it was still moving after SETTLE_TIMEOUT_MS. Fixed waits were too short when a theme's
+	// fonts or an image took longer, and too long the rest of the time
+	async function settle(mode, { lf = leaf, quiet = quietMs() } = {}) {
+		const win = root(mode, lf)?.ownerDocument.defaultView || window;
+		const t0 = performance.now();
+		let last = viewShape(mode, lf);
+		let since = t0;
+		let stillFrames = 0;
+		let still = false;
+		while (performance.now() - t0 < SETTLE_TIMEOUT_MS) {
+			// a frame, or 100 ms in a window that draws none, so the wait always ends
+			await new Promise((resolve) => {
+				win.requestAnimationFrame(resolve);
+				setTimeout(resolve, 100);
+			});
+			const shape = viewShape(mode, lf);
+			if (shape === null || shape !== last) {
+				last = shape;
+				since = performance.now();
+				stillFrames = 0;
+			} else if (++stillFrames >= 3 && performance.now() - since >= quiet) {
+				still = true;
+				break;
+			}
+		}
+		const stats = REPORT.settle;
+		stats.waits++;
+		stats.ms += performance.now() - t0;
+		if (!still) {
+			stats.timedOut++;
+			if (stats.gaveUpIn.length < 20) stats.gaveUpIn.push(String(H.status).replace(/^running /, ""));
+		}
+		return still;
+	}
 	// A key may hold brackets and spaces, as "pq (1)" does
 	const keyRe = (key) => new RegExp(`/${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.png(\\?|$)`);
 	const findImg = (mode, key, lf = leaf) => {
@@ -469,19 +548,18 @@
 		});
 	}
 	// Bring an image into the middle of the view. CodeMirror sometimes drops an image while it
-	// re-measures after a big jump, so try again from a little higher up. An image in a note the note
-	// embeds is not on a line of its own: give the embed's line.
+	// re-measures after a big jump, so try again from a little higher up, waiting longer each time. An
+	// image in a note the note embeds is not on a line of its own: give the embed's line.
 	async function bringIntoView(path, mode, key, atLine = null) {
 		const line = atLine ?? lineOfImage(await noteLines(path), key);
 		for (let attempt = 0; attempt < 4; attempt++) {
 			await scrollToLine(mode, line - (attempt % 2 ? 4 : 0));
-			await sleep(200 + attempt * 300);
-			await frames(2);
+			if (attempt) await sleep(200 + attempt * 300);
+			await settle(mode);
 			const img = findImg(mode, key);
 			if (!img) continue;
 			img.scrollIntoView({ block: "center" });
-			await frames(2);
-			await sleep(150);
+			await settle(mode, { quiet: Math.min(SHORT_QUIET_MS, quietMs()) });
 			const again = findImg(mode, key);
 			if (again) {
 				await imageLoaded(again);
@@ -492,11 +570,24 @@
 		return null;
 	}
 
+	// Obsidian reads a theme's CSS into its <style> about 0.1 s after the theme is set. The theme's fonts start
+	// loading when text is next laid out with it: a list line's indent measured before they have is measured in
+	// another font
 	async function setTheme(theme) {
 		if (app.customCss.theme === theme) return;
-		app.customCss.setTheme(theme);
-		await waitFor(() => app.customCss.theme === theme, 3000);
-		await sleep(1200);
+		const { customCss } = app;
+		const before = customCss.styleEl?.textContent;
+		customCss.setTheme(theme);
+		if (before === undefined) {
+			// an Obsidian that keeps the theme's CSS elsewhere
+			await sleep(1200);
+		} else {
+			const css = () => customCss.styleEl?.textContent;
+			const loaded = await waitFor(() => customCss.theme === theme && (theme ? Boolean(css()) && css() !== before : !css()), 5000);
+			if (!loaded) REPORT.settle.themesNotSeenLoading.push(themeLabel(theme));
+		}
+		await frames(2);
+		await document.fonts.ready;
 		await frames(2);
 	}
 	async function reloadPlugin() {
@@ -623,6 +714,7 @@
 	// beside it, narrowed for its whole height even when only the image's gap reaches it. That hid nothing from the
 	// checks: in Blue Topaz, h2, below the tall h1, reached Case c1, whose callout was 260px narrower than c2's.
 	// null for the last case, which has no case after it
+	const NEXT_NOT_DRAWN = "the next case's heading is not drawn";
 	function reachIntoNextCase(mode, c, img) {
 		const F = floatBox(img);
 		if (!F) return { notMeasured: NOT_FLOATED };
@@ -636,7 +728,7 @@
 		const next = blocks.findIndex((el, i) => i > start && isHeading(el));
 		if (next === -1) {
 			const isLast = CASES[CASES.length - 1].key === c.key || (c.group && CASES[CASES.length - 1].group === c.group);
-			return isLast ? null : { notMeasured: "the next case's heading is not drawn" };
+			return isLast ? null : { notMeasured: NEXT_NOT_DRAWN };
 		}
 		const bottom = F.getBoundingClientRect().bottom + parseFloat(getComputedStyle(F).marginBottom);
 		return { past: R1(bottom - blocks[next].getBoundingClientRect().top), next: normaliseText(blocks[next].textContent.trim()).replace(/^#+\s*/, "").split(",")[0] };
@@ -879,11 +971,9 @@
 		if (line < 0) return false;
 		const end = ed.getLine(line).length;
 		ed.replaceRange("x", { line, ch: end });
-		await frames(2);
-		await sleep(200);
+		await settle("lp");
 		ed.replaceRange("", { line, ch: end }, { line, ch: end + 1 });
-		await frames(2);
-		await sleep(250);
+		await settle("lp");
 		return true;
 	}
 
@@ -898,11 +988,12 @@
 		const still = document.head.createEl("style", { text: "*, *::before, *::after { transition: none !important; animation: none !important; }" });
 		try {
 			for (const theme of themes) {
+				const themeStarted = performance.now();
 				await setTheme(theme);
-				for (const mode of ["lp", "reading"]) {
+				for (const mode of views()) {
 					await openFresh(NOTE, mode);
 					const readableCol = readableColumn(mode);
-					for (const caseInAnyMode of CASES) {
+					for (const caseInAnyMode of CASES.filter((c) => chosen(c.key))) {
 						const c = caseInAnyMode.textIn && caseInAnyMode.textIn !== mode ? { ...caseInAnyMode, text: null } : caseInAnyMode;
 						const ctx = { suite, theme: themeLabel(theme), mode, case: c.key, what: c.what };
 						setStatus(`${suite} · ${ctx.theme} · ${mode} · ${c.key}`);
@@ -947,7 +1038,17 @@
 								// Text wraps around a floated box. Without one, the checks measured around it are not run
 								rec(ctx, "floated", m.floated !== "none", m.floated, "a floated box");
 								recOwnLine(ctx, m, "");
-								const reach = reachIntoNextCase(mode, c, img);
+								let reach = reachIntoNextCase(mode, c, img);
+								// The view draws only the lines near the screen. Once it is still, the next case's heading
+								// can be past them: scroll half a screen down to measure, then bring the image back
+								if (reach?.notMeasured === NEXT_NOT_DRAWN) {
+									const scroller = root(mode).querySelector(".cm-scroller") || root(mode).querySelector(".markdown-preview-view");
+									scroller.scrollTop += scroller.clientHeight / 2;
+									await settle(mode);
+									const lower = findImg(mode, c.key);
+									if (lower) reach = reachIntoNextCase(mode, c, lower);
+									img = (await bringIntoView(NOTE, mode, c.key)) || findImg(mode, c.key);
+								}
 								if (reach?.notMeasured) rec(ctx, "ends inside its case", null, reach.notMeasured, "above the next case");
 								else if (reach) rec(ctx, "ends inside its case", reach.past <= 1, reach.past > 1 ? `${reach.past}px into ${reach.next}` : "above the next case", "above the next case");
 							}
@@ -1045,6 +1146,7 @@
 						}
 					}
 				}
+				timeSpent(suite, theme, themeStarted);
 			}
 		} finally {
 			still.remove();
@@ -1155,11 +1257,13 @@
 			rec({ suite: "mouse" }, "DevTools protocol available", false, String(error?.message || error), "attached");
 			return;
 		}
-		for (const theme of themes) {
+		const keys = MOUSE_CASES.filter(chosen);
+		for (const theme of keys.length ? themes : []) {
+			const themeStarted = performance.now();
 			await setTheme(theme);
-			for (const mode of ["lp", "reading"]) {
+			for (const mode of views()) {
 				await openFresh(NOTE, mode);
-				for (const key of MOUSE_CASES) {
+				for (const key of keys) {
 					const c = CASES.find((x) => x.key === key);
 					const ctx = { suite: "mouse", theme: themeLabel(theme), mode, case: key, what: c.what };
 					setStatus(`mouse · ${ctx.theme} · ${mode} · ${key}`);
@@ -1251,8 +1355,10 @@
 					}
 				}
 			}
+			timeSpent("mouse", theme, themeStarted);
 		}
-		await dragSuite();
+		// Live Preview only
+		if (chosen(DRAG_CASE) && views().includes("lp")) await dragSuite();
 	}
 
 	async function dragSuite() {
@@ -1852,8 +1958,7 @@
 		await mgr().saveImageAlignmentToCache(W_OTHER, src, "none", "", "", false);
 
 		const parts = [
-			["lp", () => windowsInView("lp", src)],
-			["reading", () => windowsInView("reading", src)],
+			...views().map((mode) => [mode, () => windowsInView(mode, src)]),
 			["lp", () => windowsPluginOff(src)],
 		];
 		for (const [mode, part] of parts) {
@@ -2166,8 +2271,7 @@
 				await waitFor(dot, 1500);
 			}
 		}
-		await sleep(400);
-		await frames(2);
+		await settle(mode);
 		if (mode === "lp") await waitFor(dot, 1000);
 		return iconFacts(mode);
 	}
@@ -2316,7 +2420,7 @@
 		await sleep(800);
 		await setDefaultAlignment(I_DEFAULT.align);
 		REPORT.iconsPerf = { lines: I_PERF_LINES };
-		for (const mode of ["lp", "reading"]) {
+		for (const mode of views()) {
 			REPORT.iconsPerf[mode] = {};
 			// the first run warms caches: keep the second "on" run
 			for (const pluginOn of [true, false, true]) {
@@ -2354,15 +2458,17 @@
 		try {
 			await enableIconsPlugin();
 			for (const theme of themes) {
+				const themeStarted = performance.now();
 				setStatus(`icons · ${themeLabel(theme)}`);
 				await setTheme(theme);
-				for (const mode of ["lp", "reading"]) {
+				for (const mode of views()) {
 					try {
 						await iconsInView(theme, mode);
 					} catch (error) {
 						rec({ suite: "icons", theme: themeLabel(theme), mode, case: "setup" }, "runs without an error", false, String(error?.message || error), "no error");
 					}
 				}
+				timeSpent("icons", theme, themeStarted);
 			}
 			try {
 				await iconsPerf();
@@ -2546,7 +2652,7 @@
 		setStatus("perf · writing fixtures");
 		await writePerfFixtures(count);
 		REPORT.perf = { images: count };
-		for (const mode of ["lp", "reading"]) {
+		for (const mode of views()) {
 			REPORT.perf[mode] = {};
 			for (const pluginOn of [true, false, true]) {
 				const label = pluginOn ? "pluginOn" : "pluginOff";
@@ -2577,7 +2683,8 @@
 	async function run(opts) {
 		OPTS = opts || {};
 		const t0 = Date.now();
-		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], perf: null, errors: [] };
+		REPORT = { version: 1, runId: OPTS.runId || null, startedAt: new Date().toISOString(), env: {}, options: OPTS, checks: [], perf: null, errors: [], timings: [] };
+		REPORT.settle = { waits: 0, ms: 0, timedOut: 0, quietMs: quietMs(), timeoutMs: SETTLE_TIMEOUT_MS, gaveUpIn: [], themesNotSeenLoading: [] };
 		window.addEventListener("error", recordUncaught);
 		window.addEventListener("unhandledrejection", recordUncaught);
 		const settingsPath = `${app.vault.configDir}/plugins/${ID}/data.json`;
@@ -2586,9 +2693,20 @@
 		// The readable column the text checks measure against: Obsidian's Readable line length, on
 		const readableBefore = app.vault.getConfig("readableLineLength");
 		wc.setBackgroundThrottling(false);
+		// The window's size for the run. A person resizing it, or Windows snapping it, moves the readable column and
+		// every image after it, so later checks fail for that alone: the report says when it happened
+		const win = remote.getCurrentWindow();
+		let sizeForRun = null;
+		const resized = [];
+		const onResize = () => {
+			const [w, h] = win.getContentSize();
+			if (sizeForRun && (Math.abs(w - sizeForRun[0]) > 2 || Math.abs(h - sizeForRun[1]) > 2) && resized.length < 5) resized.push(`${w}×${h} during ${String(H.status).replace(/^running /, "")}`);
+		};
+		window.addEventListener("resize", onResize);
 		try {
 			if (!mgr()) throw new Error("Image Converter is not running, or its image alignment is off");
-			if (OPTS.window) remote.getCurrentWindow().setContentSize(OPTS.window[0], OPTS.window[1]);
+			if (OPTS.window) win.setContentSize(OPTS.window[0], OPTS.window[1]);
+			sizeForRun = OPTS.window || win.getContentSize();
 			if (OPTS.collapseSidebars) {
 				app.workspace.leftSplit?.collapse();
 				app.workspace.rightSplit?.collapse();
@@ -2614,18 +2732,31 @@
 			REPORT.env.readableLineLength = true;
 			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "windows", "icons", "perf"];
 			if (suites.some((s) => ["layout", "captions", "mouse"].includes(s))) await writeCaseFixtures();
-			if (suites.includes("layout")) await layoutSuite(usable, false);
-			if (suites.includes("captions")) await layoutSuite(usable, true);
-			if (suites.includes("mouse")) await mouseSuite(usable);
-			if (suites.includes("persistence")) await persistenceSuite();
-			if (suites.includes("windows")) await windowsSuite();
-			if (suites.includes("icons")) await iconsSuite(usable);
-			if (suites.includes("perf")) await perfSuite(OPTS.perfImages || 150);
+			const SUITES = {
+				layout: () => layoutSuite(usable, false),
+				captions: () => layoutSuite(usable, true),
+				mouse: () => mouseSuite(usable),
+				persistence: () => persistenceSuite(),
+				windows: () => windowsSuite(),
+				icons: () => iconsSuite(usable),
+				perf: () => perfSuite(OPTS.perfImages || 150),
+			};
+			for (const [suite, runSuite] of Object.entries(SUITES)) {
+				if (!suites.includes(suite)) continue;
+				const started = performance.now();
+				try {
+					await runSuite();
+				} finally {
+					timeSpent(suite, null, started);
+				}
+			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {
 			window.removeEventListener("error", recordUncaught);
 			window.removeEventListener("unhandledrejection", recordUncaught);
+			window.removeEventListener("resize", onResize);
+			if (sizeForRun) rec({ suite: "general" }, "test window kept its size", resized.length === 0, resized.length ? `resized to ${resized.join("; ")}` : sizeForRun.join("×"), sizeForRun.join("×"));
 			rec({ suite: "general" }, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
 			try {
 				if (debuggerAttached) wc.debugger.detach();
@@ -2653,6 +2784,7 @@
 			app.customCss.setTheme(themeBefore);
 			if (readableBefore !== true) app.vault.setConfig("readableLineLength", readableBefore);
 			wc.setBackgroundThrottling(true);
+			REPORT.settle.ms = Math.round(REPORT.settle.ms);
 			REPORT.durationMs = Date.now() - t0;
 			await app.vault.adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
 			// only now: the runner reads the report as soon as it sees this
@@ -2664,6 +2796,9 @@
 	// copy of this file, loaded by a run still in progress: that copy checks this flag too
 	H.start = (opts) => {
 		if (running() || H.busy) return `busy: another run is in progress (${H.status})`;
+		const known = [...CASES.map((c) => c.key), DRAG_CASE];
+		const unknown = (opts?.cases || []).filter((key) => !known.includes(key));
+		if (unknown.length) return `Unknown case: ${unknown.join(", ")}. The cases are ${known.join(", ")}.`;
 		H.busy = true;
 		H.status = "running starting";
 		run(opts)

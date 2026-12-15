@@ -177,6 +177,7 @@ async function main() {
 		runId,
 		startedAt,
 		env: { ...(reports[0]?.env || {}), mode: undefined, viewport: undefined, classes: undefined, modes: reports.map((r) => `${r.env.mode} (${r.env.viewport})`) },
+		build: vault.build,
 		checks: reports.flatMap((r) => r.checks),
 		measured: reports.flatMap((r) => r.measured),
 		screenshots: reports.flatMap((r) => r.screenshots),

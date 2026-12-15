@@ -5,9 +5,10 @@
 // installs the build and the themes, generates images and notes, runs harness.js inside Obsidian
 // and prints what failed, the known failures, and speed figures compared with the previous run.
 //
-//   npm run test:alignment                       all suites, 14 themes (about 25 minutes)
-//   npm run test:alignment -- --themes quick     Default, Minimal, Blue Topaz
+//   npm run test:alignment                       all suites, 14 themes (about 40 minutes)
+//   npm run test:alignment -- --themes quick     Default, Minimal, Blue Topaz (about 11 minutes)
 //   npm run test:alignment -- --suites persistence,perf --skip-build
+//   npm run test:alignment -- --cases y2,x5 --views lp --themes Default
 //
 // See scripts/p95/README.md for what it needs and what each suite checks.
 import fs from "node:fs/promises";
@@ -15,13 +16,16 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { COMMON_HELP, ID, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness, suiteList } from "../lib/e2e.mjs";
+import { COMMON_HELP, ID, cli, optionList, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness, suiteList } from "../lib/e2e.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/alignment";
 const DEFAULT_THEMES = ["", "Arcane", "Baseline", "Blue Topaz", "Border", "Cupertino", "Flexoki", "ITS Theme", "Lorens", "Minimal", "Shimmering Focus", "Things", "Tiniri", "Tokyo Night"];
 const QUICK_THEMES = ["", "Minimal", "Blue Topaz"];
 const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "windows", "icons", "perf"];
+// The suites that check the cases of the cases note, which --cases picks from
+const CASE_SUITES = ["layout", "captions", "mouse"];
+const VIEWS = ["lp", "reading"];
 
 // Failures we know about. They are listed apart and do not fail the run. Once none of the checks an
 // entry matches fails any more, the report says so: remove the entry then.
@@ -55,19 +59,37 @@ const KNOWN = [
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { themes: "all", suites: ALL_SUITES.join(","), perfImages: 150 },
+		defaults: { themes: "all", suites: null, cases: null, views: null, perfImages: 150, settleMs: null },
 		extra: {
 			"--themes": (args, v) => (args.themes = v),
 			"--suites": (args, v) => (args.suites = v),
+			"--cases": (args, v) => {
+				args.cases = `${v}`.split(",").map((s) => s.trim()).filter(Boolean);
+				// an empty list would check nothing and still report a pass. The harness knows the cases' keys
+				if (!args.cases.length) throw new Error("--cases needs at least one case, such as y2,x5.");
+			},
+			"--views": (args, v) => (args.views = optionList(v, VIEWS, "--views", "view")),
 			"--perf-images": (args, v) => (args.perfImages = Number(v)),
+			"--settle-ms": (args, v) => {
+				args.settleMs = Number(v);
+				if (!Number.isFinite(args.settleMs) || args.settleMs < 0) throw new Error("--settle-ms takes a number of milliseconds");
+			},
 		},
 		help: `Usage: node scripts/p95/image-alignment/run.mjs [options]
 
 Options:
   --themes <list>      all (default), quick (Default, Minimal, Blue Topaz), or names separated by
                        commas. "Default" is Obsidian's own theme. Missing themes are installed.
-  --suites <list>      ${ALL_SUITES.join(",")} (default: all)
+  --suites <list>      ${ALL_SUITES.join(",")} (default: all, or with --cases ${CASE_SUITES.join(",")})
+  --cases <list>       Only these cases of ${CASE_SUITES.join(", ")}, by key, such as y2,x5 (CASES in harness.js),
+                       and d1 for the mouse suite's handle drags. The cases note stays whole, so each case
+                       is laid out as in a full run. Other suites run in full.
+  --views <list>       lp (Live Preview), reading (Reading view), or both (default). persistence, and
+                       turning the plugin off in windows, switch views, so they run in both.
   --perf-images <n>    Images in the performance note (default: 150)
+  --settle-ms <n>      How long the view must stay still before it is measured, after opening a note,
+                       scrolling the editor, typing or changing theme (default: 150). Raise it to see
+                       whether a failure comes from measuring too early.
 ${COMMON_HELP}
   --timeout-min <n>    Give up after this many minutes (default: 90)`,
 	});
@@ -99,11 +121,42 @@ function printReport(report, previous) {
 	console.log("");
 	console.log(`Image alignment checks · Obsidian ${env.obsidian} · ${env.platform} · plugin ${env.plugin} · window ${(env.window || []).join("×")} · zoom ${env.zoom}`);
 	if (env.themes) console.log(`Themes: ${Object.entries(env.themes).map(([n, v]) => (n === "Default" ? n : `${n} ${v}`)).join(", ")}`);
+	// Said first: it makes the failures after it meaningless
+	const resized = report.checks.find((c) => c.suite === "general" && c.check === "test window kept its size" && c.ok === false);
+	if (resized) console.log(`\nThe test window was ${resized.got} (it was ${resized.want}). Every check after that measured a moved layout: run again and leave the window alone.`);
 	const s = printChecks(report, KNOWN, "run.mjs");
 	if (report.perf) printPerf(report.perf, previous?.perf);
 	if (report.iconsPerf) printIconsPerf(report.iconsPerf, previous?.iconsPerf);
+	printTimings(report, previous);
 	printChanges(report, previous);
 	return s;
+}
+
+const duration = (ms) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${(ms / 60_000).toFixed(1)} min`);
+
+// Time per suite, and per theme in the suites run in each theme, with the previous run's in brackets, and how
+// the waits for the view to settle went
+function printTimings(report, previous) {
+	const timings = report.timings || [];
+	if (!timings.length) return;
+	// The previous run's times compare only when it ran the same themes, cases and views
+	const scope = (r) => JSON.stringify(["themes", "cases", "views"].map((key) => r?.options?.[key] ?? null));
+	const comparable = previous?.timings?.length && scope(previous) === scope(report);
+	const totalOf = (r, suite) => r.timings.find((t) => t.suite === suite && t.theme === null)?.ms;
+	console.log(`\nTime${comparable ? " (previous run in brackets)" : ""}:`);
+	for (const { suite, ms } of timings.filter((t) => t.theme === null)) {
+		const before = comparable ? totalOf(previous, suite) : null;
+		const themes = timings.filter((t) => t.suite === suite && t.theme !== null);
+		const perTheme = themes.length > 1 ? `   ${themes.map((t) => `${t.theme} ${duration(t.ms)}`).join(", ")}` : "";
+		console.log(`  ${suite.padEnd(13)}${`${duration(ms)}${before ? ` (${duration(before)})` : ""}`.padEnd(20)}${perTheme}`.trimEnd());
+	}
+	const w = report.settle;
+	if (w?.waits) {
+		const where = w.gaveUpIn?.length ? ` (${[...new Set(w.gaveUpIn)].join("; ")})` : "";
+		const gaveUp = w.timedOut ? `, ${w.timedOut} gave up after ${w.timeoutMs / 1000} s with the view still moving${where}` : "";
+		console.log(`Waits for the view to settle: ${w.waits}, ${Math.round(w.ms / w.waits)} ms on average, still for ${w.quietMs} ms${gaveUp}`);
+	}
+	if (w?.themesNotSeenLoading?.length) console.log(`Themes whose CSS was not seen loading within 5 s: ${w.themesNotSeenLoading.join(", ")}`);
 }
 
 function printPerf(perf, before) {
@@ -188,7 +241,9 @@ async function main() {
 		return;
 	}
 	const themes = args.themes === "all" ? DEFAULT_THEMES : args.themes === "quick" ? QUICK_THEMES : args.themes.split(",").map((t) => t.trim()).map((t) => (/^default$/i.test(t) ? "" : t));
-	const suites = suiteList(args.suites, ALL_SUITES);
+	// --cases picks cases of the cases note: with no --suites, run only the suites that check them
+	const suites = suiteList(args.suites ?? (args.cases ? CASE_SUITES.join(",") : ALL_SUITES.join(",")), ALL_SUITES);
+	if (args.cases && !suites.some((suite) => CASE_SUITES.includes(suite))) throw new Error(`--cases picks cases of ${CASE_SUITES.join(", ")}, and --suites names none of them.`);
 
 	const vault = await prepareVault(args, {
 		code: `Boolean(app.plugins.plugins['${ID}']?.ImageAlignmentManager)`,
@@ -201,13 +256,16 @@ async function main() {
 		dir: DIR,
 		harnessFile: path.join(HERE, "harness.js"),
 		global: "__icAlignE2E",
-		what: `${suites.join(", ")} with ${themes.length} theme${themes.length === 1 ? "" : "s"}`,
+		what: `${suites.join(", ")} with ${themes.length} theme${themes.length === 1 ? "" : "s"}${args.cases ? `, cases ${args.cases.join(", ")}` : ""}${args.views ? `, ${args.views.join(" and ")}` : ""}`,
 		timeoutMin: args.timeoutMin,
 		options: {
 			runId: `${Date.now()}`,
 			themes,
 			suites,
+			cases: args.cases,
+			views: args.views,
 			perfImages: args.perfImages,
+			...(args.settleMs !== null ? { settleMs: args.settleMs } : {}),
 			window: vault.own ? [1280, 860] : null,
 			collapseSidebars: vault.own,
 		},
@@ -215,7 +273,7 @@ async function main() {
 	if (args.json) await fs.writeFile(args.json, JSON.stringify(report, null, 1));
 	const summary = printReport(report, previous);
 	console.log(`\nReport: ${reportFile}`);
-	console.log(`Took ${Math.round(report.durationMs / 60000)} min. Test notes are in ${DIR}/ in the vault.`);
+	console.log(`Took ${duration(report.durationMs)}. Test notes are in ${DIR}/ in the vault.`);
 	if (args.close && vault.own) await cli([`vault=${vault.name}`, "eval", "code=window.close()"], { allowError: true });
 
 	if (args.fail && (summary.failed.length || report.fatal)) process.exitCode = 1;

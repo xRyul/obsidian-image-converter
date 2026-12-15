@@ -9,6 +9,7 @@
 // Obsidian's CLI drops code longer than a few thousand characters, so the harness is copied into the
 // vault and loaded from there by a one-line eval.
 import { spawn, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -71,15 +72,17 @@ export function parseArgs(argv, { defaults = {}, extra = {}, help = "" } = {}) {
 	return args;
 }
 
-// The value of --suites: names separated by commas, each one of `known`. An empty list would run no
-// suite and still report a pass, so it is refused too.
-export function suiteList(value, known) {
-	const suites = `${value ?? ""}`.split(",").map((s) => s.trim()).filter(Boolean);
-	if (!suites.length) throw new Error(`--suites needs at least one suite. The suites are ${known.join(", ")}.`);
-	const unknown = suites.filter((s) => !known.includes(s));
-	if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are ${known.join(", ")}.`);
-	return suites;
+// The value of an option that takes names separated by commas, each one of `known`, such as --suites. An
+// empty list would run nothing and still report a pass, so it is refused too. noun: what one name is.
+export function optionList(value, known, option, noun) {
+	const names = `${value ?? ""}`.split(",").map((s) => s.trim()).filter(Boolean);
+	if (!names.length) throw new Error(`${option} needs at least one ${noun}. The ${noun}s are ${known.join(", ")}.`);
+	const unknown = names.filter((s) => !known.includes(s));
+	if (unknown.length) throw new Error(`Unknown ${noun}: ${unknown.join(", ")}. The ${noun}s are ${known.join(", ")}.`);
+	return names;
 }
+// The value of --suites
+export const suiteList = (value, known) => optionList(value, known, "--suites", "suite");
 
 export const COMMON_HELP = `  --vault-dir <path>   Where to create the test vault (default: Obsidian's temp folder, image-converter-e2e)
   --vault <name>       Use an open vault instead of creating one. The build is copied into it, and the
@@ -216,6 +219,34 @@ async function copyBuild(vault, pluginDir) {
 	}
 }
 
+// What is tested: the main.js copied into the vault, by a short hash of it, and for this repository's build the
+// commit checked out and how many files differ from it. Every dev build has the version in manifest.json, so
+// the version alone does not tell two runs apart. With --skip-build the commit is the checkout's now, which
+// may not be what build/ was built from: the hash tells.
+async function describeBuild(args) {
+	const dir = args.pluginDir || path.join(REPO, "build");
+	const build = { mainJs: createHash("sha256").update(await fs.readFile(path.join(dir, "main.js"))).digest("hex").slice(0, 10) };
+	if (args.pluginDir) return { ...build, from: args.pluginDir };
+	build.from = args.build ? "built for this run" : "build/ as it was (--skip-build)";
+	try {
+		const git = (...gitArgs) => execFileSync("git", gitArgs, { cwd: REPO, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+		build.commit = git("rev-parse", "--short", "HEAD");
+		build.notCommitted = git("status", "--porcelain").split("\n").filter(Boolean).length;
+	} catch {
+		// not a git checkout, or no git
+	}
+	return build;
+}
+
+// "ef515ec, 2 files not committed, main.js 3f2a1b9c0d"
+const shortBuild = (b) => [b.commit || b.from, b.notCommitted ? `${b.notCommitted} file${b.notCommitted === 1 ? "" : "s"} not committed` : "", `main.js ${b.mainJs}`].filter(Boolean).join(", ");
+export function buildLabel(b) {
+	if (!b) return "";
+	if (!b.commit) return `${b.from} · main.js ${b.mainJs}`;
+	const checkout = `commit ${b.commit}${b.notCommitted ? `, ${b.notCommitted} file${b.notCommitted === 1 ? "" : "s"} not committed` : ""}`;
+	return `${b.from === "built for this run" ? `built from ${checkout}` : `${b.from}, the checkout at ${checkout}`} · main.js ${b.mainJs}`;
+}
+
 async function openVault(vault) {
 	if (await vaultIsOpen(vault.name)) return;
 	console.log(`Opening ${vault.dir} in Obsidian…`);
@@ -265,6 +296,7 @@ export async function prepareVault(args, ready = { code: `Boolean(app.plugins.pl
 	const wasOpen = await vaultIsOpen(vault.name);
 	if (wasOpen) await assertNothingRunning(vault);
 	await copyBuild(vault, args.pluginDir);
+	vault.build = await describeBuild(args);
 	if (vault.own) await openVault(vault);
 	await enablePlugin(vault, wasOpen, ready);
 	return vault;
@@ -311,6 +343,11 @@ export async function runHarness(vault, { dir, harnessFile, global, options, tim
 	if (!(status === "done" || status.startsWith("error"))) throw new Error(`Timed out after ${timeoutMin} minutes (last step: ${status}).`);
 
 	const report = JSON.parse(await fs.readFile(reportFile, "utf8"));
+	// What was tested, which the harness cannot tell, kept in the report for the next run to compare with
+	if (vault.build) {
+		report.build = vault.build;
+		await fs.writeFile(reportFile, JSON.stringify(report, null, 1));
+	}
 	const previous = existsSync(previousFile) ? JSON.parse(await fs.readFile(previousFile, "utf8")) : null;
 	return { report, previous, reportFile };
 }
@@ -351,8 +388,48 @@ export function summarise(report, known = []) {
 	return { rows, failed, known: knownFailing, fixed };
 }
 
+// The same check in every theme it ran in: its id without the theme
+const idAcrossThemes = (c) => checkId({ ...c, theme: null });
+
+// Checks put together by check, the same check in several themes as one group: [{ key, checks }]. A check with no
+// theme is a group of its own. Groups with more checks come first: a check failing in every theme is more likely
+// the plugin's, one failing in a single theme the theme's
+function groupAcrossThemes(checks) {
+	const groups = new Map();
+	for (const c of checks) {
+		const key = c.theme ? idAcrossThemes(c) : checkId(c);
+		if (!groups.has(key)) groups.set(key, { key, checks: [] });
+		groups.get(key).checks.push(c);
+	}
+	return [...groups.values()].sort((a, b) => b.checks.length - a.checks.length);
+}
+// "layout · lp · y2 · hover keeps layout (3 themes: Default, Minimal, Blue Topaz)", or a single check's own id
+const groupLine = (g) => (g.checks.length === 1 ? checkId(g.checks[0]) : `${g.key} (${g.checks.length} themes: ${g.checks.map((c) => c.theme).join(", ")})`);
+
+// A failure, or the same check failing in several themes, with what it got in each
+function printFailure(g, themesRun) {
+	const [first] = g.checks;
+	const what = first.what ? ` (${first.what})` : "";
+	if (g.checks.length === 1) {
+		console.log(`  ${checkId(first)}${what}: got ${fmt(first.got)}, want ${fmt(first.want)}`);
+		return;
+	}
+	const wants = new Set(g.checks.map((c) => fmt(c.want)));
+	console.log(`  ${g.key}${what}: fails in ${g.checks.length} of ${themesRun} themes${wants.size === 1 ? `, want ${fmt(first.want)}` : ""}`);
+	const byGot = new Map();
+	for (const c of g.checks) {
+		const got = wants.size === 1 ? fmt(c.got) : `${fmt(c.got)}, want ${fmt(c.want)}`;
+		if (!byGot.has(got)) byGot.set(got, []);
+		byGot.get(got).push(c.theme);
+	}
+	const shown = [...byGot].slice(0, 6);
+	for (const [got, themes] of shown) console.log(`      got ${got}: ${themes.join(", ")}`);
+	if (byGot.size > shown.length) console.log(`      … and ${byGot.size - shown.length} more results in the report`);
+}
+
 // The table of suites, what failed and the known failures. knownIn: the file that lists them.
 export function printChecks(report, known = [], knownIn = "run.mjs") {
+	if (report.build) console.log(`Plugin tested: ${buildLabel(report.build)}`);
 	if (report.fatal) console.log(`\nThe run stopped early:\n${report.fatal}`);
 	const s = summarise(report, known);
 	console.log("");
@@ -360,9 +437,19 @@ export function printChecks(report, known = [], knownIn = "run.mjs") {
 	for (const [suite, r] of s.rows) console.log(`${suite.padEnd(13)}${String(r.checks).padStart(8)}${String(r.passed).padStart(8)}${String(r.failed).padStart(8)}${String(r.known).padStart(8)}`);
 
 	if (s.failed.length) {
-		console.log(`\nFailed (${s.failed.length}):`);
-		for (const { id, c } of s.failed.slice(0, 80)) console.log(`  ${id}${c.what ? ` (${c.what})` : ""}: got ${fmt(c.got)}, want ${fmt(c.want)}`);
-		if (s.failed.length > 80) console.log(`  … and ${s.failed.length - 80} more in the report`);
+		// how many themes ran each check, failing or not
+		const themesRun = new Map();
+		for (const c of report.checks) {
+			if (!c.theme) continue;
+			const key = idAcrossThemes(c);
+			if (!themesRun.has(key)) themesRun.set(key, new Set());
+			themesRun.get(key).add(c.theme);
+		}
+		const groups = groupAcrossThemes(s.failed.map(({ c }) => c));
+		const together = groups.length < s.failed.length ? `, ${groups.length} checks when the same check in several themes counts once` : "";
+		console.log(`\nFailed (${s.failed.length}${together}):`);
+		for (const g of groups.slice(0, 60)) printFailure(g, themesRun.get(g.key)?.size ?? 0);
+		if (groups.length > 60) console.log(`  … and ${groups.length - 60} more in the report`);
 	}
 	if (s.known.size) {
 		console.log("\nKnown failures, not counted:");
@@ -373,6 +460,29 @@ export function printChecks(report, known = [], knownIn = "run.mjs") {
 		for (const { k, checks } of s.fixed) console.log(`  ${k.issue}: ${k.reason} (${checks} check${checks === 1 ? "" : "s"} pass)`);
 	}
 	return s;
+}
+
+// What can change a check's result besides the plugin: Obsidian, its Chromium, the window, the zoom and the
+// themes' versions (themes are installed at their latest version), and the build tested. Only what both runs
+// recorded: a theme the previous run did not use is no change
+const ENV_FACTS = { obsidian: "Obsidian", chrome: "Chromium", platform: "platform", plugin: "plugin version", zoom: "zoom", window: "window" };
+function envChanges(previous, report) {
+	const facts = (r) => {
+		const out = {};
+		for (const [key, label] of Object.entries(ENV_FACTS)) {
+			const v = r.env?.[key];
+			if (v === undefined || v === null) continue;
+			out[label] = Array.isArray(v) ? v.join("×") : typeof v === "object" ? JSON.stringify(v) : `${v}`;
+		}
+		for (const [theme, version] of Object.entries(r.env?.themes || {})) if (theme !== "Default") out[theme] = `${version}`;
+		return out;
+	};
+	const before = facts(previous);
+	const changes = Object.entries(facts(report))
+		.filter(([label, v]) => label in before && before[label] !== v)
+		.map(([label, v]) => `${label} ${before[label]} → ${v}`);
+	if (previous.build && report.build && previous.build.mainJs !== report.build.mainJs) changes.push(`build ${shortBuild(previous.build)} → ${shortBuild(report.build)}`);
+	return changes;
 }
 
 // A check that stops being recorded, or is recorded as not run, fails nothing: a harness that leaves a check
@@ -386,13 +496,14 @@ export function printChanges(report, previous) {
 	const before = new Map(previous.checks.map((c) => [checkId(c), c.ok]));
 	const now = new Set(report.checks.map(checkId));
 	const casesRun = new Set(report.checks.map(caseOf));
-	const newlyFailing = report.checks.filter((c) => c.ok === false && before.get(checkId(c)) === true).map(checkId);
-	const newlyPassing = report.checks.filter((c) => c.ok === true && before.get(checkId(c)) === false).map(checkId);
-	const notRun = report.checks.filter((c) => c.ok === null && [true, false].includes(before.get(checkId(c)))).map(checkId);
-	const gone = [...new Set(previous.checks.filter((c) => c.ok !== null && casesRun.has(caseOf(c)) && !now.has(checkId(c))).map(checkId))];
+	const newlyFailing = report.checks.filter((c) => c.ok === false && before.get(checkId(c)) === true);
+	const newlyPassing = report.checks.filter((c) => c.ok === true && before.get(checkId(c)) === false);
+	const notRun = report.checks.filter((c) => c.ok === null && [true, false].includes(before.get(checkId(c))));
+	const gone = [...new Map(previous.checks.filter((c) => c.ok !== null && casesRun.has(caseOf(c)) && !now.has(checkId(c))).map((c) => [checkId(c), c])).values()];
 	console.log(`\nSince the previous run (${previous.startedAt}): ${newlyFailing.length} newly failing, ${newlyPassing.length} newly passing, ${notRun.length} no longer run, ${gone.length} gone`);
-	for (const id of newlyFailing.slice(0, 30)) console.log(`  now failing: ${id}`);
-	for (const id of newlyPassing.slice(0, 30)) console.log(`  now passing: ${id}`);
-	for (const id of notRun.slice(0, 30)) console.log(`  no longer run: ${id}`);
-	for (const id of gone.slice(0, 30)) console.log(`  gone: ${id}`);
+	const changed = envChanges(previous, report);
+	if (changed.length) console.log(`  Changed since then: ${changed.join("; ")}`);
+	for (const [label, list] of [["now failing", newlyFailing], ["now passing", newlyPassing], ["no longer run", notRun], ["gone", gone]]) {
+		for (const g of groupAcrossThemes(list).slice(0, 30)) console.log(`  ${label}: ${groupLine(g)}`);
+	}
 }
