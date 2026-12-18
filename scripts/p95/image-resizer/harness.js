@@ -21,6 +21,10 @@
 //   html           an HTML <img> tag in Live Preview, which Obsidian draws in a span.cm-html-embed, gets
 //                  resize handles, stays still under the pointer, and a right-click opens the plugin's
 //                  image menu (#402)
+//   width          a drag reaches the room the image has in its line after the window or the sidebars
+//                  made the note wider, with CSS that narrows only the text's lines, and in Reading
+//                  view, while Readable line length still stops it at its line; with CSS that sets no
+//                  max-width it stops at the pane's right margin, from where the image starts (#369)
 //   general       no resize frame left in any window, no errors
 //
 // The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
@@ -305,7 +309,7 @@
 		const latency = changed ? round(performance.now() - startedAt) : Number.POSITIVE_INFINITY;
 		doc.dispatchEvent(new win.MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true, clientX: 70 + trialIndex, clientY: 45, view: win }));
 		await wait(OPTS.openWaitMs);
-		return { started, changed, latency, beforeWidth, afterWidth, maxWidth: resizer.activeImageMaxWidth, editorWidth: resizer.getCachedEditorMaxWidth?.(), offsetWidth: image.offsetWidth, connected: image.isConnected, style: image.getAttribute("style") };
+		return { started, changed, latency, beforeWidth, afterWidth, maxWidth: resizer.activeImageMaxWidth, paneWidth: resizer.getPaneContentWidth?.(image), offsetWidth: image.offsetWidth, connected: image.isConnected, style: image.getAttribute("style") };
 	};
 
 	// ---------- settings
@@ -1301,6 +1305,203 @@
 		await mouseMove(2, 2);
 	}
 
+	// ---------- suite: width
+
+	// The widest a resize makes an image is the room the CSS gives it where it is, measured against its pane
+	// each time. It was the width of the note's first line, kept from the first resize until another note or
+	// a layout change: after the window or a sidebar made the note wider, which is neither, the image stopped
+	// at the old width; CSS that let an image's line be wider than the text's stopped it at the text's width;
+	// and in Reading view, which hides the editor, at 800px (#369). Readable line length is off for these
+	// checks, so the line follows the pane, but for one that checks it still stops the image at its line.
+	const WIDTH_NOTE = `${DIR}/Width.md`;
+	const WIDTH_KEY = "w1";
+	const widthText = () => ["Plain first line, with no image.", "", `![[${IMG}/${WIDTH_KEY}.png|300]]`, "", "After.", ""].join("\n");
+	const readingImg = () => testLeaf?.view?.contentEl?.querySelector(`.markdown-reading-view img[src*="/${WIDTH_KEY}.png"]`) ?? null;
+	const firstLineWidth = () => testLeaf?.view?.editor?.cm?.contentDOM?.querySelector(".cm-line")?.clientWidth ?? null;
+	const settle = async () => {
+		await wait(900);
+		await frames(2);
+	};
+	const sidebars = async (open) => {
+		for (const split of [app.workspace.leftSplit, app.workspace.rightSplit]) {
+			if (open) split?.expand();
+			else split?.collapse();
+		}
+		await settle();
+	};
+
+	async function widthSuite() {
+		await useSettings({ ...SETTINGS });
+		await ensureFolder(IMG);
+		await ensureBinary(`${IMG}/${WIDTH_KEY}.png`, await drawPng(2000, 1500));
+		const readableBefore = app.vault.getConfig("readableLineLength");
+		const sidebarsWereCollapsed = [app.workspace.leftSplit?.collapsed, app.workspace.rightSplit?.collapsed];
+		const style = document.createElement("style");
+		const step = async (ctx, fn) => {
+			setStatus(`width · ${ctx.case}`);
+			try {
+				await fn(ctx);
+			} catch (error) {
+				rec(ctx, "no error", false, String(error?.message || error), "no error");
+			}
+		};
+		// The image's line width, once the editor has drawn the image again: a resize rewrites its link, and
+		// the window or a sidebar changing makes the editor measure its lines again
+		const lineWidthNow = async () => {
+			const img = await bringIntoView(WIDTH_KEY);
+			return img ? lineWidth(img) : null;
+		};
+		// A small drag, so a width is measured before the note's width changes
+		const dragSmaller = async (ctx, when) => {
+			if (!(await bringIntoView(WIDTH_KEY))) return rec(ctx, `${when}: drawn`, false, "not drawn", "drawn");
+			const dragged = await rzDrag(WIDTH_KEY, -40);
+			if (dragged !== true) return rec(ctx, `${when}: handle`, false, dragged || "no image", "handle");
+			return lineWidthNow();
+		};
+		// A drag far to the right: the image reaches its line, the room it has, and keeps its shape
+		const dragWide = async (ctx, when) => {
+			if (!(await bringIntoView(WIDTH_KEY))) return rec(ctx, `${when}: drawn`, false, "not drawn", "drawn");
+			const dragged = await rzDrag(WIDTH_KEY, 1500);
+			if (dragged !== true) return rec(ctx, `${when}: handle`, false, dragged || "no image", "handle");
+			const r = rzCheck(ctx, when, WIDTH_KEY, true);
+			const img = findImg(WIDTH_KEY);
+			if (r && img) rec(ctx, `${when}: reaches its line`, r.width >= lineWidth(img) - 2, `${R1(r.width)}px`, `${R1(lineWidth(img))}px`);
+			return r;
+		};
+		try {
+			app.vault.setConfig("readableLineLength", false);
+			await sidebars(false);
+
+			await step({ suite: "width", case: "wider window", what: "a drag in a narrow window, then one after the window is wide again" }, async (ctx) => {
+				await openTestNote(WIDTH_NOTE, widthText());
+				let before = null;
+				await inNarrowWindow(640, async () => {
+					before = await dragSmaller(ctx, "narrow window");
+				});
+				await settle();
+				const after = await lineWidthNow();
+				rec(ctx, "the line got wider", typeof before === "number" && typeof after === "number" && after > before + 50, `${R1(before)} to ${R1(after)}px`, "wider by more than 50px");
+				await dragWide(ctx, "after the window got wider");
+			});
+
+			await step({ suite: "width", case: "sidebars closed", what: "a drag with both sidebars open, then one after they are closed" }, async (ctx) => {
+				await openTestNote(WIDTH_NOTE, widthText());
+				await sidebars(true);
+				let before = null;
+				try {
+					before = await dragSmaller(ctx, "sidebars open");
+				} finally {
+					await sidebars(false);
+				}
+				const after = await lineWidthNow();
+				rec(ctx, "the line got wider", typeof before === "number" && typeof after === "number" && after > before + 50, `${R1(before)} to ${R1(after)}px`, "wider by more than 50px");
+				await dragWide(ctx, "after the sidebars closed");
+			});
+
+			await step({ suite: "width", case: "readable line length", what: "Readable line length on: a drag stops at the line, narrower than the pane" }, async (ctx) => {
+				app.vault.setConfig("readableLineLength", true);
+				try {
+					await openTestNote(WIDTH_NOTE, widthText());
+					await settle();
+					await dragWide(ctx, "Readable line length on");
+				} finally {
+					app.vault.setConfig("readableLineLength", false);
+				}
+			});
+
+			await step({ suite: "width", case: "text lines narrowed", what: "CSS makes text lines 400px wide and leaves the image's line as wide as the note" }, async (ctx) => {
+				style.textContent = ".markdown-source-view.mod-cm6 .cm-line:not(:has(.internal-embed, .image-embed)) { max-width: 400px !important; }";
+				document.head.appendChild(style);
+				try {
+					await openTestNote(WIDTH_NOTE, widthText());
+					const img = await bringIntoView(WIDTH_KEY);
+					if (!img) return rec(ctx, "drawn", false, "not drawn", "drawn");
+					const first = firstLineWidth();
+					rec(ctx, "text lines are narrower than the image's line", first !== null && first < lineWidth(img) - 50, `${first}px and ${R1(lineWidth(img))}px`, "narrower by more than 50px");
+					await dragWide(ctx, "text lines narrowed by CSS");
+				} finally {
+					style.remove();
+				}
+			});
+
+			await step({ suite: "width", case: "no limit", what: "CSS sets no max-width: a drag stops at the pane's right margin, from where the image starts" }, async (ctx) => {
+				style.textContent = ".markdown-source-view.mod-cm6 img { max-width: none !important; }";
+				document.head.appendChild(style);
+				const lineNumbersBefore = app.vault.getConfig("showLineNumber");
+				const listText = () => ["Plain first line, with no image.", "", `- ![[${IMG}/${WIDTH_KEY}.png|300]]`, "", "After.", ""].join("\n");
+				const cases = [
+					{ name: "in Readable line length's column", readable: true, lineNumbers: false, text: widthText },
+					{ name: "in a list item", readable: false, lineNumbers: false, text: listText },
+					{ name: "after the line numbers", readable: false, lineNumbers: true, text: widthText },
+				];
+				try {
+					for (const c of cases) {
+						app.vault.setConfig("readableLineLength", c.readable);
+						app.vault.setConfig("showLineNumber", c.lineNumbers);
+						await openTestNote(WIDTH_NOTE, c.text());
+						await settle();
+						const img = await bringIntoView(WIDTH_KEY);
+						if (!img) {
+							rec(ctx, `${c.name}: drawn`, false, "not drawn", "drawn");
+							continue;
+						}
+						const scroller = testLeaf.view.editor.cm.scrollDOM;
+						const paneLeft = rect(scroller).left + scroller.clientLeft;
+						const marginRight = paneLeft + scroller.clientWidth - parseFloat(getComputedStyle(scroller).paddingRight);
+						const startsAt = R1(rect(img).left - paneLeft);
+						const dragged = await rzDrag(WIDTH_KEY, 1500);
+						if (dragged !== true) {
+							rec(ctx, `${c.name}: handle`, false, dragged || "no image", "handle");
+							continue;
+						}
+						const after = await bringIntoView(WIDTH_KEY);
+						if (!after) {
+							rec(ctx, `${c.name}: drawn after the drag`, false, "not drawn", "drawn");
+							continue;
+						}
+						const r = rect(after);
+						rec(ctx, `${c.name}: stays inside the pane's right margin`, r.right <= marginRight + 1, `right edge ${R1(r.right - marginRight)}px past it, from ${startsAt}px in`, "0px or less");
+						rec(ctx, `${c.name}: reaches the pane's right margin`, r.right >= marginRight - 2, `right edge ${R1(r.right - marginRight)}px past it`, "within 2px of it");
+						const link = rzLink(WIDTH_KEY);
+						rec(ctx, `${c.name}: link width is the width drawn`, Boolean(link) && Math.abs(link.w - r.width) <= 3, link ? link.text : "no size", `${Math.round(r.width)}`);
+					}
+				} finally {
+					style.remove();
+					app.vault.setConfig("readableLineLength", false);
+					app.vault.setConfig("showLineNumber", lineNumbersBefore);
+				}
+			});
+
+			await step({ suite: "width", case: "reading view", what: "a drag in Reading view, where the hidden editor gives no width" }, async (ctx) => {
+				await openTestNote(WIDTH_NOTE, widthText());
+				await testLeaf.setViewState({ type: "markdown", state: { file: WIDTH_NOTE, mode: "preview" }, active: true });
+				await waitFor(() => readingImg(), 3000);
+				await settle();
+				const img = readingImg();
+				if (!img) return rec(ctx, "drawn", false, "not drawn", "drawn");
+				await imageLoaded(img);
+				img.scrollIntoView({ block: "center" });
+				await frames(2);
+				const room = img.closest(".markdown-preview-sizer")?.clientWidth ?? 0;
+				const dragged = await rzDrag(WIDTH_KEY, 1500, () => readingImg());
+				if (dragged !== true) return rec(ctx, "Reading view: handle", false, dragged || "no image", "handle");
+				const r = rect(readingImg());
+				rec(ctx, "Reading view: the line is wider than 800px, so this case tells", room > 800 ? true : null, `${R1(room)}px`, "> 800px");
+				rec(ctx, "Reading view: reaches its line", r.width >= room - 2, `${R1(r.width)}px`, `${R1(room)}px`);
+				rec(ctx, "Reading view: fits its line", r.width <= room + 1, `${R1(r.width)}px`, `<= ${R1(room)}px`);
+			});
+		} finally {
+			style.remove();
+			app.vault.setConfig("readableLineLength", readableBefore);
+			const [leftCollapsed, rightCollapsed] = sidebarsWereCollapsed;
+			if (leftCollapsed === false) app.workspace.leftSplit?.expand();
+			else app.workspace.leftSplit?.collapse();
+			if (rightCollapsed === false) app.workspace.rightSplit?.expand();
+			else app.workspace.rightSplit?.collapse();
+			await mouseMove(2, 2);
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1516,6 +1717,13 @@
 				await htmlSuite();
 			} catch (error) {
 				rec({ suite: "html" }, "no error", false, String(error?.stack || error), "no error");
+			}
+
+			// ---------- width
+			try {
+				await widthSuite();
+			} catch (error) {
+				rec({ suite: "width" }, "no error", false, String(error?.stack || error), "no error");
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
