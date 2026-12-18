@@ -381,6 +381,35 @@
 			step(count);
 		});
 	const rect = (el) => el.getBoundingClientRect();
+	// Live Preview draws a line the editor scrolls to in passes about 0.1 s apart: a Markdown image as its text
+	// first, then as the image. A count of the nodes a hover adds, started before the last pass, counted that
+	// pass too: html-in-text got 16, 4 of them the Markdown image at the end of its note drawn as an image, in
+	// a window 860px high, and 12 in one 700px high. Waits until nothing was added to or removed from el for
+	// quietMs and 3 frames; false when it was still changing after timeoutMs.
+	async function untilStill(el, quietMs = 150, timeoutMs = 2000) {
+		const view = el.ownerDocument.defaultView || window;
+		let changedAt = performance.now();
+		let stillFrames = 0;
+		const observer = new MutationObserver(() => {
+			changedAt = performance.now();
+			stillFrames = 0;
+		});
+		observer.observe(el, { childList: true, subtree: true });
+		const t0 = performance.now();
+		try {
+			while (performance.now() - t0 < timeoutMs) {
+				// a frame, or 100 ms in a window that draws none, so the wait always ends
+				await new Promise((resolve) => {
+					view.requestAnimationFrame(resolve);
+					setTimeout(resolve, 100);
+				});
+				if (++stillFrames >= 3 && performance.now() - changedAt >= quietMs) return true;
+			}
+			return false;
+		} finally {
+			observer.disconnect();
+		}
+	}
 	// How far a width and height are from a shape (width / height): 0 when they have it, 0.1 when 10% off
 	const shapeOff = (width, height, ratio) => Math.abs(width / height / ratio - 1);
 	// The size of the picture itself, inside the image's border and padding, which a theme may add
@@ -986,7 +1015,8 @@
 		const observer = new MutationObserver((records) => {
 			for (const r of records) added += r.addedNodes.length;
 		});
-		const b = rect(dot);
+		if (!(await untilStill(content))) REPORT.notes.push("highlight: the editor was still drawing after 2 s, before the hover");
+		const b = rect(hlDot() || dot);
 		const x = Math.round(b.left + b.width / 2);
 		const y = Math.round(b.top + b.height / 2);
 		await mouseMove(x, y + 120);
@@ -1106,6 +1136,7 @@
 				img.scrollIntoView({ block: "center" });
 				await frames(2);
 				await imageLoaded(img);
+				if (!(await untilStill(content))) REPORT.notes.push(`html: ${c.key}: the editor was still drawing after 2 s, before the hover`);
 				img = htmlImg(c.key);
 			}
 			rec(ctx, "drawn by Obsidian in a span.cm-html-embed", Boolean(img?.closest(".cm-html-embed")), img ? (img.closest(".cm-html-embed") ? "in .cm-html-embed" : img.parentElement?.className || "no parent class") : "not drawn", "in .cm-html-embed");
@@ -1545,6 +1576,9 @@
 			};
 			drawAtFullSpeed([remote.getCurrentWindow()]);
 			if (OPTS.window) remote.getCurrentWindow().setContentSize(OPTS.window[0], OPTS.window[1]);
+			// What lines are in view, and so what the editor draws while a check counts, depends on both
+			REPORT.env.window = remote.getCurrentWindow().getContentSize();
+			REPORT.env.zoom = Math.round(remote.getCurrentWebContents().getZoomFactor() * 100) / 100;
 			if (OPTS.collapseSidebars) {
 				app.workspace.leftSplit?.collapse();
 				app.workspace.rightSplit?.collapse();
