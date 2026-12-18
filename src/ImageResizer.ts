@@ -170,8 +170,6 @@ export class ImageResizer extends Component {
 
     throttledUpdateImageLink: (image: HTMLImageElement, newWidth: number, newHeight: number, currentHandle: string | null) => void;     // Throttled version of updateImageLink
 
-    // Editor width constraint caching
-    private cachedEditorMaxWidth: number | null = null;
     private linkFormatter: LinkFormatter;
 
     /**
@@ -292,7 +290,6 @@ export class ImageResizer extends Component {
 
         this.editor = null;
         this.markdownView = null;
-        this.cachedEditorMaxWidth = null;
     }
 
     attachView(markdownView: MarkdownView) { // Accept MarkdownView
@@ -357,31 +354,32 @@ export class ImageResizer extends Component {
     }
 
     onActiveViewChange(markdownView: MarkdownView) {
-        // Clear cached editor width when the active Markdown view changes.
-        this.cachedEditorMaxWidth = null;
         this.attachView(markdownView);
     }
 
     onLayoutChange(markdownView: MarkdownView) {
-        // Clear cached editor width when layout changes
-        this.cachedEditorMaxWidth = null;
-        
         // Handle layout changes (e.g., reposition handles)
         this.cleanupHandles();
         this.attachView(markdownView);
     }
 
     /**
-     * Gets the cached editor maximum width, using LinkFormatter's getEditorMaxWidth method.
-     * Caches the result for performance until layout changes.
-     * @returns The editor max width in pixels.
+     * Where the pane the image is in lies on screen: the editor's scroller in Live Preview, the note's view
+     * in Reading view. `visible` is what the pane shows, its margins included: past it the pane scrolls
+     * sideways. `content` is inside its margins, where text goes. Measured each time it is needed: the limit
+     * was the first line's width, kept from the first resize until another note or a layout change, so after
+     * the window or a sidebar made the note wider, which is neither, an image stopped at the old width
+     * (#369). Reading view hides the editor, whose width then fell back to 800. Null without layout.
      */
-    private getCachedEditorMaxWidth(): number {
-        if (this.cachedEditorMaxWidth === null) {
-            // LinkFormatter.getEditorMaxWidth() returns 800 as fallback for invalid/missing values
-            this.cachedEditorMaxWidth = this.linkFormatter.getEditorMaxWidth();
-        }
-        return this.cachedEditorMaxWidth;
+    private getPaneBounds(image: HTMLElement): { width: number; visible: { left: number; right: number }; content: { left: number; right: number } } | null {
+        const pane = image.closest<HTMLElement>(".cm-scroller, .markdown-preview-view");
+        if (!pane || pane.clientWidth <= 0) return null;
+        const style = pane.ownerDocument.defaultView?.getComputedStyle(pane);
+        const paddingLeft = style ? parseFloat(style.paddingLeft) || 0 : 0;
+        const paddingRight = style ? parseFloat(style.paddingRight) || 0 : 0;
+        const left = pane.getBoundingClientRect().left + pane.clientLeft;
+        const right = left + pane.clientWidth;
+        return { width: pane.clientWidth, visible: { left, right }, content: { left: left + paddingLeft, right: right - paddingRight } };
     }
 
     /**
@@ -415,21 +413,38 @@ export class ImageResizer extends Component {
     }
 
     /**
-     * The widest a resize can make the image: the editor's width, or the room the image has where it is
-     * when that is narrower. CSS (max-width: 100%) keeps an image within its line, which a list's indent,
-     * a wrapped image's gap or a narrow window makes narrower than the editor, and a wider size would only
-     * narrow the image and leave its height. Measured by asking for the editor's width, which is put back
-     * before anything is drawn. In a table the cell would widen instead, so there it is the editor's width.
+     * The widest a resize can make the image: the room it has where it is. Measured by asking for twice the
+     * pane's width, put back before anything is drawn, and reading what the CSS draws.
+     * - Where the CSS keeps the image within the pane's width, the CSS's limit: Obsidian's max-width: 100%
+     *   keeps an image within its line, which Readable line length, a CSS snippet, a list's indent, a wrapped
+     *   image's gap or a narrow window makes narrower than the pane, and a wider size would only narrow the
+     *   image and leave its height. CSS that lets an image's line be wider than the text's lets the image be
+     *   wider too: it stopped at the first line's width, the text's (#369). CSS that puts an image in the
+     *   pane's margins on purpose keeps it there, but not past the pane's edges, where it would scroll sideways.
+     * - Where the CSS lets the image be wider than the pane (max-width: none), the pane's margins, from where
+     *   the image starts: after the line numbers, a list's indent or in Readable line length's column, as
+     *   wide as the pane it would run past its edge. An image aligned right grows to the left, and stops at
+     *   the left margin.
+     * In a table the cell would widen instead, so there it is the editor's width.
      */
     private getMaxWidthForImage(image: HTMLImageElement | HTMLVideoElement): number {
-        const editorWidth = this.getCachedEditorMaxWidth();
-        if (this.isImageInTableWidget(image)) return editorWidth;
+        if (this.isImageInTableWidget(image)) return this.linkFormatter.getEditorMaxWidth();
+        const pane = this.getPaneBounds(image);
+        // Without layout, as in tests, the editor's width
+        // (LinkFormatter.getEditorMaxWidth() returns 800 as fallback for invalid/missing values)
+        const trialWidth = pane ? pane.width * 2 : this.linkFormatter.getEditorMaxWidth();
         const { width } = image.style;
-        image.setCssStyles({ width: `${editorWidth}px` });
-        const room = image.offsetWidth;
+        image.setCssStyles({ width: `${trialWidth}px` });
+        const drawn = image.offsetWidth;
+        const { left } = image.getBoundingClientRect();
         image.setCssStyles({ width });
-        // 0 without layout
-        return room > 0 ? Math.min(room, editorWidth) : editorWidth;
+        if (!pane) return drawn > 0 ? Math.min(drawn, trialWidth) : trialWidth;
+        const contentWidth = pane.content.right - pane.content.left;
+        // 0 when the image is not drawn
+        if (drawn <= 0) return contentWidth;
+        const bounds = drawn <= pane.width ? pane.visible : pane.content;
+        const room = Math.floor(Math.min(drawn, bounds.right - left, left + drawn - bounds.left));
+        return room > 0 ? room : contentWidth;
     }
 
     /**
@@ -1308,12 +1323,12 @@ export class ImageResizer extends Component {
                 }
             }
 
-            // Apply the editor's width, or the room the image has in its line when that is narrower
-            const maxEditorWidth = Math.min(this.getCachedEditorMaxWidth(), this.activeImageMaxWidth);
+            // The room the image has where it is, measured when the drag started
+            const maxWidth = this.activeImageMaxWidth;
 
-            if (newWidth > maxEditorWidth) {
+            if (newWidth > maxWidth) {
                 const aspectRatio = this.initialAspectRatio;
-                newWidth = maxEditorWidth;
+                newWidth = maxWidth;
                 
                 // Recalculate height to maintain aspect ratio
                 if (this.currentHandle === "border" || 
@@ -1496,15 +1511,15 @@ export class ImageResizer extends Component {
         // Prefer the declared style width units to decide whether to keep % or use px
         const declaredWidth = image.style.width || "";
 
-        // Apply the editor's width, or for a width in pixels the room the image has in its line when that
-        // is narrower: past it, the image would only be narrowed, and grow taller on each step
-        const maxEditorWidth = declaredWidth.endsWith("%")
-            ? this.getCachedEditorMaxWidth()
+        // A width in pixels stops at the room the image has where it is: past it, the image would only be
+        // narrowed, and grow taller on each step. A width in % is kept within 1–100% of its line already
+        const maxWidth = declaredWidth.endsWith("%")
+            ? Infinity
             : this.getMaxWidthForImage(image);
 
-        if (newWidth > maxEditorWidth) {
+        if (newWidth > maxWidth) {
             const aspectRatio = this.initialAspectRatio;
-            newWidth = maxEditorWidth;
+            newWidth = maxWidth;
             newHeight = newWidth / aspectRatio; // Always maintain aspect ratio for scroll resize
         }
 

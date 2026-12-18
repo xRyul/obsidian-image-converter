@@ -1383,9 +1383,9 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
 
   it('13.12 External image edge-resize: cursor changes near edges and uniform scaling on drag; markdown updated only if external link present (N/A in preview)', async () => {
     const { resizer } = makeResizer();
-    // A drag applies its moves only with an editor, up to the editor's width
+    // A drag applies its moves only with an editor, up to the room the image has
     (resizer as any).editor = { getValue: () => '', getCursor: () => ({ line: 0, ch: 0 }), getLine: () => '', lastLine: () => 0, transaction: vi.fn(), setCursor: vi.fn() };
-    vi.spyOn(resizer as any, 'getCachedEditorMaxWidth').mockReturnValue(800);
+    vi.spyOn(resizer as any, 'getMaxWidthForImage').mockReturnValue(800);
     vi.spyOn(resizer as any, 'updateMarkdownLink').mockResolvedValue(undefined);
     const { container } = setupView();
     const img = addExternalImage(container);
@@ -2740,5 +2740,145 @@ describe('ImageResizer frame takes the place the theme gives an unaligned image 
 
     expect((img as any).matchParent('.image-resize-container')).toBeNull();
     expect(img.className).not.toMatch(/image-resize-container/);
+  });
+});
+
+// The widest a resize can make an image is the room the CSS gives it, measured each time against the pane
+// it is in. It was the first line's width, kept from the first resize: after the window or a sidebar made
+// the note wider an image stopped at the old width, and CSS that let an image's line be wider than the
+// text's still stopped it at the text's width (#369).
+describe('ImageResizer measures the room an image has each time, against its pane (13.37, #369)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /**
+   * A pane at the window's left edge with 32px margins each side, and a 200x100 image in it. `pane` is the
+   * pane's width with its margins, `line` the widest the CSS draws the image (max-width: 100% of its
+   * line; Infinity for max-width: none), and `firstLine` the width of the note's first line, which the
+   * plugin measured before. The image starts at `left`, or, aligned right, ends at `right` and grows to
+   * the left.
+   */
+  function setup({ view = 'source' as 'source' | 'preview', pane = 564, line = 500, firstLine = 500, left = 32, right = null as number | null } = {}) {
+    const made = makeResizer({ viewMode: view, overrides: { isScrollResizeEnabled: true, scrollwheelModifier: 'None' } });
+    const layout = { pane, line, firstLine, left, right };
+    const paneEl = document.createElement('div');
+    paneEl.className = view === 'source' ? 'cm-scroller' : 'markdown-preview-view';
+    paneEl.style.paddingLeft = '32px';
+    paneEl.style.paddingRight = '32px';
+    Object.defineProperty(paneEl, 'clientWidth', { get: () => layout.pane, configurable: true });
+    document.body.appendChild(paneEl);
+    const img = addInternalImage(paneEl);
+    const drawn = () => Math.min(parseFloat(img.style.width) || 200, layout.line);
+    Object.defineProperty(img, 'offsetWidth', { get: drawn, configurable: true });
+    (img as any).getBoundingClientRect = () => {
+      const width = drawn();
+      const x = layout.right === null ? layout.left : layout.right - width;
+      return { x, y: 0, left: x, top: 0, right: x + width, bottom: 100, width, height: 100, toJSON: () => {} } as DOMRect;
+    };
+    (made.resizer as any).linkFormatter.getEditorMaxWidth = () => layout.firstLine;
+    return { ...made, img, layout };
+  }
+
+  /** Drags the image's bottom-right handle dx pixels right, and gives the width it was drawn at */
+  function dragCorner(resizer: ImageResizer, img: HTMLImageElement, dx: number) {
+    (resizer as any).handleImageHover({ target: img } as any);
+    const handle = (img as any).matchParent('.image-resize-container')!.querySelector('.image-resize-handle-se') as HTMLElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: dx, clientY: 0, bubbles: true }));
+    const { width } = img.style;
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    return width;
+  }
+
+  it('13.37.1 After the note gets wider, as when the window or a sidebar changes, a drag reaches the new width', () => {
+    const { resizer, img, layout } = setup({ pane: 564, line: 500, firstLine: 500 });
+    expect(dragCorner(resizer, img, 2000)).toBe('500px');
+
+    Object.assign(layout, { pane: 1192, line: 1128, firstLine: 1128 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('1128px');
+  });
+
+  it('13.37.2 CSS that lets the image\'s line be wider than the text lets the image be wider', () => {
+    const { resizer, img } = setup({ pane: 1192, line: 1128, firstLine: 700 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('1128px');
+  });
+
+  it('13.37.3 Readable line length still stops the image at its line', () => {
+    // A 700px column in the middle of the pane's 1128px inside its margins
+    const { resizer, img } = setup({ pane: 1192, line: 700, firstLine: 700, left: 246 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('700px');
+  });
+
+  it('13.37.4 With CSS that sets no limit, an image in Readable line length\'s column stops at the pane\'s right margin', () => {
+    // As wide as the pane (1128px), from x=246, it ran 214px past the margin and off the pane
+    const { resizer, img } = setup({ pane: 1192, line: Infinity, firstLine: 700, left: 246 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('914px');
+  });
+
+  it.each([
+    ['a list item\'s indent', 58, '1102px'],
+    ['the line numbers', 72, '1088px'],
+  ])('13.37.5 With CSS that sets no limit, an image after %s stops at the pane\'s right margin', (_what, left, want) => {
+    const { resizer, img } = setup({ pane: 1192, line: Infinity, firstLine: 1128, left });
+
+    expect(dragCorner(resizer, img, 2000)).toBe(want);
+  });
+
+  it('13.37.6 With CSS that sets no limit, an image aligned right grows to the left and stops at the left margin', () => {
+    // The right edge of Readable line length's column, 246 + 700
+    const { resizer, img } = setup({ pane: 1192, line: Infinity, firstLine: 700, right: 946 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('914px');
+  });
+
+  it('13.37.7 CSS that puts the image in the pane\'s margins on purpose keeps it there', () => {
+    // As wide as the whole pane, from its left edge
+    const { resizer, img } = setup({ pane: 1192, line: 1192, firstLine: 1128, left: 0 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('1192px');
+  });
+
+  it('13.37.8 CSS whose limit is wider than the pane is as no limit: the image stops at the pane\'s right margin', () => {
+    const { resizer, img } = setup({ pane: 1192, line: 1500, firstLine: 1128 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('1128px');
+  });
+
+  it('13.37.9 In Reading view, where the hidden editor gives no width (800), the image reaches its line', () => {
+    const { resizer, img } = setup({ view: 'preview', pane: 1192, line: 1128, firstLine: 800 });
+
+    expect(dragCorner(resizer, img, 2000)).toBe('1128px');
+  });
+
+  it('13.37.10 A scroll-wheel step after the note got wider stops at the new width', () => {
+    const { resizer, img, layout } = setup({ pane: 564, line: 500, firstLine: 500 });
+    expect(dragCorner(resizer, img, 2000)).toBe('500px');
+    Object.assign(layout, { pane: 1192, line: 1128, firstLine: 1128 });
+    img.removeAttribute('style');
+    Object.defineProperty(img, 'clientWidth', { value: 1100, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 550, configurable: true });
+
+    img.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+
+    expect(img.style.width).toBe('1128px');
+    expect(img.style.height).toBe('564px');
+  });
+
+  it('13.37.11 A scroll-wheel step with CSS that sets no limit stops at the pane\'s right margin', () => {
+    const { img } = setup({ pane: 1192, line: Infinity, firstLine: 700, left: 246 });
+    img.style.width = '900px';
+    img.style.height = '450px';
+    Object.defineProperty(img, 'clientWidth', { value: 900, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 450, configurable: true });
+
+    img.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true, cancelable: true }));
+
+    expect(img.style.width).toBe('914px');
+    expect(img.style.height).toBe('457px');
   });
 });
