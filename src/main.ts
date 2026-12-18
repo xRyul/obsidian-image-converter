@@ -30,6 +30,8 @@ import { transferMetadata } from "./metadata/transferMetadata";
 import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migrations";
 import { loadOsAndPath } from "./utils/nodeModules";
+import { isInMarkdownTable } from "./utils/markdownTables";
+import { escapeUnescapedPipes } from "./utils/markdownPipes";
 
 // Settings tab and all DEFAULTS
 import {
@@ -1459,6 +1461,13 @@ export default class ImageConverterPlugin extends Plugin {
                 activeFile,
                 resizePresetToUse // Now using the selected resize preset
             );
+
+            // In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads
+            // "\|" there. Live Preview's table editor escapes what goes in while its cell is open, but the link
+            // goes in once the image is saved, and the cell may have closed by then.
+            if (formattedLink.includes("|") && isInMarkdownTable((line) => editor.getLine(line), editor.lineCount(), cursor.line)) {
+                formattedLink = escapeUnescapedPipes(formattedLink);
+            }
 
             // ----- FRONT or BACK ---------
             // Insert the link at the saved cursor position
