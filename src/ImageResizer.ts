@@ -1096,7 +1096,9 @@ export class ImageResizer extends Component {
         if (!parent) return;
         // Read before the frame is added: the theme's rules for the image can change once it has a sibling
         const placement = ImageResizer.themePlacement(image);
-        const container = parent.createDiv({ cls: "image-resize-container" });
+        // Made with no parent and put in its place once, below, which moves it into a popout window's
+        // document too. parent.createDiv() appended it to the parent first, so each hover inserted it twice
+        const container = createDiv({ cls: "image-resize-container" });
         if (placement?.block) {
             container.addClass("image-resize-container-block");
             container.toggleClass("image-resize-container-auto-left", placement.autoLeft);

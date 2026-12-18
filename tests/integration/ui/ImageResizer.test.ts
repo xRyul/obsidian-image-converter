@@ -2882,3 +2882,33 @@ describe('ImageResizer measures the room an image has each time, against its pan
     expect(img.style.height).toBe('457px');
   });
 });
+
+// A hover wraps the image in the resize frame. The frame was made at the end of the image's parent, then
+// moved before the image: two insertions in the editor's DOM, where one does.
+describe('ImageResizer puts the resize frame in place once (13.38)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('13.38.1 Hovering an image inserts its frame once, before the image\'s next sibling, holding the image', () => {
+    const { resizer } = makeResizer({ viewMode: 'source' });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    const embed = img.parentElement!;
+    const after = embed.createSpan({ cls: 'after-the-image' });
+    const observer = new MutationObserver(() => {});
+    observer.observe(container, { childList: true, subtree: true });
+
+    (resizer as any).handleImageHover({ target: img } as any);
+    const frameInsertions = observer.takeRecords().flatMap((record) => [...record.addedNodes]
+      .filter((node) => (node as HTMLElement).classList?.contains('image-resize-container'))
+      .map(() => (record.target as HTMLElement).className));
+    observer.disconnect();
+
+    const frame = (img as any).matchParent('.image-resize-container') as HTMLElement;
+    expect(frameInsertions).toEqual(['internal-embed image-embed']);
+    expect(frame.parentElement).toBe(embed);
+    expect(frame.nextElementSibling).toBe(after);
+    expect(frame.ownerDocument).toBe(img.ownerDocument);
+  });
+});
