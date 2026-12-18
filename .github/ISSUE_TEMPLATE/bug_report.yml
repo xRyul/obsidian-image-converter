@@ -7,6 +7,8 @@ body:
       value: |
         Use this form for something that doesn't work as it should. For an idea or a question, use [Discussions](https://github.com/xRyul/obsidian-image-converter/discussions) instead.
 
+        Please write in English, so that anyone reading it can follow and help. If English isn't your first language, a translator is fine, and you're welcome to add your own language underneath.
+
         On phones and tablets, Image Converter doesn't convert images as you paste or drop them, because Obsidian gives plugins no way to do that on mobile yet. You can still convert an image there: long-press it and choose **Convert/compress...**.
 
   - type: input
@@ -99,4 +101,6 @@ body:
       label: Before you send it
       options:
         - label: I searched the open issues and this hasn't been reported
+          required: true
+        - label: I wrote this in English (a translator is fine)
           required: true
