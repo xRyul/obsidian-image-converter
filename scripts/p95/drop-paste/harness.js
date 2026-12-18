@@ -19,6 +19,10 @@
 //             quality, not its link, and says conversion is off; Apply saves the image as it is
 //   off       "Toggle drop/paste" turns drop/paste off and says so; Obsidian then handles a paste
 //             itself ("Pasted image …"); the command turns it on again
+//   table     a link with a resize preset's size ("|80x…") pasted into a table cell gets "\|", in Source
+//             mode in a table, a callout's table and a quote's table, and in Live Preview with the cell open
+//             and with the cell left before a big image is saved; with no table it is left as it is. Each
+//             time the row keeps its two cells and Reading view shows the image in it, 80 px wide (#568)
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -169,10 +173,11 @@
 		attached.delete(w);
 	}
 
-	async function openNote(notePath) {
+	// In Live Preview, or with source true in Source mode
+	async function openNote(notePath, source = false) {
 		if (!app.vault.getAbstractFileByPath(notePath)) throw new Error(`No note ${notePath}`);
 		if (!leaf || !leaf.view?.containerEl?.isConnected) leaf = app.workspace.getLeaf("tab");
-		await leaf.setViewState({ type: "markdown", state: { file: notePath, mode: "source", source: false }, active: true });
+		await leaf.setViewState({ type: "markdown", state: { file: notePath, mode: "source", source }, active: true });
 		app.workspace.setActiveLeaf(leaf, { focus: true });
 		await waitFor(() => app.workspace.getActiveFile()?.path === notePath && leaf.view?.editor, 4000);
 		await wait(200);
@@ -430,6 +435,138 @@
 		});
 	}
 
+	// ---------- a link with a size, pasted into a table (#568)
+
+	// The table's last row is the one pasted into. The line after it is clicked to leave the cell.
+	const TABLE = "| 1 | 2 |\n| --- | --- |\n|  |  |\n|  |  |\n\nBelow the table.\n";
+	const RESIZE_PRESET = { name: "E2E width 80", resizeDimension: "width", width: 80, resizeScaleMode: "auto", respectEditorMaxWidth: false, maintainAspectRatio: true, resizeUnits: "pixels" };
+	const LINK_PRESETS = [
+		{ name: "E2E Markdown, relative", linkFormat: "markdown", pathFormat: "relative", prependCurrentDir: false, hideFolders: false },
+		{ name: "E2E wikilink, shortest", linkFormat: "wikilink", pathFormat: "shortest", prependCurrentDir: false, hideFolders: false },
+	];
+	// The link format, and the resize preset whose size goes after a "|" in the link
+	function useLinkAndSize(link) {
+		const s = plugin().settings;
+		const lf = s.linkFormatSettings;
+		lf.linkFormatPresets = [...lf.linkFormatPresets.filter((p) => !p.name.startsWith("E2E ")), ...LINK_PRESETS.map((p) => ({ ...p }))];
+		lf.selectedLinkFormatPreset = link;
+		const rs = s.nonDestructiveResizeSettings;
+		rs.resizePresets = [...rs.resizePresets.filter((p) => !p.name.startsWith("E2E ")), { ...RESIZE_PRESET }];
+		rs.selectedResizePreset = RESIZE_PRESET.name;
+	}
+	async function click(x, y) {
+		await cdp(mainWc, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none" });
+		await cdp(mainWc, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+		await cdp(mainWc, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+	}
+	const centreOf = (el) => {
+		const r = el.getBoundingClientRect();
+		return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+	};
+	async function clickBelowTable() {
+		const line = [...leaf.view.containerEl.querySelectorAll(".cm-line")].find((l) => l.textContent.includes("Below the table"));
+		if (!line) throw new Error('No line "Below the table." to click');
+		const r = line.getBoundingClientRect();
+		await click(Math.round(r.left + 40), Math.round(r.top + r.height / 2));
+	}
+	// A table row's cells, as Obsidian splits it: at each "|" no backslash escapes
+	function cellsOf(row) {
+		let text = row.replace(/^\s*(?:>\s*)*/, "").trim();
+		if (text.startsWith("|")) text = text.slice(1);
+		if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1);
+		const cells = [];
+		let from = 0;
+		for (let i = 0; i < text.length; i++) {
+			if (text[i] === "\\") i++;
+			else if (text[i] === "|") {
+				cells.push(text.slice(from, i).trim());
+				from = i + 1;
+			}
+		}
+		cells.push(text.slice(from).trim());
+		return cells;
+	}
+	// The image as Reading view shows it
+	async function inReadingView(notePath, name) {
+		await leaf.setViewState({ type: "markdown", state: { file: notePath, mode: "preview" }, active: true });
+		const img = await waitFor(() => leaf.view.getMode() === "preview" && [...leaf.view.previewMode.containerEl.querySelectorAll("img")].find((i) => decodeURIComponent(i.src).includes(name)), 4000);
+		return img ? { width: img.getAttribute("width"), inTable: Boolean(img.closest("table")) } : null;
+	}
+
+	// Pastes into the note: in Source mode at `at`, in Live Preview into the last row's second cell, which it
+	// clicks first. With leave, it clicks below the table straight after the paste, before the image is saved.
+	async function tableCase(ctx, { markdown, link, source, at, leave = false, inTable = true, png = OPTS.png }) {
+		await runCase(ctx, async () => {
+			plugin().settings.enableDropPasteConversion = true;
+			useLinkAndSize(link);
+			const notePath = ctx.what;
+			await app.vault.create(notePath, markdown);
+			await openNote(notePath, source);
+			const { editor } = leaf.view;
+			if (source) {
+				editor.focus();
+				editor.setCursor(at);
+			} else {
+				editor.setCursor({ line: editor.lastLine(), ch: 0 });
+				await wait(200);
+				const cell = leaf.view.containerEl.querySelectorAll(".cm-table-widget table tr")[2]?.querySelectorAll("td")[1];
+				if (!cell) throw new Error("No table cell to click in Live Preview");
+				await click(...centreOf(cell));
+				await wait(400);
+			}
+			clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
+			await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
+			const saves = watchSaves();
+			mainWc.paste();
+			if (leave) {
+				await wait(30);
+				await clickBelowTable();
+			}
+			await waitFor(() => saves.created.length || saves.notices().length, 15000);
+			// the link goes in after the file is written
+			await wait(900);
+			saves.stop();
+			// Live Preview writes an open cell back to the note when it closes
+			if (!source && !leave) {
+				await clickBelowTable();
+				await wait(500);
+			}
+			await leaf.view.save();
+			const saved = saves.created[0];
+			rec(ctx, "saved", saves.created.length === 1, savedAs({ created: saves.created, notices: saves.notices() }), "one image");
+			if (!saved) return;
+			const name = saved.split("/").pop();
+			const row = (await app.vault.read(app.vault.getAbstractFileByPath(notePath))).split("\n").find((l) => linked(l, saved)) || "";
+			if (inTable) {
+				rec(ctx, 'the size\'s "|" is escaped, once', /\\\|80x\d+/.test(row) && !/\\\\\|/.test(row), row || "no line links the image", 'the row, with "\\|80x…"');
+				const cells = cellsOf(row);
+				rec(ctx, "the row keeps its 2 cells", cells.length === 2, JSON.stringify(cells), "2 cells");
+			} else {
+				rec(ctx, "the link is left as it is", /[^\\]\|80x\d+/.test(row), row || "no line links the image", '"|80x…", with no backslash');
+			}
+			const shown = await inReadingView(notePath, name);
+			const want = { width: "80", inTable };
+			rec(ctx, `Reading view shows the image, 80 px wide${inTable ? ", in its cell" : ""}`, shown?.width === want.width && shown?.inTable === want.inTable, shown ? JSON.stringify(shown) : "no image", JSON.stringify(want));
+		});
+	}
+
+	async function tableSuite() {
+		const suite = "table";
+		const MD = LINK_PRESETS[0].name;
+		const WIKI = LINK_PRESETS[1].name;
+		const quoted = (prefix) => `${TABLE.split("\n\n")[0].split("\n").map((l) => `${prefix}${l}`).join("\n")}\n\nBelow the table.\n`;
+		// the last row's second cell, between its two spaces: "|  | ▮ |", after "> " in a quote
+		const cell = (line, quote = 0) => ({ line, ch: 5 + quote * 2 });
+		await tableCase({ suite, case: "Source mode, a table cell: a Markdown link's size is escaped", what: note("Table md") }, { markdown: TABLE, link: MD, source: true, at: cell(3) });
+		await tableCase({ suite, case: "Source mode, a table cell: a wikilink's size is escaped", what: note("Table wiki") }, { markdown: TABLE, link: WIKI, source: true, at: cell(3) });
+		await tableCase({ suite, case: "Source mode, a callout's table: escaped", what: note("Table callout") }, { markdown: `> [!note] A callout\n${quoted("> ")}`, link: WIKI, source: true, at: cell(4, 1) });
+		await tableCase({ suite, case: "Source mode, a quote's table, which Reading view draws: escaped", what: note("Table quote") }, { markdown: quoted("> "), link: MD, source: true, at: cell(3, 1) });
+		await tableCase({ suite, case: "Source mode, no table: the link is left as it is", what: note("Table none") }, { markdown: "A line with a | in it.\n\nA paragraph.\n\nBelow the table.\n", link: MD, source: true, at: { line: 2, ch: 12 }, inTable: false });
+		await tableCase({ suite, case: "Live Preview, the cell still open: escaped once, not twice", what: note("Table open cell") }, { markdown: TABLE, link: MD, source: false });
+		if (!OPTS.bigPng) OPTS.bigPng = await drawPng(6000, 4000, 30);
+		await tableCase({ suite, case: "Live Preview, the cell left before the image is saved: escaped", what: note("Table left cell") }, { markdown: TABLE, link: MD, source: false, leave: true, png: OPTS.bigPng });
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -468,7 +605,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, off: offSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, off: offSuite, table: tableSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
@@ -514,6 +651,7 @@
 			rec(general, "no uncaught errors", REPORT.errors.length === 0, REPORT.errors.length ? REPORT.errors.slice(0, 5) : "none", "none");
 			REPORT.durationMs = Date.now() - t0;
 			delete REPORT.options.png;
+			delete REPORT.options.bigPng;
 			await adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
 			// only now: the runner reads the report as soon as it sees this
 			H.status = REPORT.fatal ? `error ${REPORT.fatal.split("\n")[0]}` : "done";
