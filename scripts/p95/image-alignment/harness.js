@@ -178,7 +178,8 @@
 	const sideBySide = new Map();
 	let OPTS = {};
 	let leaf = null;
-	// A tab that stays open for the whole run, so closing the test tab never leaves Obsidian without a tab group
+	// A tab that stays open for the whole run, so closing the test tab never leaves Obsidian without a tab group.
+	// The run closes it at the end
 	let baseLeaf = null;
 	let port = 0;
 	let server = null;
@@ -421,12 +422,32 @@
 		if (baseLeaf && baseLeaf.parent) return;
 		await ensureFolder(DIR);
 		const start = await writeText(`${DIR}/Start.md`, "The image alignment checks open their notes in the tab next to this one.\n");
-		baseLeaf = app.workspace.getLeaf(false);
+		// A new tab beside the main window's last used one. getLeaf(false) would take over the active tab, which
+		// after a run stopped part way is that run's test tab, so each such run left one more Start tab open
+		const recent = app.workspace.getMostRecentLeaf(app.workspace.rootSplit);
+		if (recent) app.workspace.setActiveLeaf(recent, { focus: false });
+		baseLeaf = app.workspace.getLeaf(recent ? "tab" : false);
 		await baseLeaf.openFile(start);
 	}
 	function closeTestLeaf() {
 		if (leaf) leaf.detach();
 		leaf = null;
+	}
+	// Closes every tab showing a file of the run's folder, in any window: at the start, those a run stopped part
+	// way left open (reloading the window stops one); at the end, the Start tab and any the suites lost track of.
+	// Not the sidebars: Backlinks, Outgoing links and Outline keep the note they show in their state too
+	function closeRunTabs() {
+		const open = [];
+		const { leftSplit, rightSplit } = app.workspace;
+		app.workspace.iterateAllLeaves((lf) => {
+			const side = lf.getRoot();
+			if (side === leftSplit || side === rightSplit) return;
+			const file = lf.getViewState().state?.file;
+			if (typeof file === "string" && file.startsWith(`${DIR}/`)) open.push(lf);
+		});
+		for (const lf of open) lf.detach();
+		leaf = null;
+		baseLeaf = null;
 	}
 	async function newTestLeaf() {
 		await ensureBaseLeaf();
@@ -2758,6 +2779,7 @@
 		window.addEventListener("resize", onResize);
 		try {
 			if (!mgr()) throw new Error("Image Converter is not running, or its image alignment is off");
+			closeRunTabs();
 			if (OPTS.window) win.setContentSize(OPTS.window[0], OPTS.window[1]);
 			sizeForRun = OPTS.window || win.getContentSize();
 			if (OPTS.collapseSidebars) {
@@ -2819,7 +2841,7 @@
 			debuggerAttached = false;
 			closeSplit();
 			closePopout();
-			closeTestLeaf();
+			closeRunTabs();
 			if (server) server.close();
 			server = null;
 			try {
