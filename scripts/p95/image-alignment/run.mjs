@@ -46,11 +46,6 @@ const KNOWN = [
 		match: /^(layout · Shimmering Focus · reading · \w+ · hover keeps layout \(resizing in Reading view on\)|mouse · Shimmering Focus · reading · y2 · right-click opens the plugin menu)$/,
 	},
 	{
-		issue: "Live Preview",
-		reason: "a list item holding nothing but a wrapped <img> tag draws its bullet in the image's gap (the line's negative text-indent pulls it back over the float), and right-clicks after the first open the editor's menu (Add link, Add external link), not the plugin's",
-		match: /^(layout|captions) · [^·]+ · lp · y2 · own line clear of image$|^mouse · [^·]+ · lp · y2 · right-click opens the plugin menu$/,
-	},
-	{
 		issue: "theme",
 		reason: "ITS Theme, in some runs (it depends on the theme before it, so a run where it passes does not mean it is fixed): Obsidian first measures a list line's indent narrower than ITS Theme's bullet (14px for 19px), and measures it again when the image is hovered, so the line and its image move. It did so before the indented-line fix too",
 		match: /^layout · ITS Theme · lp · l1 · hover keeps layout$/,

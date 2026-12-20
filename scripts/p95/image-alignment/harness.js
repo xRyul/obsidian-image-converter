@@ -147,11 +147,14 @@
 		// A tall image wrapped on one side, then an HTML <img> tag with a data: URL wrapped on the other, in a list item
 		// or quote beside it. In Reading view the tag goes below the tall image (clear: both), as an embed does. With
 		// resizing in Reading view on, hovering it put it in the resizer's frame, which cleared its own side only, so
-		// it jumped up beside the tall image, out from under the mouse, and back
+		// it jumped up beside the tall image, out from under the mouse, and back. In Live Preview the tag stays at its
+		// line, beside the tall image: placed below it, it ended up paragraphs further down, its bullet left empty.
+		// There the list and quote rules left the tag's span out: y2's list item drew its bullet in the image's gap
+		// (the line's negative text-indent pulled it back over the float), right-clicks after the first opened the
+		// editor's menu, and hovering y2 made Obsidian measure the line's indent again, with the image and its gap in
+		// it, so the image moved right by that much, 232px in the Default theme. The frame took the span's place, which
+		// left the span inline, and in a full run in Minimal z2's line moved down a line
 		{ key: "y1", ctx: "floatAboveList", group: "y", link: "wiki", align: "right", wrap: true, width: 150, text: null, what: "tall image above a list, right, wrap" },
-		// In Live Preview, a list item holding nothing but a wrapped image draws its bullet in the image's gap (the line's
-		// negative text-indent pulls it back over the float), and right-clicks after the first open the editor's menu:
-		// see run.mjs's known failures
 		{ key: "y2", ctx: "floatAboveList", group: "y", link: "data", align: "left", wrap: true, width: 200, text: null, what: "HTML <img> tag with a data: URL in a list item beside it, left, wrap" },
 		{ key: "z1", ctx: "floatAboveQuote", group: "z", link: "wiki", align: "left", wrap: true, width: 150, text: null, what: "tall image above a quote, left, wrap" },
 		{ key: "z2", ctx: "floatAboveQuote", group: "z", link: "data", align: "right", wrap: true, width: 200, text: null, what: "HTML <img> tag with a data: URL in the quote beside it, right, wrap" },
@@ -1078,14 +1081,21 @@
 							if (partner && !partnerImg) rec(ctx, `${partner} drawn next to it`, false, "not drawn", "drawn");
 							else if (c.key === "s2") rec(ctx, "stacked under the first", rect(img).top >= rect(partnerImg).bottom - 1, `${R1(rect(img).top - rect(partnerImg).bottom)}px`, ">= 0px");
 							else if (partner === "y1" || partner === "z1") {
-								// Reading view's list and quote rule (clear: both). Live Preview has none: the tag stays on its line
+								const gap = `${R1(rect(img).top - rect(partnerImg).bottom)}px`;
 								if (mode === "reading") {
-									const gap = `${R1(rect(img).top - rect(partnerImg).bottom)}px`;
-									// A theme can make the list or quote a block of its own (ITS Theme: display: flow-root). It then sits
-									// beside the image above, and the image in it with it, hovered or not: nothing for clear to do
+									// Reading view's list and quote rule (clear: both). A theme can make the list or quote a block of its
+									// own (ITS Theme: display: flow-root). It then sits beside the image above, and the image in it with
+									// it, hovered or not: nothing for clear to do
 									const block = ownBlockAround(img);
 									if (block) rec(ctx, "below the image wrapped on the other side", null, gap, `beside it: the theme makes the ${block.tagName.toLowerCase()} a block of its own (display: ${getComputedStyle(block).display}, overflow: ${getComputedStyle(block).overflow})`);
 									else rec(ctx, "below the image wrapped on the other side", rect(img).top >= rect(partnerImg).bottom - 1, gap, ">= 0px");
+								} else {
+									// Live Preview keeps the tag at its line, beside the tall image. Placed below it (clear: both, as an
+									// embed is), it ended up paragraphs further down, beside other text, its bullet left empty
+									const a = rect(img);
+									const b = rect(partnerImg);
+									const beside = a.top < b.bottom - 1 && (a.right <= b.left + 1 || a.left >= b.right - 1);
+									rec(ctx, "beside the image wrapped on the other side", beside, beside ? "beside it" : `${gap} from its bottom`, "beside it");
 								}
 							} else if (partnerImg) {
 								const same = Math.abs(rect(img).top - rect(partnerImg).top) <= 2;
