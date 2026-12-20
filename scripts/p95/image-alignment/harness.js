@@ -313,8 +313,13 @@
 			group.forEach((g) => done.add(g.key));
 			// the heading must not start with a case's text, or it is taken for the text next to the image
 			out.push(`## Case ${c.group ? group.map((g) => g.key).join(" and ") : c.key}, ${c.group ? group.map((g) => g.what).join(" / ") : c.what}`, "");
-			if (c.ctx === "para") out.push(caseLink(c), `${c.text}${LOREM}`);
-			else if (c.ctx === "inline") out.push(`${caseLink(c)}${c.text}${LOREM}`);
+			// A wrapped image's text runs on in a second paragraph, so the image, with its caption and gap, ends above
+			// the next case in every theme. With one, the text beside x1 (no line break before it, as w1 has) and beside
+			// a captioned image ended first: Default's headings have a 40px top margin, which hid that, and ITS Theme's
+			// 10px. In Live Preview Obsidian gives headings clear: left, which hid it for k1 and k3, on the left, not k5
+			const runsOn = c.wrap ? ["", LOREM] : [];
+			if (c.ctx === "para") out.push(caseLink(c), `${c.text}${LOREM}`, ...runsOn);
+			else if (c.ctx === "inline") out.push(`${caseLink(c)}${c.text}${LOREM}`, ...runsOn);
 			else if (c.ctx === "htmlBlock") out.push(caseLink(c), "", `${c.text}${LOREM}`);
 			else if (c.ctx === "listItem") out.push(`- ${c.key}a: a list item with an image ${caseLink(c)}`, `- ${c.text}${LOREM}`, "- another item");
 			else if (c.ctx === "afterList") out.push(caseLink(c), `- ${c.text}${LOREM}`, "- a second item", "\t- a nested item with some more words in it");
@@ -1204,19 +1209,48 @@
 	function openMenus() {
 		return [...document.querySelectorAll(".menu")].filter((m) => m.isConnected);
 	}
+	// The page behaves as if Obsidian's window had the focus, whichever window has it, while `fn` runs. Obsidian
+	// draws a highlight's colour dot only in a focused editor, which it is not while another app's window has the
+	// focus, and Windows does not let a window take the focus from another app (window.focus() only flashes it in
+	// the taskbar). In a full run Tiniri's dot was once not drawn. Without the DevTools protocol, the window must
+	// have the focus
+	async function withPageFocused(fn) {
+		let emulated = false;
+		try {
+			await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+			emulated = true;
+		} catch (error) {
+			// not available, as with DevTools open
+		}
+		try {
+			return await fn();
+		} finally {
+			if (emulated) await cdp("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+		}
+	}
+	// An element, as a check reports it: its tag and classes
+	const describeEl = (el) => (el ? `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}` : "nothing");
+	// A right-click: "plugin menu", or what opened instead and what the pointer was on as it pressed, so a failure
+	// says whether the click missed the image or the menu was slow
+	const MENU_WAIT_MS = 600;
 	async function rightClick(x, y) {
 		await mouseMove(x, y);
 		await sleep(120);
+		const under = describeEl(document.elementFromPoint(x, y));
 		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
 		await sleep(40);
 		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", buttons: 0, clickCount: 1 });
-		const menu = await waitFor(() => openMenus().pop(), 600, 30);
+		const asked = performance.now();
+		let menu = await waitFor(() => openMenus().pop(), MENU_WAIT_MS, 30);
+		// Not in time: wait a little longer, only to tell a slow menu from none
+		const late = !menu && (menu = await waitFor(() => openMenus().pop(), 1500, 30)) ? Math.round(performance.now() - asked) : 0;
 		const titles = menu ? [...menu.querySelectorAll(".menu-item-title")].map((t) => t.textContent) : [];
 		await pressKey("Escape", "Escape", 27);
 		await sleep(80);
 		openMenus().forEach((m) => m.remove());
-		if (titles.includes("Align image")) return "plugin menu";
-		return titles.length ? `other menu (${titles.slice(0, 2).join(", ")})` : "no menu";
+		if (titles.includes("Align image") && !late) return "plugin menu";
+		const what = titles.includes("Align image") ? "plugin menu" : titles.length ? `other menu (${titles.slice(0, 2).join(", ")})` : "no menu";
+		return `${what}${late ? ` after ${late}ms` : ""}, pointer on ${under}`;
 	}
 	async function realHover(mode, key) {
 		await mouseMove(2, 2);
@@ -2283,11 +2317,17 @@
 		}
 		await settle(mode);
 		if (mode === "lp") await waitFor(dot, 1000);
-		return iconFacts(mode);
+		const facts = iconFacts(mode);
+		// Why no dot is drawn, for the report: Obsidian draws it only in a focused editor with the cursor in the highlight
+		if (mode === "lp" && !dot()) {
+			const { editor } = leaf.view;
+			facts.noDot = `no dot: window focused ${document.hasFocus()}, editor focused ${editor.hasFocus()}, cursor on line ${editor.getCursor().line + 1}`;
+		}
+		return facts;
 	}
 
 	function recIconChecks(ctx, base, now) {
-		rec(ctx, "icons drawn", now.length > 0 && now.length === base.length, iconCounts(now), iconCounts(base));
+		rec(ctx, "icons drawn", now.length > 0 && now.length === base.length, `${iconCounts(now)}${now.noDot ? ` (${now.noDot})` : ""}`, iconCounts(base));
 		if (now.length === 0 || now.length !== base.length) return;
 		const aligned = now.filter((f) => f.classes.length).map((f) => `${f.where}: ${f.classes.join(" ")}`);
 		rec(ctx, "icons get no alignment", aligned.length === 0, aligned.length ? aligned : "none", "none");
@@ -2467,19 +2507,22 @@
 		const defaultBefore = plugin().settings.imageAlignmentDefaultAlignment;
 		try {
 			await enableIconsPlugin();
-			for (const theme of themes) {
-				const themeStarted = performance.now();
-				setStatus(`icons · ${themeLabel(theme)}`);
-				await setTheme(theme);
-				for (const mode of views()) {
-					try {
-						await iconsInView(theme, mode);
-					} catch (error) {
-						rec({ suite: "icons", theme: themeLabel(theme), mode, case: "setup" }, "runs without an error", false, String(error?.message || error), "no error");
+			// The highlight's dot is drawn only in a focused editor
+			await withPageFocused(async () => {
+				for (const theme of themes) {
+					const themeStarted = performance.now();
+					setStatus(`icons · ${themeLabel(theme)}`);
+					await setTheme(theme);
+					for (const mode of views()) {
+						try {
+							await iconsInView(theme, mode);
+						} catch (error) {
+							rec({ suite: "icons", theme: themeLabel(theme), mode, case: "setup" }, "runs without an error", false, String(error?.message || error), "no error");
+						}
 					}
+					timeSpent("icons", theme, themeStarted);
 				}
-				timeSpent("icons", theme, themeStarted);
-			}
+			});
 			try {
 				await iconsPerf();
 			} catch (error) {

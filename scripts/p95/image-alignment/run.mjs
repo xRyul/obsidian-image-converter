@@ -42,11 +42,6 @@ const KNOWN = [
 	},
 	{
 		issue: "theme",
-		reason: "Shimmering Focus caps images at half their container's width (max-width: 50%). With resizing in Reading view on, a hovered <img> tag with a data: URL is in the resizer's frame, as wide as the image, so it shrinks to half; and right-clicked near its far corner, it shrinks away from the mouse and opens no menu. It did so before the list and quote fix too",
-		match: /^(layout · Shimmering Focus · reading · \w+ · hover keeps layout \(resizing in Reading view on\)|mouse · Shimmering Focus · reading · y2 · right-click opens the plugin menu)$/,
-	},
-	{
-		issue: "theme",
 		reason: "ITS Theme, in some runs (it depends on the theme before it, so a run where it passes does not mean it is fixed): Obsidian first measures a list line's indent narrower than ITS Theme's bullet (14px for 19px), and measures it again when the image is hovered, so the line and its image move. It did so before the indented-line fix too",
 		match: /^layout · ITS Theme · lp · l1 · hover keeps layout$/,
 	},
