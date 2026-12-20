@@ -1084,6 +1084,38 @@ export class ImageResizer extends Component {
     }
 
     /**
+     * The image's max-width when it is a share of its line, such as Shimmering Focus's 50%. In the frame,
+     * a share is of the frame, which is only as wide as the image, so a hovered 200px image whose limit
+     * was half its line shrank to 100px, and a drag drew it at half the width dragged. The frame is
+     * placed in the image's line, so the same share of it there is the limit the image had. Null for
+     * 100%, which comes to the frame's width, as wide as the image, and for a length or none.
+     */
+    private static shareOfLineMaxWidth(image: HTMLImageElement): string | null {
+        if (typeof image.computedStyleMap !== "function") return null;
+        const maxWidth = image.computedStyleMap().get("max-width")?.toString() ?? "";
+        return maxWidth.includes("%") && maxWidth !== "100%" ? maxWidth : null;
+    }
+
+    /**
+     * The image's margins, in pixels, by side. A side whose margin is auto is left out: the frame's
+     * classes place a block by its auto margins (themePlacement).
+     */
+    private static marginsOf(image: HTMLImageElement): Partial<Record<"marginTop" | "marginRight" | "marginBottom" | "marginLeft", number>> {
+        const view = image.ownerDocument.defaultView;
+        if (!view) return {};
+        const computed = view.getComputedStyle(image);
+        const written = typeof image.computedStyleMap === "function" ? image.computedStyleMap() : null;
+        const sides = { marginTop: "margin-top", marginRight: "margin-right", marginBottom: "margin-bottom", marginLeft: "margin-left" } as const;
+        const margins: Partial<Record<keyof typeof sides, number>> = {};
+        for (const [side, property] of Object.entries(sides) as [keyof typeof sides, string][]) {
+            if (written?.get(property)?.toString() === "auto") continue;
+            const pixels = parseFloat(computed.getPropertyValue(property));
+            if (Number.isFinite(pixels)) margins[side] = pixels;
+        }
+        return margins;
+    }
+
+    /**
      * Creates resize handles for internal images and attaches them to the image.
      *
      * @param image - The HTMLImageElement for which to create handles.
@@ -1096,6 +1128,8 @@ export class ImageResizer extends Component {
         if (!parent) return;
         // Read before the frame is added: the theme's rules for the image can change once it has a sibling
         const placement = ImageResizer.themePlacement(image);
+        const maxWidth = ImageResizer.shareOfLineMaxWidth(image);
+        const marginsBefore = placement ? ImageResizer.marginsOf(image) : null;
         // Made with no parent and put in its place once, below, which moves it into a popout window's
         // document too. parent.createDiv() appended it to the parent first, so each hover inserted it twice
         const container = createDiv({ cls: "image-resize-container" });
@@ -1105,6 +1139,11 @@ export class ImageResizer extends Component {
             container.toggleClass("image-resize-container-auto-right", placement.autoRight);
         } else if (placement?.verticalAlign && placement.verticalAlign !== "bottom") {
             container.setCssStyles({ verticalAlign: placement.verticalAlign });
+        }
+        // The frame takes the share of the line the image could have, and the image fills the frame (styles.css)
+        if (maxWidth) {
+            container.addClass("image-resize-container-max-width");
+            container.setCssProps({ "--image-converter-frame-max-width": maxWidth });
         }
 
         // Check for and apply existing alignment classes
@@ -1124,6 +1163,20 @@ export class ImageResizer extends Component {
 
         parent.insertBefore(container, image);
         container.appendChild(image);
+
+        // The margins the image had are the frame's now. A theme's rule can give the image a margin only
+        // where it is, as Baseline and Cupertino give the first thing under a heading one, which the image
+        // in the frame no longer is, so it lost its margin and moved up 20px. A margin it keeps in the
+        // frame stays its own, and is not doubled. The frame's own margins are set too, so a rule for the
+        // frame cannot move it either.
+        if (marginsBefore) {
+            const marginsInFrame = ImageResizer.marginsOf(image);
+            const frameMargins: Partial<Record<keyof typeof marginsBefore, string>> = {};
+            for (const [side, before] of Object.entries(marginsBefore) as [keyof typeof marginsBefore, number][]) {
+                frameMargins[side] = `${before - (marginsInFrame[side] ?? 0)}px`;
+            }
+            container.setCssStyles(frameMargins);
+        }
 
         const handleTypes = ["nw", "ne", "sw", "se", "n", "s", "e", "w"];
         this.handles = handleTypes.map((type) => {

@@ -2900,6 +2900,20 @@ button.image-converter-encoder-detected:hover,
 	margin-right: auto;
 }
 
+/* Around an image whose max-width is a share of its line, such as Shimmering Focus's 50%: the frame
+   takes that share, of the same line (ImageResizer.shareOfLineMaxWidth), and the image fills the frame.
+   In the frame the share was of the frame, only as wide as the image, so a hovered image shrank to
+   half. Not while the image is pressed: a theme's press-to-zoom lifts its limit then (Shimmering Focus's
+   is on img:not(:active)), and the image grows in the frame as it did. The image's rule is (0,8,1), over
+   a theme's limit on images (Shimmering Focus 0,4,2) */
+.image-resize-container.image-resize-container-max-width:not(:has(> img:active)) {
+	max-width: var(--image-converter-frame-max-width);
+}
+
+.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) .image-resize-container.image-resize-container-max-width > img:not(:active) {
+	max-width: 100%;
+}
+
 .image-resize-container::before {
 	content: "";
 	position: absolute;

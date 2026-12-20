@@ -2741,6 +2741,104 @@ describe('ImageResizer frame takes the place the theme gives an unaligned image 
     expect((img as any).matchParent('.image-resize-container')).toBeNull();
     expect(img.className).not.toMatch(/image-resize-container/);
   });
+
+  /** The image's margins in pixels, as getComputedStyle() gives them, in the frame and where it was */
+  function marginsBy(img: HTMLImageElement, where: { outside: Record<string, string>; inFrame: Record<string, string> }) {
+    const real = window.getComputedStyle.bind(window);
+    return vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) => {
+      if (el !== img) return real(el, pseudo);
+      const values = img.parentElement?.classList.contains('image-resize-container') ? where.inFrame : where.outside;
+      return { getPropertyValue: (property: string) => values[property] ?? '0px' } as CSSStyleDeclaration;
+    });
+  }
+
+  it('13.33.7 A margin the image has only where it is (Baseline\'s first block under a heading) goes to the frame', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'inline', float: 'none', 'vertical-align': 'baseline' });
+    const spy = marginsBy(img, { outside: { 'margin-top': '20px' }, inFrame: { 'margin-top': '0px' } });
+
+    const frame = hoverFrame(img);
+    spy.mockRestore();
+
+    expect(frame.style.marginTop).toBe('20px');
+    expect(frame.style.marginBottom).toBe('0px');
+  });
+
+  it('13.33.8 A margin the image keeps in the frame stays its own, and the frame gets none of it', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'inline', float: 'none', 'vertical-align': 'baseline' });
+    const spy = marginsBy(img, { outside: { 'margin-top': '12px' }, inFrame: { 'margin-top': '12px' } });
+
+    const frame = hoverFrame(img);
+    spy.mockRestore();
+
+    expect(frame.style.marginTop).toBe('0px');
+  });
+
+  it('13.33.9 A block\'s auto margins are left to the frame\'s classes', () => {
+    const { img } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'none', 'margin-left': 'auto', 'margin-right': 'auto' });
+    const spy = marginsBy(img, { outside: { 'margin-left': '250px', 'margin-right': '250px' }, inFrame: {} });
+
+    const frame = hoverFrame(img);
+    spy.mockRestore();
+
+    expect(frame.style.marginLeft).toBe('');
+    expect(frame.style.marginRight).toBe('');
+    expect(frame.classList.contains('image-resize-container-auto-left')).toBe(true);
+  });
+
+  it('13.33.10 An aligned image\'s frame is placed by the alignment\'s rules, not given margins', () => {
+    const { img, embed } = setupViewWithImage();
+    setComputed(img, { display: 'block', float: 'none', 'margin-left': '0px', 'margin-right': '0px' });
+    embed.classList.add('image-converter-aligned', 'image-position-left', 'image-wrap');
+    const spy = marginsBy(img, { outside: { 'margin-top': '20px' }, inFrame: {} });
+
+    const frame = hoverFrame(img);
+    spy.mockRestore();
+
+    expect(frame.style.marginTop).toBe('');
+  });
+});
+
+// Shimmering Focus caps images at half their line (max-width: 50%). In the frame the share was of the frame,
+// only as wide as the image, so a hovered 200px image shrank to 100px. The frame takes the share, of the line.
+describe('ImageResizer frame takes an image\'s max-width that is a share of its line (13.38)', () => {
+  let resizer: ImageResizer;
+
+  beforeEach(() => {
+    ({ resizer } = makeResizer({ viewMode: 'source', overrides: { isScrollResizeEnabled: false } }));
+  });
+
+  function hoverWithMaxWidth(maxWidth: string, aligned = false): HTMLElement {
+    const { img, embed } = setupViewWithImage();
+    (img as any).computedStyleMap = () => ({ get: (property: string) => (property === 'max-width' ? { toString: () => maxWidth } : undefined) });
+    if (aligned) embed.classList.add('image-converter-aligned', 'image-position-center', 'image-no-wrap');
+    (resizer as any).handleImageHover({ target: img } as any);
+    return (img as any).matchParent('.image-resize-container') as HTMLElement;
+  }
+
+  it('13.38.1 A share of the line goes to the frame', () => {
+    const frame = hoverWithMaxWidth('50%');
+    expect(frame.classList.contains('image-resize-container-max-width')).toBe(true);
+    expect(frame.style.getPropertyValue('--image-converter-frame-max-width')).toBe('50%');
+  });
+
+  it('13.38.2 A share in a calc() goes as written', () => {
+    const frame = hoverWithMaxWidth('calc(50% - 10px)');
+    expect(frame.style.getPropertyValue('--image-converter-frame-max-width')).toBe('calc(50% - 10px)');
+  });
+
+  it('13.38.3 An aligned image\'s share goes to its frame too', () => {
+    const frame = hoverWithMaxWidth('50%', true);
+    expect(frame.classList.contains('image-resize-container-max-width')).toBe(true);
+  });
+
+  it.each(['100%', 'none', '300px'])('13.38.4 max-width: %s is left as it is', (maxWidth) => {
+    const frame = hoverWithMaxWidth(maxWidth);
+    expect(frame.classList.contains('image-resize-container-max-width')).toBe(false);
+    expect(frame.style.getPropertyValue('--image-converter-frame-max-width')).toBe('');
+  });
 });
 
 // The widest a resize can make an image is the room the CSS gives it, measured each time against the pane
