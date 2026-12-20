@@ -32,12 +32,55 @@ describe('image alignment and caption styles', () => {
 
 describe('list, quote and indented lines beside a left-wrapped image (Live Preview)', () => {
   // The rules that lay such a line out as its own block, with width auto
-  const blockRules = () => [...withoutComments(pluginStyles).matchAll(/([^{}]*\.cm-content:has\(> \.cm-line > \.image-embed\.image-wrap\.image-position-left\)[^{}]*)\{([^}]*)\}/g)]
+  const blockRules = () => [...withoutComments(pluginStyles).matchAll(/([^{}]*\.cm-content:has\(> \.cm-line > \.image-embed\.image-wrap\.image-position-left,[^{}]*)\{([^}]*)\}/g)]
     .filter(([, , body]) => /display:\s*flow-root/.test(body));
 
   it('are laid out as their own block, so a bullet starts after the image', () => {
     expect(blockRules()).toHaveLength(2);
     blockRules().forEach(([, , body]) => expect(body).toMatch(/width:\s*auto/));
+  });
+
+  // Live Preview draws an HTML <img> tag alone in a span.cm-html-embed, and while it is hovered, the image is in
+  // the resizer's frame, the span's only child. Left out, a list line holding nothing but a wrapped tag drew its
+  // bullet in the image's gap, and once hovering the image made Obsidian measure the line again, its indent took
+  // the image's width, and the image moved right by that much
+  describe('take an HTML <img> tag alone in its span for a wrapped image, framed by the resizer or not', () => {
+    const tag = (side: string) => [
+      `> .cm-html-embed > img.image-converter-aligned.image-wrap${side}:only-child`,
+      `> .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap${side}`,
+    ];
+    // The selector of the one list line rule that sets this
+    const selectorSetting = (property: RegExp) => {
+      const rules = [...withoutComments(pluginStyles).matchAll(/([^{}]*)\{([^}]*)\}/g)]
+        .filter(([, selector, body]) => selector.includes('.HyperMD-list-line') && property.test(body));
+      expect(rules).toHaveLength(1);
+      return rules[0][1];
+    };
+
+    it('beside it, as the note holds one wrapped on the left', () => {
+      expect(blockRules()).toHaveLength(2);
+      blockRules().forEach(([selector]) => tag('.image-position-left').forEach((part) => expect(selector).toContain(`> .cm-line ${part}`)));
+    });
+
+    it('in the line, which is its own block only while Obsidian measures it', () => {
+      expect(blockRules()).toHaveLength(2);
+      blockRules().forEach(([selector]) => tag('').forEach((part) => expect(selector).toContain(part)));
+    });
+
+    it('one line down, with that line left free for the marker', () => {
+      const left = '.image-position-left';
+      tag(left).forEach((part) => expect(selectorSetting(/--image-converter-line-height:/)).toContain(part));
+      expect(selectorSetting(/shape-outside:/)).toContain(`> .cm-html-embed:has(${tag(left).join(', ').replaceAll('> .cm-html-embed ', '')})`);
+    });
+
+    // Placed below a tall image wrapped on the other side, the tag ended up paragraphs further down, beside other
+    // text, its bullet left empty. It stays at its line, beside that image, as a word processor keeps an image
+    // with its paragraph. An embed is still placed below
+    it('but leave it beside a wrapped image on the other side, at its line', () => {
+      const clearSelector = selectorSetting(/clear:\s*both/);
+      expect(clearSelector).toContain('> .image-embed.image-wrap:is(.image-position-left, .image-position-right)');
+      expect(clearSelector).not.toContain('.cm-html-embed');
+    });
   });
 
   // Width auto took away Minimal's line width, and with it the readable column: its auto margins came to 0
