@@ -32,6 +32,7 @@ import { migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migr
 import { loadOsAndPath } from "./utils/nodeModules";
 import { isInMarkdownTable } from "./utils/markdownTables";
 import { escapeUnescapedPipes } from "./utils/markdownPipes";
+import { forgetSavedImageAddresses } from "./utils/refreshImageInView";
 
 // Settings tab and all DEFAULTS
 import {
@@ -158,6 +159,9 @@ export default class ImageConverterPlugin extends Plugin {
         await loadOsAndPath();
         await this.loadSettings();
         this.updateBodyStateClasses();
+        // On the mobile apps, the first image a dialog saves over gives Obsidian's addresses of saved images a
+        // "?" part (#384). Take that away when the plugin unloads.
+        this.register(() => forgetSavedImageAddresses(this.app));
         this.addSettingTab(new ImageConverterSettingTab(this.app, this));
 
         // Initialize core components immediately

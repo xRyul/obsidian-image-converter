@@ -207,9 +207,6 @@ export class ImageAlignment extends Component {
         const src = img.getAttribute('src');
         if (!src) return;
 
-        // Use getRelativePath to normalize the src before saving
-        const relativeSrc = this.imageAlignmentManager.getRelativePath(src);
-
         // --- Apply Visual Changes to IMG ---
         img.removeClass('image-position-left');
         img.removeClass('image-position-center');
@@ -247,17 +244,16 @@ export class ImageAlignment extends Component {
             // so 'none' entries persist until the image is removed from the note or vault.
             this.plugin.ImageAlignmentManager!.saveImageAlignmentToCache(
                 activeFile.path,
-                relativeSrc,
+                src,
                 'none',
                 img.style.width,
                 img.style.height,
                 false
             ).catch(err => console.error('Failed to save alignment:', err));
         } else {
-            // Use the hash for saving
             this.plugin.ImageAlignmentManager!.saveImageAlignmentToCache(
                 activeFile.path,
-                relativeSrc,  // Use normalized src
+                src,
                 options.align,
                 img.style.width,
                 img.style.height,

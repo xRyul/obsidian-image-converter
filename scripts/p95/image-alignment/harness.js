@@ -10,8 +10,10 @@
 //   captions     the same with captions on, plus where captions sit
 //   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
 //   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
-//                restarting the plugin, renaming and moving notes and images, and whether links
-//                with brackets in their path or in <…> (#565), HTML <img> tags and data: URLs keep it
+//                restarting the plugin, renaming and moving notes and images, also with the note
+//                open, whether links with brackets in their path or in <…> (#565), HTML <img> tags
+//                and data: URLs keep it, alignments with the mobile apps' addresses (simulated), and
+//                images whose path another image's ends with, or whose name on disk is not their vault path's
 //   windows      a note in a popout window, the same note in two windows, another note beside it
 //                with the same image, and turning the plugin off with a popout window open
 //   icons        icons other plugins put in a note's text (emoji, favicons) and a highlight's colour dot
@@ -266,6 +268,21 @@
 		if (server) return;
 		const http = require("http");
 		server = http.createServer((req, res) => {
+			// A vault file at the address the mobile apps give it (phoneAddresses)
+			if ((req.url || "").startsWith(PHONE_ROOT())) {
+				const path = req.url.slice(PHONE_ROOT().length).split("?")[0].split("/").map(decodedOr).join("/");
+				app.vault.adapter.readBinary(path).then(
+					(data) => {
+						res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+						res.end(Buffer.from(data));
+					},
+					() => {
+						res.writeHead(404);
+						res.end();
+					}
+				);
+				return;
+			}
 			// A key may hold brackets and spaces: /pu%20(3).png serves "pu (3)"
 			const match = /^\/([^/?]+)\.png/.exec(decodedOr(req.url || ""));
 			const data = match && webImages[match[1]];
@@ -547,6 +564,8 @@
 		}
 		return still;
 	}
+	// A name on disk as Obsidian writes it in a vault path (namesOnDisk)
+	const tidied = (name) => name.replace(/[\u00A0\u202F]/g, " ").normalize("NFC");
 	// A key may hold brackets and spaces, as "pq (1)" does
 	const keyRe = (key) => new RegExp(`/${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.png(\\?|$)`);
 	const findImg = (mode, key, lf = leaf) => {
@@ -554,12 +573,12 @@
 		if (!r) return null;
 		const re = keyRe(key);
 		const alt = `case ${key}`;
-		return [...r.querySelectorAll("img")].find((img) => img.isConnected && (img.getAttribute("alt") === alt || (!img.getAttribute("src")?.startsWith("data:") && re.test(decodeURIComponent(img.getAttribute("src") || ""))))) || null;
+		return [...r.querySelectorAll("img")].find((img) => img.isConnected && (img.getAttribute("alt") === alt || (!img.getAttribute("src")?.startsWith("data:") && re.test(tidied(decodeURIComponent(img.getAttribute("src") || "")))))) || null;
 	};
 	const noteLines = async (path) => (await app.vault.adapter.read(path)).split("\n");
-	// A link may encode the key's spaces, as ![](img/pq%20(1).png) does
-	// or give it as the alt text, as an <img> tag's alt="case pk" or a Markdown link's ![case pk|200]
-	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || l.includes(`alt="case ${key}"`) || l.includes(`![case ${key}|`) || decodedOr(l).includes(`/${key}.png`));
+	// A link may encode the key's spaces, as ![](img/pq%20(1).png) does, give the image by name, as ![[rn.png|200]]
+	// does, or give it as the alt text, as an <img> tag's alt="case pk" or a Markdown link's ![case pk|200]
+	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || l.includes(`[[${key}.png`) || l.includes(`alt="case ${key}"`) || l.includes(`![case ${key}|`) || decodedOr(l).includes(`/${key}.png`));
 	async function scrollToLine(mode, line) {
 		const view = leaf.view;
 		if (mode === "reading") view.previewMode.applyScroll(Math.max(0, line - 1));
@@ -674,7 +693,7 @@
 		const embed = img.closest(".image-embed");
 		return [...new Set([...(embed ? embed.classList : []), ...img.classList])].filter((x) => /^image-position|^image-wrap|^image-no-wrap/.test(x)).sort().join(" ") || "none";
 	};
-	const wantState = (p) => [`image-position-${p.align}`, p.wrap ? "image-wrap" : "image-no-wrap"].sort().join(" ");
+	const wantState = (p) => (p.align === "none" ? "none" : [`image-position-${p.align}`, p.wrap ? "image-wrap" : "image-no-wrap"].sort().join(" "));
 	// A check that measures around the floated box, for a wrapped image with none: reported as not run, so the
 	// check does not drop out of the report unseen. The "floated" check fails then
 	const NOT_FLOATED = "not run: nothing is floated";
@@ -1632,6 +1651,9 @@
 			await sleep(700);
 		}
 
+		setStatus("persistence · rename with the note open");
+		await renameWithNoteOpen();
+
 		setStatus("persistence · rename the note");
 		{
 			closeTestLeaf();
@@ -1683,6 +1705,12 @@
 		await bracketLinks();
 		setStatus("persistence · <img> tags and data: URLs");
 		await htmlTagsAndDataUrls();
+		setStatus("persistence · one image's path ending with another's");
+		await overlappingPaths();
+		setStatus("persistence · names on disk");
+		await namesOnDisk();
+		setStatus("persistence · the mobile apps' addresses");
+		await phoneAddresses();
 		closeTestLeaf();
 	}
 
@@ -1794,6 +1822,252 @@
 		await sleep(800);
 	}
 	const srcOfPath = (path) => app.vault.getResourcePath(app.vault.getAbstractFileByPath(path));
+
+	// Renaming an image, or moving a note to another folder, with the note open. Obsidian rewrites the links to a
+	// renamed file after the vault's rename event. The plugin checked the open note's links against its saved
+	// alignments then, while the note's text still named the old path, and deleted the alignment it had just moved
+	// to the image's new name, or to the moved note's path. The steps above close the note first, or leave it
+	// open with its image linked by a path Obsidian finds again, so they missed it.
+	const R_NOTE = `${DIR}/Rename with the note open.md`;
+	const R_MOVED_FROM = `${DIR}/moved-open/Move with the note open.md`;
+	const R_MOVED_TO = `${DIR}/Move with the note open.md`;
+	async function renameWithNoteOpen() {
+		const images = [
+			{ key: "rn", label: "wikilink by name", align: "right", wrap: true, link: "![[rn.png|200]]" },
+			{ key: "rp", label: "wikilink by path", align: "center", wrap: false, link: `![[${IMG}/rp.png|200]]` },
+			{ key: "rk", label: "Markdown link", align: "left", wrap: true, link: `![|200](${IMG}/rk.png)` },
+		];
+		const rm = { key: "rm", label: "relative Markdown link", align: "right", wrap: true };
+		for (const [i, p] of [...images, rm].entries()) {
+			await deleteIfExists(`${IMG}/${p.key}-renamed.png`);
+			await writeBinary(`${IMG}/${p.key}.png`, await drawPng(600, 450, p.key, 110 + i * 60));
+		}
+		for (const path of [R_NOTE, R_MOVED_FROM, R_MOVED_TO]) {
+			mgr().removeNoteFromCache(path);
+			await deleteIfExists(path);
+		}
+		// The note must be the open one when the file is renamed, or the plugin checks another note's links
+		const noteOpen = (path, scenario) => {
+			const active = app.workspace.getActiveFile()?.path;
+			rec({ suite: "persistence", case: scenario }, "the note is the open one as the file is renamed", active === path, active ?? "none", path);
+		};
+
+		const scenario = "rename an image with its note open";
+		await writeText(R_NOTE, ["# Rename with the note open", "", ...images.flatMap((p) => [p.link, `${p.label}: ${LOREM}`, ""])].join("\n"));
+		await sleep(500);
+		await openFresh(R_NOTE, "lp");
+		for (const p of images) {
+			const img = await bringIntoView(R_NOTE, "lp", p.key);
+			await aligner().updateImageAlignment(img, { align: p.align, wrap: p.wrap });
+			await sleep(300);
+		}
+		await sleep(400);
+		for (const p of images) {
+			const renamedPath = `${IMG}/${p.key}-renamed.png`;
+			noteOpen(R_NOTE, `${scenario}: ${p.label}`);
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(`${IMG}/${p.key}.png`), renamedPath);
+			await sleep(1000);
+			const saved = mgr().getImageAlignment(R_NOTE, srcOfPath(renamedPath));
+			rec({ suite: "persistence", case: `${scenario}: saved alignment` }, p.label, saved?.position === p.align, saved ? saved.position : "deleted", p.align);
+			await checkImages(R_NOTE, "lp", `${scenario}: shown`, [{ ...p, key: `${p.key}-renamed` }]);
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(renamedPath), `${IMG}/${p.key}.png`);
+			await sleep(700);
+		}
+
+		const moved = "move a note to another folder with it open, its image linked by a relative path";
+		await ensureFolder(`${DIR}/moved-open`);
+		await writeText(R_MOVED_FROM, `# Move with the note open\n\n![|200](../img/rm.png)\n${rm.label}: ${LOREM}\n`);
+		await sleep(500);
+		await openFresh(R_MOVED_FROM, "lp");
+		await aligner().updateImageAlignment(await bringIntoView(R_MOVED_FROM, "lp", rm.key), { align: rm.align, wrap: rm.wrap });
+		await sleep(600);
+		noteOpen(R_MOVED_FROM, moved);
+		await app.fileManager.renameFile(app.vault.getAbstractFileByPath(R_MOVED_FROM), R_MOVED_TO);
+		await sleep(1200);
+		const saved = mgr().getImageAlignment(R_MOVED_TO, srcOfPath(`${IMG}/rm.png`));
+		rec({ suite: "persistence", case: `${moved}: saved alignment` }, rm.label, saved?.position === rm.align, saved ? saved.position : "deleted", rm.align);
+		await checkImages(R_MOVED_TO, "lp", `${moved}: shown`, [rm]);
+		closeTestLeaf();
+	}
+
+	// Two images in the vault's root, one's path ending with the other's: "ov.png" and "old ov.png". As it saved an
+	// alignment the plugin looked the image's vault path up among the vault's files again, and took the first whose path
+	// ends with it: the alignment set on ov.png was saved for old ov.png when Obsidian lists that one first. As an image
+	// was renamed, its old path was in no file any more, so the lookup found the other one whatever the order: the renamed
+	// image got the other's alignment, and the other lost it.
+	const O_NOTE = `${DIR}/Overlapping paths.md`;
+	async function overlappingPaths() {
+		const short = { key: "ov", label: "ov.png", align: "left", wrap: true };
+		const long = { key: "old ov", label: "old ov.png", align: "right", wrap: false };
+		const files = [short, long].map((p) => `${p.key}.png`);
+		const renamed = { ...short, key: "ov-renamed", label: "ov.png, renamed" };
+		const scenario = (text) => `one image's path ending with another's: ${text}`;
+		const checkSaved = (text, images) => {
+			for (const p of images) {
+				const saved = mgr().getImageAlignment(O_NOTE, srcOfPath(`${p.key}.png`));
+				const got = saved ? saved.position : "none";
+				rec({ suite: "persistence", case: scenario(text) }, p.label, got === p.align, got, p.align);
+			}
+		};
+		const set = async (p) => {
+			await aligner().updateImageAlignment(await bringIntoView(O_NOTE, "lp", p.key), { align: p.align, wrap: p.wrap });
+			await sleep(400);
+		};
+		mgr().removeNoteFromCache(O_NOTE);
+		for (const path of [O_NOTE, ...files, `${renamed.key}.png`]) await deleteIfExists(path);
+		try {
+			// Obsidian lists the file added last first
+			for (const [i, path] of files.entries()) await writeBinary(path, await drawPng(600, 450, path.replace(".png", ""), 60 + i * 150));
+			const listed = app.vault.getFiles().map((file) => file.path).filter((path) => files.includes(path));
+			rec({ suite: "persistence", case: scenario("setup") }, "Obsidian lists old ov.png first", listed[0] === files[1], listed.join(", "), "old ov.png, ov.png");
+			await writeText(O_NOTE, ["# Overlapping paths", "", ...[short, long].flatMap((p) => [`![[${p.key}.png|200]]`, `${p.label}: ${LOREM}`, ""]), filler(3, "End")].join("\n"));
+			await sleep(500);
+
+			await openFresh(O_NOTE, "lp");
+			await set(short);
+			checkSaved("saved after aligning ov.png alone", [short, { ...long, align: "none" }]);
+			await openFresh(O_NOTE, "lp");
+			await checkImages(O_NOTE, "lp", scenario("shown after aligning ov.png alone"), [short, { ...long, align: "none", wrap: false }]);
+			await set(long);
+			checkSaved("saved after aligning both", [short, long]);
+
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(files[0]), `${renamed.key}.png`);
+			await sleep(1000);
+			checkSaved("saved after renaming ov.png", [renamed, long]);
+			await openFresh(O_NOTE, "lp");
+			await checkImages(O_NOTE, "lp", scenario("shown after renaming ov.png"), [renamed, long]);
+		} finally {
+			closeTestLeaf();
+			for (const path of [...files, `${renamed.key}.png`]) await deleteIfExists(path);
+		}
+	}
+
+	// Images whose name on disk is not their vault path's: Obsidian writes a non-breaking space as a space in vault
+	// paths, as macOS puts one before "PM" in a screenshot's name, and joins an accent stored as a character of its own to
+	// its letter. An image's address has its name on disk, and the plugin saved alignments under that, so the cache
+	// cleanup and the check of the open note's links, which go by vault paths, deleted them. Written with Node's fs:
+	// Obsidian's own API would tidy the names.
+	async function namesOnDisk() {
+		const fs = require("fs");
+		// The characters that differ look the same in a report
+		const spelled = (name) => name.replace(/[^\x20-\x7E]/g, (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`);
+		const images = [
+			{ key: "od 3.14.50 PM", disk: "od 3.14.50\u202FPM", label: "narrow non-breaking space, as in a macOS screenshot's name", align: "right", wrap: true },
+			{ key: "od caf\u00E9", disk: "od cafe\u0301", label: "accent stored as a character of its own", align: "center", wrap: false },
+			{ key: "od plain", disk: "od plain", label: "the same name on disk", align: "left", wrap: true },
+		];
+		for (const [i, p] of images.entries()) {
+			const path = `${IMG}/${p.key}.png`;
+			fs.writeFileSync(`${app.vault.adapter.getBasePath()}/${IMG}/${p.disk}.png`, Buffer.from(await drawPng(600, 450, `o${i}`, 15 + i * 110)));
+			await waitFor(() => app.vault.getAbstractFileByPath(path), 8000);
+			const inVault = Boolean(app.vault.getAbstractFileByPath(path));
+			const name = inVault ? decodeURIComponent(srcOfPath(path)).split("/").pop().split("?")[0] : "not in the vault";
+			rec({ suite: "persistence", case: "a name on disk that differs from the vault path: setup" }, `${p.label}: the address has the name on disk`, name === `${p.disk}.png`, spelled(name), spelled(`${p.disk}.png`));
+			p.link = `![[${path}|200]]`;
+		}
+		await savedAlignmentsKept({ title: "Names on disk", scenario: "a name on disk that differs from the vault path", images });
+	}
+
+	// The mobile apps' image addresses, simulated, as this window can't run the mobile apps. A phone draws a vault
+	// image at an address of its own, each part of the path encoded, with no "?" part: Android's
+	// http://localhost/_capacitor_file_/storage/emulated/0/Documents/<vault>/<path>, iOS's capacitor://…. The plugin
+	// saved a phone's alignments under that address, as it took Android's for a web image's URL and found no vault
+	// path in iOS's. So an alignment set on a computer never showed on a phone, and one set on a phone matched no
+	// image at the cache cleanup or when the open note's links were checked, which deleted it. Here the adapter's
+	// getResourcePath, on its class as the mobile apps' is, gives Android's addresses at this run's server, which
+	// serves the vault's files there. An older version's key for an image, its address, is saved with this
+	// window's own addresses, which key such an address as those versions did.
+	const M_NOTE = `${DIR}/Phone addresses.md`;
+	const PHONE_ROOT = () => `/_capacitor_file_/storage/emulated/0/Documents/${encodeURIComponent(app.vault.getName())}/`;
+	const phoneAddressOf = (path) => `http://127.0.0.1:${port}${PHONE_ROOT()}${path.split("/").map(encodeURIComponent).join("/")}`;
+	async function phoneAddresses() {
+		const atComputer = [
+			{ key: "ma", label: "wikilink", align: "right", wrap: true, path: `${IMG}/ma.png` },
+			{ key: "mk 2", label: "Markdown link to a name with a space", align: "center", wrap: false, path: `${IMG}/mk 2.png` },
+			{ key: "mw", label: "web image at the phone's host", align: "left", wrap: true, web: true },
+		];
+		// What each is aligned to with the phone's addresses
+		const atPhone = atComputer.map((p) => ({ ...p, align: { right: "left", center: "right", left: "center" }[p.align], wrap: !p.wrap }));
+		const older = { key: "mo", label: "image an older version aligned on the phone", align: "left", wrap: false, path: `${IMG}/mo.png` };
+		const linkOf = (p) => (p.web ? `![|200](http://127.0.0.1:${port}/${p.key}.png)` : p.key === "mk 2" ? `![|200](${encodeURI(p.path)})` : `![[${p.path}|200]]`);
+		for (const [i, p] of [...atComputer, older].entries()) {
+			const data = await drawPng(600, 450, p.key, 40 + i * 80);
+			if (p.web) webImages[p.key] = data;
+			else await writeBinary(p.path, data);
+		}
+		mgr().removeNoteFromCache(M_NOTE);
+		await deleteIfExists(M_NOTE);
+		await writeText(M_NOTE, ["# Phone addresses", "", ...[...atComputer, older].flatMap((p) => [linkOf(p), `${p.label}: ${LOREM}`, ""]), filler(3, "End")].join("\n"));
+		await sleep(500);
+		const scratch = `${DIR}/Deleted with the phone's addresses.md`;
+		const srcOf = (p) => (p.web ? `http://127.0.0.1:${port}/${p.key}.png` : srcOfPath(p.path));
+		const checkSaved = (images, scenario) => {
+			for (const p of images) {
+				const saved = mgr().getImageAlignment(M_NOTE, srcOf(p));
+				const got = saved ? `${saved.position}${saved.wrap ? " wrap" : ""}` : "deleted";
+				const want = `${p.align}${p.wrap ? " wrap" : ""}`;
+				rec({ suite: "persistence", case: `the mobile apps' addresses (simulated): ${scenario}` }, p.label, got === want, got, want);
+			}
+		};
+		const ctx = (scenario) => `the mobile apps' addresses (simulated): ${scenario}`;
+
+		// A computer: its own addresses
+		await openFresh(M_NOTE, "lp");
+		for (const p of atComputer) {
+			await aligner().updateImageAlignment(await bringIntoView(M_NOTE, "lp", p.key), { align: p.align, wrap: p.wrap });
+			await sleep(300);
+		}
+		await mgr().saveImageAlignmentToCache(M_NOTE, phoneAddressOf(older.path), older.align, "", "", older.wrap);
+		const olderAtComputer = mgr().getImageAlignment(M_NOTE, srcOf(older));
+		rec({ suite: "persistence", case: ctx("an older version's key") }, "is the image's address on the phone, which a computer finds no alignment under", !olderAtComputer, olderAtComputer ? olderAtComputer.position : "none", "none");
+		await sleep(400);
+		closeTestLeaf();
+
+		const { adapter } = app.vault;
+		const proto = Object.getPrototypeOf(adapter);
+		const getResourcePath = proto.getResourcePath;
+		const asObsidianMadeIt = () => !Object.hasOwn(adapter, "getResourcePath") && proto.getResourcePath === getResourcePath;
+		if (!asObsidianMadeIt()) return rec({ suite: "persistence", case: ctx("setup") }, "the adapter's getResourcePath is Obsidian's", false, "changed before the step", "Obsidian's");
+		proto.getResourcePath = function (normalizedPath) {
+			return phoneAddressOf(normalizedPath);
+		};
+		try {
+			// A phone
+			await openFresh(M_NOTE, "lp");
+			const drawnAt = (await bringIntoView(M_NOTE, "lp", "ma"))?.getAttribute("src") || "not drawn";
+			rec({ suite: "persistence", case: ctx("setup") }, "the note's image is drawn at the phone's address", drawnAt === phoneAddressOf(atComputer[0].path), drawnAt.replace(/^(http:\/\/[^/]+\/_capacitor_file_\/).*\//, "$1…/"), "http://127.0.0.1:<port>/_capacitor_file_/…/ma.png");
+			await checkImages(M_NOTE, "lp", ctx("set on a computer, shown on the phone"), atComputer);
+			await checkImages(M_NOTE, "lp", ctx("set by an older version on the phone, shown there"), [older]);
+			await openFresh(M_NOTE, "reading");
+			await checkImages(M_NOTE, "reading", ctx("set on a computer, shown on the phone"), atComputer);
+
+			await openFresh(M_NOTE, "lp");
+			for (const p of atPhone) {
+				await aligner().updateImageAlignment(await bringIntoView(M_NOTE, "lp", p.key), { align: p.align, wrap: p.wrap });
+				await sleep(300);
+			}
+			await sleep(400);
+			checkSaved([...atPhone, older], "set on the phone");
+			await writeText(scratch, "A note deleted while the note with the images is open.\n");
+			await sleep(300);
+			await app.vault.delete(app.vault.getAbstractFileByPath(scratch));
+			await sleep(900);
+			checkSaved([...atPhone, older], "after another file is deleted with the note open, on the phone");
+			await mgr().cleanCache();
+			checkSaved([...atPhone, older], "after the cache cleanup on the phone");
+			closeTestLeaf();
+		} finally {
+			proto.getResourcePath = getResourcePath;
+		}
+		rec({ suite: "persistence", case: ctx("setup") }, "the adapter's getResourcePath is Obsidian's again", asObsidianMadeIt(), asObsidianMadeIt() ? "Obsidian's" : "changed", "Obsidian's");
+
+		// A computer again, as the saved alignments reach it
+		checkSaved([...atPhone, older], "set on the phone, saved where a computer finds it");
+		await openFresh(M_NOTE, "lp");
+		await checkImages(M_NOTE, "lp", ctx("set on the phone, shown on a computer"), atPhone);
+		await checkImages(M_NOTE, "lp", ctx("set by an older version on the phone, moved by the cleanup, shown on a computer"), [older]);
+		closeTestLeaf();
+	}
 
 	// ---------- suite: windows
 

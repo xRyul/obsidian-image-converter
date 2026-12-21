@@ -6,6 +6,7 @@ import {
 	FileSystemAdapter,
 	debounce,
 	Debouncer,
+	normalizePath,
 } from "obsidian";
 import { ImageAlignment, ImageAlignmentOptions } from "./ImageAlignment";
 import { ImageAlignmentObserver } from "./ImageAlignmentObserver";
@@ -15,6 +16,7 @@ import ImageConverterPlugin from "./main";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { findMarkdownImageLinks } from "./utils/markdownImageLinks";
 import { findHtmlImageTags } from "./utils/htmlImageTag";
+import { diskPathInAddress, vaultAddressPrefix, vaultPathOfMobileAddress } from "./utils/vaultAddress";
 // import { ImageResizer } from './ImageResizer';
 
 export interface ImagePositionData {
@@ -58,6 +60,9 @@ const addressKeyPath = (src: string): string | null => {
 	return null;
 };
 
+/** The key an image's alignment in a note is saved under. keyPath: the image's, as getRelativePath() returns it */
+const alignmentKey = (notePath: string, keyPath: string) => murmurHash3128(`${notePath}:${keyPath}`, 0);
+
 type MarkdownViewLike = {
 	file?: TFile | null;
 	containerEl?: HTMLElement;
@@ -84,7 +89,7 @@ export class ImageAlignmentManager {
 	private imageStates: Map<string, ImageAlignmentOptions> = new Map();
 	private eventRefs: EventRef[] = [];
 	private workspaceEventRefs: EventRef[] = [];
-	// app:// and file:// srcs to the paths getRelativePath() resolved them to
+	// app:// and file:// srcs, and the mobile apps' addresses, to the paths getRelativePath() resolved them to
 	private relativePaths = new Map<string, string>();
 	// Tells the note's images from the icons other plugins and Obsidian draw in its text (#567)
 	private alignableImages: AlignableImages;
@@ -302,36 +307,21 @@ export class ImageAlignmentManager {
 							file.name
 						)
 					) {
-						// Renaming an image
-						const allNotes = Object.keys(this.cache);
-						const oldRelativePath = this.getRelativePath(oldPath);
-						for (const notePath of allNotes) {
-							const oldImageHash = this.findStoredImageHash(
-								notePath,
-								oldRelativePath
-							);
-							const newImageHash = this.getImageHash(
-								notePath,
-								file.path
-							);
-
-							if (oldImageHash) {
-								this.cache[notePath][newImageHash] =
-									this.cache[notePath][oldImageHash];
-								delete this.cache[notePath][oldImageHash];
-							}
+						// Renaming an image. Both paths are used as they are: no file has the old one now, so
+						// looking it up found another image whose path ends with it, and moved that one's alignment
+						for (const notePath of Object.keys(this.cache)) {
+							const oldImageHash = this.findStoredImageHash(notePath, oldPath);
+							if (!oldImageHash) continue;
+							const data = this.cache[notePath][oldImageHash];
+							delete this.cache[notePath][oldImageHash];
+							this.cache[notePath][alignmentKey(notePath, file.path)] = data;
 						}
 						await this.saveCache();
 					}
-
-					// Targeted validation after a file is renamed
-					const activeFile = this.app.workspace.getActiveFile();
-					if (activeFile && activeFile.extension === "md") {
-						const content = await this.app.vault.cachedRead(
-							activeFile
-						);
-						void this.validateNoteCache(activeFile.path, content);
-					}
+					// The open note's links are not checked against its saved alignments here, as they are
+					// after a delete. Obsidian rewrites the links to a renamed file after this event, so the
+					// note's text still names the old path: the check deleted the alignment just moved to the
+					// image's new name, or to the note's new path. A rename removes no link from a note
 				}
 			})
 		);
@@ -399,8 +389,8 @@ export class ImageAlignmentManager {
 		// 3. Disk save always writes current in-memory state at time of write
 		// 4. Serialized disk writes ensure no file corruption; final disk state = final memory state
 		const relativeImageSrc = this.getRelativePath(imageSrc);
-		const imageHash = this.getImageHash(notePath, relativeImageSrc);
-		// Replace an entry saved under the older Windows key
+		const imageHash = alignmentKey(notePath, relativeImageSrc);
+		// Replace an entry saved under an older key
 		const storedHash = this.findStoredImageHash(notePath, relativeImageSrc);
 		if (storedHash && storedHash !== imageHash) {
 			delete this.cache[notePath][storedHash];
@@ -432,17 +422,15 @@ export class ImageAlignmentManager {
 		// console.log("- Normalized Relative Path:", relativePath);
 
 		// Always use the normalized relative path for hashing
-		const combinedPath = `${notePath}:${relativePath}`;
-		const hash = murmurHash3128(combinedPath, 0);
+		const hash = alignmentKey(notePath, relativePath);
 
 		// console.log("Calculated Image Hash:", hash);
 		return hash;
 	}
 
 	/**
-	 * Finds the key a note's entry for an image is stored under. Older Windows
-	 * builds saved keys for "/" + the vault path, because getRelativePath()
-	 * kept the separator after the vault folder, so that key is tried second.
+	 * Finds the key a note's entry for an image is stored under: its key path's, or else a key an older
+	 * version saved it under (olderKeyPaths()).
 	 */
 	private findStoredImageHash(
 		notePath: string,
@@ -451,12 +439,31 @@ export class ImageAlignmentManager {
 		const noteCache = this.cache[notePath];
 		if (!noteCache) return undefined;
 
-		const imageHash = murmurHash3128(`${notePath}:${relativePath}`, 0);
+		const imageHash = alignmentKey(notePath, relativePath);
 		if (noteCache[imageHash]) return imageHash;
-		if (relativePath.startsWith("/")) return undefined;
+		for (const keyPath of this.olderKeyPaths(relativePath)) {
+			const olderHash = alignmentKey(notePath, keyPath);
+			if (noteCache[olderHash]) return olderHash;
+		}
+		return undefined;
+	}
 
-		const legacyHash = murmurHash3128(`${notePath}:/${relativePath}`, 0);
-		return noteCache[legacyHash] ? legacyHash : undefined;
+	/**
+	 * The key paths older versions saved a vault image's alignment under, besides its vault path: on Windows,
+	 * "/" + the vault path, as getRelativePath() kept the separator after the vault folder; the path on disk,
+	 * where that differs (diskPathInAddress()); on the mobile apps, the image's address there, as it is
+	 * (Android's, taken for a web image's URL) and without its "?" part (iOS's). None for a web image or a data: URL.
+	 */
+	private olderKeyPaths(keyPath: string): string[] {
+		if (keyPath.startsWith("/") || addressKeyPath(keyPath) !== null) return [];
+		const address = this.deviceAddressOf(keyPath);
+		if (address === null) return [`/${keyPath}`];
+		const diskPath = diskPathInAddress(this.app.vault.adapter, address);
+		return [
+			`/${keyPath}`,
+			...(diskPath !== null && diskPath !== keyPath ? [diskPath] : []),
+			...(address.startsWith("app://") ? [] : new Set([address, address.split("?")[0]])),
+		];
 	}
 
 	public getImageAlignment(
@@ -490,11 +497,11 @@ export class ImageAlignmentManager {
 		// Use lock to prevent TOCTOU race between check and save
 		return await this.lock.acquire("cacheOperation", async () => {
 			// Check inside lock to avoid race condition
-			if (this.getImageAlignment(notePath, normalizedSrc)) {
+			if (this.findStoredImageHash(notePath, normalizedSrc)) {
 				return false;
 			}
 
-			const imageHash = this.getImageHash(notePath, normalizedSrc);
+			const imageHash = alignmentKey(notePath, normalizedSrc);
 			this.setAlignmentInCacheInternal(notePath, imageHash, {
 				position,
 				width: "",
@@ -508,19 +515,36 @@ export class ImageAlignmentManager {
 	}
 
 	/**
-	 * The path an image's alignment is saved under: its vault path, or a web image's URL.
-	 * An app:// or file:// src always gives the same path, so it is worked out once: this runs
-	 * each time an image is drawn.
+	 * The path an image's alignment is saved under: its vault path, the same on every device, or a web
+	 * image's URL. An app:// or file:// src, or a mobile app's address, always gives the same path, so it is
+	 * worked out once: this runs each time an image is drawn.
+	 *
+	 * Older versions keyed an image on the mobile apps by its address, as they took Android's for a web image's
+	 * URL and found no vault path in iOS's: an alignment set on a computer never showed on a phone, and the
+	 * cleanup deleted one set on a phone. They also keyed an image by its name on disk where that differs from
+	 * its vault path (diskPathInAddress()), which the cleanup, going by vault paths, matched to no image.
 	 */
 	public getRelativePath(imageSrc: string): string {
 		const cached = this.relativePaths.get(imageSrc);
 		if (cached !== undefined) return cached;
-		const relativePath = this.resolveRelativePath(imageSrc);
-		if (imageSrc.startsWith("app://") || imageSrc.startsWith("file:///")) {
+		const devicePath = vaultPathOfMobileAddress(this.app.vault.adapter, imageSrc);
+		const relativePath = devicePath ?? this.resolveRelativePath(imageSrc);
+		if (devicePath !== null || imageSrc.startsWith("app://") || imageSrc.startsWith("file:///")) {
 			if (this.relativePaths.size >= 2000) this.relativePaths.clear();
 			this.relativePaths.set(imageSrc, relativePath);
 		}
 		return relativePath;
+	}
+
+	/** This device's address for a vault file. Null if the adapter gives none */
+	private deviceAddressOf(vaultPath: string): string | null {
+		const { adapter } = this.app.vault;
+		if (!vaultAddressPrefix(adapter)) return null;
+		try {
+			return String(adapter.getResourcePath(vaultPath));
+		} catch {
+			return null;
+		}
 	}
 
 	private resolveRelativePath(imageSrc: string): string {
@@ -529,6 +553,10 @@ export class ImageAlignmentManager {
 		// A web image's URL, as it is, or a data: URL: no vault file to look for
 		const address = addressKeyPath(imageSrc);
 		if (address !== null) return address;
+
+		// A vault path already: looked up again, "imgs/a.png" could give "notes/imgs/a.png", whose path ends
+		// with it. Before a "?" is cut, as Linux and macOS allow one in a name
+		if (this.app.vault.getAbstractFileByPath(imageSrc) instanceof TFile) return imageSrc;
 
 		// Remove query parameters
 		const [srcWithoutQuery] = imageSrc.split("?");
@@ -572,17 +600,19 @@ export class ImageAlignmentManager {
 							normalizedBasePath.toLowerCase() &&
 						normalizedOsPath.charAt(baseLength) === "/"
 					) {
-						return normalizedOsPath.slice(baseLength + 1);
+						// The vault path, as Obsidian tidies it from the name on disk (diskPathInAddress())
+						return normalizePath(normalizedOsPath.slice(baseLength + 1));
 					}
 				}
 			}
 		}
 
-		// If we couldn't get a relative path from the app:// URI,
-		// let's try to find the image in the vault and get its path.**
-		const imageFile = this.app.vault
-			.getFiles()
-			.find((file) => file.path.endsWith(src));
+		// Only a file name, as the resizer gives it, or the end of a path: the file it names. Whole names
+		// only: "1.png" is not "11.png"
+		const pathEnd = `/${normalizePath(src)}`;
+		const imageFile = src.startsWith("/")
+			? undefined
+			: this.app.vault.getFiles().find((file) => `/${file.path}`.endsWith(pathEnd));
 		if (imageFile) {
 			return imageFile.path;
 		}
@@ -715,23 +745,24 @@ export class ImageAlignmentManager {
 	/**
 	 * Matches a note's saved alignments to image paths, and works out each matched entry's key
 	 * for a note path: the same note when cleaning up, the new path when a note is renamed or
-	 * moved. A key is the hash of note path + ":" + key path. The key path is an image's vault
-	 * path, cut at the first "?" as getRelativePath() does, a web image's URL, or a data: URL cut
-	 * at its first "?" (addressKeyPath()). Older Windows builds saved keys for "/" + vault path;
-	 * those entries move to the current key.
+	 * moved. A key is the hash of note path + ":" + key path (alignmentKey()). The key path is an image's
+	 * vault path, a web image's URL, or a data: URL cut at its first "?" (addressKeyPath()). An entry an
+	 * older version saved under another key for a vault image (olderKeyPaths()) moves to the current key.
 	 */
 	private matchSavedAlignments(fromNote: string, toNote: string): AlignmentMatcher {
 		const unmatched = new Set(Object.keys(this.cache[fromNote] ?? {}));
 		const moves = new Map<string, string>();
 		const legacyMoves = new Map<string, string>();
 		const match = (keyPath: string, checkLegacy: boolean) => {
-			const key = murmurHash3128(`${fromNote}:${keyPath}`, 0);
-			const target = fromNote === toNote ? key : murmurHash3128(`${toNote}:${keyPath}`, 0);
+			const key = alignmentKey(fromNote, keyPath);
+			const target = fromNote === toNote ? key : alignmentKey(toNote, keyPath);
 			if (unmatched.delete(key)) moves.set(key, target);
 			if (!checkLegacy) return;
 
-			const legacyKey = murmurHash3128(`${fromNote}:/${keyPath}`, 0);
-			if (unmatched.delete(legacyKey)) legacyMoves.set(legacyKey, target);
+			for (const olderPath of this.olderKeyPaths(keyPath)) {
+				const legacyKey = alignmentKey(fromNote, olderPath);
+				if (unmatched.delete(legacyKey)) legacyMoves.set(legacyKey, target);
+			}
 		};
 		return { fromNote, toNote, unmatched, moves, legacyMoves, match };
 	}
@@ -769,16 +800,15 @@ export class ImageAlignmentManager {
 	 * deliberately: its getRelativePath() call scans all vault files every time.
 	 */
 	private matchVaultImages(matcher: AlignmentMatcher, linkedPaths: string[] | null, images: VaultImages) {
-		const keyPath = (path: string) => path.split("?")[0];
 		for (const linkedPath of linkedPaths ?? []) {
 			if (matcher.unmatched.size === 0) return;
-			if (images.paths.has(linkedPath)) matcher.match(keyPath(linkedPath), true);
+			if (images.paths.has(linkedPath)) matcher.match(linkedPath, true);
 		}
-		// Older Windows keys are only tried for linked images, so this scan hashes each image
+		// Older keys are only tried for linked images, so this scan hashes each image
 		// once. If the note's links are not indexed yet, try them here as well
 		for (const file of images.files) {
 			if (matcher.unmatched.size === 0) return;
-			matcher.match(keyPath(file.path), !linkedPaths);
+			matcher.match(file.path, !linkedPaths);
 		}
 	}
 
@@ -894,12 +924,10 @@ export class ImageAlignmentManager {
 
 			const cachedImages = Object.keys(this.cache[notePath]);
 
-			// The keys the note's images have, and a vault image's older Windows key. A web image or
-			// data: URL has none, and a pasted image's data: URL can be hundreds of KB to hash
+			// The keys the note's images have, and the keys older versions saved a vault image's under. A web
+			// image or data: URL has no older key, and a pasted image's data: URL can be hundreds of KB to hash
 			const imageHashes = this.linkedImageKeyPaths(notePath, imageLinks).flatMap((keyPath) =>
-				addressKeyPath(keyPath) === null
-					? [murmurHash3128(`${notePath}:${keyPath}`, 0), murmurHash3128(`${notePath}:/${keyPath}`, 0)]
-					: [murmurHash3128(`${notePath}:${keyPath}`, 0)]
+				[keyPath, ...this.olderKeyPaths(keyPath)].map((path) => alignmentKey(notePath, path))
 			);
 
 			// Find cached images that are no longer in the note
@@ -947,7 +975,7 @@ export class ImageAlignmentManager {
 			const file =
 				metadataCache.getFirstLinkpathDest?.(linkpath, notePath) ??
 				(decoded !== linkpath ? metadataCache.getFirstLinkpathDest?.(decoded, notePath) : null);
-			return file ? file.path.split("?")[0] : this.getRelativePath(decoded);
+			return file ? file.path : this.getRelativePath(decoded);
 		});
 	}
 
@@ -970,8 +998,7 @@ export class ImageAlignmentManager {
 	public async removeImageFromCache(notePath: string, imageSrc: string) {
 		// Remove from in-memory cache SYNCHRONOUSLY (outside lock) for immediate UI consistency.
 		// Same rationale as saveImageAlignmentToCache - see comments there.
-		const relativeImageSrc = this.getRelativePath(imageSrc);
-		const imageHash = this.getImageHash(notePath, relativeImageSrc);
+		const imageHash = this.getImageHash(notePath, imageSrc);
 		const wasRemoved = this.removeImageFromCacheInternal(notePath, imageHash);
 
 		// Only queue disk save if something was actually removed

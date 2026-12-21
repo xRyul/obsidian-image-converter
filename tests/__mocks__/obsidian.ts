@@ -647,7 +647,8 @@ export function normalizePath(pathname: string): string {
     normalized = normalized.slice(1);
   }
 
-  return normalized;
+  // As Obsidian's: non-breaking spaces become spaces, and an accent stored as a character of its own joins its letter
+  return normalized.replace(/[\u00A0\u202F]/g, ' ').normalize('NFC');
 }
 
 export function getLinkpath(linktext: string): string {

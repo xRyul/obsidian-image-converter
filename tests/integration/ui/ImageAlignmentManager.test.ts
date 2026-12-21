@@ -360,6 +360,62 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     });
   });
 
+  // ========== Renaming with the note open ==========
+  // Obsidian rewrites the links to a renamed file after the vault's rename event, so until then the open note's
+  // text names the old path. The plugin checked the open note's links against its saved alignments then, and
+  // deleted the alignment it had just moved to the new name, or to the moved note's path.
+  describe('renaming with the note open, before Obsidian rewrites its links', () => {
+    async function managerFor(files: ReturnType<typeof fakeTFile>[], activeNote: ReturnType<typeof fakeTFile>, noteText: string) {
+      const vault: any = fakeVault({ files });
+      vault.cachedRead = vi.fn(async () => noteText);
+      const testApp: any = fakeApp({ vault });
+      testApp.workspace.getActiveFile = vi.fn(() => activeNote);
+      const testPlugin: any = new ImageConverterPlugin(testApp, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
+      testPlugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' };
+      testPlugin.settings = { ...plugin.settings };
+      const renamer = new ImageAlignmentManager(testApp, testPlugin, new SupportedImageFormats(testApp));
+      await renamer.initialize();
+      const handler = vault.on.mock.calls.find((callArgs: any[]) => callArgs[0] === 'rename')[1];
+      // The rename event, and any check of the open note it starts
+      const rename = async (file: any, newPath: string) => {
+        const checks = vi.spyOn(renamer, 'validateNoteCache');
+        const oldPath = file.path;
+        file.path = newPath;
+        file.name = newPath.split('/').pop();
+        await handler(file, oldPath);
+        await Promise.all(checks.mock.results.map((result): unknown => result.value));
+        checks.mockRestore();
+      };
+      return { renamer, rename };
+    }
+
+    it.each([
+      ['a wikilink by name', '![[a.png]]'],
+      ['a wikilink by path', '![[imgs/a.png|200]]'],
+      ['a Markdown link', '![](imgs/a.png)'],
+    ])('keeps a renamed image\'s alignment, linked by %s', async (_label, noteText) => {
+      const note = fakeTFile({ path: 'Notes/n1.md' });
+      const image = fakeTFile({ path: 'imgs/a.png' });
+      const { renamer, rename } = await managerFor([note, image], note, noteText);
+      await renamer.saveImageAlignmentToCache(note.path, 'imgs/a.png', 'right', '', '', true);
+
+      await rename(image, 'imgs/a-renamed.png');
+
+      expect(renamer.getImageAlignment(note.path, 'imgs/a-renamed.png')).toMatchObject({ position: 'right', wrap: true });
+    });
+
+    it('keeps the alignments of a note moved to another folder, linking its image by a relative path', async () => {
+      const note = fakeTFile({ path: 'Notes/sub/n1.md' });
+      const image = fakeTFile({ path: 'imgs/a.png' });
+      const { renamer, rename } = await managerFor([note, image], note, '![](../../imgs/a.png)');
+      await renamer.saveImageAlignmentToCache(note.path, 'imgs/a.png', 'center', '', '', false);
+
+      await rename(note, 'Notes/n1.md');
+
+      expect(renamer.getImageAlignment('Notes/n1.md', 'imgs/a.png')).toMatchObject({ position: 'center', wrap: false });
+    });
+  });
+
   // ========== 12.9 Cache cleanup ==========
   describe('12.9 Cache cleanup', () => {
     it('12.9.a removes entries whose images no longer exist in vault', async () => {
@@ -685,19 +741,14 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       consoleErrorSpy.mockRestore();
     });
 
-    it('12.23 when validateNoteCache throws during rename event, error does not propagate (void pattern)', async () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      
+    it('12.23 a rename does not check the open note\'s links, which Obsidian rewrites after the rename event', async () => {
       const note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
       const imgFile = fakeTFile({ path: 'imgs/pic.png', name: 'pic.png', extension: 'png' });
       const vault = fakeVault({ files: [note, imgFile] });
       const testApp = fakeApp({ vault });
-      
-      // Setup getActiveFile to return note for validation
       (testApp.workspace!.getActiveFile as any) = vi.fn(() => note);
-      // Setup cachedRead to return content
       (testApp.vault as any).cachedRead = vi.fn().mockResolvedValue('![](imgs/pic.png)');
-      
+
       const testPlugin = new ImageConverterPlugin(testApp as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
       testPlugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
       testPlugin.settings = {
@@ -706,32 +757,22 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
         imageAlignmentCacheLocation: 'plugin',
         imageAlignmentCacheCleanupInterval: 0,
       } as any;
-      
-      const testSupported = new SupportedImageFormats(testApp as any);
-      const testManager = new ImageAlignmentManager(testApp as any, testPlugin, testSupported);
-      await testManager.loadCache();
-      
-      // Initialize to register events
+      const testManager = new ImageAlignmentManager(testApp as any, testPlugin, new SupportedImageFormats(testApp as any));
       await testManager.initialize();
-      
-      // Mock validateNoteCache to throw an error
-      const testError = new Error('Validation error');
-      vi.spyOn(testManager, 'validateNoteCache').mockRejectedValue(testError);
-      
-      // Get the rename handler that was registered
+      const validating = vi.spyOn(testManager, 'validateNoteCache');
+
       const onMock = (testApp.vault as any).on as any;
-      const renameCall = onMock.mock.calls.find((callArgs: any[]) => callArgs[0] === 'rename');
-      expect(renameCall).toBeTruthy();
-      const renameHandler = renameCall[1] as (file: any, oldPath: string) => Promise<void> | void;
-      
-      // Calling rename handler should NOT throw even though validateNoteCache throws
-      const oldPath = imgFile.path;
+      const renameHandler = onMock.mock.calls.find((callArgs: any[]) => callArgs[0] === 'rename')[1] as (file: any, oldPath: string) => Promise<void>;
+
+      // An image, then the open note itself
       imgFile.path = 'imgs/pic-renamed.png';
       imgFile.name = 'pic-renamed.png';
-      
-      await expect(renameHandler(imgFile, oldPath)).resolves.toBeUndefined();
-      
-      consoleErrorSpy.mockRestore();
+      await expect(renameHandler(imgFile, 'imgs/pic.png')).resolves.toBeUndefined();
+      note.path = 'Notes/n1 renamed.md';
+      note.name = 'n1 renamed.md';
+      await expect(renameHandler(note, 'Notes/n1.md')).resolves.toBeUndefined();
+
+      expect(validating).not.toHaveBeenCalled();
     });
   });
 
