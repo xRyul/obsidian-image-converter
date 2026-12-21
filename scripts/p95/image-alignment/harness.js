@@ -1762,8 +1762,9 @@
 
 	// Writes a note with `images`, sets each one's alignment from the menu, and checks it is still saved, and
 	// shown, after another file is deleted with the note open, after the cache cleanup and after renaming the
-	// note. Each step starts with the alignments set again, so a step's result is its own.
-	async function savedAlignmentsKept({ title, scenario: name, images, blankAfterLink = false }) {
+	// note. Each step starts with the alignments set again, so a step's result is its own. With olderKeyPath,
+	// they are not set from the menu but saved as an older version did, under the key path it gives for an image.
+	async function savedAlignmentsKept({ title, scenario: name, images, blankAfterLink = false, olderKeyPath = null }) {
 		const path = `${DIR}/${title}.md`;
 		const renamedPath = `${DIR}/${title} renamed.md`;
 		const scratch = `${DIR}/Deleted with the note open.md`;
@@ -1777,11 +1778,18 @@
 		// The src each image is keyed by, as the menu saves it
 		const srcs = {};
 		const setAll = async (notePath) => {
+			if (olderKeyPath) {
+				closeTestLeaf();
+				mgr().removeNoteFromCache(notePath);
+				await sleep(300);
+				for (const p of images) await mgr().saveImageAlignmentToCache(notePath, olderKeyPath(p), p.align, "", "", p.wrap);
+			}
 			await openFresh(notePath, "lp");
 			for (const p of images) {
 				const img = await bringIntoView(notePath, "lp", p.key);
 				if (!img) continue;
 				srcs[p.key] = img.getAttribute("src");
+				if (olderKeyPath) continue;
 				await aligner().updateImageAlignment(img, { align: p.align, wrap: p.wrap });
 				await sleep(300);
 			}
@@ -1794,7 +1802,17 @@
 			}
 		};
 
+		// Whether each image's alignment is under the current key, its vault path's
+		const checkMoved = (scenario, moved) => {
+			if (!olderKeyPath) return;
+			for (const p of images) {
+				const underCurrent = Boolean(mgr().getCache()[path]?.[mgr().getImageHash(path, `${IMG}/${p.key}.png`)]);
+				rec({ suite: "persistence", case: `${name}: ${scenario}` }, p.label, underCurrent === moved, underCurrent ? "the current key" : "not the current key", moved ? "the current key" : "not the current key");
+			}
+		};
+
 		await setAll(path);
+		checkMoved("setup, saved under the older key", false);
 		await checkImages(path, "lp", `${name}: set`, images);
 		checkSaved(path, "set");
 
@@ -1812,6 +1830,7 @@
 		await setAll(path);
 		await mgr().cleanCache();
 		checkSaved(path, "after the cache cleanup");
+		checkMoved("moved to the current key by the cache cleanup", true);
 
 		await setAll(path);
 		closeTestLeaf();
@@ -1946,7 +1965,9 @@
 	// paths, as macOS puts one before "PM" in a screenshot's name, and joins an accent stored as a character of its own to
 	// its letter. An image's address has its name on disk, and the plugin saved alignments under that, so the cache
 	// cleanup and the check of the open note's links, which go by vault paths, deleted them. Written with Node's fs:
-	// Obsidian's own API would tidy the names.
+	// Obsidian's own API would tidy the names. Then the same with the alignments saved as versions before 1.4.10 saved them
+	// on Windows, under "/" + the name on disk, as they kept the separator after the vault folder: the plugin looked for
+	// "/" + the vault path and for the name on disk without the "/", so it neither showed nor kept them.
 	async function namesOnDisk() {
 		const fs = require("fs");
 		// The characters that differ look the same in a report
@@ -1966,6 +1987,12 @@
 			p.link = `![[${path}|200]]`;
 		}
 		await savedAlignmentsKept({ title: "Names on disk", scenario: "a name on disk that differs from the vault path", images });
+		await savedAlignmentsKept({
+			title: "Names on disk, older Windows keys",
+			scenario: "a name on disk that differs from the vault path, saved before 1.4.10 on Windows",
+			images,
+			olderKeyPath: (p) => `/${IMG}/${p.disk}.png`,
+		});
 	}
 
 	// The mobile apps' image addresses, simulated, as this window can't run the mobile apps. A phone draws a vault

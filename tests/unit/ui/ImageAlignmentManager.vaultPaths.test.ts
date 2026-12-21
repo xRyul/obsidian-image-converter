@@ -212,11 +212,15 @@ describe.each([
     expect(manager.getRelativePath(onDisk[cafe].split('/')[1])).toBe(cafe);
   });
 
-  describe('an alignment an older version saved under the name on disk', () => {
+  describe.each([
+    ['the name on disk', (diskPath: string) => diskPath],
+    // They kept the separator after the vault folder
+    ['"/" + the name on disk, as versions before 1.4.10 did on Windows', (diskPath: string) => `/${diskPath}`],
+  ])('an alignment an older version saved under %s', (_key, olderKeyPath) => {
     const saved = { position: 'left', width: '', height: '', wrap: true } as const;
     const setupOlder = async () => {
       const vault = await setup(images, { onDisk, addressOf });
-      vault.manager.cache = { [NOTE]: { [await keyOf(onDisk[shot])]: { ...saved } } };
+      vault.manager.cache = { [NOTE]: { [await keyOf(olderKeyPath(onDisk[shot]))]: { ...saved } } };
       return vault;
     };
 

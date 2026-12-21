@@ -451,8 +451,9 @@ export class ImageAlignmentManager {
 	/**
 	 * The key paths older versions saved a vault image's alignment under, besides its vault path: on Windows,
 	 * "/" + the vault path, as getRelativePath() kept the separator after the vault folder; the path on disk,
-	 * where that differs (diskPathInAddress()); on the mobile apps, the image's address there, as it is
-	 * (Android's, taken for a web image's URL) and without its "?" part (iOS's). None for a web image or a data: URL.
+	 * where that differs (diskPathInAddress()), on Windows with that "/" too; on the mobile apps, the image's
+	 * address there, as it is (Android's, taken for a web image's URL) and without its "?" part (iOS's). None for
+	 * a web image or a data: URL.
 	 */
 	private olderKeyPaths(keyPath: string): string[] {
 		if (keyPath.startsWith("/") || addressKeyPath(keyPath) !== null) return [];
@@ -461,7 +462,7 @@ export class ImageAlignmentManager {
 		const diskPath = diskPathInAddress(this.app.vault.adapter, address);
 		return [
 			`/${keyPath}`,
-			...(diskPath !== null && diskPath !== keyPath ? [diskPath] : []),
+			...(diskPath !== null && diskPath !== keyPath ? [diskPath, `/${diskPath}`] : []),
 			...(address.startsWith("app://") ? [] : new Set([address, address.split("?")[0]])),
 		];
 	}
