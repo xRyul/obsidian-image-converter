@@ -1463,6 +1463,75 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
     });
   });
 
+  describe('HTML <img> tags and data: URLs', () => {
+    // As "Copy as Base64 encoded image" pastes an image, and a web image written as a tag
+    const base64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const otherBase64 = 'data:image/png;base64,R0lGODlhAQABAAAAACw=';
+    const webTag = 'https://example.com/tag.png?w=200&h=100';
+    const tagOnly = `<img src="${base64}" alt="pasted">\n\n<img src="${webTag.replace(/&/g, '&amp;')}" width="200">\n`;
+    // Saved as the plugin saves them: under the tag's src, as the browser reads it
+    const tagPositions = (notePath: string) =>
+      [base64, webTag, otherBase64].map((src) => manager.getImageAlignment(notePath, src)?.position ?? 'gone');
+
+    beforeEach(async () => {
+      contents.set('Notes/n1.md', `${contents.get('Notes/n1.md')!}${tagOnly}![](${otherBase64})\n`);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', base64, 'left', '', '', true);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', webTag, 'right', '', '', false);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', otherBase64, 'center', '', '', false);
+    });
+
+    it('keeps their alignments through cleanup', async () => {
+      await manager.cleanCache();
+
+      expect(tagPositions('Notes/n1.md')).toEqual(['left', 'right', 'center']);
+      expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+    });
+
+    it('keeps their alignments when the saved alignments are checked', async () => {
+      await manager.validateNoteCache('Notes/n1.md', contents.get('Notes/n1.md')!);
+
+      expect(tagPositions('Notes/n1.md')).toEqual(['left', 'right', 'center']);
+      expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+    });
+
+    it('keeps the alignments of a note that has only <img> tags when the saved alignments are checked', async () => {
+      contents.set('Notes/n1.md', tagOnly);
+
+      await manager.validateNoteCache('Notes/n1.md', tagOnly);
+
+      expect(tagPositions('Notes/n1.md')).toEqual(['left', 'right', 'gone']);
+    });
+
+    it('keeps their alignments when the note is renamed', async () => {
+      note.path = 'Notes/renamed.md';
+      contents.set('Notes/renamed.md', contents.get('Notes/n1.md')!);
+
+      await renameHandler(note, 'Notes/n1.md');
+
+      expect(tagPositions('Notes/renamed.md')).toEqual(['left', 'right', 'center']);
+    });
+
+    it('keeps the alignment of an <img> tag for a vault image', async () => {
+      await manager.saveImageAlignmentToCache('Notes/n1.md', imgB, 'right', '', '', false);
+      contents.set('Notes/n1.md', `<img src="${imgB}" width="300">\n`);
+
+      await manager.validateNoteCache('Notes/n1.md', contents.get('Notes/n1.md')!);
+      await manager.cleanCache();
+
+      expect(manager.getImageAlignment('Notes/n1.md', imgB)?.position).toBe('right');
+    });
+
+    it('still drops the alignment of a tag or data: URL the note no longer has', async () => {
+      contents.set('Notes/n1.md', `<img src="${base64}">\n`);
+
+      await manager.cleanCache();
+      expect(tagPositions('Notes/n1.md')).toEqual(['left', 'gone', 'gone']);
+
+      await manager.validateNoteCache('Notes/n1.md', '');
+      expect(manager.cache['Notes/n1.md']).toBeUndefined();
+    });
+  });
+
   it('still drops the alignment of an image the note no longer links to', async () => {
     await manager.validateNoteCache('Notes/n1.md', `![[${imgA}]]`);
 

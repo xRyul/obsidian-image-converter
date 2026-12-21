@@ -14,6 +14,7 @@ import { AsyncLock } from "./AsyncLock";
 import ImageConverterPlugin from "./main";
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { findMarkdownImageLinks } from "./utils/markdownImageLinks";
+import { findHtmlImageTags } from "./utils/htmlImageTag";
 // import { ImageResizer } from './ImageResizer';
 
 export interface ImagePositionData {
@@ -45,6 +46,17 @@ type VaultImages = { files: TFile[]; paths: Set<string> };
 
 // Web images are keyed by their URL, as getRelativePath() returns it
 const isWebUrl = (src: string) => src.startsWith("http://") || src.startsWith("https://");
+
+/**
+ * The key path of an image no vault file holds, from its address alone: a web image's URL, or a data: URL
+ * cut at its first "?", as an <img> tag "Copy as Base64 encoded image" pastes has. Null for a path. One
+ * definition for getRelativePath(), which saves alignments under it, and for the checks that keep them
+ */
+const addressKeyPath = (src: string): string | null => {
+	if (isWebUrl(src)) return src;
+	if (src.startsWith("data:")) return src.split("?")[0];
+	return null;
+};
 
 type MarkdownViewLike = {
 	file?: TFile | null;
@@ -514,11 +526,9 @@ export class ImageAlignmentManager {
 	private resolveRelativePath(imageSrc: string): string {
 		// console.log("Original image SRC:", imageSrc);
 
-		// If it's an online URL, return as-is
-		if (isWebUrl(imageSrc)) {
-			// console.log("Online image found returing original SRC", imageSrc);
-			return imageSrc;
-		}
+		// A web image's URL, as it is, or a data: URL: no vault file to look for
+		const address = addressKeyPath(imageSrc);
+		if (address !== null) return address;
 
 		// Remove query parameters
 		const [srcWithoutQuery] = imageSrc.split("?");
@@ -668,8 +678,7 @@ export class ImageAlignmentManager {
 
 		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
 		const useDefault = isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none";
-		// Asked only when an alignment could apply: in Reading view it may read the note's text. It is
-		// asked before the saved alignment is looked up, which scans the vault for a data: URL
+		// Asked only when an alignment could apply: in Reading view it may read the note's text
 		if (this.cache[notePath] || useDefault) {
 			const alignable = this.alignableImages.isAlignable(img);
 			// Not known yet (an embedded note's text is being read): left as it is, and aligned once known
@@ -707,8 +716,9 @@ export class ImageAlignmentManager {
 	 * Matches a note's saved alignments to image paths, and works out each matched entry's key
 	 * for a note path: the same note when cleaning up, the new path when a note is renamed or
 	 * moved. A key is the hash of note path + ":" + key path. The key path is an image's vault
-	 * path, cut at the first "?" as getRelativePath() does, or a web image's URL. Older Windows
-	 * builds saved keys for "/" + vault path; those entries move to the current key.
+	 * path, cut at the first "?" as getRelativePath() does, a web image's URL, or a data: URL cut
+	 * at its first "?" (addressKeyPath()). Older Windows builds saved keys for "/" + vault path;
+	 * those entries move to the current key.
 	 */
 	private matchSavedAlignments(fromNote: string, toNote: string): AlignmentMatcher {
 		const unmatched = new Set(Object.keys(this.cache[fromNote] ?? {}));
@@ -772,8 +782,11 @@ export class ImageAlignmentManager {
 		}
 	}
 
-	/** Matches a note's saved alignments to the web images its text links to */
-	private async matchWebImages(matcher: AlignmentMatcher, note: TFile) {
+	/**
+	 * Matches a note's saved alignments to the images its text gives by address: web images and data:
+	 * URLs, in Markdown links and <img> tags. Only the text has them: no vault file does
+	 */
+	private async matchAddressedImages(matcher: AlignmentMatcher, note: TFile) {
 		if (matcher.unmatched.size === 0) return;
 		let content: string;
 		try {
@@ -783,7 +796,8 @@ export class ImageAlignmentManager {
 		}
 		for (const link of this.extractImageLinks(content)) {
 			if (matcher.unmatched.size === 0) return;
-			if (isWebUrl(link)) matcher.match(link, false);
+			const keyPath = addressKeyPath(link);
+			if (keyPath !== null) matcher.match(keyPath, false);
 		}
 	}
 
@@ -816,11 +830,11 @@ export class ImageAlignmentManager {
 					delete this.cache[notePath];
 					continue;
 				}
-				// An entry is kept when an existing image, or a web image the note links to,
-				// hashes to it in this note's context
+				// An entry is kept when an existing image, or a web image or data: URL the note's
+				// text gives, hashes to it in this note's context
 				const matcher = this.matchSavedAlignments(notePath, notePath);
 				this.matchVaultImages(matcher, this.linkedPaths(notePath), images);
-				if (noteFile instanceof TFile) await this.matchWebImages(matcher, noteFile);
+				if (noteFile instanceof TFile) await this.matchAddressedImages(matcher, noteFile);
 				this.applyMatches(matcher, true);
 			}
 
@@ -841,8 +855,8 @@ export class ImageAlignmentManager {
 		this.matchVaultImages(matcher, this.linkedPaths(note.path, oldPath), this.listVaultImages());
 		// Before anything is awaited, so the note's images find their alignment under the new path
 		this.applyMatches(matcher, false);
-		// Web images: their URLs are only in the note's text
-		await this.matchWebImages(matcher, note);
+		// Web images and data: URLs: only the note's text has them
+		await this.matchAddressedImages(matcher, note);
 		this.applyMatches(matcher, true);
 		await this.saveCache();
 	}
@@ -880,11 +894,13 @@ export class ImageAlignmentManager {
 
 			const cachedImages = Object.keys(this.cache[notePath]);
 
-			// The keys the note's images have, including the older Windows key
-			const imageHashes = this.linkedImageKeyPaths(notePath, imageLinks).flatMap((keyPath) => [
-				murmurHash3128(`${notePath}:${keyPath}`, 0),
-				murmurHash3128(`${notePath}:/${keyPath}`, 0),
-			]);
+			// The keys the note's images have, and a vault image's older Windows key. A web image or
+			// data: URL has none, and a pasted image's data: URL can be hundreds of KB to hash
+			const imageHashes = this.linkedImageKeyPaths(notePath, imageLinks).flatMap((keyPath) =>
+				addressKeyPath(keyPath) === null
+					? [murmurHash3128(`${notePath}:${keyPath}`, 0), murmurHash3128(`${notePath}:/${keyPath}`, 0)]
+					: [murmurHash3128(`${notePath}:${keyPath}`, 0)]
+			);
 
 			// Find cached images that are no longer in the note
 			const imagesToRemove = cachedImages.filter(
@@ -912,12 +928,13 @@ export class ImageAlignmentManager {
 
 	/**
 	 * The key paths of the images a note links to: each image's vault path, resolved as Obsidian
-	 * resolves the link from the note, or a web image's URL. A link's #subpath, as in
-	 * ![[image.png#part|200]], is not part of the image's path.
+	 * resolves the link from the note, or its address, as a web image or a data: URL has. A link's
+	 * #subpath, as in ![[image.png#part|200]], is not part of the image's path.
 	 */
 	private linkedImageKeyPaths(notePath: string, links: string[]): string[] {
 		return links.map((link) => {
-			if (isWebUrl(link)) return link;
+			const address = addressKeyPath(link);
+			if (address !== null) return address;
 			// A "|" escaped in a table leaves a trailing "\"
 			const [linkpath] = link.replace(/\\$/, "").split("#");
 			let decoded = linkpath;
@@ -936,14 +953,17 @@ export class ImageAlignmentManager {
 
 	/**
 	 * The paths of the images a note's text links to, as written: a Markdown link's path as Obsidian
-	 * reads it, with brackets, in <…> (without them) or before a title, and a wikilink's. A path read
-	 * up to its first ")", as the plugin did, named no image the note shows, so its saved alignment
-	 * was deleted (#565).
+	 * reads it, with brackets, in <…> (without them) or before a title, a wikilink's, and an HTML
+	 * <img> tag's src, as the browser reads it. A path read up to its first ")", as the plugin did,
+	 * named no image the note shows, so its saved alignment was deleted (#565). <img> tags were left
+	 * out, so the alignment of each one was deleted when another file was deleted or renamed with the
+	 * note open, and at the hourly cleanup a pasted Base64 image's and a web image's tag's.
 	 */
 	private extractImageLinks(content: string): string[] {
 		const markdownLinks = findMarkdownImageLinks(content).map((link) => link.path);
 		const wikiLinks = [...content.matchAll(/!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g)].map((match) => match[1]);
-		return [...markdownLinks, ...wikiLinks];
+		const htmlTags = findHtmlImageTags(content).flatMap((tag) => (tag.src ? [tag.src] : []));
+		return [...markdownLinks, ...wikiLinks, ...htmlTags];
 	}
 
 	// Add method to remove cache for specific image
