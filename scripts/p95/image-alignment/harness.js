@@ -11,7 +11,7 @@
 //   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
 //   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
 //                restarting the plugin, renaming and moving notes and images, and whether links
-//                with brackets in their path or in <…> keep it (#565)
+//                with brackets in their path or in <…> (#565), HTML <img> tags and data: URLs keep it
 //   windows      a note in a popout window, the same note in two windows, another note beside it
 //                with the same image, and turning the plugin off with a popout window open
 //   icons        icons other plugins put in a note's text (emoji, favicons) and a highlight's colour dot
@@ -558,7 +558,8 @@
 	};
 	const noteLines = async (path) => (await app.vault.adapter.read(path)).split("\n");
 	// A link may encode the key's spaces, as ![](img/pq%20(1).png) does
-	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || l.includes(`alt="case ${key}"`) || decodedOr(l).includes(`/${key}.png`));
+	// or give it as the alt text, as an <img> tag's alt="case pk" or a Markdown link's ![case pk|200]
+	const lineOfImage = (lines, key) => lines.findIndex((l) => l.includes(`/${key}.png`) || l.includes(`alt="case ${key}"`) || l.includes(`![case ${key}|`) || decodedOr(l).includes(`/${key}.png`));
 	async function scrollToLine(mode, line) {
 		const view = leaf.view;
 		if (mode === "reading") view.previewMode.applyScroll(Math.max(0, line - 1));
@@ -1680,6 +1681,8 @@
 
 		setStatus("persistence · brackets in links");
 		await bracketLinks();
+		setStatus("persistence · <img> tags and data: URLs");
+		await htmlTagsAndDataUrls();
 		closeTestLeaf();
 	}
 
@@ -1688,11 +1691,7 @@
 	// path up to its first ")", or found no link in <…>, so it took these images for ones the note
 	// no longer shows and deleted their saved alignments: when another file was deleted or renamed
 	// with the note open (a vault image's too), at the cache cleanup and when the note was renamed.
-	// Each step starts with the alignments set again, so a step's result is its own.
 	async function bracketLinks() {
-		const path = `${DIR}/Brackets in links.md`;
-		const renamedPath = `${DIR}/Brackets in links renamed.md`;
-		const scratch = `${DIR}/Deleted with the note open.md`;
 		const images = [
 			{ key: "pq (1)", label: "Markdown link with brackets in its path", align: "right", wrap: true, link: `![|200](${encodeURI(`${IMG}/pq (1).png`)})` },
 			{ key: "pr (2)", label: "Markdown link in <…>", align: "left", wrap: true, link: `![|200](<${IMG}/pr (2).png>)` },
@@ -1703,11 +1702,48 @@
 			if (p.web) webImages[p.key] = data;
 			else await writeBinary(`${IMG}/${p.key}.png`, data);
 		}
+		await savedAlignmentsKept({ title: "Brackets in links", scenario: "brackets in links (#565)", images });
+	}
+
+	// HTML <img> tags, as "Copy as Base64 encoded image" pastes one with a data: URL, and a Markdown
+	// link to a data: URL. The plugin looked for images in a note's text in its Markdown links and
+	// wikilinks only, and kept an alignment at the cache cleanup only for a vault image or a web
+	// image a Markdown link shows. So the hourly cleanup deleted the alignment of a tag or link with a
+	// data: URL and of a web image's tag, and when another file was deleted or renamed with the note
+	// open, every tag's, a vault image's tag too.
+	async function htmlTagsAndDataUrls() {
+		const images = [
+			{ key: "ph", label: "<img> tag with a data: URL", align: "right", wrap: true, data: true },
+			{ key: "pv", label: "<img> tag with a web address", align: "center", wrap: false, web: true },
+			{ key: "pg", label: "<img> tag for a vault image", align: "left", wrap: true },
+			{ key: "pk", label: "Markdown link with a data: URL", align: "left", wrap: false, data: true },
+		];
+		for (const [i, p] of images.entries()) {
+			const data = await drawPng(600, 450, p.key, 20 + i * 70);
+			let src = `${IMG}/${p.key}.png`;
+			if (p.web) {
+				webImages[p.key] = data;
+				src = `http://127.0.0.1:${port}/${p.key}.png`;
+			} else if (p.data) src = dataUrlOf(data);
+			else await writeBinary(src, data);
+			p.link = p.key === "pk" ? `![case ${p.key}|200](${src})` : `<img alt="case ${p.key}" width="200" src="${src}">`;
+		}
+		// A blank line after each tag, so the text after it is a paragraph of its own, not part of an HTML block
+		await savedAlignmentsKept({ title: "Img tags and data URLs", scenario: "<img> tags and data: URLs", images, blankAfterLink: true });
+	}
+
+	// Writes a note with `images`, sets each one's alignment from the menu, and checks it is still saved, and
+	// shown, after another file is deleted with the note open, after the cache cleanup and after renaming the
+	// note. Each step starts with the alignments set again, so a step's result is its own.
+	async function savedAlignmentsKept({ title, scenario: name, images, blankAfterLink = false }) {
+		const path = `${DIR}/${title}.md`;
+		const renamedPath = `${DIR}/${title} renamed.md`;
+		const scratch = `${DIR}/Deleted with the note open.md`;
 		for (const notePath of [path, renamedPath]) {
 			mgr().removeNoteFromCache(notePath);
 			await deleteIfExists(notePath);
 		}
-		await writeText(path, ["# Brackets in links", "", ...images.flatMap((p) => [p.link, `${p.label}: ${LOREM}`, ""]), filler(4, "End")].join("\n"));
+		await writeText(path, [`# ${title}`, "", ...images.flatMap((p) => [p.link, ...(blankAfterLink ? [""] : []), `${p.label}: ${LOREM}`, ""]), filler(4, "End")].join("\n"));
 		await sleep(500);
 
 		// The src each image is keyed by, as the menu saves it
@@ -1726,12 +1762,12 @@
 		const checkSaved = (notePath, scenario) => {
 			for (const p of images) {
 				const saved = srcs[p.key] ? mgr().getImageAlignment(notePath, srcs[p.key]) : null;
-				rec({ suite: "persistence", case: `brackets in links (#565): ${scenario}` }, p.label, saved?.position === p.align, saved ? saved.position : "deleted", p.align);
+				rec({ suite: "persistence", case: `${name}: ${scenario}` }, p.label, saved?.position === p.align, saved ? saved.position : "deleted", p.align);
 			}
 		};
 
 		await setAll(path);
-		await checkImages(path, "lp", "brackets in links (#565): set", images);
+		await checkImages(path, "lp", `${name}: set`, images);
 		checkSaved(path, "set");
 
 		// The plugin checks the open note's saved alignments against its links after any file is deleted
@@ -1743,7 +1779,7 @@
 		checkSaved(path, "after another file is deleted with the note open");
 		await openFresh(path, "lp");
 		await mgr().applyAlignmentsToNote(path);
-		await checkImages(path, "lp", "brackets in links (#565): shown after another file is deleted with the note open", images);
+		await checkImages(path, "lp", `${name}: shown after another file is deleted with the note open`, images);
 
 		await setAll(path);
 		await mgr().cleanCache();
