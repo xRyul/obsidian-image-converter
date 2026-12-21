@@ -19,7 +19,8 @@
 //   cut and delete Cut and "Delete image and link" take the image's link out of the note as saved, in
 //                  Live Preview and Reading view, and leave the rest of it: also for an image linked
 //                  alone on two lines, and twice on one line, and for Markdown links whose path has
-//                  brackets (#377) or is in <…> (#447). Delete moves the image to the trash
+//                  brackets (#377) or is in <…> (#447). Delete moves the image to the trash. A web
+//                  image's links go too, and another web image's link stays
 //   convert        "Convert/compress..." then Process leaves the image's links as written, in Live
 //                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
 //                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
@@ -34,9 +35,12 @@
 //                  and showed the old image there until Obsidian restarted (#384): simulated, as this
 //                  window cannot run the mobile apps. Turning the plugin off gives Obsidian back its own
 //                  addresses
+//   phone          with Android's image addresses (http://localhost/_capacitor_file_/…, simulated):
+//                  "Delete image and link" on a vault image takes out its own link, not the note's web
+//                  images' links
 //   general        settings put back, no uncaught errors in either window
 //
-// options.suites runs only some of them: main, popout, copy, cut, convert, windows, refresh
+// options.suites runs only some of them: main, popout, copy, cut, convert, windows, refresh, phone
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
 // they run. The plugin's settings, Obsidian's menu setting, the theme and the clipboard are put back afterwards.
@@ -671,12 +675,33 @@
 
 	// A web image from a server that sends no CORS headers, as many sites do
 	const WEB = { name: "web.png", size: [640, 480] };
+	// Two web images in one note, for Cut and Delete
+	const WEB_CAT = "cm-web-cat.png";
+	const WEB_DOG = "cm-web-dog.png";
 	let server = null;
 	let port = 0;
+	// The address Obsidian on Android gives a vault file, each part of the path encoded, with no ? part:
+	// http://localhost/_capacitor_file_/storage/emulated/0/Documents/<vault>/<path>, here at this run's server
+	const PHONE_ROOT = () => `/_capacitor_file_/storage/emulated/0/Documents/${encodeURIComponent(app.vault.getName())}/`;
+	const phoneAddressOf = (path) => `http://127.0.0.1:${port}${PHONE_ROOT()}${path.split("/").map(encodeURIComponent).join("/")}`;
 	async function startWebServer(png) {
 		const http = require("http");
 		server = http.createServer((req, res) => {
-			if ((req.url || "").split("?")[0] !== `/${WEB.name}`) {
+			if ((req.url || "").startsWith(PHONE_ROOT())) {
+				const path = req.url.slice(PHONE_ROOT().length).split("?")[0].split("/").map(decodeURIComponent).join("/");
+				app.vault.adapter.readBinary(path).then(
+					(data) => {
+						res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+						res.end(Buffer.from(data));
+					},
+					() => {
+						res.writeHead(404);
+						res.end();
+					}
+				);
+				return;
+			}
+			if (![WEB.name, WEB_CAT, WEB_DOG].includes((req.url || "").split("?")[0].slice(1))) {
 				res.writeHead(404);
 				res.end();
 				return;
@@ -826,6 +851,44 @@
 			trashed: true,
 		},
 	];
+	// Cut and Delete of a web image took every web image's link in the note, whatever its address, after
+	// asking whether to take them all: one of two web images could not be deleted. web: name is a web
+	// image's, with no file in the vault. The server gives the addresses their port, so it runs first
+	const webEditCases = () => {
+		const link = (name, width) => `![|${width}](http://127.0.0.1:${port}/${name})`;
+		return [
+			{
+				key: "cut-web",
+				item: "Cut",
+				what: "Cut a web image, with another web image below",
+				web: true,
+				name: () => WEB_CAT,
+				lines: () => [`Before ${link(WEB_CAT, 300)} after`, "", link(WEB_DOG, 200)],
+				want: ["Before after", "", link(WEB_DOG, 200)],
+				clipboard: () => link(WEB_CAT, 300),
+			},
+			{
+				key: "delete-web",
+				item: "Delete image and link",
+				what: "Delete a web image, with another web image below",
+				web: true,
+				name: () => WEB_CAT,
+				lines: () => ["Above", link(WEB_CAT, 300), "Below", "", link(WEB_DOG, 200)],
+				want: ["Above", "Below", "", link(WEB_DOG, 200)],
+			},
+			{
+				key: "delete-web-twice",
+				item: "Delete image and link",
+				what: "Delete a web image linked twice, with another web image between, and confirm deleting both",
+				modes: ["lp"],
+				web: true,
+				name: () => WEB_CAT,
+				lines: () => [link(WEB_CAT, 300), "Between", link(WEB_DOG, 200), "After", link(WEB_CAT, 150), "Last line"],
+				want: ["Between", link(WEB_DOG, 200), "After", "Last line"],
+				asks: true,
+			},
+		];
+	};
 	const MODE_NAME = { lp: "Live Preview", reading: "Reading view" };
 	const fileOfImg = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
 	const imagesOf = (lf, mode, name) => {
@@ -842,12 +905,12 @@
 		return text;
 	}
 
-	async function editCase(c, mode) {
-		const ctx = { suite: "cut and delete", mode: MODE_NAME[mode], case: c.key, what: c.what };
-		setStatus(`cut and delete · ${ctx.mode} · ${c.key}`);
+	async function editCase(c, mode, suite = "cut and delete") {
+		const ctx = { suite, mode: MODE_NAME[mode], case: c.key, what: c.what };
+		setStatus(`${suite} · ${ctx.mode} · ${c.key}`);
 		const name = c.name ? c.name(mode) : `cm-${c.key}-${mode}.png`;
 		const imgPath = `${EDIT_DIR}/${name}`;
-		await ensureBinary(imgPath, await drawPng(SIZE[0], SIZE[1]));
+		if (!c.web) await ensureBinary(imgPath, await drawPng(SIZE[0], SIZE[1]));
 		const path = `${EDIT_DIR}/${c.key}-${mode}.md`;
 		const header = ["# Cut and delete", ""];
 		const trailer = ["", "End of note.", ""];
@@ -896,6 +959,7 @@
 			}
 			await wait(200);
 		}
+		if (c.web) rec(ctx, "the plugin asks first only when the image is linked more than once", Boolean(dialog) === Boolean(c.asks), dialog ? "asked" : "did not ask", c.asks ? "asked" : "did not ask");
 
 		const want = [...header, ...c.want, ...trailer].join("\n");
 		const saved = await waitForSaved(path, want, 5000);
@@ -908,19 +972,19 @@
 		await closeMenus(mainWc, document);
 	}
 
-	async function editSuite() {
+	async function editSuite(cases = EDIT_CASES, suite = "cut and delete") {
 		await ensureFolder(EDIT_DIR);
 		await ensureBinary(`${EDIT_DIR}/${KEEP}`, await drawPng(400, 300));
 		// Delete moves the image to the vault's own .trash folder for the run, not the system's trash
 		const trashOption = app.vault.getConfig("trashOption");
 		app.vault.setConfig("trashOption", "local");
 		try {
-			for (const c of EDIT_CASES) {
+			for (const c of cases) {
 				for (const mode of c.modes || ["lp", "reading"]) {
 					try {
-						await editCase(c, mode);
+						await editCase(c, mode, suite);
 					} catch (error) {
-						rec({ suite: "cut and delete", mode: MODE_NAME[mode], case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+						rec({ suite, mode: MODE_NAME[mode], case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
 						await closeMenus(mainWc, document).catch(() => {});
 					}
 				}
@@ -933,6 +997,15 @@
 				// already closed
 			}
 			testLeaf = null;
+		}
+	}
+
+	async function cutSuite() {
+		await startWebServer(await drawPng(...WEB.size));
+		try {
+			await editSuite([...EDIT_CASES, ...webEditCases()]);
+		} finally {
+			stopWebServer();
 		}
 	}
 
@@ -1579,6 +1652,50 @@
 		}
 	}
 
+	// ---------- suite: phone
+
+	// Obsidian on Android draws a vault image at http://localhost/_capacitor_file_/…, which the plugin took for
+	// a web image's address. "Delete image and link" then looked for the note's web images: with one in the
+	// note, its link was taken out without asking, and the vault image and its own link stayed. This window
+	// cannot run the mobile apps, so the adapter's getResourcePath, on its class as theirs is, gives Android's
+	// addresses at this run's server, which serves the vault's files there.
+	const phoneCases = () => {
+		const web = (query = "") => `![A web image|200](http://127.0.0.1:${port}/${WEB.name}${query})`;
+		return [
+			{
+				key: "phone-delete",
+				item: "Delete image and link",
+				what: "Delete a vault image, in a note with one web image",
+				lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", web()],
+				want: ["Above", "Below", "", web()],
+				trashed: true,
+			},
+			{
+				key: "phone-delete-two-web",
+				item: "Delete image and link",
+				what: "Delete a vault image linked with a Markdown link, in a note with two web images, and confirm if asked",
+				modes: ["lp"],
+				lines: (img) => ["Above", `![|300](${img})`, "Below", "", web("?1"), "", web("?2")],
+				want: ["Above", "Below", "", web("?1"), "", web("?2")],
+				trashed: true,
+			},
+		];
+	};
+
+	async function phoneSuite() {
+		await ensureFolder(REFRESH_DIR);
+		await startWebServer(await drawPng(...WEB.size));
+		const proto = Object.getPrototypeOf(app.vault.adapter);
+		const { getResourcePath } = proto;
+		proto.getResourcePath = (normalizedPath) => phoneAddressOf(normalizedPath);
+		try {
+			await editSuite(phoneCases(), "phone");
+		} finally {
+			proto.getResourcePath = getResourcePath;
+			stopWebServer();
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1633,10 +1750,11 @@
 				["main", "main window", mainSuite],
 				["popout", "popout window", popoutSuite],
 				["copy", "copy", copySuite],
-				["cut", "cut and delete", editSuite],
+				["cut", "cut and delete", cutSuite],
 				["convert", "convert", convertSuite],
 				["windows", "windows", windowsSuite],
 				["refresh", "refresh", refreshSuite],
+				["phone", "phone", phoneSuite],
 			];
 			for (const [key, suite, runSuite] of suites) {
 				if (!runs(key)) continue;

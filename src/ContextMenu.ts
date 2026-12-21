@@ -1574,8 +1574,10 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * The links in the note to the image the caption and size fields change: a vault image's by its
-	 * path, a web image's or a data: URL's by its address (#402). None for an image that is neither.
+	 * The links in the note to the image, which the caption and size fields change, and Cut and "Delete
+	 * image and link" take out: a vault image's by its path, a web image's or a data: URL's by its address
+	 * (#402). None for an image that is neither. Cut and Delete took every web image's link for a web image,
+	 * and for an image with no path found, as a vault image was on the mobile apps.
 	 */
 	private async findLinksToImage(editor: Editor, img: HTMLImageElement): Promise<ImageMatch[]> {
 		const imagePath = this.getImagePathSafe(img);
@@ -1625,8 +1627,7 @@ export class ContextMenu extends Component {
 	 * @param editor - The Obsidian Editor instance.
 	 * @param imagePath - The path of the image (for local images) or null (for external images).
 	 * @param isExternal - A flag indicating whether the image is external.
-	 * @param webAddress - For an external image, the address its links must give. Without it, every web
-	 *          image link matches (Cut and Delete image and link find web images this way).
+	 * @param webAddress - For an external image, the address its links must give.
 	 * @returns An array of objects, each containing the line number, line content, and full match
 	 *          for each matching image link found. Returns an empty array if no matches are found.
 	 */
@@ -1725,7 +1726,8 @@ export class ContextMenu extends Component {
 					isExternal &&
 					(linkPath.startsWith("http://") ||
 						linkPath.startsWith("https://")) &&
-					(webAddress === undefined || this.isSameWebAddress(linkPath, webAddress))
+					webAddress !== undefined &&
+					this.isSameWebAddress(linkPath, webAddress)
 				) {
 					addMatch(i, line, fullMatch, index);
 				} else if (isExternal && webAddress?.startsWith("data:") && linkPath === webAddress) {
@@ -1903,19 +1905,7 @@ export class ContextMenu extends Component {
 				return;
 			}
 
-			const imagePath =
-				src.startsWith("http://") || src.startsWith("https://")
-					? null
-					: this.folderAndFilenameManagement.getImagePath(img);
-
-			const isExternal = !imagePath;
-
-			// Use the modified findImageMatches
-			const matches = await this.findImageMatches(
-				editor,
-				imagePath,
-				isExternal
-			);
+			const matches = await this.findLinksToImage(editor, img);
 
 			if (matches.length === 0) {
 				new Notice("Failed to find image link in the current note.");
@@ -2369,17 +2359,8 @@ export class ContextMenu extends Component {
 				return;
 			}
 
-			const imagePath =
-				src.startsWith("http://") || src.startsWith("https://")
-					? null
-					: this.folderAndFilenameManagement.getImagePath(img);
-
-			const isExternal = !imagePath;
-			const matches = await this.findImageMatches(
-				editor,
-				imagePath,
-				isExternal
-			);
+			const imagePath = this.getImagePathSafe(img);
+			const matches = await this.findLinksToImage(editor, img);
 
 			if (matches.length === 0) {
 				new Notice("Failed to find image link in the current note.");

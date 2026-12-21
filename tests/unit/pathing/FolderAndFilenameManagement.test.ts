@@ -867,6 +867,19 @@ describe('FolderAndFilenameManagement.getImagePath', () => {
     expect(ffm.getImagePath(img)).toBe(unicode.path);
   });
 
+  it.each([
+    ['Android', 'http://localhost/_capacitor_file_/storage/emulated/0/Documents/Vault/'],
+    ['iOS', 'capacitor://localhost/_capacitor_file_/private/var/mobile/Documents/Vault/'],
+  ])('resolves the addresses of %s to the vault path, and a web image\'s to none', (_name, prefix) => {
+    const { app, ffm, image } = makeSutImagePath();
+    app.vault.adapter.getResourcePath = (path: string) => `${prefix}${path.split('/').map(encodeURIComponent).join('/')}`;
+    const address = app.vault.adapter.getResourcePath(image.path);
+    expect(ffm.getImagePath(makeImg(address))).toBe(image.path);
+    // once a dialog has saved over the image
+    expect(ffm.getImagePath(makeImg(`${address}?1797000000000`))).toBe(image.path);
+    expect(ffm.getImagePath(makeImg('https://example.com/image%20with%20spaces.png'))).toBeNull();
+  });
+
   it('returns null when path cannot be resolved', () => {
     const { ffm } = makeSutImagePath();
     const img = makeImg('missing.png');

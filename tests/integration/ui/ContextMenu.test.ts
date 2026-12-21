@@ -1459,6 +1459,90 @@ describe('14.19 Cut and Delete image and link take out the right links, and save
     expect(editor.cm.dispatch).not.toHaveBeenCalled();
     (ctx as any).onunload?.();
   });
+
+  // An image drawn at src, in a note that also shows a web image, with the paths the plugin itself finds
+  const WEB_LINK = '![web](https://example.com/other.png)';
+  async function menuForImageAt(src: string, text: string) {
+    const { FolderAndFilenameManagement } = await import('../../../src/FolderAndFilenameManagement');
+    const { ctx, editor } = menuFor(text);
+    (ctx as any).folderAndFilenameManagement = new FolderAndFilenameManagement(app, plugin.settings, plugin.supportedImageFormats, {} as any);
+    const img = document.createElement('img');
+    img.setAttribute('src', src);
+    return { ctx, editor, event: { target: img } as any };
+  }
+
+  // The mobile apps' addresses gave no path, so the image was taken for a web image: the note's web images
+  // lost their links, a single one without asking, and the vault image and its own link stayed
+  it.each([
+    ['Android', 'http://localhost/_capacitor_file_/storage/emulated/0/Documents/Vault/', ''],
+    ['Android, once a dialog saved over the image', 'http://localhost/_capacitor_file_/storage/emulated/0/Documents/Vault/', '?1797000000000'],
+    ['iOS', 'capacitor://localhost/_capacitor_file_/private/var/mobile/Documents/Vault/', ''],
+  ])('14.19.6 Delete image and link on %s takes out the vault image\'s link, not the web image\'s', async (_app, prefix, query) => {
+    app.vault.adapter.getResourcePath = (path: string) => `${prefix}${encodeURIComponent(path)}${query}`;
+    const { ctx, editor, event } = await menuForImageAt(`${prefix}pic.png${query}`, `Above\n![[pic.png|300]]\nBelow\n${WEB_LINK}\n`);
+
+    await (ctx as any).deleteImageAndLinkFromNote(event);
+
+    expect(editor.text()).toBe(`Above\nBelow\n${WEB_LINK}\n`);
+    expect(app.fileManager.trashFile).toHaveBeenCalledWith(image);
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.7 Delete and Cut of an image that is neither in the vault nor on the web leave the web image\'s link', async () => {
+    const text = `<img src="missing.png">\n${WEB_LINK}\n`;
+    const { ctx, editor, event } = await menuForImageAt('missing.png', text);
+
+    await (ctx as any).deleteImageAndLinkFromNote(event);
+    await (ctx as any).cutImageAndLinkFromNote(event);
+
+    expect(editor.text()).toBe(text);
+    expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.8 Delete image and link on a web image still takes out its link', async () => {
+    const { ctx, editor, event } = await menuForImageAt('https://example.com/other.png', `![[pic.png|300]]\n${WEB_LINK}\nBelow\n`);
+
+    await (ctx as any).deleteImageAndLinkFromNote(event);
+
+    expect(editor.text()).toBe('![[pic.png|300]]\nBelow\n');
+    expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+    (ctx as any).onunload?.();
+  });
+
+  // Every web image's link in the note was taken, whatever its address: one of two could not be deleted
+  it.each([
+    ['another name', 'https://example.com/dog.jpg'],
+    ['the same name on another site', 'https://example.org/cat.png'],
+    ['the same name with another query', 'https://example.com/cat.png?w=2'],
+  ])('14.19.9 Delete and Cut of a web image leave the link of a web image with %s', async (_what, other) => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const text = `![other](${other})\nAbove\n![cat|300](https://example.com/cat.png)\nBelow\n`;
+    for (const action of ['deleteImageAndLinkFromNote', 'cutImageAndLinkFromNote']) {
+      const { ctx, editor, event } = await menuForImageAt('https://example.com/cat.png', text);
+      await (ctx as any)[action](event);
+      expect(editor.text()).toBe(`![other](${other})\nAbove\nBelow\n`);
+      (ctx as any).onunload?.();
+    }
+    expect(writeText).toHaveBeenCalledWith('![cat|300](https://example.com/cat.png)');
+  });
+
+  it.each([
+    ['brackets', 'https://example.com/cat_(1).png', '![](https://example.com/cat_(1).png)'],
+    ['escaped brackets', 'https://example.com/cat_(1).png', '![](https://example.com/cat_\\(1\\).png)'],
+    ['<…>', 'https://example.com/cat.png', '![](<https://example.com/cat.png>)'],
+    ['a title', 'https://example.com/cat.png', '![](https://example.com/cat.png "A cat")'],
+    ['a name the page encodes', 'https://example.com/caf%C3%A9.png', '![](https://example.com/café.png)'],
+    ['a query', 'https://example.com/cat.png?w=1&h=2', '![](https://example.com/cat.png?w=1&h=2)'],
+  ])('14.19.10 Delete finds a web image\'s link with %s', async (_what, src, link) => {
+    const { ctx, editor, event } = await menuForImageAt(src, `Above\n${link}\n${WEB_LINK}\n`);
+
+    await (ctx as any).deleteImageAndLinkFromNote(event);
+
+    expect(editor.text()).toBe(`Above\n${WEB_LINK}\n`);
+    (ctx as any).onunload?.();
+  });
 });
 
 // A menu holding the image tools panel, as Obsidian's is: hide() unloads it, which disposes what was registered on it

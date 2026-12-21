@@ -12,6 +12,7 @@ import { VariableProcessor, VariableContext, COUNTER_PATTERN } from "./VariableP
 import { SupportedImageFormats } from "./SupportedImageFormats";
 import { getVaultConfigString } from "./utils/vaultConfig";
 import { extensionForFormat } from "./utils/imageExtension";
+import { vaultPathOfMobileAddress } from "./utils/vaultAddress";
 
 const WINDOWS_MAX_PATH = 260;
 
@@ -1200,6 +1201,10 @@ export class FolderAndFilenameManagement {
             if (abstractFile instanceof TFile) {
                 return abstractFile.path;
             }
+
+            // The mobile apps' addresses for vault files, which on Android start with http:// as a web image's do
+            const mobilePath = vaultPathOfMobileAddress(this.app.vault.adapter, srcAttribute);
+            if (mobilePath !== null) return mobilePath;
 
             // 2. Handle specific "app://" URI pattern with potential OS path
             if (srcAttribute.startsWith('app://')) {
