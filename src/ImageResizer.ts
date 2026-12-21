@@ -7,6 +7,7 @@ import { findMarkdownImageLinks } from './utils/markdownImageLinks';
 import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 import { isNoteImage } from './utils/noteImage';
 import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from './utils/htmlImageTag';
+import { diskPathInAddress } from './utils/vaultAddress';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
@@ -2409,7 +2410,11 @@ export class ImageResizer extends Component {
         }
 
         if (this.isExternalLink(imageName)) {
-            return imageName;
+            // Obsidian on Android draws vault images at http:// addresses too, which end in ?<time of the save>
+            // once a dialog saved over the image (refreshImageInView()). No link holds that part, while a web
+            // image's link holds its address's
+            const { adapter } = this.plugin.app.vault;
+            return diskPathInAddress(adapter, imageName) === null ? imageName : imageName.split("?")[0];
         }
 
         try {

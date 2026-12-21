@@ -994,6 +994,37 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     expect(transaction).not.toHaveBeenCalled();
   });
 
+  // Android draws a vault image at an http:// address, which ends in ?<time of the save> once a dialog saved
+  // over the image (#384). A resize looked for a link to "My photo.png?<time>", and saved no size
+  const ANDROID = 'http://localhost/_capacitor_file_/storage/emulated/0/Documents/Vault/';
+  it.each([
+    { what: 'a vault image on Android', src: `${ANDROID}img/My%20photo.png`, line: '![[My photo.png]]', want: '![[My photo.png|200x150]]' },
+    { what: 'a vault image on Android a dialog saved over', src: `${ANDROID}img/My%20photo.png?1797000000000`, line: '![[My photo.png]]', want: '![[My photo.png|200x150]]' },
+    { what: 'its Markdown link', src: `${ANDROID}img/My%20photo.png?1797000000000`, line: '![](img/My%20photo.png)', want: '![|200x150](img/My%20photo.png)' },
+    { what: 'a web image on Android, by the whole of its address', src: 'https://x.test/a.png?w=1', line: '![](https://x.test/a.png?w=2) ![](https://x.test/a.png?w=1)', want: '![|200x150](https://x.test/a.png?w=1)' },
+  ])('13.29r Resize saves the size of $what', async ({ src, line, want }) => {
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { app, resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (app.vault.adapter as any).getResourcePath = (path: string) => `${ANDROID}${path.split('/').map(encodeURIComponent).join('/')}`;
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', src);
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction.mock.calls[0][0].changes.map((change: any) => change.text)).toEqual([want]);
+  });
+
   it('13.29j Active table-cell resize updates the nested editor without corrupting table delimiters', async () => {
     const outerLine = '| ![[image.webp\\|122]] | control |';
     let cellLine = '![[image.webp|122]]';
