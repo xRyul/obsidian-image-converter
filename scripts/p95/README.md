@@ -30,6 +30,21 @@ What they need:
 
 They work with Obsidian on Windows while the script runs in WSL: they convert paths with `wslpath`.
 
+### On another computer
+
+`test:remote` runs any of these checks on another computer over SSH, such as a Mac beside a Windows PC. Give it the check's folder name, then the check's own options:
+
+```bash
+npm run test:remote -- --host mac image-resizer --suites wheel
+OBSIDIAN_E2E_HOST=mac npm run test:remote -- image-resizer --skip-build
+```
+
+It builds the plugin here, copies the build and the check's scripts to a temporary folder there, runs the check there, prints its report and deletes the folder. The test vault and `report.json` stay on that computer. It exits with the check's own exit code.
+
+The other computer needs macOS or Linux (only macOS has been tried), Obsidian running as above, and Node 18 or later on the `PATH` of a login shell. It needs no copy of this repository.
+
+`mac` is a name from your own `~/.ssh/config`. This repository is public, so keep host names, addresses, user names and keys in that file or in `OBSIDIAN_E2E_HOST`, not here. What a check prints names folders on that computer, which can hold your user name: read it before you paste it into an issue.
+
 The other scripts here are older. They each run one check against a vault you name (by default `plugin-testing-vault`), and they send all their code on the command line:
 
 ```bash

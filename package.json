@@ -23,7 +23,8 @@
 		"test:drop-paste": "node scripts/p95/drop-paste/run.mjs",
 		"test:annotate": "node scripts/p95/annotate/run.mjs",
 		"test:crop": "node scripts/p95/crop/run.mjs",
-		"test:batch-windows": "node scripts/p95/batch-windows/run.mjs"
+		"test:batch-windows": "node scripts/p95/batch-windows/run.mjs",
+		"test:remote": "node scripts/p95/remote.mjs"
 	},
 	"keywords": [],
 	"author": "",
