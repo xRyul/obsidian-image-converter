@@ -4,7 +4,7 @@
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
-// what failed and what changed since the previous run. It takes about a minute.
+// what failed and what changed since the previous run. It takes about a minute and a half.
 //
 //   npm run test:drop-paste
 //   npm run test:drop-paste -- --skip-build
@@ -25,7 +25,7 @@ const DIR = "_pi/drop-paste";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["convert", "skip", "window", "off", "table", "size"];
+const SUITES = ["convert", "skip", "window", "caption", "off", "table", "size"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
