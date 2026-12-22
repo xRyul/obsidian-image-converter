@@ -14,6 +14,12 @@
 //   keys      Enter in the caption or a size field applies them (#346). The arrow keys move the cursor
 //             and step a number, and leave the menu's highlight where it was: the up arrow then Enter
 //             once ran "Delete image and link". Escape closes the menu and changes nothing
+//   rename    a new name or folder, with a new caption or size, applied together from the menu (#407): the
+//             link gets both, in Live Preview and Reading view, for wiki and Markdown links, with the tick
+//             and with Enter. The new name alone changes only the name, and no notice says the link was not
+//             found. With Obsidian asking whether to update links, "Just once" gives both. An image linked
+//             twice is asked about before anything changes: "Update" changes both links and the name,
+//             "Cancel" nothing. A name or size the panel refuses changes nothing
 //   width     a captioned image wider than the note's line is as wide as the line, nothing scrolls
 //             sideways, and its caption is as wide as the image (#372): after its caption is added from
 //             the menu, and each time Ctrl+E switches to Reading view and back. In Live Preview and
@@ -839,6 +845,251 @@
 				rec({ suite: "keys", mode: c.mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
 				await closeAll().catch(() => {});
 			}
+		}
+	}
+
+	// ---------- a new name or folder together with a new caption or size (#407)
+
+	// Each case's image is IMG/<image>.png. `name` and `folder` are typed into the menu's fields, beside
+	// `caption` and `size`. `newPath` is where the image is afterwards, from IMG: its old place when not
+	// given. `want` is the link's line afterwards.
+	const MOVED = "moved";
+	const RENAME_CASES = [
+		{
+			key: "rename-caption",
+			what: "a new name and a new caption (#407)",
+			image: "ren-caption",
+			name: "ren-caption new",
+			caption: "New caption",
+			newPath: "ren-caption new.png",
+			lines: ["![[ren-caption.png|Old caption|200x150]]"],
+			want: ["![[ren-caption new.png|New caption|200x150]]"],
+		},
+		{
+			key: "rename-caption",
+			mode: "reading",
+			what: "a new name and a new caption (#407)",
+			image: "ren-caption",
+			name: "ren-caption new",
+			caption: "New caption",
+			newPath: "ren-caption new.png",
+			lines: ["![[ren-caption.png|Old caption|200x150]]"],
+			want: ["![[ren-caption new.png|New caption|200x150]]"],
+		},
+		{
+			key: "rename-caption-markdown",
+			what: "a new name and a new caption, for a Markdown link",
+			image: "ren-md",
+			name: "ren-md-new",
+			caption: "New caption",
+			newPath: "ren-md-new.png",
+			lines: ["Before ![Old caption|200x150](ren-md.png) after"],
+			want: ["Before ![New caption|200x150](ren-md-new.png) after"],
+		},
+		{
+			key: "rename-size-enter",
+			what: "a new name and a new size, then Enter",
+			image: "ren-size",
+			name: "ren-size-new",
+			size: ["300", "225"],
+			enter: true,
+			newPath: "ren-size-new.png",
+			lines: ["![[ren-size.png|Kept|200x150]]"],
+			captionBefore: "Kept",
+			want: ["![[ren-size-new.png|Kept|300x225]]"],
+		},
+		{
+			key: "rename-only",
+			what: "a new name alone",
+			image: "ren-only",
+			name: "ren-only-new",
+			newPath: "ren-only-new.png",
+			lines: ["![[ren-only.png|Old caption|200x150]]"],
+			want: ["![[ren-only-new.png|Old caption|200x150]]"],
+		},
+		{
+			key: "folder-caption",
+			what: "a new folder and a new caption, for a link that gives the image's path",
+			image: "ren-folder",
+			folder: `${IMG}/${MOVED}`,
+			caption: "New caption",
+			newPath: `${MOVED}/ren-folder.png`,
+			lines: [`![[${IMG}/ren-folder.png|Old caption|200x150]]`],
+			// New link format is "Shortest path when possible" for the run: Obsidian writes the name alone
+			want: ["![[ren-folder.png|New caption|200x150]]"],
+		},
+		{
+			key: "folder-caption",
+			mode: "reading",
+			what: "a new folder and a new caption, for a link that gives the image's path",
+			image: "ren-folder",
+			folder: `${IMG}/${MOVED}`,
+			caption: "New caption",
+			newPath: `${MOVED}/ren-folder.png`,
+			lines: [`![[${IMG}/ren-folder.png|Old caption|200x150]]`],
+			want: ["![[ren-folder.png|New caption|200x150]]"],
+		},
+		{
+			key: "rename-just-once",
+			what: "a new name and a new caption, Obsidian asking whether to update links: Just once",
+			image: "ren-once",
+			name: "ren-once-new",
+			caption: "New caption",
+			updateLinks: false,
+			newPath: "ren-once-new.png",
+			lines: ["![[ren-once.png|Old caption|200x150]]"],
+			want: ["![[ren-once-new.png|New caption|200x150]]"],
+		},
+		{
+			key: "rename-twice-update",
+			what: "a new name and a new caption for an image linked twice: Update",
+			image: "ren-twice",
+			name: "ren-twice-new",
+			caption: "Both",
+			answer: "Update",
+			newPath: "ren-twice-new.png",
+			lines: ["![[ren-twice.png|Old caption|200x150]] ![[ren-twice.png|Two|150]]"],
+			want: ["![[ren-twice-new.png|Both|200x150]] ![[ren-twice-new.png|Both|200x150]]"],
+		},
+		{
+			key: "rename-twice-cancel",
+			what: "a new name and a new caption for an image linked twice: Cancel",
+			image: "ren-cancel",
+			name: "ren-cancel-new",
+			caption: "Both",
+			answer: "Cancel",
+			lines: ["![[ren-cancel.png|Old caption|200x150]] ![[ren-cancel.png|Two|150]]"],
+			want: ["![[ren-cancel.png|Old caption|200x150]] ![[ren-cancel.png|Two|150]]"],
+		},
+		{
+			key: "rename-bad-size",
+			what: "a new name, a new caption and a size that is no whole number",
+			image: "ren-bad-size",
+			name: "ren-bad-size-new",
+			caption: "New caption",
+			size: ["1.5", "150"],
+			notice: "Dimensions must be positive numbers",
+			lines: ["![[ren-bad-size.png|Old caption|200x150]]"],
+			want: ["![[ren-bad-size.png|Old caption|200x150]]"],
+		},
+		{
+			key: "rename-bad-name",
+			what: "a name of dots, which is refused, and a new caption",
+			image: "ren-bad-name",
+			name: "...",
+			caption: "New caption",
+			notice: "Please enter a valid file name",
+			lines: ["![[ren-bad-name.png|Old caption|200x150]]"],
+			want: ["![[ren-bad-name.png|Old caption|200x150]]"],
+		},
+	];
+
+	async function runRenameCase(c) {
+		const mode = c.mode || "lp";
+		const ctx = { suite: "rename", mode: mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what };
+		setStatus(`rename · ${ctx.mode} · ${c.key}`);
+		const oldPath = `${IMG}/${c.image}.png`;
+		const newPath = c.newPath ? `${IMG}/${c.newPath}` : oldPath;
+		// the image as an earlier run left it, under its new name
+		const earlier = [newPath, c.name && `${IMG}/${c.name}.png`].map((p) => p && p !== oldPath && app.vault.getAbstractFileByPath(p)).filter(Boolean);
+		for (const file of new Set(earlier)) await app.vault.delete(file);
+		app.vault.setConfig("alwaysUpdateLinks", c.updateLinks !== false);
+
+		const opened = await openMenu({ captionBefore: "Old caption", files: [`${c.image}.png`], click: { file: `${c.image}.png` }, ...c }, ctx);
+		if (!opened) return;
+		const { path, header, first, menu, captionField, widthField, heightField, confirm } = opened;
+		const typing = [
+			[menu.querySelector("#image-converter-name-input"), c.name, "name"],
+			[menu.querySelector("#image-converter-path-input"), c.folder, "folder"],
+			[captionField, c.caption, "caption"],
+			[widthField, c.size?.[0], "width"],
+			[heightField, c.size?.[1], "height"],
+		];
+		for (const [field, text, what] of typing) {
+			if (text === undefined) continue;
+			const typed = field ? await typeInto(field, text) : "no such field";
+			if (typed !== true) rec(ctx, `type the ${what}`, false, typed, "typed");
+		}
+
+		// Every notice shown from here on. The checks read nothing from the note or the disk until the plugin
+		// is done: a read between the rename and the plugin's next step gave the editor time to take the new
+		// link, which hid #407
+		const before = new Set(document.querySelectorAll(".notice"));
+		const notices = [];
+		const observer = new MutationObserver(() => {
+			for (const notice of document.querySelectorAll(".notice")) {
+				if (before.has(notice)) continue;
+				before.add(notice);
+				notices.push(notice.textContent.trim());
+			}
+		});
+		observer.observe(document.body, { childList: true, subtree: true });
+		try {
+			if (c.enter) await pressKey("Enter");
+			else await clickEl(confirm);
+			await mouseMove(2, 2);
+			const answers = [c.answer, c.updateLinks === false ? "Just once" : null].filter(Boolean);
+			for (const answer of answers) {
+				const button = await waitFor(() => dialogs().flatMap((d) => [...d.querySelectorAll("button")]).find((b) => b.textContent.trim() === answer), 3000, 30);
+				if (answer === c.answer) {
+					// Obsidian has the image under its old name until the question is answered
+					const waiting = Boolean(app.vault.getAbstractFileByPath(oldPath));
+					rec(ctx, "asks about both links before it renames the image", Boolean(button) && waiting, `${button ? "asks" : "does not ask"}, the image ${waiting ? "not renamed" : "renamed"}`, "asks, the image not renamed");
+				} else rec(ctx, "Obsidian asks whether to update links", Boolean(button), button ? "asks" : "does not ask", "asks");
+				if (button) await clickEl(button);
+				await mouseMove(2, 2);
+			}
+			await wait(900);
+			// Live Preview saves two seconds after a change, which must not bring the old link back: that save, now
+			if (mode === "lp") await testLeaf.view.save();
+			await wait(150);
+		} finally {
+			observer.disconnect();
+		}
+		const question = dialogs()[0];
+		rec(ctx, "no question is left open", !question, question ? question.textContent.trim().slice(0, 80) : "none", "none");
+
+		const lines = (await savedText(path)).split("\n");
+		const links = lines.slice(first, first + c.want.length).join("\n");
+		rec(ctx, c.newPath ? "the link has every change, and is saved" : "the link is as it was", links === c.want.join("\n"), links, c.want.join("\n"));
+		const around = [...lines.slice(0, first), "…", ...lines.slice(first + c.want.length)].join("\n");
+		const aroundWant = [...header, "…", "", "Text after the images.", ""].join("\n");
+		rec(ctx, "leaves the rest of the note", around === aroundWant, around, aroundWant);
+		const places = [oldPath, newPath, ...(c.name && !c.newPath ? [`${IMG}/${c.name}.png`] : [])].filter((p, i, all) => all.indexOf(p) === i && app.vault.getAbstractFileByPath(p));
+		rec(ctx, c.newPath ? "the image has its new path" : "the image keeps its path", places.join(", ") === newPath, places.join(", ") || "gone", newPath);
+
+		const wrong = notices.filter((text) => /Failed|modified externally|not found/i.test(text));
+		rec(ctx, "no notice of an error or of changes merged", wrong.length === 0, wrong.length ? wrong : "none", "none");
+		if (c.notice) rec(ctx, "a notice says why", notices.includes(c.notice), notices, c.notice);
+		await closeAll();
+
+		// The note as open shows the image, with the caption in its link
+		const file = newPath.split("/").pop();
+		const shown = await imageReady(mode, file, 0);
+		const captionWant = c.newPath && c.caption !== undefined ? c.caption : c.captionBefore ?? "Old caption";
+		if (shown) await waitFor(() => drawnCaption(shown) === captionWant, 2000, 50);
+		const got = shown ? `${shown.naturalWidth ? "drawn" : "not loaded"}, ${drawnCaption(shown)}` : "not drawn";
+		rec(ctx, "the note shows the image, with its caption", got === `drawn, ${captionWant}`, got, `drawn, ${captionWant}`);
+	}
+
+	async function renameSuite() {
+		await ensureFolder(`${IMG}/${MOVED}`);
+		await useSettings(SETTINGS);
+		const updateLinks = app.vault.getConfig("alwaysUpdateLinks");
+		const linkFormat = app.vault.getConfig("newLinkFormat");
+		app.vault.setConfig("newLinkFormat", "shortest");
+		try {
+			for (const c of RENAME_CASES) {
+				try {
+					await runRenameCase(c);
+				} catch (error) {
+					rec({ suite: "rename", mode: c.mode === "reading" ? "Reading view" : "Live Preview", case: c.key, what: c.what }, "no error", false, String(error?.stack || error), "no error");
+					await closeAll().catch(() => {});
+				}
+			}
+		} finally {
+			app.vault.setConfig("alwaysUpdateLinks", updateLinks);
+			app.vault.setConfig("newLinkFormat", linkFormat);
 		}
 	}
 
@@ -2073,6 +2324,7 @@
 			const runs = (suite) => (OPTS.suites ? OPTS.suites.includes(suite) : suite !== "perf");
 			if (runs("menu")) await menuSuite();
 			if (runs("keys")) await keysSuite();
+			if (runs("rename")) await renameSuite();
 			if (runs("width")) await widthSuite();
 			if (runs("web")) await webSuite();
 			if (runs("perf")) await perfSuite();

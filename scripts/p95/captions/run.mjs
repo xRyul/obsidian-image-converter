@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Caption end-to-end checks in a real Obsidian, through the Obsidian CLI: the right-click menu's caption
 // and size fields change the link of the image that was right-clicked, and no other, and Enter, Escape and
-// the arrow keys work in those fields. A captioned image stays as wide as the note's line when the view
+// the arrow keys work in those fields. A new name or folder applied with a new caption or size gives the link
+// both (#407). A captioned image stays as wide as the note's line when the view
 // is switched and when its pane gets narrower (#372). Web images show their links' captions (#321).
 // --suites perf measures the caption post-processor's speed on a long note; it does not run by default.
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
-// what failed and what changed since the previous run. It takes about two minutes.
+// what failed and what changed since the previous run. It takes about four minutes.
 //
 //   npm run test:captions
 //   npm run test:captions -- --skip-build
+//   npm run test:captions -- --suites rename --skip-build
 //   npm run test:captions -- --suites width --skip-build
 //   npm run test:captions -- --suites web --skip-build
 //   npm run test:captions -- --suites perf --skip-build
@@ -31,7 +33,7 @@ const DIR = "_pi/captions";
 const KNOWN = [];
 
 // perf runs only when --suites names it
-const SUITES = ["menu", "keys", "width", "web", "perf"];
+const SUITES = ["menu", "keys", "rename", "width", "web", "perf"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
