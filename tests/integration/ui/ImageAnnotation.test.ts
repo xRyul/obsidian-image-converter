@@ -51,7 +51,13 @@ vi.mock('fabric', () => {
     setViewportTransform(_m: any) {}
     setZoom(_z: number) {}
     setDimensions(_dims: any) {}
-    toCanvasElement(_multiplier?: number) { const canvasElement = document.createElement('canvas'); canvasElement.width=10; canvasElement.height=10; return canvasElement; }
+    toCanvasElement(_multiplier?: number) {
+      const canvasElement = document.createElement('canvas'); canvasElement.width=10; canvasElement.height=10;
+      // happy-dom's canvas has no 2D context and encodes nothing: one with opaque pixels, as after drawing the image
+      canvasElement.getContext = (() => ({ getImageData: () => ({ data: [0, 0, 0, 255] }) })) as any;
+      canvasElement.toBlob = (callback) => { callback(new Blob([new Uint8Array([1, 2, 3])])); };
+      return canvasElement;
+    }
     toDataURL(_opts?: any) { return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottQAAAABJRU5ErkJggg=='; }
     getElement() { const canvasElement = document.createElement('canvas'); canvasElement.width=10; canvasElement.height=10; return canvasElement; }
     on(evt: string, cb: Function) { (this._handlers[evt] ||= []).push(cb); }
@@ -63,6 +69,7 @@ vi.mock('fabric', () => {
   }
 
   class MockImage extends MockFabricObject {
+    left = 0; top = 0; width = 100; height = 50; scaleX = 1; scaleY = 1;
     constructor(public img: HTMLImageElement, public opts: any) {
       super('image');
     }
@@ -375,34 +382,36 @@ describe('ImageAnnotation — 16.2–16.11 Behaviors (integration-lite)', () => 
     expect(canvas.getObjects().length).toBe(baselineCount);
   });
 
-  it('16.9 Save writes to same TFile and closes; on failure no write occurs', async () => {
+  it('16.9 Save writes to same TFile and closes', async () => {
     const modal = new ImageAnnotationModal(app, plugin, imageFile);
     await modal.onOpen();
     await waitForCanvas();
-    const { canvas } = (modal as any);
-    const path = new (require('fabric').Path)('M 0 0 L 5 5');
-    canvas.add(path);
-    const writeSpy = vi.spyOn((app.vault), 'modifyBinary').mockResolvedValue(undefined as any);
+    const writeSpy = vi.spyOn(app.vault, 'modifyBinary').mockResolvedValue(undefined);
     const closeSpy = vi.spyOn(modal as any, 'close');
     const saveBtn = (modal as any).contentEl.querySelector('.annotation-toolbar-group .mod-cta') as HTMLButtonElement;
-    expect(() => saveBtn.click()).not.toThrow();
-    // Wait until writeSpy is called (polling up to ~1s)
-    let tries = 0;
-    while (!(writeSpy as any).mock?.calls?.length && tries < 20) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-      tries++;
-    }
-    expect(writeSpy).toHaveBeenCalled();
-    expect(closeSpy).toHaveBeenCalled();
 
-    // Failure branch: mock toDataURL throwing
-    writeSpy.mockClear();
-    const originalToDataURL = (canvas).toDataURL;
-    (canvas).toDataURL = () => { throw new Error('fail'); };
-    expect(() => saveBtn.click()).not.toThrow();
-    await Promise.resolve();
+    saveBtn.click();
+
+    await vi.waitFor(() => { expect(closeSpy).toHaveBeenCalled(); });
+    expect(writeSpy).toHaveBeenCalledWith(imageFile, expect.anything());
+  });
+
+  it('16.9 Save that fails writes nothing and leaves the window open', async () => {
+    const modal = new ImageAnnotationModal(app, plugin, imageFile);
+    await modal.onOpen();
+    await waitForCanvas();
+    const writeSpy = vi.spyOn(app.vault, 'modifyBinary').mockResolvedValue(undefined);
+    const closeSpy = vi.spyOn(modal as any, 'close');
+    const saveSpy = vi.spyOn((modal as any).imageExporter, 'save');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    (modal as any).canvas.toCanvasElement = () => { throw new Error('fail'); };
+    const saveBtn = (modal as any).contentEl.querySelector('.annotation-toolbar-group .mod-cta') as HTMLButtonElement;
+
+    saveBtn.click();
+
+    await vi.waitFor(() => { expect(saveSpy).toHaveResolvedWith(false); });
     expect(writeSpy).not.toHaveBeenCalled();
-    ;(canvas).toDataURL = originalToDataURL;
+    expect(closeSpy).not.toHaveBeenCalled();
   });
 
   it('16.10 Close without saving: ESC during text editing does not write', async () => {

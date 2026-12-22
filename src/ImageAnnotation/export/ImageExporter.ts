@@ -1,9 +1,10 @@
 import { App, Notice, TFile } from 'obsidian';
-import { Canvas, FabricImage, ImageFormat, type TMat2D } from 'fabric';
-import { ExtendedImageFormat } from '../types';
+import { Canvas, FabricImage, type FabricObject, type TMat2D } from 'fabric';
+import { isMosaicImage } from '../tools/MosaicTool';
 import mime from '../../mime.min.js';
 import { transferMetadata } from '../../metadata/transferMetadata';
 import { MetadataMode } from '../../metadata/types';
+import { releaseCanvases } from '../../utils/canvasTransform';
 import { refreshImageInView } from '../../utils/refreshImageInView';
 
 function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
@@ -22,42 +23,93 @@ function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
     }
 }
 
-function readImageLikeSize(source: unknown): { width: number; height: number } | null {
-    if (!source || typeof source !== 'object') return null;
-
-    const maybe = source as {
-        naturalWidth?: unknown;
-        naturalHeight?: unknown;
-        width?: unknown;
-        height?: unknown;
-    };
-
-    const width = (typeof maybe.naturalWidth === 'number' && maybe.naturalWidth > 0)
-        ? maybe.naturalWidth
-        : (typeof maybe.width === 'number' ? maybe.width : 0);
-
-    const height = (typeof maybe.naturalHeight === 'number' && maybe.naturalHeight > 0)
-        ? maybe.naturalHeight
-        : (typeof maybe.height === 'number' ? maybe.height : 0);
-
-    if (width > 0 && height > 0) return { width, height };
-    return null;
+/** A box in the canvas's scene coordinates. */
+export interface SceneBox {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
 }
 
-function getFabricImageElement(image: unknown): unknown {
-    if (!image || typeof image !== 'object') return null;
+/** Where the canvas shows the image: `width` and `height` are the image's own pixels. */
+export interface ImagePlacement extends SceneBox {
+    scaleX: number;
+    scaleY: number;
+}
 
-    const maybe = image as { getElement?: unknown; img?: unknown };
+/** The part of the scene to save. */
+export interface ExportRegion {
+    /** Scene position of the region's top left corner. */
+    left: number;
+    top: number;
+    /** Size of the saved image, in whole pixels. */
+    width: number;
+    height: number;
+    /** Pixels of the image per scene unit. */
+    multiplier: number;
+}
 
-    if (typeof maybe.getElement === 'function') {
-        try {
-            return (maybe.getElement as () => unknown)();
-        } catch {
-            // ignore
-        }
+/** A box this much of a pixel past the image's edge is on it: a mosaic there, by a rounding error. */
+const EDGE_SLACK = 1e-3;
+
+/**
+ * The whole image, and as many whole pixels past its edges as the annotations reach.
+ *
+ * The canvas shows the image scaled to fit and centred, so its corner is
+ * seldom on a whole pixel. Counting from that corner, in the image's own
+ * pixels, puts each pixel of the image on one pixel of the saved image. A
+ * region that starts anywhere else blends each pixel with the ones beside it,
+ * which blurs the image on every save (#436).
+ */
+export function exportRegion(image: ImagePlacement, annotations: SceneBox[]): ExportRegion | null {
+    const { left, top, width, height, scaleX, scaleY } = image;
+    if (!(width > 0 && height > 0 && scaleX > 0 && scaleY > 0)) return null;
+
+    let x0 = 0;
+    let y0 = 0;
+    let x1 = width;
+    let y1 = height;
+    for (const box of annotations) {
+        if (![box.left, box.top, box.width, box.height].every(Number.isFinite)) continue;
+        x0 = Math.min(x0, Math.floor((box.left - left) / scaleX + EDGE_SLACK));
+        y0 = Math.min(y0, Math.floor((box.top - top) / scaleY + EDGE_SLACK));
+        x1 = Math.max(x1, Math.ceil((box.left + box.width - left) / scaleX - EDGE_SLACK));
+        y1 = Math.max(y1, Math.ceil((box.top + box.height - top) / scaleY - EDGE_SLACK));
     }
 
-    return maybe.img ?? null;
+    return {
+        left: left + x0 * scaleX,
+        top: top + y0 * scaleY,
+        width: x1 - x0,
+        height: y1 - y0,
+        multiplier: 1 / scaleX,
+    };
+}
+
+/**
+ * Whether a canvas holds what was drawn on it. One larger than the browser
+ * allows, or than there is memory for, stays empty and gives no error.
+ */
+function holdsPixels(canvas: HTMLCanvasElement): boolean {
+    const ctx = canvas.getContext('2d');
+    if (!ctx || canvas.width === 0 || canvas.height === 0) return false;
+
+    try {
+        const corner = ctx.getImageData(0, 0, 1, 1);
+        if (corner.data[3] > 0) return true;
+
+        // The corner is empty, as in an image with a transparent background: see if it can be drawn on
+        ctx.save();
+        ctx.resetTransform();
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, 1, 1);
+        ctx.restore();
+        const drawn = ctx.getImageData(0, 0, 1, 1).data[3] > 0;
+        ctx.putImageData(corner, 0, 0);
+        return drawn;
+    } catch {
+        return false;
+    }
 }
 
 export class ImageExporter {
@@ -87,30 +139,17 @@ export class ImageExporter {
                 throw new Error(`Unable to determine MIME type for file: ${file.name}`);
             }
 
-            let exportFormat: ExtendedImageFormat = 'png';
-            if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') {
-                exportFormat = 'jpeg';
-            } else if (mimeType === 'image/png') {
-                exportFormat = 'png';
-            } else if (mimeType === 'image/webp') {
-                exportFormat = 'webp';
-            } else if (mimeType === 'image/avif') {
-                exportFormat = 'avif';
-            }
-
             const objects = canvas.getObjects();
             if (objects.length === 0) return false;
 
-            // The background is always the first object. Mosaic regions are FabricImages too,
-            // so searching by type could pick one of them instead.
-            const [firstObject] = objects;
-            const backgroundImage = firstObject instanceof FabricImage ? firstObject : undefined;
+            // Mosaic regions are FabricImages too. The image is the first object, unless an annotation
+            // was sent to the back, under it
+            const image = objects.find((obj): obj is FabricImage => obj instanceof FabricImage && !isMosaicImage(obj));
 
             canvas.renderAll();
             await new Promise(resolve => window.setTimeout(resolve, 50));
 
-            const bounds = this.calculateBounds(canvas, backgroundImage);
-            const { minX, minY, finalWidth, finalHeight, scaleToOriginal } = bounds;
+            const region = image ? this.regionToSave(image, objects) : null;
 
             const currentVPT: TMat2D = Array.isArray(canvas.viewportTransform)
                 ? [...canvas.viewportTransform]
@@ -131,32 +170,17 @@ export class ImageExporter {
             canvas.renderAll();
             await new Promise(resolve => window.setTimeout(resolve, 100));
 
-            let arrayBuffer: ArrayBuffer | null = null;
+            const arrayBuffer = region ? await this.exportRegionAs(canvas, region, mimeType) : null;
 
-            // Method 1: Try toBlob first
-            arrayBuffer = await this.exportViaToBlob(canvas, minX, minY, finalWidth, finalHeight, scaleToOriginal, mimeType);
-
-            // Method 2: Try toDataURL if toBlob failed
-            if (!arrayBuffer) {
-                arrayBuffer = await this.exportViaDataURL(canvas, exportFormat, minX, minY, finalWidth, finalHeight, scaleToOriginal);
-            }
-
-            // Method 3: Try canvas drawing fallback
-            if (!arrayBuffer) {
-                arrayBuffer = await this.exportViaNativeCanvas(canvas, minX, minY, finalWidth, finalHeight, scaleToOriginal, mimeType);
-            }
+            canvas.setViewportTransform(currentVPT);
+            canvas.renderAll();
 
             if (!arrayBuffer || arrayBuffer.byteLength === 0) {
-                canvas.setViewportTransform(currentVPT);
-                canvas.renderAll();
                 canvas.preserveObjectStacking = originalStacking;
                 canvas.requestRenderAll();
                 new Notice('Failed to export image');
                 return false;
             }
-
-            canvas.setViewportTransform(currentVPT);
-            canvas.renderAll();
 
             const original = await this.app.vault.readBinary(file);
             const withMetadata = await transferMetadata(new Blob([original]), arrayBuffer, true, this.metadataMode);
@@ -177,234 +201,73 @@ export class ImageExporter {
         }
     }
 
-    private calculateBounds(canvas: Canvas, backgroundImage?: FabricImage): {
-        minX: number;
-        minY: number;
-        finalWidth: number;
-        finalHeight: number;
-        scaleToOriginal: number;
-    } {
-        const objects = canvas.getObjects();
-        let originalWidth = 0;
-        let originalHeight = 0;
-        let scale = { x: 1, y: 1 };
-        let bgLeft = 0, bgTop = 0, bgRight = 0, bgBottom = 0;
+    private regionToSave(image: FabricImage, objects: FabricObject[]): ExportRegion | null {
+        const annotations = objects
+            .filter(obj => obj !== image && obj.visible !== false && typeof obj.getBoundingRect === 'function')
+            .map(obj => obj.getBoundingRect());
 
-        if (backgroundImage) {
-            originalWidth = backgroundImage.width ?? 0;
-            originalHeight = backgroundImage.height ?? 0;
-
-            if (!originalWidth || !originalHeight) {
-                const imageEl = getFabricImageElement(backgroundImage);
-                const size = readImageLikeSize(imageEl);
-                const nativeCanvas = canvas.getElement?.();
-
-                originalWidth = size?.width ?? nativeCanvas?.width ?? 0;
-                originalHeight = size?.height ?? nativeCanvas?.height ?? 0;
-            }
-
-            const sx = backgroundImage.scaleX ?? 1;
-            const sy = backgroundImage.scaleY ?? 1;
-            scale = { x: sx, y: sy };
-            const displayWidth = originalWidth * scale.x;
-            const displayHeight = originalHeight * scale.y;
-            const left = backgroundImage.left ?? 0;
-            const top = backgroundImage.top ?? 0;
-            bgLeft = left;
-            bgTop = top;
-            bgRight = left + displayWidth;
-            bgBottom = top + displayHeight;
-        } else {
-            const nativeCanvas = canvas.getElement();
-            originalWidth = nativeCanvas?.width ?? 0;
-            originalHeight = nativeCanvas?.height ?? 0;
-            bgLeft = 0; bgTop = 0; bgRight = originalWidth; bgBottom = originalHeight;
-        }
-
-        let minX = bgLeft;
-        let minY = bgTop;
-        let maxX = bgRight;
-        let maxY = bgBottom;
-
-        const annotations = objects.filter(obj => obj !== backgroundImage);
-        if (annotations.length > 0) {
-            annotations.forEach(obj => {
-                if (obj && obj.visible === false) return;
-
-                let objBounds: { left: number; top: number; width: number; height: number } | null = null;
-                try {
-                    if (typeof obj.getBoundingRect === 'function') {
-                        objBounds = obj.getBoundingRect();
-                    } else {
-                        const left = Number(obj.left ?? 0);
-                        const top = Number(obj.top ?? 0);
-                        const width = Number(obj.width ?? 0) * Number(obj.scaleX ?? 1);
-                        const height = Number(obj.height ?? 0) * Number(obj.scaleY ?? 1);
-                        objBounds = { left, top, width, height };
-                    }
-                } catch {
-                    objBounds = null;
-                }
-
-                if (objBounds) {
-                    if (isFinite(objBounds.left)) minX = Math.min(minX, objBounds.left);
-                    if (isFinite(objBounds.top)) minY = Math.min(minY, objBounds.top);
-                    if (isFinite(objBounds.width)) maxX = Math.max(maxX, objBounds.left + objBounds.width);
-                    if (isFinite(objBounds.height)) maxY = Math.max(maxY, objBounds.top + objBounds.height);
-                }
-            });
-        }
-
-        minX = Math.min(minX, bgLeft);
-        minY = Math.min(minY, bgTop);
-        maxX = Math.max(maxX, bgRight);
-        maxY = Math.max(maxY, bgBottom);
-
-        let finalWidth = maxX - minX;
-        let finalHeight = maxY - minY;
-
-        if (finalWidth <= 0 || finalHeight <= 0) {
-            const nativeCanvas = canvas.getElement?.();
-            const fallbackW = nativeCanvas?.width ?? 0;
-            const fallbackH = nativeCanvas?.height ?? 0;
-            minX = 0;
-            minY = 0;
-            if (fallbackW > 0 && fallbackH > 0) {
-                finalWidth = fallbackW;
-                finalHeight = fallbackH;
-            } else {
-                finalWidth = 10;
-                finalHeight = 10;
-            }
-        }
-
-        const baseW = backgroundImage ? (originalWidth * (scale.x || 1)) : (originalWidth || 1);
-        const baseH = backgroundImage ? (originalHeight * (scale.y || 1)) : (originalHeight || 1);
-        const displayWidth = baseW;
-        const displayHeight = baseH;
-        const scaleToOriginal = Math.max(
-            originalWidth && displayWidth ? (originalWidth / displayWidth) : 1,
-            originalHeight && displayHeight ? (originalHeight / displayHeight) : 1
-        );
-
-        return { minX, minY, finalWidth, finalHeight, scaleToOriginal };
+        return exportRegion({
+            left: image.left ?? 0,
+            top: image.top ?? 0,
+            width: image.width ?? 0,
+            height: image.height ?? 0,
+            scaleX: image.scaleX ?? 1,
+            scaleY: image.scaleY ?? 1,
+        }, annotations);
     }
 
+    /**
+     * Draws the region at the image's own size and encodes it. Only the region
+     * is drawn, not the whole canvas around it: at a long image's scale, that
+     * canvas is larger than the browser allows, and the image came out empty.
+     *
+     * @returns null if the region can't be drawn or encoded.
+     */
+    private async exportRegionAs(canvas: Canvas, region: ExportRegion, mimeType: string): Promise<ArrayBuffer | null> {
+        const { left, top, width, height, multiplier } = region;
+        let drawn: HTMLCanvasElement | null = null;
+
+        try {
+            // A canvas drops the fraction of its size. Half a pixel more keeps the last row and column
+            // when a rounding error makes the size a hair less than the whole number
+            drawn = canvas.toCanvasElement(multiplier, {
+                left,
+                top,
+                width: (width + 0.5) / multiplier,
+                height: (height + 0.5) / multiplier,
+            });
+            return holdsPixels(drawn) ? await this.canvasElementToArrayBuffer(drawn, mimeType) : null;
+        } catch (error) {
+            console.error('Could not draw the annotated image:', error);
+            return null;
+        } finally {
+            releaseCanvases(drawn);
+        }
+    }
+
+    /**
+     * Encodes a canvas with toBlob, or with toDataURL if toBlob gives nothing,
+     * throws or isn't there. On mobile, annotations weren't saved while there
+     * was only one way to do it (fixed in 1.2.9).
+     */
     private async canvasElementToArrayBuffer(canvasElement: HTMLCanvasElement, mimeType: string): Promise<ArrayBuffer | null> {
         if (typeof canvasElement.toBlob === 'function') {
-            const blob: Blob | null = await new Promise<Blob | null>((resolve) => {
-                canvasElement.toBlob((result: Blob | null) => resolve(result), mimeType, 1);
-            });
+            try {
+                const blob: Blob | null = await new Promise<Blob | null>((resolve) => {
+                    canvasElement.toBlob((result: Blob | null) => resolve(result), mimeType, 1);
+                });
 
-            if (blob) {
-                return blob.arrayBuffer();
+                if (blob) {
+                    return await blob.arrayBuffer();
+                }
+            } catch (error) {
+                console.debug('toBlob failed, trying toDataURL...', error);
             }
         }
 
-        // Fallback when toBlob isn't available (e.g. in some test/DOM environments)
         // Avoids using fetch/requestUrl since this is a local data URL.
         const dataUrl = canvasElement.toDataURL(mimeType, 1);
         if (!dataUrl || dataUrl === 'data:,') return null;
         return dataUrlToArrayBuffer(dataUrl);
-    }
-
-    private async exportViaToBlob(
-        canvas: Canvas,
-        minX: number,
-        minY: number,
-        finalWidth: number,
-        finalHeight: number,
-        scaleToOriginal: number,
-        mimeType: string
-    ): Promise<ArrayBuffer | null> {
-        try {
-            const canvasElement = canvas.toCanvasElement(scaleToOriginal);
-
-            const tempCanvas = createEl('canvas');
-            tempCanvas.width = finalWidth * scaleToOriginal;
-            tempCanvas.height = finalHeight * scaleToOriginal;
-            const tempCtx = tempCanvas.getContext('2d');
-
-            if (tempCtx) {
-                tempCtx.drawImage(
-                    canvasElement,
-                    minX * scaleToOriginal,
-                    minY * scaleToOriginal,
-                    finalWidth * scaleToOriginal,
-                    finalHeight * scaleToOriginal,
-                    0, 0,
-                    tempCanvas.width,
-                    tempCanvas.height
-                );
-
-                return await this.canvasElementToArrayBuffer(tempCanvas, mimeType);
-            }
-        } catch (e) {
-            console.debug('toCanvasElement method failed, trying alternative...', e);
-        }
-        return null;
-    }
-
-    private async exportViaDataURL(
-        canvas: Canvas,
-        exportFormat: ExtendedImageFormat,
-        minX: number,
-        minY: number,
-        finalWidth: number,
-        finalHeight: number,
-        scaleToOriginal: number
-    ): Promise<ArrayBuffer | null> {
-        try {
-            const dataUrl = canvas.toDataURL({
-                format: exportFormat as ImageFormat,
-                quality: 1,
-                multiplier: scaleToOriginal,
-                left: minX,
-                top: minY,
-                width: finalWidth,
-                height: finalHeight,
-                enableRetinaScaling: true
-            });
-
-            if (!dataUrl || dataUrl === 'data:,') {
-                throw new Error('Invalid data URL');
-            }
-
-            return dataUrlToArrayBuffer(dataUrl);
-        } catch (e) {
-            console.debug('toDataURL method failed, trying alternative...', e);
-        }
-        return null;
-    }
-
-    private async exportViaNativeCanvas(
-        canvas: Canvas,
-        minX: number,
-        minY: number,
-        finalWidth: number,
-        finalHeight: number,
-        scaleToOriginal: number,
-        mimeType: string
-    ): Promise<ArrayBuffer | null> {
-        try {
-            const nativeCanvas = canvas.getElement();
-            const tempCanvas = createEl('canvas');
-            tempCanvas.width = finalWidth * scaleToOriginal;
-            tempCanvas.height = finalHeight * scaleToOriginal;
-            const tempCtx = tempCanvas.getContext('2d');
-
-            if (tempCtx) {
-                tempCtx.drawImage(
-                    nativeCanvas,
-                    minX, minY, finalWidth, finalHeight,
-                    0, 0, tempCanvas.width, tempCanvas.height
-                );
-
-                return await this.canvasElementToArrayBuffer(tempCanvas, mimeType);
-            }
-        } catch (e) {
-            console.debug('Native canvas fallback failed', e);
-        }
-        return null;
     }
 }

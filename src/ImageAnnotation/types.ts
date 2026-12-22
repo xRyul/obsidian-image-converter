@@ -1,4 +1,4 @@
-import { ImageFormat, BaseBrush } from 'fabric';
+import { BaseBrush } from 'fabric';
 
 // Const arrays as single source of truth
 export const BLEND_MODES = [
@@ -21,7 +21,6 @@ export const BACKGROUND_OPTIONS = ['transparent', '#ffffff', '#000000', 'grid', 
 // Types derived from const arrays
 export type BlendMode = typeof BLEND_MODES[number];
 export type BackgroundType = typeof BACKGROUND_OPTIONS[number];
-export type ExtendedImageFormat = ImageFormat | 'webp' | 'avif';
 
 export interface ToolPreset {
     size: number;
