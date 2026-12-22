@@ -8,18 +8,21 @@ interface ObsidianEditorWithCM {
 import { LinkFormat, PathFormat } from "./settings/LinkFormatSettings";
 import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./settings/NonDestructiveResizeSettings";
 import { DEFAULT_LINK_SIZE, formatLinkSize } from "./utils/linkSize";
+import { captionForLink, readsAsSize } from "./utils/linkCaption";
 
 
 export class LinkFormatter {
 
     constructor(private app: App) { }
 
+    /** @param caption - The image's caption as typed, or "" for none. */
     async formatLink(
         linkPath: string,
         linkFormat: LinkFormat,
         pathFormat: PathFormat,
         activeFile: TFile | null,
-        resizePreset?: NonDestructiveResizePreset | null
+        resizePreset?: NonDestructiveResizePreset | null,
+        caption = ""
     ): Promise<string> {
         if (!linkPath) {
             throw new Error("Link path cannot be empty.");
@@ -48,9 +51,17 @@ export class LinkFormatter {
             );
         }
 
+        const linkCaption = captionForLink(caption);
+        if (!resizeParams && readsAsSize(linkCaption)) {
+            // Obsidian would show an image captioned "2024" 2024 pixels wide. With a size after it, it is a
+            // caption: the image's own width, which it has without a size too.
+            const dimensions = await this.getImageDimensions(file);
+            if (dimensions) resizeParams = `|${dimensions.width}`;
+        }
+
         return linkFormat === "wikilink"
-            ? `![[${formattedPath}${resizeParams}]]`
-            : `![${resizeParams}](${this.encodeMarkdownPath(formattedPath)})`;
+            ? `![[${formattedPath}${linkCaption && `|${linkCaption}`}${resizeParams}]]`
+            : `![${linkCaption}${resizeParams}](${this.encodeMarkdownPath(formattedPath)})`;
     }
 
     private encodeMarkdownPath(path: string): string {

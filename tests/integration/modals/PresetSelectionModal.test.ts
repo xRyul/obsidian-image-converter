@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { PresetSelectionModal } from '../../../src/PresetSelectionModal';
 import ImageConverterPlugin from '../../../src/main';
-import { App } from 'obsidian';
+import { App, Modal } from 'obsidian';
 import { VariableProcessor } from '../../../src/VariableProcessor';
 import type { ConversionPreset, FilenamePreset, FolderPreset } from '../../../src/settings/types';
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
@@ -25,6 +25,8 @@ function makeAppWithVault(files: string[] = []) {
       getAbstractFileByPath: vi.fn(),
       readBinary: vi.fn(),
       createBinary: vi.fn(),
+      getName: vi.fn(() => 'Vault'),
+      getRoot: vi.fn(() => ({ path: '/', name: '' })),
     },
     workspace: {
       getActiveFile: vi.fn(() => imageFiles[0] ?? null),
@@ -34,6 +36,9 @@ function makeAppWithVault(files: string[] = []) {
   } as unknown as App;
   return app;
 }
+
+/** The dropped or pasted image a window is for */
+const image = (name = 'image.png') => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' });
 
 function changeSelect(select: HTMLSelectElement, value: string) {
   select.value = value;
@@ -59,6 +64,7 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     const modal = new PresetSelectionModal(
       app,
       plugin.settings,
+      image(),
       () => { applied = true; },
       plugin,
       new VariableProcessor(app, plugin.settings)
@@ -102,6 +108,7 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     const modal = new PresetSelectionModal(
       app,
       plugin.settings,
+      image(),
       () => {},
       plugin,
       new VariableProcessor(app, plugin.settings)
@@ -149,7 +156,7 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
     await plugin.loadSettings();
     const variableProcessor = new VariableProcessor(app, plugin.settings);
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, variableProcessor);
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, variableProcessor);
     const processTemplate = vi.spyOn(variableProcessor, 'processTemplate');
 
     modal.onOpen();
@@ -173,7 +180,7 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
     await plugin.loadSettings();
     const variableProcessor = new VariableProcessor(app, plugin.settings);
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, variableProcessor);
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, variableProcessor);
     // The first preview waits on a slow template, such as {MD5:image} of a large image
     let finishSlowPreview!: (path: string) => void;
     const slowPreview = new Promise<string>((resolve) => { finishSlowPreview = resolve; });
@@ -205,7 +212,7 @@ const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
     await plugin.loadSettings();
     const variableProcessor = new VariableProcessor(app, plugin.settings);
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, variableProcessor);
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, variableProcessor);
     let finishSlowPreview!: (path: string) => void;
     const slowPreview = new Promise<string>((resolve) => { finishSlowPreview = resolve; });
     // The folder's preview is slow; the filename's is not
@@ -243,6 +250,7 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     const modal = new PresetSelectionModal(
       app,
       plugin.settings,
+      image(),
       () => {},
       plugin,
       new VariableProcessor(app, plugin.settings)
@@ -291,7 +299,7 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     plugin.settings.selectedConversionPreset = 'WEBP (75, no resizing)';
     plugin.settings.nonDestructiveResizeSettings.selectedResizePreset = 'Default (No Resize)';
 
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings), undefined, conversionOff);
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings), undefined, conversionOff);
     modal.onOpen();
     const container = (modal as any).contentEl as HTMLElement;
 
@@ -312,7 +320,7 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
     await plugin.loadSettings();
 
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings));
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings));
     modal.onOpen();
     const container = (modal as any).contentEl as HTMLElement;
 
@@ -327,7 +335,7 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
     await plugin.loadSettings();
 
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings));
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings));
     modal.onOpen();
     const container = (modal as any).contentEl as HTMLElement;
 
@@ -349,7 +357,7 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     // Add a custom folder preset with a template to observe input updates
     plugin.settings.folderPresets.push({ name: 'Custom Folder', type: 'CUSTOM', customTemplate: 'assets/{YYYY}' } as any);
 
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings));
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings));
     modal.onOpen();
     const container = (modal as any).contentEl as HTMLElement;
 
@@ -399,7 +407,7 @@ describe('PresetSelectionModal additional UI flows for Phase 6 (18.1–18.6)', (
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
     await plugin.loadSettings();
 
-    const modal = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings));
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings));
     modal.onOpen();
     const container = (modal as any).contentEl as HTMLElement;
 
@@ -426,6 +434,7 @@ const saveSpy2 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     const modal = new PresetSelectionModal(
       app,
       plugin.settings,
+      image(),
       (
         conversionPreset: ConversionPreset,
         filenamePreset: FilenamePreset,
@@ -472,7 +481,7 @@ const saveSpy2 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     let called = false;
 
-    const modal = new PresetSelectionModal(app, plugin.settings, () => { called = true; }, plugin, new VariableProcessor(app, plugin.settings));
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), () => { called = true; }, plugin, new VariableProcessor(app, plugin.settings));
     modal.onOpen();
 
     // Simulate closing without clicking Apply
@@ -490,7 +499,7 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     await plugin.loadSettings();
 
     // First open -> set overrides and Apply
-    const modal1 = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings));
+    const modal1 = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings));
     modal1.onOpen();
     const c1 = (modal1 as any).contentEl as HTMLElement;
     const [folderInput1, filenameInput1] = c1.querySelectorAll('.image-converter-text-setting input') as unknown as HTMLInputElement[];
@@ -501,7 +510,7 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     (buttons1[buttons1.length - 1] as HTMLButtonElement).click(); // Apply
 
     // Reopen -> values should be restored from modalSessionState
-    const modal2 = new PresetSelectionModal(app, plugin.settings, () => {}, plugin, new VariableProcessor(app, plugin.settings));
+    const modal2 = new PresetSelectionModal(app, plugin.settings, image(), () => {}, plugin, new VariableProcessor(app, plugin.settings));
     modal2.onOpen();
     const c2 = (modal2 as any).contentEl as HTMLElement;
     const [folderInput2, filenameInput2] = c2.querySelectorAll('.image-converter-text-setting input') as unknown as HTMLInputElement[];
@@ -513,7 +522,7 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     vi.spyOn(plugin2 as any, 'loadData').mockResolvedValue(undefined);
     await plugin2.loadSettings();
 
-    const modal3 = new PresetSelectionModal(app, plugin2.settings, () => {}, plugin2, new VariableProcessor(app, plugin2.settings));
+    const modal3 = new PresetSelectionModal(app, plugin2.settings, image(), () => {}, plugin2, new VariableProcessor(app, plugin2.settings));
     modal3.onOpen();
     const c3 = (modal3 as any).contentEl as HTMLElement;
     const inputs3 = c3.querySelectorAll('.image-converter-text-setting input') as unknown as HTMLInputElement[];
@@ -521,7 +530,7 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     changeInput(inputs3[1], 'tmp-name');
     modal3.onClose();
 
-    const modal4 = new PresetSelectionModal(app, plugin2.settings, () => {}, plugin2, new VariableProcessor(app, plugin2.settings));
+    const modal4 = new PresetSelectionModal(app, plugin2.settings, image(), () => {}, plugin2, new VariableProcessor(app, plugin2.settings));
     modal4.onOpen();
     const c4 = (modal4 as any).contentEl as HTMLElement;
     const [folderInput4, filenameInput4] = c4.querySelectorAll('.image-converter-text-setting input') as unknown as HTMLInputElement[];
@@ -532,14 +541,15 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
   });
 
   describe('Enter applies the window (#324, #450)', () => {
-    async function openModal() {
+    async function openModal({ captions = false } = {}) {
       const app = makeAppWithVault(['img.png']);
       const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
       vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
       await plugin.loadSettings();
+      plugin.settings.enableImageCaptions = captions;
       vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
       const onApply = vi.fn();
-      const modal = new PresetSelectionModal(app, plugin.settings, onApply, plugin, new VariableProcessor(app, plugin.settings));
+      const modal = new PresetSelectionModal(app, plugin.settings, image(), onApply, plugin, new VariableProcessor(app, plugin.settings));
       const close = vi.spyOn(modal, 'close');
       modal.onOpen();
       const content = (modal as any).contentEl as HTMLElement;
@@ -577,6 +587,18 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
       expect(onApply.mock.calls[0][2]).toMatchObject({ type: 'CUSTOM', customTemplate: 'my-folder' });
     });
 
+    it('in the caption field, applies the typed caption', async () => {
+      const { onApply, close, content, pressEnter } = await openModal({ captions: true });
+      const caption = content.querySelector('.image-converter-modal-caption') as HTMLInputElement;
+      changeInput(caption, 'A red fox');
+
+      expect(pressEnter(caption)).toBe(false);
+
+      expect(onApply).toHaveBeenCalledTimes(1);
+      expect(onApply.mock.calls[0][5]).toBe('A red fox');
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
     it('that ends an IME composition is the field\'s, and applies nothing', async () => {
       const { onApply, close, filename, pressEnter } = await openModal();
 
@@ -596,5 +618,133 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
       expect(onApply).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('PresetSelectionModal: the image it is for, and its caption (#516)', () => {
+  async function setUp({ captions = true, activeFile = undefined as any } = {}) {
+    const app = makeAppWithVault(['first in vault.png']);
+    if (activeFile) (app.workspace.getActiveFile as any).mockReturnValue(activeFile);
+    const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    plugin.settings.enableImageCaptions = captions;
+    const open = (file = image()) => {
+      const onApply = vi.fn();
+      const modal = new PresetSelectionModal(app, plugin.settings, file, onApply, plugin, new VariableProcessor(app, plugin.settings));
+      modal.onOpen();
+      const content = (modal as any).contentEl as HTMLElement;
+      const buttons = content.querySelectorAll('.image-converter-compact-actions button');
+      return {
+        modal, content, onApply,
+        caption: content.querySelector('.image-converter-modal-caption') as HTMLInputElement | null,
+        apply: () => (buttons[buttons.length - 1] as HTMLButtonElement).click(),
+      };
+    };
+    return { plugin, open };
+  }
+
+  it('Given captions are on, When a caption is typed and applied, Then it is handed on without the spaces around it', async () => {
+    const { open } = await setUp();
+    const { caption, onApply, apply } = open();
+    changeInput(caption!, '  A red fox ');
+
+    apply();
+
+    expect(onApply.mock.calls[0][5]).toBe('A red fox');
+  });
+
+  it('Given captions are on, When the window is applied with no caption typed, Then the caption is empty', async () => {
+    const { open } = await setUp();
+    const { onApply, apply } = open();
+
+    apply();
+
+    expect(onApply.mock.calls[0][5]).toBe('');
+  });
+
+  it('Given captions are off, When the window opens, Then it has no caption field and gives no caption', async () => {
+    const { open } = await setUp({ captions: false });
+    const { caption, onApply, apply } = open();
+    expect(caption).toBeNull();
+
+    apply();
+
+    expect(onApply.mock.calls[0][5]).toBe('');
+  });
+
+  it('Given a caption was applied, When the window opens for the next image, Then its caption field is empty and nothing of it was saved', async () => {
+    const { plugin, open } = await setUp();
+    const first = open();
+    changeInput(first.caption!, 'A red fox');
+    first.apply();
+
+    expect(open(image('next.png')).caption!.value).toBe('');
+    expect(JSON.stringify(plugin.settings)).not.toContain('A red fox');
+  });
+
+  it('Given the filename field, When Tab is pressed, Then the caption field is the next one', async () => {
+    const { open } = await setUp();
+    const { content, caption } = open();
+    const fields = Array.from(content.querySelectorAll('input[type="text"], select, button'));
+    const filename = content.querySelectorAll('.image-converter-text-setting input')[1];
+
+    expect(fields.indexOf(caption!)).toBe(fields.indexOf(filename) + 1);
+  });
+
+  it('Given two images dropped together, When their windows open, Then the one in front has the focus in its filename field, and its own caption label', async () => {
+    const { plugin } = await setUp();
+    // As Obsidian's: the window is drawn, then its first button gets the focus
+    vi.spyOn(Modal.prototype, 'open').mockImplementation(function (this: Modal) {
+      document.body.append(this.contentEl);
+      this.onOpen();
+      this.contentEl.querySelector('button')?.focus();
+    });
+    const windows = ['a.png', 'b.png'].map((name) => new PresetSelectionModal(plugin.app, plugin.settings, image(name), vi.fn(), plugin, new VariableProcessor(plugin.app, plugin.settings)));
+    const filenameOf = (modal: PresetSelectionModal) => modal.contentEl.querySelectorAll('.image-converter-text-setting input')[1];
+
+    windows.forEach((modal) => modal.open());
+    expect(document.activeElement).toBe(filenameOf(windows[1]));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(document.activeElement).toBe(filenameOf(windows[1]));
+
+    // A click on "Caption" goes to its own window's field
+    const label = windows[1].contentEl.querySelector('label.image-converter-caption-input-group') as HTMLLabelElement;
+    expect(label.control).toBe(windows[1].contentEl.querySelector('.image-converter-modal-caption'));
+
+    windows.forEach((modal) => modal.contentEl.remove());
+  });
+
+  it('When the window opens, Then it shows the picture and name of its image, and lets go of the picture once closed', async () => {
+    const { open } = await setUp();
+    const file = image('holiday.png');
+    const { modal, content } = open(file);
+
+    expect(content.querySelector('.image-converter-modal-image-name')?.textContent).toBe('holiday.png');
+    expect(content.querySelector('.image-converter-modal-image-picture')?.getAttribute('src')).toBe('blob:mock-url');
+    expect(URL.createObjectURL).toHaveBeenCalledWith(file);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+
+    modal.onClose();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+  });
+
+  it('Given an image Obsidian cannot show, such as HEIC, When its picture fails to load, Then its name alone is left', async () => {
+    const { open } = await setUp();
+    const { content } = open(image('IMG_1234.heic'));
+
+    content.querySelector('.image-converter-modal-image-picture')!.dispatchEvent(new Event('error'));
+
+    expect(content.querySelector('.image-converter-modal-image-picture')).toBeNull();
+    expect(content.querySelector('.image-converter-modal-image-name')?.textContent).toBe('IMG_1234.heic');
+  });
+
+  it('Given another image is the first in the vault, When the preview works out the name, Then it uses the image pasted', async () => {
+    const { plugin, open } = await setUp();
+    plugin.settings.modalSessionState = { customFolderOverride: 'shots', customFilenameOverride: '{imagename}' };
+    const { content } = open(image('holiday.png'));
+
+    await vi.waitFor(() => expect(content.querySelector('.image-converter-preview-path-compact')?.textContent).toBe('shots/holiday'));
   });
 });
