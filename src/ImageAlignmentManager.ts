@@ -707,7 +707,11 @@ export class ImageAlignmentManager {
 		const src = img.getAttribute("src");
 		if (!src) return null;
 
-		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
+		const {
+			isImageAlignmentEnabled,
+			imageAlignmentDefaultAlignment: defaultAlign,
+			imageAlignmentDefaultWrap: defaultWrap,
+		} = this.plugin.settings;
 		const useDefault = isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none";
 		// Asked only when an alignment could apply: in Reading view it may read the note's text
 		if (this.cache[notePath] || useDefault) {
@@ -730,8 +734,9 @@ export class ImageAlignmentManager {
 		}
 
 		if (useDefault) {
-			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap: false });
-			return this.ensureDefaultAlignment(notePath, src, defaultAlign, false).catch((error) => {
+			const wrap = Boolean(defaultWrap);
+			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap });
+			return this.ensureDefaultAlignment(notePath, src, defaultAlign, wrap).catch((error) => {
 				console.error("Failed to save the default alignment:", error);
 				return false;
 			});

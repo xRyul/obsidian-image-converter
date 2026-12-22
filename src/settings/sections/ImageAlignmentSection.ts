@@ -42,6 +42,12 @@ export class ImageAlignmentSection implements SettingsSection {
                     },
                 },
                 {
+                    name: "Wrap text around new images",
+                    desc: "Automatically wrap text around new images when default alignment is applied.",
+                    visible: isEnabled,
+                    control: { type: "toggle", key: "imageAlignmentDefaultWrap" },
+                },
+                {
                     name: "Image alignment cache location",
                     desc: "Choose where to store the cache file for image alignments. Note: App reload required. If you use Obsidian Sync, it is strongly recommended to use the SAME location on all your devices to ensure consistent behavior. Default: Obsidian's config folder (syncable).",
                     visible: isEnabled,

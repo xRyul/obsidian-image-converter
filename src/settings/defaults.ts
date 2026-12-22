@@ -170,6 +170,7 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
 
     isImageAlignmentEnabled: true,
     imageAlignmentDefaultAlignment: 'none',
+    imageAlignmentDefaultWrap: false,
     imageAlignmentCacheCleanupInterval: 3600000,
     imageAlignmentCacheLocation: "config",
 

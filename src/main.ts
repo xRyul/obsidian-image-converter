@@ -1503,10 +1503,12 @@ export default class ImageConverterPlugin extends Plugin {
         ) {
             try {
                 const defaultAlign = this.settings.imageAlignmentDefaultAlignment;
+                const defaultWrap = Boolean(this.settings.imageAlignmentDefaultWrap);
                 const alignmentAdded = await this.ImageAlignmentManager.ensureDefaultAlignment(
                     activeFile.path,
                     linkPath,
-                    defaultAlign
+                    defaultAlign,
+                    defaultWrap
                 );
 
                 // If alignment was added, refresh the view to apply it
