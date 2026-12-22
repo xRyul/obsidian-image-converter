@@ -727,14 +727,18 @@ export class ImageAlignmentManager {
 		}
 
 		const saved = this.cache[notePath] ? this.getImageAlignment(notePath, src) : null;
+		const wrapMode = (defaultWrap as unknown) === true ? "new" : defaultWrap || "off";
 		if (saved) {
 			// position 'none' is saved when alignment is turned off, and removes the classes
-			this.imageAlignment.applyAlignmentToImage(img, saved);
+			const effectiveSaved = wrapMode === "force" && saved.position !== "none" && !saved.wrap
+				? { ...saved, wrap: true }
+				: saved;
+			this.imageAlignment.applyAlignmentToImage(img, effectiveSaved);
 			return null;
 		}
 
 		if (useDefault) {
-			const wrap = Boolean(defaultWrap);
+			const wrap = wrapMode === "new" || wrapMode === "force";
 			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap });
 			return this.ensureDefaultAlignment(notePath, src, defaultAlign, wrap).catch((error) => {
 				console.error("Failed to save the default alignment:", error);

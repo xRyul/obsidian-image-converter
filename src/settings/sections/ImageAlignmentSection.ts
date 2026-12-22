@@ -42,10 +42,18 @@ export class ImageAlignmentSection implements SettingsSection {
                     },
                 },
                 {
-                    name: "Wrap text around new images",
-                    desc: "Automatically wrap text around new images when default alignment is applied.",
+                    name: "Wrap text around images",
+                    desc: "Automatically wrap text around images: Off, New images only (when default alignment is applied), or Force on all images (overrides existing wrap state).",
                     visible: isEnabled,
-                    control: { type: "toggle", key: "imageAlignmentDefaultWrap" },
+                    control: {
+                        type: "dropdown",
+                        key: "imageAlignmentDefaultWrap",
+                        options: {
+                            off: "Off",
+                            new: "New images only",
+                            force: "Force on all images",
+                        },
+                    },
                 },
                 {
                     name: "Image alignment cache location",

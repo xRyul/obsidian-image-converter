@@ -1503,7 +1503,8 @@ export default class ImageConverterPlugin extends Plugin {
         ) {
             try {
                 const defaultAlign = this.settings.imageAlignmentDefaultAlignment;
-                const defaultWrap = Boolean(this.settings.imageAlignmentDefaultWrap);
+                const wrapMode = this.settings.imageAlignmentDefaultWrap;
+                const defaultWrap = wrapMode === 'new' || wrapMode === 'force' || (wrapMode as unknown) === true;
                 const alignmentAdded = await this.ImageAlignmentManager.ensureDefaultAlignment(
                     activeFile.path,
                     linkPath,
