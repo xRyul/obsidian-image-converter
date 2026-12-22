@@ -497,6 +497,21 @@ export class PresetSelectionModal extends Modal {
         // For now, we keep the 2x2 grid layout clean and simple
     }
 
+    /**
+     * Enter in the folder or filename field does what Apply does. Elsewhere it is left alone, so it still
+     * presses the button or opens the dropdown that has the focus. The window's own scope goes with the window.
+     */
+    private applyOnEnter(applyButton: HTMLButtonElement) {
+        this.scope.register([], "Enter", (evt: KeyboardEvent) => {
+            // This Enter ends an IME composition: it is the field's
+            if (evt.isComposing) return;
+            const fields: (EventTarget | undefined)[] = [this.customFolderText?.inputEl, this.customFilenameText?.inputEl];
+            if (!evt.target || !fields.includes(evt.target)) return;
+            applyButton.click();
+            return false;
+        });
+    }
+
     private createActionButtons(container: HTMLElement) {
         const actionSection = container.createDiv("image-converter-compact-actions");
 
@@ -547,6 +562,7 @@ export class PresetSelectionModal extends Modal {
                         );
                         this.close();
                     });
+                this.applyOnEnter(button.buttonEl);
             });
     }
 

@@ -530,4 +530,71 @@ const saveSpy3 = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     // Fresh-install default comes from the "WebP 75" global preset
     expect(filenameInput4.value).toBe('{notename}-{timestamp}');
   });
+
+  describe('Enter applies the window (#324, #450)', () => {
+    async function openModal() {
+      const app = makeAppWithVault(['img.png']);
+      const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+      vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+      await plugin.loadSettings();
+      vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+      const onApply = vi.fn();
+      const modal = new PresetSelectionModal(app, plugin.settings, onApply, plugin, new VariableProcessor(app, plugin.settings));
+      const close = vi.spyOn(modal, 'close');
+      modal.onOpen();
+      const content = (modal as any).contentEl as HTMLElement;
+      const [folder, filename] = content.querySelectorAll('.image-converter-text-setting input') as unknown as HTMLInputElement[];
+      // Enter pressed in an element, as Obsidian's keymap hands it to the window's scope. Gives what the scope answers
+      const pressEnter = (target: HTMLElement, init: KeyboardEventInit = {}) => {
+        const entry = (modal as any).scope.keys.find((key: any) => key.key === 'Enter');
+        let answer: unknown;
+        target.addEventListener('keydown', (evt) => { answer = entry.func(evt); }, { once: true });
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...init }));
+        return answer;
+      };
+      return { onApply, close, content, folder, filename, pressEnter };
+    }
+
+    it('in the filename field, applies the typed name and closes', async () => {
+      const { onApply, close, filename, pressEnter } = await openModal();
+      changeInput(filename, 'my-name');
+
+      // false: Obsidian then prevents the key's default
+      expect(pressEnter(filename)).toBe(false);
+
+      expect(onApply).toHaveBeenCalledTimes(1);
+      expect(onApply.mock.calls[0][1].customTemplate).toBe('my-name');
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    it('in the folder field, applies the typed folder', async () => {
+      const { onApply, folder, pressEnter } = await openModal();
+      changeInput(folder, 'my-folder');
+
+      pressEnter(folder);
+
+      expect(onApply).toHaveBeenCalledTimes(1);
+      expect(onApply.mock.calls[0][2]).toMatchObject({ type: 'CUSTOM', customTemplate: 'my-folder' });
+    });
+
+    it('that ends an IME composition is the field\'s, and applies nothing', async () => {
+      const { onApply, close, filename, pressEnter } = await openModal();
+
+      expect(pressEnter(filename, { isComposing: true })).not.toBe(false);
+
+      expect(onApply).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+    });
+
+    it('on a button or a dropdown is left to it', async () => {
+      const { onApply, content, pressEnter } = await openModal();
+      const editPresets = content.querySelector('.image-converter-compact-actions button') as HTMLButtonElement;
+      const dropdown = content.querySelector('select') as HTMLSelectElement;
+
+      expect(pressEnter(editPresets)).not.toBe(false);
+      expect(pressEnter(dropdown)).not.toBe(false);
+
+      expect(onApply).not.toHaveBeenCalled();
+    });
+  });
 });
