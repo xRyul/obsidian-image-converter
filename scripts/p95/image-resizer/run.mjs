@@ -3,10 +3,11 @@
 //
 // By default it builds the plugin, makes or reuses the test vault in Obsidian's temp folder (the same one
 // as npm run test:alignment), opens it, installs the build, runs harness.js inside Obsidian and prints
-// what failed and what changed since the previous run. It takes about three minutes.
+// what failed and what changed since the previous run. It takes about four minutes.
 //
 //   npm run test:image-resizer
 //   npm run test:image-resizer -- --skip-build
+//   npm run test:image-resizer -- --suites link --skip-build
 //   npm run test:image-resizer -- --plugin-dir <folder with a release's main.js, manifest.json, styles.css>
 //
 // See scripts/p95/README.md for what it needs.
@@ -14,7 +15,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { COMMON_HELP, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness } from "../lib/e2e.mjs";
+import { COMMON_HELP, cli, parseArgs as parseCommonArgs, prepareVault, printChanges, printChecks, runHarness, suiteList } from "../lib/e2e.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/image-resizer";
@@ -23,15 +24,21 @@ const DIR = "_pi/image-resizer";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
+const SUITES = ["main", "popout", "shape", "menu", "paths", "highlight", "html", "width", "link"];
+
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
-		defaults: { timeoutMin: 10, trials: 5 },
-		extra: { "--trials": (args, v) => (args.trials = Number(v)) },
+		defaults: { timeoutMin: 10, trials: 5, suites: null },
+		extra: {
+			"--trials": (args, v) => (args.trials = Number(v)),
+			"--suites": (args, value) => (args.suites = suiteList(value, SUITES)),
+		},
 		help: `Usage: node scripts/p95/image-resizer/run.mjs [options]
 
 Options:
   --trials <n>         Drags in the popout window, for the p95 drag time (default: 5)
 ${COMMON_HELP}
+  --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all)
   --timeout-min <n>    Give up after this many minutes (default: 10)`,
 	});
 }
@@ -65,6 +72,7 @@ async function main() {
 		options: {
 			runId: `${Date.now()}`,
 			trials: args.trials,
+			suites: args.suites,
 			window: vault.own ? [1280, 860] : null,
 			collapseSidebars: vault.own,
 		},

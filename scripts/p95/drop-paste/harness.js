@@ -19,10 +19,13 @@
 //             quality, not its link, and says conversion is off; Apply saves the image as it is
 //   off       "Toggle drop/paste" turns drop/paste off and says so; Obsidian then handles a paste
 //             itself ("Pasted image …"); the command turns it on again
-//   table     a link with a resize preset's size ("|80x…") pasted into a table cell gets "\|", in Source
+//   table     a link with a resize preset's size ("|80") pasted into a table cell gets "\|", in Source
 //             mode in a table, a callout's table and a quote's table, and in Live Preview with the cell open
 //             and with the cell left before a big image is saved; with no table it is left as it is. Each
 //             time the row keeps its two cells and Reading view shows the image in it, 80 px wide (#568)
+//   size      a resize preset with "Width only" gives the link its width alone ("|80"), in a wikilink, a
+//             Markdown link and a table cell, and so does one saved before it had the choice; one that
+//             stretches the image, or with "Width and height", gives both numbers (#403)
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -444,14 +447,15 @@
 		{ name: "E2E Markdown, relative", linkFormat: "markdown", pathFormat: "relative", prependCurrentDir: false, hideFolders: false },
 		{ name: "E2E wikilink, shortest", linkFormat: "wikilink", pathFormat: "shortest", prependCurrentDir: false, hideFolders: false },
 	];
-	// The link format, and the resize preset whose size goes after a "|" in the link
-	function useLinkAndSize(link) {
+	// The link format, and the resize preset whose size goes after a "|" in the link. preset: what differs from
+	// RESIZE_PRESET, which has no linkSize, as presets saved before the choice
+	function useLinkAndSize(link, preset = {}) {
 		const s = plugin().settings;
 		const lf = s.linkFormatSettings;
 		lf.linkFormatPresets = [...lf.linkFormatPresets.filter((p) => !p.name.startsWith("E2E ")), ...LINK_PRESETS.map((p) => ({ ...p }))];
 		lf.selectedLinkFormatPreset = link;
 		const rs = s.nonDestructiveResizeSettings;
-		rs.resizePresets = [...rs.resizePresets.filter((p) => !p.name.startsWith("E2E ")), { ...RESIZE_PRESET }];
+		rs.resizePresets = [...rs.resizePresets.filter((p) => !p.name.startsWith("E2E ")), { ...RESIZE_PRESET, ...preset }];
 		rs.selectedResizePreset = RESIZE_PRESET.name;
 	}
 	async function click(x, y) {
@@ -495,12 +499,17 @@
 
 	// Pastes into the note: in Source mode at `at`, in Live Preview into the last row's second cell, which it
 	// clicks first. With leave, it clicks below the table straight after the paste, before the image is saved.
-	async function tableCase(ctx, { markdown, link, source, at, leave = false, inTable = true, png = OPTS.png }) {
+	// size: the size the link must have after its "|", as a regular expression's text
+	async function tableCase(ctx, { markdown, link, source, at, leave = false, inTable = true, png = OPTS.png, preset = {}, size = "80" }) {
 		await runCase(ctx, async () => {
 			plugin().settings.enableDropPasteConversion = true;
-			useLinkAndSize(link);
+			useLinkAndSize(link, preset);
 			const notePath = ctx.what;
 			await app.vault.create(notePath, markdown);
+			// A tab of its own: after a case in a Live Preview table cell, the same tab's editor did not take the
+			// focus again, and the next paste went to the window instead of the note
+			leaf?.detach();
+			leaf = null;
 			await openNote(notePath, source);
 			const { editor } = leaf.view;
 			if (source) {
@@ -537,12 +546,15 @@
 			if (!saved) return;
 			const name = saved.split("/").pop();
 			const row = (await app.vault.read(app.vault.getAbstractFileByPath(notePath))).split("\n").find((l) => linked(l, saved)) || "";
+			// the size, and the end of the link's size after it: "|80" is not "|80x50"
+			const sized = new RegExp(`(\\\\?)\\|${size}(?=\\]\\]|\\]\\()`).exec(row);
+			const wantSize = size.replace("\\d+", "…");
 			if (inTable) {
-				rec(ctx, 'the size\'s "|" is escaped, once', /\\\|80x\d+/.test(row) && !/\\\\\|/.test(row), row || "no line links the image", 'the row, with "\\|80x…"');
+				rec(ctx, 'the size\'s "|" is escaped, once', sized?.[1] === "\\" && !/\\\\\|/.test(row), row || "no line links the image", `the row, with "\\|${wantSize}"`);
 				const cells = cellsOf(row);
 				rec(ctx, "the row keeps its 2 cells", cells.length === 2, JSON.stringify(cells), "2 cells");
 			} else {
-				rec(ctx, "the link is left as it is", /[^\\]\|80x\d+/.test(row), row || "no line links the image", '"|80x…", with no backslash');
+				rec(ctx, "the link is left as it is", sized?.[1] === "", row || "no line links the image", `"|${wantSize}", with no backslash`);
 			}
 			const shown = await inReadingView(notePath, name);
 			const want = { width: "80", inTable };
@@ -565,6 +577,21 @@
 		await tableCase({ suite, case: "Live Preview, the cell still open: escaped once, not twice", what: note("Table open cell") }, { markdown: TABLE, link: MD, source: false });
 		if (!OPTS.bigPng) OPTS.bigPng = await drawPng(6000, 4000, 30);
 		await tableCase({ suite, case: "Live Preview, the cell left before the image is saved: escaped", what: note("Table left cell") }, { markdown: TABLE, link: MD, source: false, leave: true, png: OPTS.bigPng });
+	}
+
+	// ---------- the size a resize preset gives the link (#403)
+
+	async function sizeSuite() {
+		const suite = "size";
+		const [MD, WIKI] = LINK_PRESETS.map((p) => p.name);
+		const paragraph = { markdown: "A paragraph.\n\nBelow the table.\n", source: true, at: { line: 0, ch: 12 }, inTable: false };
+		const widthOnly = { linkSize: "width" };
+		await tableCase({ suite, case: '"Width only", a wikilink', what: note("Size wiki") }, { ...paragraph, link: WIKI, preset: widthOnly, size: "80" });
+		await tableCase({ suite, case: '"Width only", a Markdown link', what: note("Size md") }, { ...paragraph, link: MD, preset: widthOnly, size: "80" });
+		await tableCase({ suite, case: '"Width only", a table cell', what: note("Size table") }, { markdown: TABLE, link: WIKI, source: true, at: { line: 3, ch: 5 }, preset: widthOnly, size: "80" });
+		await tableCase({ suite, case: '"Width only", a preset that stretches the image: both', what: note("Size stretched") }, { ...paragraph, link: WIKI, preset: { ...widthOnly, maintainAspectRatio: false }, size: "80x\\d+" });
+		await tableCase({ suite, case: '"Width and height": both', what: note("Size both") }, { ...paragraph, link: WIKI, preset: { linkSize: "width-and-height" }, size: "80x50" });
+		await tableCase({ suite, case: "a preset saved before the choice: the width alone", what: note("Size older") }, { ...paragraph, link: WIKI, size: "80" });
 	}
 
 	// ---------- run
@@ -605,7 +632,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, off: offSuite, table: tableSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, off: offSuite, table: tableSuite, size: sizeSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {

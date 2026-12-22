@@ -25,6 +25,9 @@
 //                  made the note wider, with CSS that narrows only the text's lines, and in Reading
 //                  view, while Readable line length still stops it at its line; with CSS that sets no
 //                  max-width it stops at the pane's right margin, from where the image starts (#369)
+//   link           the size a resize saves in the link (#403): the width alone, as Obsidian's own handle
+//                  saves it, or with "Width and height" both; a stretched image keeps its height; and
+//                  Obsidian's own handle still resizes the image after a scroll-wheel resize
 //   general       no resize frame left in any window, no errors
 //
 // The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
@@ -79,6 +82,8 @@
 	};
 
 	let OPTS = {};
+	// Whether --suites asks for a suite: all of them without it
+	const wanted = (suite) => !OPTS.suites || OPTS.suites.includes(suite);
 	let REPORT = null;
 	const rec = (ctx, check, ok, got, want) => {
 		REPORT.checks.push({ suite: ctx.suite, case: ctx.case ?? null, what: ctx.what ?? null, check, ok: ok === null ? null : Boolean(ok), got: got === undefined ? null : got, want: want === undefined ? null : want });
@@ -576,11 +581,12 @@
 	}
 	const describe = (el) => (el ? `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}` : "nothing");
 	const srcName = (img) => (img ? decodeURIComponent(img.getAttribute("src") || "").split("/").pop().split("?")[0] : "none");
-	// A real drag of the image's bottom-right handle, dx pixels across. Returns true, or why it could not.
+	// A real drag of the image's bottom-right handle, or of the one side names, dx pixels across. Returns true,
+	// or why it could not.
 	// Hovering can move the page: removing the frame of the image hovered before makes the editor measure
 	// its lines again, and an image above that it had not shown yet takes its height. Then another image is
 	// under the pointer, so aim again, as a person would.
-	async function rzDrag(key, dx, find = findImg) {
+	async function rzDrag(key, dx, find = findImg, side = "se") {
 		let handle = null;
 		let why = "no image";
 		for (let attempt = 0; attempt < 3 && !handle; attempt++) {
@@ -593,7 +599,7 @@
 			const hy = Math.round(r.top + Math.min(r.height / 2, 60));
 			await mouseMove(hx, hy);
 			await wait(350);
-			handle = find(key)?.closest(".image-resize-container")?.querySelector(".image-resize-handle-se") ?? null;
+			handle = find(key)?.closest(".image-resize-container")?.querySelector(`.image-resize-handle-${side}`) ?? null;
 			if (!handle) {
 				const framesNow = [...testLeaf.view.containerEl.querySelectorAll(".image-resize-container")].map((f) => srcName(f.querySelector("img")));
 				why = `no handle: under the pointer ${describe(document.elementFromPoint(hx, hy))}, frames on ${framesNow.join(", ") || "none"}, active image ${srcName(plugin().imageResizer?.activeImage)}`;
@@ -1533,6 +1539,168 @@
 		}
 	}
 
+	// ---------- suite: link
+
+	// The size a resize saves in the link (#403). The files are 800×737, a shape whose heights are not whole
+	// numbers: a height worked out from a rounded one before it drifts from the file's shape step by step.
+	const LN_NOTE = `${DIR}/Link size.md`;
+	const LN_RATIO = 800 / 737;
+	// line: the note's line with the image. want: what the link's size must be, and why
+	const LN_SCROLL_CASES = [
+		{ key: "ln-width", what: "a link with a width", line: (p) => `![[${p}|400]]` },
+		{ key: "ln-both", what: "a link with a width and a height, in the file's shape", line: (p) => `![[${p}|400x369]]` },
+		{ key: "ln-rounded", what: "a link an older version saved 3px off the file's shape", line: (p) => `![[${p}|440x402]]` },
+		{ key: "ln-caption", what: "a link with a caption", line: (p) => `![[${p}|A caption|400]]`, keeps: "|A caption|" },
+		{ key: "ln-md", what: "a Markdown link", line: (p) => `![|400](${encodeURI(p)})` },
+		{ key: "ln-steps", what: "eight steps smaller, then eight larger", line: (p) => `![[${p}|400]]`, steps: 8 },
+		{ key: "ln-stretched", what: "an image stretched on purpose", line: (p) => `![[${p}|400x150]]`, ratio: 400 / 150 },
+		{ key: "ln-table", what: "an image in a table", line: (p) => `| ![[${p}\\|300]] | text |\n| --- | --- |\n| a | b |`, keeps: "\\|" },
+	];
+	const lnPath = (key) => `${IMG}/${key}.png`;
+	const lnLine = (key) => testLeaf.view.editor.getValue().split("\n").find((l) => l.includes(`${key}.png`)) || "";
+	// The size the image's link gives: { text, w, h }, h null for a width alone
+	const lnSize = (key) => {
+		const m = /\|(\d+)(?:x(\d+))?(?:\]\]|\]\()/.exec(lnLine(key));
+		return m ? { text: m[0].replace(/\]\]$|\]\($/, ""), w: Number(m[1]), h: m[2] ? Number(m[2]) : null } : null;
+	};
+	const lnInline = (img) => (img?.style.width || img?.style.height ? `${img.style.width || "-"} × ${img.style.height || "-"}` : "none");
+	async function lnOpen(cases) {
+		await openTestNote(LN_NOTE, `Top.\n\n${cases.map((c) => `${c.line(lnPath(c.key))}\n\nText under ${c.key}.`).join("\n\n")}\n\nEnd.\n`);
+		testLeaf.view.editor.setCursor({ line: 0, ch: 0 });
+	}
+	// both: "Width and height" is chosen. ratio: a stretched image's, which only a height can keep
+	function lnCheck(ctx, when, key, { both = false, ratio = null } = {}) {
+		const img = findImg(key);
+		const size = lnSize(key);
+		if (!img || !size) return rec(ctx, `${when}: drawn, with a size in its link`, false, img ? lnLine(key) : "not drawn", "drawn");
+		const r = rect(img);
+		rec(ctx, `${when}: the link holds the width drawn`, Math.abs(size.w - r.width) <= 1, size.text, `|${Math.round(r.width)}…`);
+		if (ratio) rec(ctx, `${when}: the link keeps the height of a stretched image`, size.h !== null && shapeOff(size.w, size.h, ratio) <= 0.02, size.text, `|${size.w}x${Math.round(size.w / ratio)}`);
+		else if (both) rec(ctx, `${when}: the link holds the height, in the file's shape`, size.h !== null && Math.abs(size.h - size.w / LN_RATIO) <= 1, size.text, `|${size.w}x${Math.round(size.w / LN_RATIO)}`);
+		else rec(ctx, `${when}: the link holds the width alone`, size.h === null, size.text, `|${size.w}`);
+		rec(ctx, `${when}: drawn in its shape`, shapeOff(r.width, r.height, ratio ?? LN_RATIO) <= 0.01, `${R1(r.width)}×${R1(r.height)}`, `${R1(r.width)}×${R1(r.width / (ratio ?? LN_RATIO))}`);
+		rec(ctx, `${when}: no size is left inline on the image`, lnInline(img) === "none", lnInline(img), "none");
+	}
+	// Obsidian's own handle, in the image's corner, with real mouse input. It sets the image's width attribute
+	// as it is dragged, and the link's width once let go. A size left inline won over the attribute, so the
+	// image did not move and the link kept its size. Also returns the image's size with the button still down.
+	async function lnNativeDrag(ctx, when, key, dx) {
+		const img = findImg(key);
+		if (!img) return rec(ctx, `${when}: drawn`, false, "not drawn", "drawn");
+		const before = rect(img).width;
+		await mouseMove(Math.round(rect(img).left + before / 2), Math.round(rect(img).top + 60));
+		await wait(300);
+		const corner = findImg(key)?.closest(".image-embed")?.querySelector(".image-resize-corner");
+		if (!corner) return rec(ctx, `${when}: Obsidian's handle`, false, "none", "in the corner");
+		const c = rect(corner);
+		const x = Math.round(c.left + c.width / 2);
+		const y = Math.round(c.top + c.height / 2);
+		await mouseMove(x, y);
+		await wait(100);
+		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+		const dy = Math.round(dx / LN_RATIO);
+		for (let i = 1; i <= 8; i++) {
+			await mouseMove(Math.round(x + (dx * i) / 8), Math.round(y + (dy * i) / 8), 1);
+			await wait(30);
+		}
+		await wait(100);
+		await frames(2);
+		const during = findImg(key) ? rect(findImg(key)) : { width: 0, height: 0 };
+		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + dx, y: y + dy, button: "left", buttons: 0, clickCount: 1 });
+		await mouseMove(2, 2);
+		await wait(700);
+		await frames(2);
+		const moved = during.width - before;
+		rec(ctx, `${when}: the image follows the mouse`, Math.abs(moved - dx) <= 25, `${R1(before)} to ${R1(during.width)}px`, `about ${R1(before + dx)}px`);
+		rec(ctx, `${when}: keeps its shape while dragged`, during.height > 0 && shapeOff(during.width, during.height, LN_RATIO) <= 0.02, `${R1(during.width)}×${R1(during.height)}`, `${R1(during.width)}×${R1(during.width / LN_RATIO)}`);
+		const size = lnSize(key);
+		rec(ctx, `${when}: the link holds the new width`, size !== null && Math.abs(size.w - during.width) <= 1, lnLine(key), `|${Math.round(during.width)}`);
+	}
+
+	async function linkSuite() {
+		const step = async (c, name, fn) => {
+			setStatus(`link · ${c.key} · ${name}`);
+			const ctx = { suite: "link", case: c.key, what: c.what };
+			try {
+				if (!(await bringIntoView(c.key, `${c.key}.png`))) return rec(ctx, `${name}: drawn`, false, "not drawn", "drawn");
+				await fn(ctx);
+			} catch (error) {
+				rec(ctx, `${name}: no error`, false, String(error?.message || error), "no error");
+			}
+		};
+		const native = { key: "ln-native", what: "Obsidian's handle, a scroll, then Obsidian's handle again", line: (p) => `![[${p}]]` };
+		const corner = { key: "ln-corner", what: "the plugin's corner handle", line: (p) => `![[${p}|400]]` };
+		const side = { key: "ln-side", what: "the plugin's side handle, the aspect ratio not locked", line: (p) => `![[${p}|400]]` };
+		const both = { key: "ln-setting", what: '"Width and height", two steps', line: (p) => `![[${p}|400]]` };
+		const bothSteps = { key: "ln-setting-steps", what: '"Width and height", eight steps smaller, then eight larger', line: (p) => `![[${p}|400]]` };
+		await ensureFolder(IMG);
+		const png = await drawPng(800, 737);
+		for (const c of [...LN_SCROLL_CASES, native, corner, side, both, bothSteps]) await ensureBinary(lnPath(c.key), png);
+
+		// Obsidian's own handle, and no handles of the plugin's over it. Alignment on and no resizeLinkSize, as a
+		// new install has them
+		const obsidianHandle = { ...SETTINGS, isImageAlignmentEnabled: true, isDragResizeEnabled: false, disableObsidianImageSelectionOnClick: false };
+		await useSettings(obsidianHandle);
+		await lnOpen([native, ...LN_SCROLL_CASES]);
+		await step(native, "Obsidian's handle, then a scroll", async (ctx) => {
+			await lnNativeDrag(ctx, "Obsidian's handle", "ln-native", -300);
+			await rzWheel("ln-native", 2, false);
+			lnCheck(ctx, "then scrolled", "ln-native");
+			await lnNativeDrag(ctx, "then Obsidian's handle", "ln-native", 100);
+		});
+		for (const c of LN_SCROLL_CASES) {
+			await step(c, "scrolled", async (ctx) => {
+				await rzWheel(c.key, c.steps ?? 2, false);
+				if (c.steps) await rzWheel(c.key, c.steps, true);
+				lnCheck(ctx, "scrolled", c.key, { ratio: c.ratio });
+				if (c.keeps) rec(ctx, "scrolled: the rest of the link is kept", lnLine(c.key).includes(`${c.key}.png${c.keeps}`), lnLine(c.key), `${c.key}.png${c.keeps}…`);
+			});
+		}
+
+		// The plugin's own handles
+		await useSettings({ ...SETTINGS, isDragAspectRatioLocked: false });
+		await lnOpen([corner, side]);
+		await step(corner, "dragged", async (ctx) => {
+			const dragged = await rzDrag("ln-corner", -90);
+			if (dragged !== true) return rec(ctx, "dragged: handle", false, dragged, "handle");
+			lnCheck(ctx, "dragged", "ln-corner");
+		});
+		await step(side, "dragged", async (ctx) => {
+			const dragged = await rzDrag("ln-side", -150, findImg, "e");
+			if (dragged !== true) return rec(ctx, "dragged: handle", false, dragged, "handle");
+			lnCheck(ctx, "dragged", "ln-side", { ratio: (lnSize("ln-side")?.w ?? 250) / 369 });
+		});
+
+		// "Width and height"
+		await useSettings({ ...obsidianHandle, resizeLinkSize: "width-and-height" });
+		await lnOpen([both, bothSteps]);
+		await step(both, "scrolled", async (ctx) => {
+			await rzWheel("ln-setting", 2, false);
+			lnCheck(ctx, "scrolled", "ln-setting", { both: true });
+		});
+		await step(bothSteps, "scrolled", async (ctx) => {
+			await rzWheel("ln-setting-steps", 8, false);
+			await rzWheel("ln-setting-steps", 8, true);
+			lnCheck(ctx, "scrolled", "ln-setting-steps", { both: true });
+		});
+
+		// An <img> tag that gives no height gets none from a scroll, whatever the file's shape
+		const tag = { key: "ln-tag", what: "an <img> tag with a width, eight steps smaller, then eight larger" };
+		const bytes = new Uint8Array(png);
+		let binary = "";
+		for (const byte of bytes) binary += String.fromCharCode(byte);
+		await openTestNote(LN_NOTE, `Top.\n\n<img src="data:image/png;base64,${btoa(binary)}" alt="ln-tag" width="400">\n\nEnd.\n`);
+		setStatus("link · ln-tag");
+		const ctx = { suite: "link", case: tag.key, what: tag.what };
+		if (!htmlImg("ln-tag")) return rec(ctx, "drawn", false, "not drawn", "drawn");
+		await imageLoaded(htmlImg("ln-tag"));
+		await rzWheel("ln-tag", 8, false, htmlImg);
+		await rzWheel("ln-tag", 8, true, htmlImg);
+		const size = htmlSize(htmlTag("ln-tag"));
+		rec(ctx, "scrolled: the tag holds the width drawn", Math.abs((size.width ?? 0) - rect(htmlImg("ln-tag")).width) <= 1, size.width, Math.round(rect(htmlImg("ln-tag")).width));
+		rec(ctx, "scrolled: no height is added to the tag", size.height === null, size.height, null);
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1601,163 +1769,135 @@
 			await openFileInLeaf(mainLeaf, file);
 			const mainDoc = mainLeaf.view?.containerEl?.ownerDocument ?? activeDocument;
 			addDocument(mainDoc);
-			const mainResizer = await attachResizerToLeaf(mainLeaf);
-			const mainImage = createDomImageFixture(mainLeaf, "main");
-			await ensureHandles(mainImage, mainResizer, "main");
-			const mainHandles = countResizeHandles(mainDoc);
-			rec({ ...main, case: "hover" }, "resize handles appear", mainHandles >= 1, mainHandles, ">= 1");
-			await dispatchWheel(mainImage);
-			rec({ ...main, case: "scroll resize" }, "lets go of the image once the scroll ends", mainResizer.activeImage == null, mainResizer.activeImage == null ? "let go" : "still held", "let go");
-			await app.plugins.disablePlugin(ID);
-			await wait(250);
-			const off = { ...main, case: "plugin turned off" };
-			rec(off, "no resize frame left", countResizeContainers(mainDoc) === 0, countResizeContainers(mainDoc), 0);
-			rec(off, "no resize handle left", countResizeHandles(mainDoc) === 0, countResizeHandles(mainDoc), 0);
-			rec(off, "image kept", countFixtureImages(mainDoc, "main") >= 1, countFixtureImages(mainDoc, "main"), ">= 1");
-			// remove what is left before the popout checks, so their results do not depend on these
-			unwrapResizeContainers(mainDoc);
-			await app.plugins.enablePlugin(ID);
-			await wait(700);
+			if (wanted("main")) {
+				const mainResizer = await attachResizerToLeaf(mainLeaf);
+				const mainImage = createDomImageFixture(mainLeaf, "main");
+				await ensureHandles(mainImage, mainResizer, "main");
+				const mainHandles = countResizeHandles(mainDoc);
+				rec({ ...main, case: "hover" }, "resize handles appear", mainHandles >= 1, mainHandles, ">= 1");
+				await dispatchWheel(mainImage);
+				rec({ ...main, case: "scroll resize" }, "lets go of the image once the scroll ends", mainResizer.activeImage == null, mainResizer.activeImage == null ? "let go" : "still held", "let go");
+				await app.plugins.disablePlugin(ID);
+				await wait(250);
+				const off = { ...main, case: "plugin turned off" };
+				rec(off, "no resize frame left", countResizeContainers(mainDoc) === 0, countResizeContainers(mainDoc), 0);
+				rec(off, "no resize handle left", countResizeHandles(mainDoc) === 0, countResizeHandles(mainDoc), 0);
+				rec(off, "image kept", countFixtureImages(mainDoc, "main") >= 1, countFixtureImages(mainDoc, "main"), ">= 1");
+				// remove what is left before the popout checks, so their results do not depend on these
+				unwrapResizeContainers(mainDoc);
+				await app.plugins.enablePlugin(ID);
+				await wait(700);
+			}
 
 			// ---------- popout window
-			setStatus("popout window");
-			try {
-				const canPopout = typeof app.workspace.openPopoutLeaf === "function";
-				rec(popout, "popout windows available", canPopout, canPopout ? "yes" : "no", "yes");
-				if (canPopout) {
-					const before = windowIds();
-					popoutLeaf = app.workspace.openPopoutLeaf();
-					await wait(900);
-					drawAtFullSpeed(remote.BrowserWindow.getAllWindows().filter((w) => !before.has(w.id)));
-					await openFileInLeaf(popoutLeaf, file);
-					const popoutDoc = popoutLeaf.view?.containerEl?.ownerDocument;
-					if (!popoutDoc || popoutDoc === mainDoc) throw new Error("openPopoutLeaf did not open a separate window");
-					addDocument(popoutDoc);
-					try {
-						previousActiveDocument = activeDocument;
-					} catch {}
-					try {
-						activeDocument = popoutDoc;
-					} catch (error) {
-						REPORT.notes.push(`activeDocument: ${error}`);
-					}
-					const popoutResizer = await attachResizerToLeaf(popoutLeaf);
-
-					const click = { ...popout, case: "click an image" };
-					const realImage = await waitFor(() => popoutLeaf.view.containerEl.querySelector(".cm-content .image-embed img"), 3000)
-						? popoutLeaf.view.containerEl.querySelector(".cm-content .image-embed img")
-						: null;
-					if (!realImage) rec(click, "image drawn", false, "no image", "image");
-					else {
-						await waitFor(() => realImage.complete && realImage.naturalWidth > 0, 3000);
-						const c = await clickRealImage(popoutLeaf, realImage);
-						rec(click, "the plugin takes the click", c.taken, c.taken ? "taken" : "not taken", "taken");
-						rec(click, "Obsidian does not select the image", c.stopped, `mousedown ${c.stopped ? "stopped" : "let through"}${c.redrawn ? " (image redrawn)" : ""}`, "mousedown stopped");
-						rec(click, "focus leaves the image", c.blurred, c.focused ? (c.blurred ? "left" : "stayed") : "could not focus", "left");
-						rec(click, "the image's link is shown", c.linkShown, `cursor on line ${c.cursorLine + 1}${c.shownAsText ? ", link shown" : ", link not shown"}`, `cursor on line ${c.linkLine + 1}, link shown`);
-					}
-
-					unwrapResizeContainers(popoutDoc);
-					popoutResizer.activeImage = null;
-					const popoutImage = createDomImageFixture(popoutLeaf, "popout");
-					await ensureHandles(popoutImage, popoutResizer, "popout");
-					const drag = { ...popout, case: "drag a handle" };
-					const popoutHandles = countResizeHandles(popoutDoc);
-					rec(drag, "resize handles appear", popoutHandles >= 1, popoutHandles, ">= 1");
-					const handle = popoutImage.matchParent?.(".image-resize-container")?.querySelector?.(".image-resize-handle-se");
-					if (!handle) rec(drag, "drag starts", false, "no corner handle", "starts");
-					else {
-						const trials = [];
-						for (let i = 0; i < OPTS.trials; i += 1) {
-							const trial = await runPopoutDragTrial(popoutImage, handle, popoutResizer, i);
-							trials.push(trial);
-							if (Number.isFinite(trial.latency)) dragLatencies.push(trial.latency);
+			if (wanted("popout")) {
+				setStatus("popout window");
+				try {
+					const canPopout = typeof app.workspace.openPopoutLeaf === "function";
+					rec(popout, "popout windows available", canPopout, canPopout ? "yes" : "no", "yes");
+					if (canPopout) {
+						const before = windowIds();
+						popoutLeaf = app.workspace.openPopoutLeaf();
+						await wait(900);
+						drawAtFullSpeed(remote.BrowserWindow.getAllWindows().filter((w) => !before.has(w.id)));
+						await openFileInLeaf(popoutLeaf, file);
+						const popoutDoc = popoutLeaf.view?.containerEl?.ownerDocument;
+						if (!popoutDoc || popoutDoc === mainDoc) throw new Error("openPopoutLeaf did not open a separate window");
+						addDocument(popoutDoc);
+						try {
+							previousActiveDocument = activeDocument;
+						} catch {}
+						try {
+							activeDocument = popoutDoc;
+						} catch (error) {
+							REPORT.notes.push(`activeDocument: ${error}`);
 						}
-						rec(drag, "drag starts", trials.some((t) => t.started), `${trials.filter((t) => t.started).length} of ${trials.length}`, "at least 1");
-						rec(drag, "drag changes the width", trials.some((t) => t.changed), `${trials.filter((t) => t.changed).length} of ${trials.length}`, "at least 1");
-						const p95 = percentile(dragLatencies, 95);
-						rec(drag, "p95 time for a drag to show", p95 <= OPTS.maxDragMs, Number.isFinite(p95) ? `${p95}ms` : "never showed", `<= ${OPTS.maxDragMs}ms`);
-						REPORT.dragLatencyMs = dragLatencies;
-						REPORT.dragTrials = trials;
-					}
+						const popoutResizer = await attachResizerToLeaf(popoutLeaf);
 
-					// cleanupHandles(true) when the view is already gone and the active document is a popout
-					unwrapResizeContainers(popoutDoc);
-					const fallbackContainer = popoutDoc.createElement("div");
-					fallbackContainer.className = "image-resize-container";
-					fallbackContainer.setAttribute("data-e2e-fallback", "true");
-					const fallbackImage = popoutDoc.createElement("img");
-					fallbackImage.setAttribute("src", "app://vault/fixture.png");
-					fallbackContainer.appendChild(fallbackImage);
-					popoutDoc.body.appendChild(fallbackContainer);
-					const savedView = popoutResizer.markdownView;
-					const savedActiveImage = popoutResizer.activeImage;
-					try {
-						popoutResizer.markdownView = null;
+						const click = { ...popout, case: "click an image" };
+						const realImage = await waitFor(() => popoutLeaf.view.containerEl.querySelector(".cm-content .image-embed img"), 3000)
+							? popoutLeaf.view.containerEl.querySelector(".cm-content .image-embed img")
+							: null;
+						if (!realImage) rec(click, "image drawn", false, "no image", "image");
+						else {
+							await waitFor(() => realImage.complete && realImage.naturalWidth > 0, 3000);
+							const c = await clickRealImage(popoutLeaf, realImage);
+							rec(click, "the plugin takes the click", c.taken, c.taken ? "taken" : "not taken", "taken");
+							rec(click, "Obsidian does not select the image", c.stopped, `mousedown ${c.stopped ? "stopped" : "let through"}${c.redrawn ? " (image redrawn)" : ""}`, "mousedown stopped");
+							rec(click, "focus leaves the image", c.blurred, c.focused ? (c.blurred ? "left" : "stayed") : "could not focus", "left");
+							rec(click, "the image's link is shown", c.linkShown, `cursor on line ${c.cursorLine + 1}${c.shownAsText ? ", link shown" : ", link not shown"}`, `cursor on line ${c.linkLine + 1}, link shown`);
+						}
+
+						unwrapResizeContainers(popoutDoc);
 						popoutResizer.activeImage = null;
-						popoutResizer.cleanupHandles?.(true);
-					} finally {
-						popoutResizer.markdownView = savedView;
-						popoutResizer.activeImage = savedActiveImage;
+						const popoutImage = createDomImageFixture(popoutLeaf, "popout");
+						await ensureHandles(popoutImage, popoutResizer, "popout");
+						const drag = { ...popout, case: "drag a handle" };
+						const popoutHandles = countResizeHandles(popoutDoc);
+						rec(drag, "resize handles appear", popoutHandles >= 1, popoutHandles, ">= 1");
+						const handle = popoutImage.matchParent?.(".image-resize-container")?.querySelector?.(".image-resize-handle-se");
+						if (!handle) rec(drag, "drag starts", false, "no corner handle", "starts");
+						else {
+							const trials = [];
+							for (let i = 0; i < OPTS.trials; i += 1) {
+								const trial = await runPopoutDragTrial(popoutImage, handle, popoutResizer, i);
+								trials.push(trial);
+								if (Number.isFinite(trial.latency)) dragLatencies.push(trial.latency);
+							}
+							rec(drag, "drag starts", trials.some((t) => t.started), `${trials.filter((t) => t.started).length} of ${trials.length}`, "at least 1");
+							rec(drag, "drag changes the width", trials.some((t) => t.changed), `${trials.filter((t) => t.changed).length} of ${trials.length}`, "at least 1");
+							const p95 = percentile(dragLatencies, 95);
+							rec(drag, "p95 time for a drag to show", p95 <= OPTS.maxDragMs, Number.isFinite(p95) ? `${p95}ms` : "never showed", `<= ${OPTS.maxDragMs}ms`);
+							REPORT.dragLatencyMs = dragLatencies;
+							REPORT.dragTrials = trials;
+						}
+
+						// cleanupHandles(true) when the view is already gone and the active document is a popout
+						unwrapResizeContainers(popoutDoc);
+						const fallbackContainer = popoutDoc.createElement("div");
+						fallbackContainer.className = "image-resize-container";
+						fallbackContainer.setAttribute("data-e2e-fallback", "true");
+						const fallbackImage = popoutDoc.createElement("img");
+						fallbackImage.setAttribute("src", "app://vault/fixture.png");
+						fallbackContainer.appendChild(fallbackImage);
+						popoutDoc.body.appendChild(fallbackContainer);
+						const savedView = popoutResizer.markdownView;
+						const savedActiveImage = popoutResizer.activeImage;
+						try {
+							popoutResizer.markdownView = null;
+							popoutResizer.activeImage = null;
+							popoutResizer.cleanupHandles?.(true);
+						} finally {
+							popoutResizer.markdownView = savedView;
+							popoutResizer.activeImage = savedActiveImage;
+						}
+						const leftOver = popoutDoc.querySelectorAll(".image-resize-container[data-e2e-fallback]").length;
+						rec({ ...popout, case: "forced cleanup without a view" }, "no resize frame left", leftOver === 0, leftOver, 0);
 					}
-					const leftOver = popoutDoc.querySelectorAll(".image-resize-container[data-e2e-fallback]").length;
-					rec({ ...popout, case: "forced cleanup without a view" }, "no resize frame left", leftOver === 0, leftOver, 0);
+				} catch (error) {
+					rec(popout, "no error", false, String(error?.message || error), "no error");
 				}
-			} catch (error) {
-				rec(popout, "no error", false, String(error?.message || error), "no error");
-			}
-			// close the popout window before the shape checks, which send input to this one
-			try {
-				popoutLeaf?.detach();
-			} catch (error) {
-				REPORT.notes.push(`close popout: ${error}`);
-			}
-			popoutLeaf = null;
-			try {
-				if (previousActiveDocument) activeDocument = previousActiveDocument;
-			} catch {}
-			await wait(500);
-
-			// ---------- shape
-			try {
-				await shapeSuite();
-			} catch (error) {
-				rec({ suite: "shape" }, "no error", false, String(error?.stack || error), "no error");
+				// close the popout window before the shape checks, which send input to this one
+				try {
+					popoutLeaf?.detach();
+				} catch (error) {
+					REPORT.notes.push(`close popout: ${error}`);
+				}
+				popoutLeaf = null;
+				try {
+					if (previousActiveDocument) activeDocument = previousActiveDocument;
+				} catch {}
+				await wait(500);
 			}
 
-			// ---------- menu
-			try {
-				await menuSuite();
-			} catch (error) {
-				rec({ suite: "menu" }, "no error", false, String(error?.stack || error), "no error");
-			}
-
-			// ---------- paths
-			try {
-				await pathsSuite();
-			} catch (error) {
-				rec({ suite: "paths" }, "no error", false, String(error?.stack || error), "no error");
-			}
-
-			// ---------- highlight
-			try {
-				await highlightSuite();
-			} catch (error) {
-				rec({ suite: "highlight" }, "no error", false, String(error?.stack || error), "no error");
-			}
-
-			// ---------- html
-			try {
-				await htmlSuite();
-			} catch (error) {
-				rec({ suite: "html" }, "no error", false, String(error?.stack || error), "no error");
-			}
-
-			// ---------- width
-			try {
-				await widthSuite();
-			} catch (error) {
-				rec({ suite: "width" }, "no error", false, String(error?.stack || error), "no error");
+			const suites = { shape: shapeSuite, menu: menuSuite, paths: pathsSuite, highlight: highlightSuite, html: htmlSuite, width: widthSuite, link: linkSuite };
+			for (const [suite, runSuite] of Object.entries(suites)) {
+				if (!wanted(suite)) continue;
+				try {
+					await runSuite();
+				} catch (error) {
+					rec({ suite }, "no error", false, String(error?.stack || error), "no error");
+				}
 			}
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);

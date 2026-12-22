@@ -1767,8 +1767,8 @@
 			if (await closeLightbox()) REPORT.notes.push(`phone: ${when}: Obsidian also opened the image in its lightbox`);
 			const drawn = widthOf();
 			rec(ctx, `${when}: the image is drawn at another width`, drawn > 0 && Math.abs(drawn - before) > 5, `${before} to ${drawn} wide`, "another width");
-			const saved = /\|(\d+)x\d+\]\]$/.exec(linkNow());
-			rec(ctx, `${when}: the link holds the width drawn`, Boolean(saved) && Math.abs(Number(saved[1]) - drawn) <= 3, linkNow(), `![[${name}|${drawn}x…]]`);
+			const saved = /\|(\d+)(?:x\d+)?\]\]$/.exec(linkNow());
+			rec(ctx, `${when}: the link holds the width drawn`, Boolean(saved) && Math.abs(Number(saved[1]) - drawn) <= 3, linkNow(), `![[${name}|${drawn}]]`);
 		};
 
 		try {
