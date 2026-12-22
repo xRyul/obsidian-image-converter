@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
+import { ImageAlignment } from '../../../src/ImageAlignment';
 import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
 import { fakeApp, fakeTFile, fakeVault, fakePluginManifest, makeObsidianAppResourcePath } from '../../factories/obsidian';
 import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
@@ -475,6 +476,41 @@ expect(modalSpy).toHaveBeenCalled();
       img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       expect(alignmentSpy).not.toHaveBeenCalled();
       (ctx as any).onunload?.();
+    });
+  });
+
+  // A native menu shows only its items' titles, so the panel's fields were a blank row in one (#215)
+  describe('Native menus', () => {
+    let ctx: any;
+
+    afterEach(() => {
+      (Menu as any).useNativeMenu = false;
+      ctx?.unload();
+    });
+
+    it.each([
+      ['on', true],
+      ['never changed, which Obsidian takes as on on macOS', null],
+    ])('Given "Native menus" is %s, When an image is right-clicked, Then its menu and submenu are Obsidian\'s own, with the fields', (_name, stored) => {
+      (Menu as any).useNativeMenu = true;
+      app.vault.getConfig = vi.fn((key: string) => (key === 'nativeMenus' ? stored : ''));
+      const showSpy = vi.spyOn((Menu as any).prototype, 'showAtMouseEvent').mockReturnThis();
+      const alignment = new ImageAlignment(app as any, plugin, { getImageAlignment: () => null } as any);
+      plugin.ImageAlignmentManager = alignment as any;
+      (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({ getViewType: () => 'markdown' }));
+      (app.workspace.getActiveFile as any) = vi.fn(() => fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' }));
+      ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => 'imgs/pic.jpg' } as any, {} as any);
+
+      setupImg().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+
+      expect(showSpy).toHaveBeenCalledTimes(1);
+      const menu = showSpy.mock.contexts[0] as any;
+      const align = menu.items.find((item: any) => item.title === 'Align image');
+      expect(menu.useNativeMenu).toBe(false);
+      expect(align.submenu.items.map((item: any) => item.title)).toContain('Center');
+      expect(align.submenu.useNativeMenu).toBe(false);
+      // The mock's items have no element to draw the fields in, so the panel is its title alone
+      expect(menu.items[0].title).toBe('Image tools');
     });
   });
 

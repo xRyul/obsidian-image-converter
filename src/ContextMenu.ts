@@ -23,7 +23,6 @@ import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { ImageAnnotationModal } from "./ImageAnnotation";
 import { Crop, cropSaveFormat } from "./Crop";
 import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
-import { getVaultConfigBoolean } from "./utils/vaultConfig";
 import { isNoteImage } from "./utils/noteImage";
 import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from "./utils/htmlImageTag";
 import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
@@ -166,13 +165,6 @@ export class ContextMenu extends Component {
 		if (imageEmbed?.instanceOf(HTMLElement)) {
 			imageEmbed.blur();
 		}
-	}
-
-	/**
-	 * Gets the native menus config from the vault.
-	 */
-	private isNativeMenusEnabled(): boolean {
-		return getVaultConfigBoolean(this.app, "nativeMenus");
 	}
 
 	private readonly documentClickHandler = (event: MouseEvent) => {
@@ -385,7 +377,9 @@ export class ContextMenu extends Component {
 
 		this.closeCurrentMenu();
 
-		const menu = new Menu();
+		// Always Obsidian's own menu: a native one shows only the items' titles, so with "Native menus" on,
+		// as it is on macOS until it is changed, the name, folder, caption and size fields were a blank row (#215)
+		const menu = new Menu().setUseNativeMenu(false);
 		this.currentMenu = menu;
 		menu.onHide(() => {
 			if (this.currentMenu === menu) {
@@ -940,9 +934,7 @@ export class ContextMenu extends Component {
 		img: HTMLImageElement,
 		activeFile: TFile
 	) {
-		const isNativeMenus = this.isNativeMenusEnabled();
-
-		if (!isNativeMenus && !Platform.isMobile) {
+		if (!Platform.isMobile) {
 			const imagePath = this.getImagePathSafe(img);
 			const isImageResolvable = imagePath !== null;
 
