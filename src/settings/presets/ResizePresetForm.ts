@@ -1,5 +1,6 @@
 import { Notice, Setting, TextComponent } from "obsidian";
 import { NonDestructiveResizePreset, ResizeDimension, ResizeScaleMode, ResizeUnits } from "../NonDestructiveResizeSettings";
+import { DEFAULT_LINK_SIZE, LINK_SIZE_OPTIONS, LinkSize } from "../../utils/linkSize";
 
 /** Form fields of a non-destructive resize preset. */
 export class ResizePresetForm {
@@ -38,7 +39,7 @@ export class ResizePresetForm {
         // Remove existing settings (except Resize Dimension)
         formContainer
             .querySelectorAll(
-                ".image-converter-resize-width-setting, .image-converter-resize-height-setting, .image-converter-resize-custom-setting, .image-converter-resize-scale-mode-setting, .image-converter-resize-respect-width-setting, .image-converter-resize-units-setting, .image-converter-maintain-aspect-ratio-setting, .image-converter-resize-longest-edge-setting, .image-converter-resize-shortest-edge-setting, .image-converter-resize-editor-max-width-value-setting"
+                ".image-converter-resize-width-setting, .image-converter-resize-height-setting, .image-converter-resize-custom-setting, .image-converter-resize-scale-mode-setting, .image-converter-resize-respect-width-setting, .image-converter-resize-units-setting, .image-converter-maintain-aspect-ratio-setting, .image-converter-resize-longest-edge-setting, .image-converter-resize-shortest-edge-setting, .image-converter-resize-editor-max-width-value-setting, .image-converter-resize-link-size-setting"
             )
             .forEach((el) => el.remove());
 
@@ -354,6 +355,31 @@ export class ResizePresetForm {
             if (buttonContainer) {
                 formContainer.insertBefore(
                     respectWidthToggle.settingEl,
+                    buttonContainer
+                );
+            }
+        }
+
+        // What the link gets. A custom width and height are both written, so there is no choice
+        if (preset.resizeDimension !== "none" && preset.resizeDimension !== "both") {
+            const linkSizeSetting = new Setting(formContainer)
+                .setName("Size saved in the link")
+                .setClass("image-converter-resize-link-size-setting")
+                .setDesc(
+                    "Width only keeps the image in proportion, as Obsidian's own resize does. An image the preset stretches gets its height too."
+                )
+                .addDropdown((dropdown) => {
+                    dropdown
+                        .addOptions(LINK_SIZE_OPTIONS)
+                        .setValue(preset.linkSize ?? DEFAULT_LINK_SIZE)
+                        .onChange((value: LinkSize) => {
+                            preset.linkSize = value;
+                        });
+                });
+
+            if (buttonContainer) {
+                formContainer.insertBefore(
+                    linkSizeSetting.settingEl,
                     buttonContainer
                 );
             }

@@ -999,6 +999,26 @@ describe('Settings defaults, global preset application, and field constraints (1
     });
   });
 
+  // Settings saved before the choice have none, and get "Width only" (#403)
+  it('has "Width only" as the size a drag or scroll resize saves, and stores the other choice', async () => {
+    const saveSpy = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    expect(plugin.settings.resizeLinkSize).toBe('width');
+    expect(definitionNamed(tab, 'Size saved in the link').control).toMatchObject({
+      type: 'dropdown', key: 'resizeLinkSize', options: { 'width': 'Width only (|500)', 'width-and-height': 'Width and height (|500x375)' },
+    });
+
+    await tab.setControlValue('resizeLinkSize', 'width-and-height');
+
+    expect(plugin.settings.resizeLinkSize).toBe('width-and-height');
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a new resize preset in proportion, so "Width only" writes its width alone', () => {
+    const page = openPresetPage(tab, 'resize');
+    click(page.containerEl.querySelector('.image-converter-add-new-preset'));
+    expect(tab.presetUIState.resize.newPreset).toMatchObject({ maintainAspectRatio: true, resizeUnits: 'pixels', resizeScaleMode: 'auto' });
+  });
+
   it('Image selection toggle shows the standard reload notification', async () => {
     vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
     expect(definitionNamed(tab, 'Disable Obsidian image selection on click').control)

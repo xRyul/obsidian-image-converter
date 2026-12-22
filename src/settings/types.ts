@@ -1,6 +1,7 @@
 import { ToolPreset } from "../ImageAnnotation";
 import { SingleImageModalSettings } from "../ProcessSingleImageModal";
 import { MetadataMode } from "../metadata/types";
+import { LinkSize } from "../utils/linkSize";
 import { LinkFormatSettings } from "./LinkFormatSettings";
 import { NonDestructiveResizeSettings } from "./NonDestructiveResizeSettings";
 
@@ -182,6 +183,8 @@ export interface ImageConverterSettings {
     isDragResizeEnabled: boolean;
     isDragAspectRatioLocked: boolean;
     isScrollResizeEnabled: boolean;
+    /** What a drag or scroll resize writes in the link: the width alone, or the width and height */
+    resizeLinkSize: LinkSize;
     isResizeInReadingModeEnabled: boolean;
     disableObsidianImageSelectionOnClick: boolean;
 

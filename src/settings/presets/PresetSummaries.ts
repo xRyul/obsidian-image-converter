@@ -3,6 +3,7 @@ import type { FilenamePresetPreview, FolderPresetPreview, PreviewPart } from "..
 import ImageConverterPlugin from "../../main";
 import { LinkFormatPreset } from "../LinkFormatSettings";
 import { NonDestructiveResizePreset } from "../NonDestructiveResizeSettings";
+import { DEFAULT_LINK_SIZE, LINK_SIZE_OPTIONS } from "../../utils/linkSize";
 import { SettingsPreviewContext } from "../SettingsPreviewContext";
 import { FolderPreset, FilenamePreset, ConversionPreset, FolderPresetType } from "../types";
 
@@ -319,6 +320,10 @@ export class PresetSummaries {
                 addLine(`Scale Mode: ${scaleModeValue}`);
                 addLine(`Respect Editor Max Width: ${respectEditorMaxWidthValue}`);
                 break;
+        }
+        // A custom width and height are both written, whatever the preset says
+        if (preset.resizeDimension !== "none" && preset.resizeDimension !== "both") {
+            addLine(`Size in the Link: ${LINK_SIZE_OPTIONS[preset.linkSize ?? DEFAULT_LINK_SIZE]}`);
         }
 
         return fragment;

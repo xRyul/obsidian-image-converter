@@ -1,6 +1,7 @@
 import { ToolPreset } from "../ImageAnnotation";
 import { LinkFormatSettings } from "./LinkFormatSettings";
 import { NonDestructiveResizeSettings } from "./NonDestructiveResizeSettings";
+import { DEFAULT_LINK_SIZE } from "../utils/linkSize";
 import { ImageConverterSettings } from "./types";
 
 export const DEFAULT_SETTINGS: ImageConverterSettings = {
@@ -176,6 +177,7 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     isDragResizeEnabled: true,
     isScrollResizeEnabled: true,
     isDragAspectRatioLocked: true,
+    resizeLinkSize: DEFAULT_LINK_SIZE,
     isResizeInReadingModeEnabled: false,
     disableObsidianImageSelectionOnClick: false,
 

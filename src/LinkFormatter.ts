@@ -7,6 +7,7 @@ interface ObsidianEditorWithCM {
 }
 import { LinkFormat, PathFormat } from "./settings/LinkFormatSettings";
 import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./settings/NonDestructiveResizeSettings";
+import { DEFAULT_LINK_SIZE, formatLinkSize } from "./utils/linkSize";
 
 
 export class LinkFormatter {
@@ -388,9 +389,15 @@ export class LinkFormatter {
 
         // 5. Build Resize Parameter String (Handle undefined width/height)
         if (width !== undefined || height !== undefined) {
-            const roundedWidth = width !== undefined ? Math.round(width) : undefined;
-            const roundedHeight = height !== undefined ? Math.round(height) : undefined;
-            resizeParams = `|${roundedWidth ?? ""}x${roundedHeight ?? ""}`;
+            if (width !== undefined && height !== undefined) {
+                // A custom width and height are both asked for
+                const linkSize = preset.resizeDimension === "both" ? "width-and-height" : preset.linkSize ?? DEFAULT_LINK_SIZE;
+                resizeParams = `|${formatLinkSize(width, height, originalDimensions.width / originalDimensions.height, linkSize)}`;
+            } else {
+                const roundedWidth = width !== undefined ? Math.round(width) : undefined;
+                const roundedHeight = height !== undefined ? Math.round(height) : undefined;
+                resizeParams = `|${roundedWidth ?? ""}x${roundedHeight ?? ""}`;
+            }
         } else {
             resizeParams = "";
         }

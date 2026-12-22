@@ -115,7 +115,7 @@ describe('LinkFormatter — core behaviors', () => {
     expect(out).toBe('![](/img/p#ic(1).png)');
   });
 
-  it('resizes in wikilink appends |WxH', async () => {
+  it('a resize preset adds |width to a wikilink', async () => {
     const { formatter, files } = makeFormatterWithFiles(['img/pic.png']);
     const preset: NonDestructiveResizePreset = {
       name: 'Width 50',
@@ -128,10 +128,10 @@ describe('LinkFormatter — core behaviors', () => {
     };
     setMockImageSize(100, 100);
     const out = await formatter.formatLink(files[0].path, 'wikilink', 'absolute', null, preset);
-    expect(out).toBe('![[/img/pic.png|50x50]]');
+    expect(out).toBe('![[/img/pic.png|50]]');
   });
 
-  it('resizes in markdown uses alt text equal to |WxH', async () => {
+  it('a resize preset gives a Markdown link |width as its alt text', async () => {
     const { formatter, files } = makeFormatterWithFiles(['img/pic.png']);
     const preset: NonDestructiveResizePreset = {
       name: 'Width 40',
@@ -144,7 +144,7 @@ describe('LinkFormatter — core behaviors', () => {
     };
     setMockImageSize(100, 100);
     const out = await formatter.formatLink(files[0].path, 'markdown', 'absolute', null, preset);
-    expect(out).toBe('![|40x40](/img/pic.png)');
+    expect(out).toBe('![|40](/img/pic.png)');
   });
 
   it('no resize => empty alt for markdown', async () => {

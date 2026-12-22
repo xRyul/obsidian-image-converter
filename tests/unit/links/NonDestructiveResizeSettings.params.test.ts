@@ -16,9 +16,10 @@ function makeFormatterForImage(path: string, width: number, height: number): { a
   return { app, file, formatter };
 }
 
+// Both numbers unless the preset says otherwise, so the tests of how a size is worked out see its height
 async function params(preset: NonDestructiveResizePreset, img: string, width: number, height: number): Promise<string> {
   const { formatter, file } = makeFormatterForImage(img, width, height);
-  const out = await formatter.formatLink(file.path, 'wikilink', 'absolute', null, preset);
+  const out = await formatter.formatLink(file.path, 'wikilink', 'absolute', null, { linkSize: 'width-and-height', ...preset });
   // ![[/path|WxH]]
   const match = out.match(/\|([^\]]+)\]\]$/);
   return match ? match[1] : '';
@@ -139,6 +140,32 @@ describe('Non-destructive resize parameter computation (via LinkFormatter)', () 
     const sizeSpec = await params(preset, 'img/p.png', 1000, 800);
     // Width clamped to original 1000, height 800
     expect(sizeSpec).toBe('1000x800');
+  });
+
+  // What the link gets: the width alone, or both (#403)
+  const W500: NonDestructiveResizePreset = {
+    name: 'W500', resizeDimension: 'width', width: 500,
+    resizeScaleMode: 'auto', respectEditorMaxWidth: true,
+    maintainAspectRatio: true, resizeUnits: 'pixels'
+  };
+  it.each([
+    { what: 'Width only', preset: { linkSize: 'width' }, want: '500' },
+    { what: 'Width only, by the longest edge', preset: { linkSize: 'width', resizeDimension: 'longest-edge', longestEdge: 600 }, want: '600' },
+    { what: 'Width only, a preset that stretches the image', preset: { linkSize: 'width', maintainAspectRatio: false }, want: '500x737' },
+    { what: 'Width only, a custom width and height', preset: { linkSize: 'width', resizeDimension: 'both', customValue: '400x369' }, want: '400x369' },
+    { what: 'Width and height', preset: { linkSize: 'width-and-height' }, want: '500x461' },
+  ] as { what: string; preset: Partial<NonDestructiveResizePreset>; want: string }[])('20.14 $what → |$want', async ({ preset, want }) => {
+    expect(await params({ ...W500, ...preset }, 'img/p.png', 800, 737)).toBe(want);
+  });
+
+  it('20.14 Width only in a Markdown link → ![|500](…)', async () => {
+    const { formatter, file } = makeFormatterForImage('img/p.png', 800, 737);
+    expect(await formatter.formatLink(file.path, 'markdown', 'absolute', null, { ...W500, linkSize: 'width' })).toBe('![|500](/img/p.png)');
+  });
+
+  it('20.15 A preset with no choice, as those saved before it → |500', async () => {
+    const { formatter, file } = makeFormatterForImage('img/p.png', 800, 737);
+    expect(await formatter.formatLink(file.path, 'wikilink', 'absolute', null, W500)).toBe('![[/img/p.png|500]]');
   });
 
   it('20.13 None → empty string', async () => {
