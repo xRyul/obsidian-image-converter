@@ -1542,6 +1542,8 @@ export class ImageResizer extends Component {
         // Early permission check
         if (!this.plugin.settings.isScrollResizeEnabled) return;
         if (!this.checkModifierKey(event)) return;
+        // A sideways scroll is neither up nor down: it is left to the note
+        if (this.getWheelDirection(event) === 0) return;
 
         // Get the target element
         const target = event.target as HTMLElement;
@@ -1733,6 +1735,18 @@ export class ImageResizer extends Component {
     }
 
     /**
+     * Tells which way a wheel step goes. While Shift is held, macOS turns a mouse wheel's step sideways:
+     * deltaX holds it and deltaY is 0 (#134).
+     *
+     * @param event - The WheelEvent object.
+     * @returns Below 0 for a step up, above 0 for a step down, 0 for a sideways scroll.
+     */
+    private getWheelDirection(event: WheelEvent): number {
+        if (event.deltaY !== 0) return Math.sign(event.deltaY);
+        return event.shiftKey ? Math.sign(event.deltaX) : 0;
+    }
+
+    /**
      * Calculates new dimensions for an image or video element based on scroll wheel input.
      *
      * @param event - The WheelEvent object.
@@ -1743,7 +1757,7 @@ export class ImageResizer extends Component {
         // Prevent default scroll behavior
         // event.preventDefault();
 
-        const delta = Math.sign(event.deltaY);
+        const delta = this.getWheelDirection(event);
 
         // Use resizeSensitivity from plugin settings
         const sensitivity = this.plugin.settings.resizeSensitivity;

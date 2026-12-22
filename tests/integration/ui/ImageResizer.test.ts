@@ -3143,3 +3143,49 @@ describe('ImageResizer puts the resize frame in place once (13.38)', () => {
     expect(frame.ownerDocument).toBe(img.ownerDocument);
   });
 });
+
+// While Shift is held, macOS turns a mouse wheel's step sideways: deltaX holds it and deltaY is 0. A step was
+// read from deltaY alone, and 0 counted as a step down, so Shift and the wheel only made images smaller (#134).
+describe('ImageResizer reads a wheel step that macOS turned sideways (13.39)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** Sends one step over a 200x100 image, and returns the event and the image's inline width after it */
+  function step(modifier: 'Shift' | 'Alt' | 'None', init: WheelEventInit, viewMode: 'source' | 'preview' = 'source') {
+    makeResizer({ viewMode, overrides: { isScrollResizeEnabled: true, isResizeInReadingModeEnabled: true, scrollwheelModifier: modifier, resizeSensitivity: 0.1 } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    setRect(img, { left: 0, top: 0, width: 200, height: 100 });
+    Object.defineProperty(img, 'clientWidth', { value: 200, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 100, configurable: true });
+    const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
+    // happy-dom's WheelEvent leaves the modifier keys out
+    for (const key of ['shiftKey', 'altKey'] as const) Object.defineProperty(wheel, key, { value: init[key] ?? false });
+    img.dispatchEvent(wheel);
+    return { wheel, width: img.style.width };
+  }
+
+  for (const viewMode of ['source', 'preview'] as const) {
+    it(`13.39.1 Shift and a step up turned sideways makes the image larger, and a step down smaller (${viewMode})`, () => {
+      expect(step('Shift', { deltaX: -10, deltaY: 0, shiftKey: true }, viewMode).width).toBe('220px');
+      document.body.innerHTML = '';
+      expect(step('Shift', { deltaX: 10, deltaY: 0, shiftKey: true }, viewMode).width).toBe('182px');
+    });
+  }
+
+  it('13.39.2 Shift and a vertical step, as Windows and Linux give it, goes by deltaY whatever deltaX is', () => {
+    expect(step('Shift', { deltaX: 3, deltaY: -10, shiftKey: true }).width).toBe('220px');
+    document.body.innerHTML = '';
+    expect(step('Shift', { deltaX: -3, deltaY: 10, shiftKey: true }).width).toBe('182px');
+  });
+
+  it('13.39.3 A sideways scroll without Shift resizes nothing and is left to the note', () => {
+    for (const [modifier, keys] of [['None', {}], ['Alt', { altKey: true }]] as const) {
+      const { wheel, width } = step(modifier, { deltaX: -10, deltaY: 0, ...keys });
+      expect(width).toBe('');
+      expect(wheel.defaultPrevented).toBe(false);
+      document.body.innerHTML = '';
+    }
+  });
+});
