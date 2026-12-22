@@ -39,9 +39,13 @@
 //                  "Delete image and link" on a vault image takes out its own link, not the note's web
 //                  images' links, and a scroll-wheel resize and a drag of the image's corner save the new
 //                  size in its link, before and after Convert/compress saves over the image
+//   native menus   with Obsidian's "Native menus" on, and never changed, which Obsidian takes as on on
+//                  macOS, the menu is still Obsidian's own, with its name, folder, caption and size
+//                  fields, and so is the "Align image" submenu. A native menu shows only its items'
+//                  titles, so the fields were a blank row (#215)
 //   general        settings put back, no uncaught errors in either window
 //
-// options.suites runs only some of them: main, popout, copy, cut, convert, windows, refresh, phone
+// options.suites runs only some of them: main, popout, copy, cut, convert, windows, refresh, phone, native
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
 // they run. The plugin's settings, Obsidian's menu setting, the theme and the clipboard are put back afterwards.
@@ -1824,6 +1828,72 @@
 
 	// ---------- run
 
+	// ---------- suite: native menus
+
+	async function nativeSuite() {
+		const suite = "native menus";
+		setStatus(suite);
+		closeTestLeaf();
+		testLeaf = app.workspace.getLeaf("tab");
+		await testLeaf.setViewState({ ...viewState("lp"), active: true });
+		app.workspace.setActiveLeaf(testLeaf, { focus: true });
+		if (!(await imageIn(testLeaf))) {
+			rec({ suite }, "image drawn", false, "not drawn", "drawn");
+			return;
+		}
+		// Obsidian's Menu class, from a menu it drew
+		await closeMenus(mainWc, document);
+		const drawn = await openMenu(mainWc, testLeaf);
+		const Menu = plugin().contextMenu.currentMenu?.constructor;
+		await closeMenus(mainWc, document);
+		if (drawn !== true || !Menu) {
+			rec({ suite }, "the plugin's menu opens", false, drawn === true ? "no Menu class" : drawn, "opens");
+			return;
+		}
+		// A native menu would stay on the screen until someone clicks: one about to open is noted, not opened
+		const { showAtPosition } = Menu.prototype;
+		let native = [];
+		Menu.prototype.showAtPosition = function (...args) {
+			if (!this.useNativeMenu) return showAtPosition.apply(this, args);
+			native.push(this);
+			return this;
+		};
+		const orNative = (text) => (native.length ? "a native menu" : text);
+		try {
+			for (const [what, value, taken] of [
+				["on", true, true],
+				["never changed", undefined, process.platform === "darwin"],
+			]) {
+				const ctx = { suite, case: `"Native menus" ${what}` };
+				native = [];
+				app.vault.setConfig("nativeMenus", value);
+				rec(ctx, "Obsidian takes it as", Boolean(Menu.useNativeMenu) === taken, Menu.useNativeMenu ? "on" : "off", taken ? "on" : "off");
+
+				const opened = await openMenu(mainWc, testLeaf);
+				const [menu] = menusIn(document);
+				const fields = [...(menu?.querySelectorAll("input") || [])].filter((i) => i.getBoundingClientRect().width > 0);
+				const labels = fields.map((i) => i.id.replace(/^image-converter-|-input$/g, "")).join(", ");
+				const want = "name, path, caption, width, height";
+				rec(ctx, "the menu shows its fields", opened === true && labels === want, opened === true ? labels || "no fields" : orNative(opened), want);
+				const name = fields.find((i) => i.id === "image-converter-name-input")?.value ?? "no name field";
+				rec(ctx, "the name field has the image's name", name === KEY, name, KEY);
+
+				native = [];
+				const align = menu && menuItem(menu, "Align image");
+				if (align) await mouseMove(mainWc, centreOf(align).x, centreOf(align).y);
+				const titles = () => [...document.querySelectorAll(".menu-item-title")].filter((t) => t.getBoundingClientRect().width > 0).map((t) => t.textContent);
+				const submenu = align && (await waitFor(() => titles().includes("Center") || native.length, 2000));
+				rec(ctx, "Align image opens its submenu in the same style", Boolean(submenu) && !native.length, submenu ? orNative("opens") : align ? "no submenu" : "no Align image item", "opens");
+				await closeMenus(mainWc, document);
+			}
+		} finally {
+			Menu.prototype.showAtPosition = showAtPosition;
+			app.vault.setConfig("nativeMenus", false);
+			await closeMenus(mainWc, document);
+			closeTestLeaf();
+		}
+	}
+
 	async function run(opts) {
 		OPTS = { trials: 5, opens: 10, maxHideMs: 250, ...(opts || {}) };
 		const t0 = Date.now();
@@ -1882,6 +1952,7 @@
 				["windows", "windows", windowsSuite],
 				["refresh", "refresh", refreshSuite],
 				["phone", "phone", phoneSuite],
+				["native", "native menus", nativeSuite],
 			];
 			for (const [key, suite, runSuite] of suites) {
 				if (!runs(key)) continue;
