@@ -16,7 +16,8 @@
 //   skip      "Skip conversion for next drop/paste" says so; both images of the next drop are saved as
 //             they are, the drop says it was skipped, and the paste after it is converted
 //   window    "Show window" with conversion off: the preset window greys out its format and
-//             quality, not its link, and says conversion is off; Apply saves the image as it is
+//             quality, not its link, and says conversion is off; Apply saves the image as it is. A name
+//             typed in its filename field, then Enter, saves the image under that name (#324, #450)
 //   off       "Toggle drop/paste" turns drop/paste off and says so; Obsidian then handles a paste
 //             itself ("Pasted image …"); the command turns it on again
 //   table     a link with a resize preset's size ("|80") pasted into a table cell gets "\|", in Source
@@ -35,7 +36,7 @@
 	const DIR = "_pi/drop-paste";
 	const NOTES = "IC Drop Paste";
 	const IMAGES = "IC Drop Paste Images";
-	const NOTE_NAMES = ["On", "Off", "Off drop", "Skip", "Window", "Obsidian"];
+	const NOTE_NAMES = ["On", "Off", "Off drop", "Skip", "Window", "Enter", "Obsidian"];
 	// Deleted before each run
 	const MADE = [NOTES, IMAGES];
 
@@ -415,6 +416,31 @@
 				saves.stop();
 			}
 			await checkSaved(ctx, { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() }, image("Window.png"), { format: "PNG", width: 320 });
+		});
+
+		const enterCtx = { suite, case: '"Show window": a name typed in the filename field, then Enter (#324, #450)', what: note("Enter") };
+		await runCase(enterCtx, async () => {
+			plugin().settings.modalBehavior = "always";
+			const saves = await startPaste(enterCtx.what, OPTS.png);
+			try {
+				// the window focuses its filename field and selects the text in it, a moment after it opens
+				const field = () => presetWindows()[0]?.querySelector('input[placeholder^="e.g., {imagename}"]');
+				const ready = await waitFor(() => field() && document.activeElement === field(), 4000);
+				rec(enterCtx, "the filename field has the focus", Boolean(ready), ready ? "focused" : "not focused", "focused");
+				if (!ready) return;
+				await wait(100);
+				await cdp(mainWc, "Input.insertText", { text: "Typed name" });
+				await cdp(mainWc, "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" });
+				await cdp(mainWc, "Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+				const closed = await waitFor(() => !presetWindows().length, 2000);
+				rec(enterCtx, "Enter closes the window", Boolean(closed), closed ? "closed" : "open", "closed");
+				if (!closed) return;
+				await waitFor(() => saves.created.length, 5000);
+				await wait(900);
+			} finally {
+				saves.stop();
+			}
+			await checkSaved(enterCtx, { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() }, image("Typed name.webp"), { format: "WEBP", width: 100 });
 		});
 	}
 
