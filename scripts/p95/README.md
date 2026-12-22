@@ -4,7 +4,7 @@ This directory holds checks that measure the plugin's real behaviour in a runnin
 
 ## Running them
 
-Eight checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
+Nine checks have an npm command. Each makes its own test vault, so they work on any developer's machine:
 
 ```bash
 npm run test:alignment       # image alignment, 14 themes (about 40 minutes)
@@ -13,6 +13,7 @@ npm run test:context-menu    # the right-click menu (about a minute)
 npm run test:variables       # the folder variables, {counter}, the drop/paste dialogs and names that start with a dot (about two minutes)
 npm run test:captions        # the right-click menu's caption and size fields, captioned images' width, and web images' captions (about three minutes)
 npm run test:drop-paste      # the drop/paste commands, conversion turned off, and a link with a size pasted into a table (about half a minute)
+npm run test:annotate        # the annotation window: Save adds the drawing and changes no other pixel, for a very long image too (about a minute)
 npm run test:crop            # the crop dialog: its size, selections, snapping to the image's edges, the resize handles, the rotation slider, the formats it saves, the window resized, the image zoomed, panned, turned and flipped under a selection, the rotation and zoom sliders, what Save keeps, and that it writes nothing with nothing changed and keeps the image's quality, saves once when double-clicked and lets go of its canvases (about two minutes)
 npm run test:batch-windows   # the top of the three batch windows on a desktop, a tablet and a phone, and the images the folder window counts (about half a minute)
 ```
@@ -232,6 +233,28 @@ And, in `general`, that Obsidian runs in the mode asked for, so the checks canno
 Obsidian keeps mobile emulation in local storage, which every vault window shares: a vault opened or reloaded while it is on opens as a phone or tablet. So the run always puts the test window back to desktop at the end, also when it fails or is stopped with Ctrl+C. If it could not, it says so: run `obsidian vault=image-converter-e2e dev:mobile off`. Leave the test window alone while it runs.
 
 The test notes and folders are in `IC Batch Windows`, which each run makes and deletes. Nothing is processed and the plugin's settings are not changed. Each run writes `_pi/batch-windows/report.json` in the test vault, with all the modes' checks, and keeps the one before as `report.previous.json`; each mode's report and a screenshot of each window are in `_pi/batch-windows/<mode>/`. Against 1.5.13, on the phone each window's title and subtitle stand side by side, the note window's warning beside them, and a long name with no spaces makes the note window scroll sideways; in every mode each window's subtitle overlaps its title, the windows' parts have Obsidian's classes, the vault window's styles apply to Obsidian's window frame, and its title is not where the note window's is. Without the fix for #565, the folder window counts 1 of the 4 linked images.
+
+## Annotation window, end to end
+
+`annotate/run.mjs` checks, in a real Obsidian, that **Save** in the annotation window adds the drawing and leaves the rest of the image as it was (#436). It right-clicks an image in a note, picks **Annotate image**, draws in red with real mouse input, clicks **Save** and compares the saved image with the one before, pixel by pixel, everywhere but around the drawing. The harness draws the images itself: text, and lines one pixel wide, which differ if the image is drawn even part of a pixel out of place. Their sides are odd numbers of pixels, so the window, which shows an image at 80% of its room and centred, puts none of them on whole pixels. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`.
+
+```bash
+npm run test:annotate
+npm run test:annotate -- --skip-build
+npm run test:annotate -- --suites pixels,long --skip-build
+```
+
+| Suite | What it checks |
+|---|---|
+| `pixels` | A small, a wide, a tall and a large PNG and a lossless WebP keep their size, each pixel away from the drawing is as it was, and the drawing is where it was drawn. A JPEG, which is compressed again, keeps its size and stays close to what it was. The image was drawn between pixels, so each save blurred all of it, and could lose a pixel of its width or height. |
+| `long` | The same for a PNG 1080 × 20001 pixels, as a screenshot of a long page. Save drew the whole of the window's canvas at the image's scale, more than a canvas can hold for an image this long, and wrote an empty image over it. |
+| `edges` | A line drawn past the image's right and bottom edges, or its left and top ones: the saved image is larger by the part past the edge, the line is whole, and the image's own pixels are as they were. Zoomed out, a line that ends outside what the canvas shows at its usual zoom is whole too: that part was cut off. |
+| `view` | The same as `pixels` with the window zoomed in by the wheel before drawing. |
+| `layers` | The drawing sent to the back with the window's button, which can put it under the image: the image keeps its size and pixels. Save took the first object for the image, so it saved the window's canvas, at the screen's resolution and with the empty room around the image. |
+| `mosaic` | Each pixel outside a mosaic is as it was, and each of its blocks is one colour. A mosaic up to the image's edges leaves the image's size as it was. |
+| `limit` | A PNG 101 × 70001 pixels, more than a canvas can hold: Save writes nothing, a notice says it failed, and the window stays open. |
+
+After the checks it lists, for each save, the image's size before and after, where the window had put the image's corner, in the image's own pixels, and how many pixels differ or are empty. To see the bug, run it with `--plugin-dir` on release 1.5.23.
 
 ## Crop dialog, end to end
 
