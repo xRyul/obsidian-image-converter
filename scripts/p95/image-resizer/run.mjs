@@ -24,7 +24,7 @@ const DIR = "_pi/image-resizer";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["main", "popout", "shape", "menu", "paths", "highlight", "html", "width", "link"];
+const SUITES = ["main", "popout", "shape", "menu", "paths", "highlight", "html", "width", "link", "wheel"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {

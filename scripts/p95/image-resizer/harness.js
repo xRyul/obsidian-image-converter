@@ -28,6 +28,8 @@
 //   link           the size a resize saves in the link (#403): the width alone, as Obsidian's own handle
 //                  saves it, or with "Width and height" both; a stretched image keeps its height; and
 //                  Obsidian's own handle still resizes the image after a scroll-wheel resize
+//   wheel          a wheel step up makes the image larger and a step down smaller, in both views, with the
+//                  values each system gives a step: macOS turns Shift and a wheel step sideways (#134)
 //   general       no resize frame left in any window, no errors
 //
 // The shape checks send real mouse input through the DevTools protocol, so leave the window alone while
@@ -562,7 +564,9 @@
 	const scrollTop = () => testLeaf.view.editor.cm.scrollDOM.scrollTop;
 	// Real scroll-wheel steps over the image, with the modifier key the setting asks for
 	// find: how to find the image by its key, for one that is not a vault file
-	async function rzWheel(key, steps, up, find = findImg) {
+	// sideways: the step comes as deltaX with deltaY 0, as macOS gives a mouse wheel's while Shift is held
+	async function rzWheel(key, steps, up, find = findImg, sideways = false) {
+		const delta = up ? -100 : 100;
 		for (let i = 0; i < steps; i++) {
 			const img = find(key);
 			if (!img) return false;
@@ -570,7 +574,7 @@
 			const x = Math.round(r.left + r.width / 2);
 			const y = Math.round(r.top + Math.min(r.height / 2, 60));
 			await mouseMove(x, y);
-			await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: up ? -100 : 100, modifiers: wheelModifiers() });
+			await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: sideways ? delta : 0, deltaY: sideways ? 0 : delta, modifiers: wheelModifiers() });
 			await wait(150);
 		}
 		await mouseMove(2, 2);
@@ -1701,6 +1705,83 @@
 		rec(ctx, "scrolled: no height is added to the tag", size.height === null, size.height, null);
 	}
 
+	// ---------- suite: wheel
+
+	// What a page gets for a wheel step depends on the system. While Shift is held, macOS turns a mouse
+	// wheel's step sideways before any app sees it: deltaX holds it and deltaY is 0. Windows and Linux leave it
+	// in deltaY, and so does macOS for a trackpad, or with another modifier key. The plugin read deltaY alone
+	// and took 0 as a step down, so on a Mac Shift and the wheel only ever made images smaller (#134). The
+	// steps are sent with each system's values, so this tells on any of them.
+	const WHEEL_NOTE = `${DIR}/Wheel.md`;
+	const WHEEL_CASES = [
+		{ key: "wh-vertical", modifier: "Shift", sideways: false, what: "Shift and a wheel step, as Windows and Linux give it" },
+		{ key: "wh-sideways", modifier: "Shift", sideways: true, what: "Shift and a mouse wheel's step, as macOS gives it: sideways (#134)" },
+		{ key: "wh-alt", modifier: "Alt", sideways: false, what: "Alt (Option) and a wheel step, which every system leaves vertical" },
+		{ key: "wh-none", modifier: "None", sideways: true, stays: true, what: "a sideways scroll with no modifier key, such as a trackpad's swipe: neither up nor down" },
+	];
+	async function wheelSuite() {
+		await ensureFolder(IMG);
+		const png = await drawPng(1200, 900);
+		for (const c of WHEEL_CASES) await ensureBinary(lnPath(c.key), png);
+		await useSettings(SETTINGS);
+		const text = `Top.\n\n${WHEEL_CASES.map((c) => `![[${lnPath(c.key)}|300]]\n\nText under ${c.key}.`).join("\n\n")}\n\nEnd.\n`;
+		const readingWheelImg = (key) => testLeaf?.view?.contentEl?.querySelector(`.markdown-reading-view img[src*="/${key}.png"]`) ?? null;
+		const steps = [];
+		const onWheel = (e) => steps.push(`${Math.sign(e.deltaX)},${Math.sign(e.deltaY)}${e.shiftKey ? " Shift" : ""}${e.altKey ? " Alt" : ""}`);
+		document.addEventListener("wheel", onWheel, { capture: true, passive: true });
+		try {
+			for (const view of ["Live Preview", "Reading view"]) {
+				const reading = view === "Reading view";
+				const find = reading ? readingWheelImg : findImg;
+				await openTestNote(WHEEL_NOTE, text);
+				if (reading) {
+					await testLeaf.setViewState({ type: "markdown", state: { file: WHEEL_NOTE, mode: "preview" }, active: true });
+					await waitFor(() => readingWheelImg(WHEEL_CASES[0].key), 3000);
+					await wait(900);
+				}
+				for (const c of WHEEL_CASES) {
+					setStatus(`wheel · ${view} · ${c.key}`);
+					const ctx = { suite: "wheel", case: `${c.key} · ${view}`, what: c.what };
+					if (reading) {
+						find(c.key)?.scrollIntoView({ block: "center" });
+						await frames(2);
+					} else await bringIntoView(c.key);
+					if (!find(c.key)) {
+						rec(ctx, "drawn", false, "not drawn", "drawn");
+						continue;
+					}
+					await imageLoaded(find(c.key));
+					// The resizer reads the modifier key's setting on each step
+					plugin().settings.scrollwheelModifier = c.modifier;
+					const width = () => (find(c.key) ? rect(find(c.key)).width : 0);
+					const wheel = async (up) => {
+						steps.length = 0;
+						await rzWheel(c.key, 3, up, find, c.sideways);
+						const sign = up ? -1 : 1;
+						const sent = `${c.sideways ? `${sign},0` : `0,${sign}`}${c.modifier === "None" ? "" : ` ${c.modifier}`}`;
+						rec(ctx, `a step ${up ? "up" : "down"} reaches the page as it was sent`, steps.length === 3 && steps.every((s) => s === sent), steps, `3 × ${sent}`);
+						return width();
+					};
+					const before = width();
+					if (c.stays) {
+						for (const up of [true, false]) {
+							const after = await wheel(up);
+							rec(ctx, `a scroll ${up ? "left" : "right"} leaves the image's size`, Math.abs(after - before) <= 1, `${R1(before)} to ${R1(after)}px`, `${R1(before)}px`);
+						}
+						continue;
+					}
+					const larger = await wheel(true);
+					rec(ctx, "steps up make the image larger", larger > before + 10, `${R1(before)} to ${R1(larger)}px`, `wider than ${R1(before)}px`);
+					const smaller = await wheel(false);
+					rec(ctx, "steps down make the image smaller", smaller > 0 && smaller < larger - 10, `${R1(larger)} to ${R1(smaller)}px`, `narrower than ${R1(larger)}px`);
+					if (!reading) rec(ctx, "the link holds the width drawn", Math.abs((lnSize(c.key)?.w ?? 0) - smaller) <= 1, lnLine(c.key), `|${Math.round(smaller)}`);
+				}
+			}
+		} finally {
+			document.removeEventListener("wheel", onWheel, { capture: true });
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -1890,7 +1971,7 @@
 				await wait(500);
 			}
 
-			const suites = { shape: shapeSuite, menu: menuSuite, paths: pathsSuite, highlight: highlightSuite, html: htmlSuite, width: widthSuite, link: linkSuite };
+			const suites = { shape: shapeSuite, menu: menuSuite, paths: pathsSuite, highlight: highlightSuite, html: htmlSuite, width: widthSuite, link: linkSuite, wheel: wheelSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (!wanted(suite)) continue;
 				try {
