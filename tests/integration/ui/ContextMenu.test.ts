@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
+import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
 import { fakeApp, fakeTFile, fakeVault, fakePluginManifest, makeObsidianAppResourcePath } from '../../factories/obsidian';
 import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
 import { makePngBytes, makeWebpBytes } from '../../factories/image';
@@ -1730,6 +1731,206 @@ describe('14.20 Keys in the image tools panel (#346) and web images', () => {
 
     await vi.waitFor(() => expect(noticeMessages).toContain('Failed to find image link in the current note.'));
     expect(editor.text()).toBe(text);
+  });
+});
+
+describe('14.20b A new name together with a new caption or size (#407)', () => {
+  let app: any;
+  let plugin: any;
+  let contextMenuCls: any;
+  let note: any;
+  let image: any;
+  let steps: string[];
+
+  beforeEach(async () => {
+    contextMenuCls = (await import('../../../src/ContextMenu')).ContextMenu;
+    note = fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' });
+    image = fakeTFile({ path: 'imgs/pic.png', name: 'pic.png', basename: 'pic', extension: 'png' });
+    app = fakeApp({ vault: fakeVault({ files: [note, image] }) });
+    const manifest = fakePluginManifest({ id: 'image-converter', name: 'Image Converter' });
+    plugin = new ImageConverterPlugin(app as any, manifest as any);
+    plugin.manifest = manifest as any;
+    plugin.settings = { enableContextMenu: true, isImageAlignmentEnabled: false, enableImageCaptions: true } as any;
+    plugin.supportedImageFormats = { isExcalidrawImage: () => false } as any;
+    Platform.isMobile = false;
+    noticeMessages.length = 0;
+    steps = [];
+  });
+
+  // The panel for imgs/pic.png in a note holding text. As in Obsidian, a rename changes the link in the note's
+  // file, and the open editor still holds the old one when renameFile is done.
+  async function openPanel(text: string, mode: 'source' | 'preview' = 'source') {
+    const editor = makeEditor(text);
+    const disk = { text };
+    const view = {
+      editor,
+      getMode: () => mode,
+      file: note,
+      save: vi.fn(async () => {
+        steps.push('save');
+        disk.text = editor.text();
+      }),
+    };
+    app.workspace.getActiveViewOfType = () => view;
+    app.workspace.getActiveFile = () => note;
+    app.vault.process = vi.fn(async (_file: unknown, change: (data: string) => string) => {
+      steps.push('write');
+      disk.text = change(disk.text);
+      return disk.text;
+    });
+    app.fileManager.renameFile = vi.fn(async (file: any, newPath: string) => {
+      steps.push('rename');
+      disk.text = disk.text.replaceAll(file.name, newPath.split('/').pop() ?? '');
+      file.path = newPath;
+      file.name = newPath.split('/').pop();
+    });
+    const ctx = new contextMenuCls(
+      app as any,
+      plugin,
+      {
+        getImagePath: () => image.path,
+        sanitizeFilename: (name: string) => name.replace(/^[.]+/, ''),
+        ensureFolderExists: async () => undefined,
+      } as any,
+      { processTemplate: async (template: string) => template } as any
+    );
+    const menu = new PanelMenu();
+    ctx.addRenameAndMoveInputs(menu, document.createElement('img'), note);
+    const panel = menu.items[0].dom;
+    const field = (name: string) => panel.querySelector(`#image-converter-${name}-input`) as HTMLInputElement;
+    await vi.waitFor(() => expect(field('caption').placeholder).toBe('Enter a custom caption'));
+    await vi.waitFor(() => expect(field('width').value).not.toBe(''));
+    const tick = () => (panel.querySelector('.image-converter-contextmenu-confirm') as HTMLElement).click();
+    return { editor, disk, menu, field, tick };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const NOT_FOUND = 'Failed to find image link in the current note.';
+
+  it('14.20b.1 the link gets the new caption, is saved, and then the image is renamed', async () => {
+    const { disk, menu, field, tick } = await openPanel('Top\n![[pic.png|Old|200]]');
+    field('name').value = 'new';
+    field('caption').value = 'New caption';
+
+    tick();
+
+    await vi.waitFor(() => expect(steps).toEqual(['save', 'rename']));
+    await settle();
+    expect(disk.text).toBe('Top\n![[new.png|New caption|200]]');
+    expect(image.path).toBe('imgs/new.png');
+    expect(noticeMessages).not.toContain(NOT_FOUND);
+    expect(menu.hide).toHaveBeenCalled();
+  });
+
+  it('14.20b.2 in Reading view the caption goes to the note\'s file before the rename, and the editor is not saved over it', async () => {
+    const { disk, field, tick } = await openPanel('Top\n![Old|200](pic.png)', 'preview');
+    field('name').value = 'new';
+    field('caption').value = 'New caption';
+
+    tick();
+
+    await vi.waitFor(() => expect(steps).toEqual(['write', 'rename']));
+    await settle();
+    expect(disk.text).toBe('Top\n![New caption|200](new.png)');
+    expect(noticeMessages).not.toContain(NOT_FOUND);
+  });
+
+  it('14.20b.3 a new name alone leaves the link\'s caption and size alone, and no notice says it was not found', async () => {
+    const { editor, disk, menu, field, tick } = await openPanel('![[pic.png|Old|200]]');
+    field('name').value = 'new';
+
+    tick();
+
+    await vi.waitFor(() => expect(steps).toContain('rename'));
+    await settle();
+    expect(editor.cm.dispatch).not.toHaveBeenCalled();
+    expect(disk.text).toBe('![[new.png|Old|200]]');
+    expect(noticeMessages).toEqual(['Image name updated successfully']);
+    expect(menu.hide).toHaveBeenCalled();
+  });
+
+  it('14.20b.4 with nothing changed the tick closes the menu and changes nothing', async () => {
+    const { editor, menu, tick } = await openPanel('![[pic.png|Old|200]] ![[pic.png|Other|100]]');
+
+    tick();
+
+    await vi.waitFor(() => expect(menu.hide).toHaveBeenCalled());
+    await settle();
+    expect(editor.cm.dispatch).not.toHaveBeenCalled();
+    expect(steps).toEqual([]);
+    expect(noticeMessages).toEqual([]);
+  });
+
+  describe('14.20b.5 an image linked twice is asked about before it is renamed', () => {
+    const text = '![[pic.png|Old|200]] ![[pic.png|Two|100]]';
+    async function ask() {
+      const open = vi.spyOn(ConfirmDialog.prototype, 'open').mockImplementation(() => undefined);
+      const panel = await openPanel(text);
+      panel.field('name').value = 'new';
+      panel.field('caption').value = 'Both';
+      panel.tick();
+      await vi.waitFor(() => expect(open).toHaveBeenCalled());
+      await settle();
+      expect(steps).toEqual([]);
+      const dialog = open.mock.contexts[0] as ConfirmDialog;
+      open.mockRestore();
+      return { ...panel, dialog };
+    }
+
+    it('Update changes both links, then the name', async () => {
+      const { disk, dialog } = await ask();
+
+      dialog.callback();
+
+      await vi.waitFor(() => expect(steps).toEqual(['save', 'rename']));
+      expect(disk.text).toBe('![[new.png|Both|200]] ![[new.png|Both|200]]');
+    });
+
+    it('Cancel changes nothing', async () => {
+      const { editor, dialog } = await ask();
+
+      dialog.onCancel?.();
+      await settle();
+
+      expect(steps).toEqual([]);
+      expect(editor.text()).toBe(text);
+      expect(image.path).toBe('imgs/pic.png');
+    });
+  });
+
+  it.each([
+    ['a size that is no whole number', { width: '1.5' }, 'Dimensions must be positive numbers'],
+    ['a name of dots', { name: '...' }, 'Please enter a valid file name'],
+    ['an empty name', { name: ' ' }, 'Please enter a new file name.'],
+    ['an empty folder', { path: ' ' }, 'Please enter a new path.'],
+  ])('14.20b.6 %s is refused, and nothing changes', async (_what, typed, notice) => {
+    const { editor, menu, field, tick } = await openPanel('![[pic.png|Old|200]]');
+    for (const [name, value] of Object.entries({ name: 'new', caption: 'New caption', ...typed })) field(name).value = value;
+
+    tick();
+
+    await vi.waitFor(() => expect(noticeMessages).toEqual([notice]));
+    await settle();
+    expect(steps).toEqual([]);
+    expect(editor.text()).toBe('![[pic.png|Old|200]]');
+    // still open, to put it right
+    expect(menu.hide).not.toHaveBeenCalled();
+  });
+
+  it('14.20b.7 a caption that cannot be written leaves the image\'s name', async () => {
+    const { menu, field, tick } = await openPanel('![[pic.png|Old|200]]', 'preview');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    app.vault.process = vi.fn(async () => {
+      throw new Error('disk full');
+    });
+    field('name').value = 'new';
+    field('caption').value = 'New caption';
+
+    tick();
+
+    await vi.waitFor(() => expect(noticeMessages).toEqual(['Failed to update. See console for details.']));
+    await settle();
+    expect(steps).toEqual([]);
+    expect(menu.hide).toHaveBeenCalled();
   });
 });
 

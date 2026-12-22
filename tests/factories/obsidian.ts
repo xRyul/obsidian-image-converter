@@ -445,7 +445,8 @@ export function fakeWorkspace(options: {
           transaction: () => {},
           setCursor: () => {}
         },
-        getState: () => ({ mode: 'preview' })
+        getState: () => ({ mode: 'preview' }),
+        getMode: () => 'preview'
       };
     }),
     

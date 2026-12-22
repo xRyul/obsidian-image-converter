@@ -32,7 +32,8 @@ describe('ContextMenu rename field, names that start with a dot (#395)', () => {
   const rename = async (name: string) => {
     const nameInput = Object.assign(document.createElement('input'), { value: name });
     const pathInput = Object.assign(document.createElement('input'), { value: 'Images' });
-    await (menu as any).handleRenameAndMove({}, nameInput, pathInput, document.createElement('img'), true, 'photo', '.png', image.path, image, note());
+    const place = await (menu as any).typedPlaceOrNotice(nameInput, pathInput, image, note());
+    if (place) await (menu as any).handleRenameAndMove(document.createElement('img'), place, 'photo', '.png', image.path);
   };
   const notices = () => ((Notice as any).instances as any[]).map((notice) => String(notice.message ?? notice.noticeEl?.textContent ?? ''));
 
