@@ -9,6 +9,8 @@
 //                clicks, and that hovering shows the resizer and moves nothing
 //   captions     the same with captions on, plus where captions sit
 //   mouse        real right-clicks, hover and handle drags, sent through the DevTools protocol
+//   resize       aligned images resized with the scroll wheel and with Obsidian's own handle keep their alignment,
+//                place, shape and wrapping, in both views and once the note is opened again (#403)
 //   persistence  whether alignment survives reopening, scrolling, switching notes and modes,
 //                restarting the plugin, renaming and moving notes and images, also with the note
 //                open, whether links with brackets in their path or in <…> (#565), HTML <img> tags
@@ -1498,6 +1500,178 @@
 			}
 		}
 		await mouseMove(2, 2);
+	}
+
+	// ---------- suite: resize
+
+	// An aligned image that is resized keeps its alignment (#403). Each is resized with real scroll-wheel steps,
+	// then with Obsidian's own handle, which sets the image's width attribute and saves the width alone, as the
+	// plugin now does too. A link that gave a width and a height gives a width after it, so Obsidian takes the
+	// image's height attribute away, and a theme sizes and places the image without it. After each resize, in
+	// Reading view and once the note is opened again, the image is where its alignment puts it: a left image's
+	// left edge, a right one's right edge and a centred one's middle stay where they were before.
+	const RS_NOTE = `${DIR}/Resized.md`;
+	const RS_RATIO = 800 / 737;
+	const RS_CASES = [
+		{ key: "rsa", what: "left, wrap", align: "left", wrap: true, line: (l) => `${l}\nrsa: ${LOREM}` },
+		{ key: "rsb", what: "right, wrap, a link with a width and a height", align: "right", wrap: true, size: "300x276", line: (l) => `${l}\nrsb: ${LOREM}` },
+		{ key: "rsc", what: "centre", align: "center", wrap: false, line: (l) => `${l}\n\nrsc: ${LOREM}` },
+		{ key: "rsd", what: "right, no wrap", align: "right", wrap: false, line: (l) => `${l}\n\nrsd: ${LOREM}` },
+		{ key: "rse", what: "left, wrap, in a list item", align: "left", wrap: true, line: (l) => `- ${l} rse: ${LOREM}` },
+		// Obsidian gives an image in a callout no handle of its own
+		{ key: "rsf", what: "right, wrap, in a callout", align: "right", wrap: true, noHandle: true, line: (l) => `> [!note] rsf\n> ${l}\n> ${LOREM}` },
+	];
+	const rsLink = (key) => (leaf.view.editor.getValue().match(new RegExp(`!\\[\\[[^\\]]*/${key}\\.png[^\\]]*\\]\\]`)) || [""])[0];
+	// Where the image is in its column, by the edge or middle its alignment fixes, and the picture's shape
+	function rsPlace(mode, c) {
+		const img = findImg(mode, c.key);
+		if (!img) return null;
+		const r = rect(img);
+		const col = column(img, mode);
+		const at = { left: r.left - col.l, right: col.r - r.right, center: (r.left + r.right) / 2 - (col.l + col.r) / 2 }[c.align];
+		const pic = picture(img);
+		return { at, width: r.width, shapeOff: shapeOff(pic.width, pic.height, RS_RATIO), pic: `${R1(pic.width)}×${R1(pic.height)}`, state: alignState(img), floated: Boolean(floatBox(img)) };
+	}
+	// before: its place in the same view before it was resized
+	function rsCheck(ctx, when, mode, c, before) {
+		const now = rsPlace(mode, c);
+		if (!now) {
+			rec(ctx, `${when}: drawn`, false, "not drawn", "drawn");
+			return null;
+		}
+		rec(ctx, `${when}: keeps its alignment`, now.state === wantState(c), now.state, wantState(c));
+		if (before) {
+			rec(ctx, `${when}: stays where its alignment puts it`, Math.abs(now.at - before.at) <= 2, `${R1(now.at)}px`, `${R1(before.at)}px`);
+			rec(ctx, `${when}: text ${before.floated ? "still" : "does not"} wrap${before.floated ? "s" : ""} beside it`, now.floated === before.floated, now.floated ? "floated" : "not floated", before.floated ? "floated" : "not floated");
+		}
+		rec(ctx, `${when}: keeps its shape`, now.shapeOff <= 0.02, now.pic, "800:737");
+		const saved = mgr().getImageAlignment(RS_NOTE, srcOfPath(`${IMG}/${c.key}.png`));
+		const savedAs = saved ? wantState({ align: saved.position, wrap: saved.wrap }) : "nothing";
+		rec(ctx, `${when}: its alignment is still saved`, savedAs === wantState(c), savedAs, wantState(c));
+		return now;
+	}
+	async function rsScroll(key) {
+		const modifiers = { None: 0, Alt: 1, Control: 2, Meta: 4, Shift: 8 }[plugin().settings.scrollwheelModifier] ?? 0;
+		for (let i = 0; i < 2; i++) {
+			const r = rect(findImg("lp", key));
+			const x = Math.round(r.left + r.width / 2);
+			const y = Math.round(r.top + Math.min(r.height / 2, 60));
+			await mouseMove(x, y);
+			await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 100, modifiers });
+			await sleep(120);
+		}
+		await mouseMove(2, 2);
+		// the link, and the saved alignment's size, are written once the scroll has ended
+		await sleep(700);
+		await settle("lp");
+	}
+	// Returns true, null where the theme puts Obsidian's own edit button over the handle (Shimmering Focus), or
+	// why it could not be dragged
+	async function rsNativeDrag(key, dx) {
+		const r = rect(findImg("lp", key));
+		await mouseMove(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+		await sleep(200);
+		const corner = findImg("lp", key)?.closest(".image-embed")?.querySelector(".image-resize-corner");
+		if (!corner) return "Obsidian shows no handle";
+		const b = rect(corner);
+		const x = Math.round(b.left + b.width / 2);
+		const y = Math.round(b.top + b.height / 2);
+		await mouseMove(x, y);
+		await sleep(80);
+		const under = document.elementFromPoint(x, y);
+		if (under?.closest(".embed-action")) return null;
+		if (under !== corner) return `under the pointer: ${describeEl(under)}`;
+		await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+		const dy = Math.round(dx / RS_RATIO);
+		for (let i = 1; i <= 6; i++) {
+			await mouseMove(Math.round(x + (dx * i) / 6), Math.round(y + (dy * i) / 6), 1);
+			await sleep(25);
+		}
+		await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + dx, y: y + dy, button: "left", buttons: 0, clickCount: 1 });
+		await mouseMove(2, 2);
+		await sleep(300);
+		await settle("lp");
+		return true;
+	}
+
+	async function resizeSuite(themes) {
+		await ensureFolder(DIR);
+		await ensureFolder(IMG);
+		for (const [i, c] of RS_CASES.entries()) await writeBinary(`${IMG}/${c.key}.png`, await drawPng(800, 737, c.key, 40 + i * 50));
+		// Obsidian's own handle: the plugin's own cover it, and the setting that hides it is off
+		const { settings } = plugin();
+		const resizeBefore = resizeSettings();
+		const hiddenBefore = settings.disableObsidianImageSelectionOnClick;
+		await setResize({ isImageResizeEnbaled: true, isDragResizeEnabled: false });
+		plugin().settings.disableObsidianImageSelectionOnClick = false;
+		await plugin().saveSettings();
+		try {
+			for (const theme of themes) {
+				const themeStarted = performance.now();
+				await setTheme(theme);
+				closeTestLeaf();
+				mgr().removeNoteFromCache(RS_NOTE);
+				await writeText(RS_NOTE, `Generated by the image alignment checks.\n\n${RS_CASES.map((c) => c.line(`![[${IMG}/${c.key}.png|${c.size ?? 300}]]`)).join("\n\n")}\n\nEnd.\n`);
+				await sleep(300);
+				await openFresh(RS_NOTE, "lp");
+				const ctxOf = (c, mode) => ({ suite: "resize", theme: themeLabel(theme), mode, case: c.key, what: c.what });
+				const before = { lp: {}, reading: {} };
+				for (const c of RS_CASES) {
+					const img = await bringIntoView(RS_NOTE, "lp", c.key);
+					if (img) await aligner().updateImageAlignment(img, { align: c.align, wrap: c.wrap });
+				}
+				await sleep(300);
+				await switchMode("reading");
+				for (const c of RS_CASES) {
+					await bringIntoView(RS_NOTE, "reading", c.key);
+					before.reading[c.key] = rsPlace("reading", c);
+				}
+				await switchMode("lp");
+				leaf.view.editor.setCursor({ line: 0, ch: 0 });
+				for (const c of RS_CASES) {
+					const ctx = ctxOf(c, "lp");
+					setStatus(`resize · ${ctx.theme} · ${c.key}`);
+					try {
+						if (!(await bringIntoView(RS_NOTE, "lp", c.key))) {
+							rec(ctx, "drawn", false, "not drawn", "drawn");
+							continue;
+						}
+						before.lp[c.key] = rsCheck(ctx, "before", "lp", c, null);
+						await rsScroll(c.key);
+						const scrolled = rsCheck(ctx, "scrolled", "lp", c, before.lp[c.key]);
+						rec(ctx, "scrolled: gets smaller", scrolled !== null && scrolled.width < before.lp[c.key].width - 10, `${R1(before.lp[c.key].width)} to ${R1(scrolled?.width ?? 0)}px`, "smaller");
+						rec(ctx, "scrolled: the link holds a width alone", /\|\d+\]\]$/.test(rsLink(c.key)), rsLink(c.key), "|<width>]]");
+						if (c.noHandle) continue;
+						const dragged = await rsNativeDrag(c.key, 40);
+						rec(ctx, "Obsidian's handle can be dragged", dragged === null ? null : dragged === true, dragged === null ? "not run: the theme puts Obsidian's edit button over it" : dragged === true ? "dragged" : dragged, "dragged");
+						if (dragged === true) {
+							const after = rsCheck(ctx, "Obsidian's handle", "lp", c, before.lp[c.key]);
+							rec(ctx, "Obsidian's handle: resizes the image", after !== null && Math.abs(after.width - scrolled.width) > 10, `${R1(scrolled.width)} to ${R1(after?.width ?? 0)}px`, "another width");
+						}
+					} catch (error) {
+						rec(ctx, "no error", false, String(error?.message || error), "no error");
+					}
+				}
+				await leaf.view.save();
+				await switchMode("reading");
+				for (const c of RS_CASES) {
+					setStatus(`resize · ${themeLabel(theme)} · reading · ${c.key}`);
+					await bringIntoView(RS_NOTE, "reading", c.key);
+					rsCheck(ctxOf(c, "reading"), "after the resizes", "reading", c, before.reading[c.key]);
+				}
+				await openFresh(RS_NOTE, "lp");
+				for (const c of RS_CASES) {
+					await bringIntoView(RS_NOTE, "lp", c.key);
+					rsCheck(ctxOf(c, "lp"), "note opened again", "lp", c, before.lp[c.key]);
+				}
+				timeSpent("resize", theme, themeStarted);
+			}
+		} finally {
+			mgr()?.removeNoteFromCache(RS_NOTE);
+			plugin().settings.disableObsidianImageSelectionOnClick = hiddenBefore;
+			await plugin().saveSettings();
+			await setResize(resizeBefore);
+		}
 	}
 
 	// ---------- suite: persistence
@@ -3142,12 +3316,13 @@
 			if (plugin().settings.enableImageCaptions) await setCaptions(false);
 			if (readableBefore !== true) app.vault.setConfig("readableLineLength", true);
 			REPORT.env.readableLineLength = true;
-			const suites = OPTS.suites || ["layout", "captions", "mouse", "persistence", "windows", "icons", "perf"];
+			const suites = OPTS.suites || ["layout", "captions", "mouse", "resize", "persistence", "windows", "icons", "perf"];
 			if (suites.some((s) => ["layout", "captions", "mouse"].includes(s))) await writeCaseFixtures();
 			const SUITES = {
 				layout: () => layoutSuite(usable, false),
 				captions: () => layoutSuite(usable, true),
 				mouse: () => mouseSuite(usable),
+				resize: () => resizeSuite(usable),
 				persistence: () => persistenceSuite(),
 				windows: () => windowsSuite(),
 				icons: () => iconsSuite(usable),

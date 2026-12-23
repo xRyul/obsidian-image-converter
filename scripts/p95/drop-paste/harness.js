@@ -16,13 +16,23 @@
 //   skip      "Skip conversion for next drop/paste" says so; both images of the next drop are saved as
 //             they are, the drop says it was skipped, and the paste after it is converted
 //   window    "Show window" with conversion off: the preset window greys out its format and
-//             quality, not its link, and says conversion is off; Apply saves the image as it is
+//             quality, not its link, and says conversion is off; Apply saves the image as it is. A name
+//             typed in its filename field, then Enter, saves the image under that name (#324, #450)
+//   caption   the "Show window" window shows a picture of its image and its name, and its preview uses that
+//             name; with captions on, a caption typed after Tab from the filename field, then Enter, goes in the
+//             link with its size, in a wikilink, a Markdown link and a table cell, and shows under the image.
+//             Brackets and "|" in it do not break the link, and a number alone is no size. Two images dropped
+//             together each get their own caption, and it is not kept for the next image. With captions off
+//             there is no caption field (#516)
 //   off       "Toggle drop/paste" turns drop/paste off and says so; Obsidian then handles a paste
 //             itself ("Pasted image …"); the command turns it on again
-//   table     a link with a resize preset's size ("|80x…") pasted into a table cell gets "\|", in Source
+//   table     a link with a resize preset's size ("|80") pasted into a table cell gets "\|", in Source
 //             mode in a table, a callout's table and a quote's table, and in Live Preview with the cell open
 //             and with the cell left before a big image is saved; with no table it is left as it is. Each
 //             time the row keeps its two cells and Reading view shows the image in it, 80 px wide (#568)
+//   size      a resize preset with "Width only" gives the link its width alone ("|80"), in a wikilink, a
+//             Markdown link and a table cell, and so does one saved before it had the choice; one that
+//             stretches the image, or with "Width and height", gives both numbers (#403)
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -32,7 +42,7 @@
 	const DIR = "_pi/drop-paste";
 	const NOTES = "IC Drop Paste";
 	const IMAGES = "IC Drop Paste Images";
-	const NOTE_NAMES = ["On", "Off", "Off drop", "Skip", "Window", "Obsidian"];
+	const NOTE_NAMES = ["On", "Off", "Off drop", "Skip", "Window", "Enter", "Obsidian", "Caption wiki", "Caption md", "Caption number", "Caption drop", "Caption off"];
 	// Deleted before each run
 	const MADE = [NOTES, IMAGES];
 
@@ -308,6 +318,16 @@
 		await wait(150);
 	}
 
+	async function pressEnter() {
+		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" });
+		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+	}
+	async function pressTab() {
+		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+		await wait(50);
+	}
+
 	async function runCase(ctx, body) {
 		setStatus(`${ctx.suite}: ${ctx.case}`);
 		try {
@@ -323,6 +343,7 @@
 				s.modalBehavior = "never";
 				s.enableDropPaste = true;
 				s.enableDropPasteConversion = true;
+				s.enableImageCaptions = false;
 				await plugin().saveSettings();
 			}
 		}
@@ -413,6 +434,194 @@
 			}
 			await checkSaved(ctx, { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() }, image("Window.png"), { format: "PNG", width: 320 });
 		});
+
+		const enterCtx = { suite, case: '"Show window": a name typed in the filename field, then Enter (#324, #450)', what: note("Enter") };
+		await runCase(enterCtx, async () => {
+			plugin().settings.modalBehavior = "always";
+			const saves = await startPaste(enterCtx.what, OPTS.png);
+			try {
+				// the window focuses its filename field and selects the text in it, a moment after it opens
+				const field = () => presetWindows()[0]?.querySelector('input[placeholder^="e.g., {imagename}"]');
+				const ready = await waitFor(() => field() && document.activeElement === field(), 4000);
+				rec(enterCtx, "the filename field has the focus", Boolean(ready), ready ? "focused" : "not focused", "focused");
+				if (!ready) return;
+				await wait(100);
+				await cdp(mainWc, "Input.insertText", { text: "Typed name" });
+				await pressEnter();
+				const closed = await waitFor(() => !presetWindows().length, 2000);
+				rec(enterCtx, "Enter closes the window", Boolean(closed), closed ? "closed" : "open", "closed");
+				if (!closed) return;
+				await waitFor(() => saves.created.length, 5000);
+				await wait(900);
+			} finally {
+				saves.stop();
+			}
+			await checkSaved(enterCtx, { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() }, image("Typed name.webp"), { format: "WEBP", width: 100 });
+		});
+	}
+
+	// ---------- the caption typed in the "Show window" window (#516)
+
+	const filenameField = (modal) => modal?.querySelector('input[placeholder^="e.g., {imagename}"]') || null;
+	const captionField = (modal) => modal?.querySelector(".image-converter-modal-caption") || null;
+	const topWindow = () => presetWindows().at(-1) || null;
+	const imageRow = (modal) => ({
+		name: modal.querySelector(".image-converter-modal-image-name")?.textContent || "",
+		pictureWidth: modal.querySelector(".image-converter-modal-image-picture")?.naturalWidth || 0,
+	});
+	// Captions on or off as after a restart, which their setting needs, and the window for each image
+	async function useCaptions(on) {
+		plugin().settings.enableImageCaptions = on;
+		await plugin().saveSettings();
+		await restartPlugin();
+		plugin().settings.modalBehavior = "always";
+		// The window opens with the name typed in it last, by the case before
+		plugin().settings.modalSessionState = undefined;
+	}
+	// Which part of which window, or of the note, the keys go to
+	const focusedPart = () => {
+		const el = document.activeElement;
+		const image = el?.closest(".modal")?.querySelector(".image-converter-modal-image-name")?.textContent;
+		return `focus on ${el?.placeholder || el?.className || el?.tagName}${image ? ` in the window of ${image}` : ""}`;
+	};
+	// The top window's filename field, once it has the focus and its text is selected
+	async function readyWindow(ctx) {
+		const ready = await waitFor(() => topWindow() && document.activeElement === filenameField(topWindow()), 4000);
+		rec(ctx, "the filename field has the focus", Boolean(ready), ready ? "focused" : focusedPart(), "focused");
+		await wait(100);
+		return ready ? topWindow() : null;
+	}
+	// Types a name if given, Tab, the caption and Enter in the top window, with real keys
+	async function typeCaption(ctx, caption, name) {
+		const modal = await readyWindow(ctx);
+		if (!modal) return false;
+		if (name) await cdp(mainWc, "Input.insertText", { text: name });
+		await pressTab();
+		const field = captionField(modal);
+		const focused = Boolean(field) && document.activeElement === field;
+		rec(ctx, "Tab goes from the filename to the caption, which is empty", focused && field.value === "", focused ? `focused, "${field.value}"` : focusedPart(), 'focused, ""');
+		if (!focused) return false;
+		await cdp(mainWc, "Input.insertText", { text: caption });
+		const open = presetWindows().length;
+		await pressEnter();
+		const closed = await waitFor(() => presetWindows().length === open - 1, 2000);
+		rec(ctx, "Enter closes the window", Boolean(closed), closed ? "closed" : "open", "closed");
+		return Boolean(closed);
+	}
+	// The image and the caption under it, as Reading view shows them
+	async function captionInReadingView(notePath, name) {
+		await leaf.view.save();
+		await leaf.setViewState({ type: "markdown", state: { file: notePath, mode: "preview" }, active: true });
+		const find = () => [...leaf.view.previewMode.containerEl.querySelectorAll("img")].find((i) => decodeURIComponent(i.src).includes(name));
+		const img = await waitFor(() => leaf.view.getMode() === "preview" && find()?.naturalWidth && find(), 4000);
+		if (!img) return "no image";
+		await wait(200);
+		const embed = img.closest(".image-embed");
+		const content = embed ? getComputedStyle(embed, "::after").content : "none";
+		return `${content.replace(/^"|"$/g, "")}, ${img.getAttribute("width") || "no"} width`;
+	}
+
+	async function captionSuite() {
+		const suite = "caption";
+		const [MD, WIKI] = LINK_PRESETS.map((p) => p.name);
+		const noSize = { resizeDimension: "none" };
+
+		// Pastes, types the name and caption, and checks the link and what Reading view shows
+		async function pasteCase(ctx, { link, preset, typed, name, wantLink, wantShown }) {
+			await runCase(ctx, async () => {
+				await useCaptions(true);
+				useLinkAndSize(link, preset);
+				const saves = await startPaste(ctx.what, OPTS.png);
+				try {
+					const modal = await waitFor(() => topWindow(), 4000);
+					if (!modal) throw new Error("No preset window");
+					await waitFor(() => imageRow(modal).pictureWidth && modal.querySelector(".image-converter-preview-path-compact"), 3000);
+					const shown = imageRow(modal);
+					rec(ctx, "the window shows its image and its name", shown.name === "image.png" && shown.pictureWidth === 320, JSON.stringify(shown), "image.png, 320 px wide");
+					if (!(await typeCaption(ctx, typed, name))) return;
+					await waitFor(() => saves.created.length, 5000);
+					await wait(900);
+				} finally {
+					saves.stop();
+				}
+				const written = lastLink(leaf.view.editor.getValue()) || "no image link";
+				rec(ctx, "the link", written === wantLink, written, wantLink);
+				const got = await captionInReadingView(ctx.what, `${name}.webp`);
+				rec(ctx, "Reading view shows the caption under the image, at its size", got === wantShown, got, wantShown);
+			});
+		}
+		await pasteCase({ suite, case: "a wikilink with a size", what: note("Caption wiki") }, { link: WIKI, typed: "A red fox", name: "Fox wiki", wantLink: "![[Fox wiki.webp|A red fox|80]]", wantShown: "A red fox, 80 width" });
+		await pasteCase({ suite, case: 'a Markdown link, brackets and "|" in the caption', what: note("Caption md") }, { link: MD, preset: noSize, typed: "Figure [1] | a fox", name: "Fox md", wantLink: `![Figure (1) / a fox](../${IMAGES.replace(/ /g, "%20")}/Fox%20md.webp)`, wantShown: "Figure (1) / a fox, no width" });
+		await pasteCase({ suite, case: "a number alone is a caption, not a size", what: note("Caption number") }, { link: WIKI, preset: noSize, typed: "2024", name: "Fox number", wantLink: "![[Fox number.webp|2024|100]]", wantShown: "2024, 100 width" });
+
+		const tableCtx = { suite, case: "a table cell", what: note("Caption table") };
+		await runCase(tableCtx, async () => {
+			await useCaptions(true);
+			useLinkAndSize(WIKI);
+			await app.vault.create(tableCtx.what, TABLE);
+			await openNote(tableCtx.what, true);
+			const { editor } = leaf.view;
+			editor.focus();
+			editor.setCursor({ line: 3, ch: 5 });
+			clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(OPTS.png)));
+			await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
+			const saves = watchSaves();
+			mainWc.paste();
+			try {
+				if (!(await typeCaption(tableCtx, "A red fox", "Fox table"))) return;
+				await waitFor(() => saves.created.length, 5000);
+				await wait(900);
+			} finally {
+				saves.stop();
+			}
+			const row = editor.getLine(3);
+			rec(tableCtx, 'both "|" are escaped, and the row keeps its 2 cells', row.includes("![[Fox table.webp\\|A red fox\\|80]]") && cellsOf(row).length === 2, row, "| | ![[Fox table.webp\\|A red fox\\|80]] |");
+			const got = await captionInReadingView(tableCtx.what, "Fox table.webp");
+			rec(tableCtx, "Reading view shows the caption under the image, at its size", got === "A red fox, 80 width", got, "A red fox, 80 width");
+		});
+
+		const dropCtx = { suite, case: "two images dropped together: each window names its image, and each link gets its caption", what: note("Caption drop") };
+		await runCase(dropCtx, async () => {
+			await useCaptions(true);
+			usePresets("E2E note and image name");
+			useLinkAndSize(WIKI, noSize);
+			const dropped = drop(dropCtx.what, [OPTS.png, await drawPng(160, 100, 20)], ["wide.png", "small.png"]);
+			const seen = [];
+			for (let i = 0; i < 2; i++) {
+				const modal = await waitFor(() => presetWindows().length === 2 - i && topWindow(), 4000);
+				if (!modal) throw new Error(`Window ${i + 1} of 2 is not there`);
+				await waitFor(() => imageRow(modal).pictureWidth && modal.querySelector(".image-converter-preview-path-compact"), 3000);
+				const { name, pictureWidth } = imageRow(modal);
+				seen.push(`${name} ${pictureWidth}: ${modal.querySelector(".image-converter-preview-path-compact")?.textContent}`);
+				if (!(await typeCaption({ ...dropCtx, case: `${dropCtx.case} · window ${i + 1}` }, `About ${name}`))) return;
+			}
+			const want = [`small.png 160: ${IMAGES}/Caption drop-small`, `wide.png 320: ${IMAGES}/Caption drop-wide`];
+			rec(dropCtx, "each window shows its own image, its name and the name it is saved under", seen.sort().join(" | ") === want.join(" | "), seen.join(" | "), want.join(" | "));
+			const { text } = await dropped;
+			const links = (text.match(/!\[\[[^\]]*\]\]/g) || []).sort();
+			const wantLinks = ["![[Caption drop-small.webp|About small.png]]", "![[Caption drop-wide.webp|About wide.png]]"];
+			rec(dropCtx, "each link has its own image's caption", links.join(" ") === wantLinks.join(" "), links.join(" ") || "no links", wantLinks.join(" "));
+		});
+
+		const offCtx = { suite, case: "captions off: no caption field", what: note("Caption off") };
+		await runCase(offCtx, async () => {
+			await useCaptions(false);
+			useLinkAndSize(WIKI, noSize);
+			const saves = await startPaste(offCtx.what, OPTS.png);
+			try {
+				const modal = await readyWindow(offCtx);
+				if (!modal) return;
+				rec(offCtx, "no caption field", !captionField(modal), captionField(modal) ? "a caption field" : "none", "none");
+				await cdp(mainWc, "Input.insertText", { text: "Fox off" });
+				await pressEnter();
+				await waitFor(() => saves.created.length, 5000);
+				await wait(900);
+			} finally {
+				saves.stop();
+			}
+			const written = lastLink(leaf.view.editor.getValue()) || "no image link";
+			rec(offCtx, "the link has no caption", written === "![[Fox off.webp]]", written, "![[Fox off.webp]]");
+		});
 	}
 
 	async function offSuite() {
@@ -444,14 +653,15 @@
 		{ name: "E2E Markdown, relative", linkFormat: "markdown", pathFormat: "relative", prependCurrentDir: false, hideFolders: false },
 		{ name: "E2E wikilink, shortest", linkFormat: "wikilink", pathFormat: "shortest", prependCurrentDir: false, hideFolders: false },
 	];
-	// The link format, and the resize preset whose size goes after a "|" in the link
-	function useLinkAndSize(link) {
+	// The link format, and the resize preset whose size goes after a "|" in the link. preset: what differs from
+	// RESIZE_PRESET, which has no linkSize, as presets saved before the choice
+	function useLinkAndSize(link, preset = {}) {
 		const s = plugin().settings;
 		const lf = s.linkFormatSettings;
 		lf.linkFormatPresets = [...lf.linkFormatPresets.filter((p) => !p.name.startsWith("E2E ")), ...LINK_PRESETS.map((p) => ({ ...p }))];
 		lf.selectedLinkFormatPreset = link;
 		const rs = s.nonDestructiveResizeSettings;
-		rs.resizePresets = [...rs.resizePresets.filter((p) => !p.name.startsWith("E2E ")), { ...RESIZE_PRESET }];
+		rs.resizePresets = [...rs.resizePresets.filter((p) => !p.name.startsWith("E2E ")), { ...RESIZE_PRESET, ...preset }];
 		rs.selectedResizePreset = RESIZE_PRESET.name;
 	}
 	async function click(x, y) {
@@ -495,12 +705,17 @@
 
 	// Pastes into the note: in Source mode at `at`, in Live Preview into the last row's second cell, which it
 	// clicks first. With leave, it clicks below the table straight after the paste, before the image is saved.
-	async function tableCase(ctx, { markdown, link, source, at, leave = false, inTable = true, png = OPTS.png }) {
+	// size: the size the link must have after its "|", as a regular expression's text
+	async function tableCase(ctx, { markdown, link, source, at, leave = false, inTable = true, png = OPTS.png, preset = {}, size = "80" }) {
 		await runCase(ctx, async () => {
 			plugin().settings.enableDropPasteConversion = true;
-			useLinkAndSize(link);
+			useLinkAndSize(link, preset);
 			const notePath = ctx.what;
 			await app.vault.create(notePath, markdown);
+			// A tab of its own: after a case in a Live Preview table cell, the same tab's editor did not take the
+			// focus again, and the next paste went to the window instead of the note
+			leaf?.detach();
+			leaf = null;
 			await openNote(notePath, source);
 			const { editor } = leaf.view;
 			if (source) {
@@ -537,12 +752,15 @@
 			if (!saved) return;
 			const name = saved.split("/").pop();
 			const row = (await app.vault.read(app.vault.getAbstractFileByPath(notePath))).split("\n").find((l) => linked(l, saved)) || "";
+			// the size, and the end of the link's size after it: "|80" is not "|80x50"
+			const sized = new RegExp(`(\\\\?)\\|${size}(?=\\]\\]|\\]\\()`).exec(row);
+			const wantSize = size.replace("\\d+", "…");
 			if (inTable) {
-				rec(ctx, 'the size\'s "|" is escaped, once', /\\\|80x\d+/.test(row) && !/\\\\\|/.test(row), row || "no line links the image", 'the row, with "\\|80x…"');
+				rec(ctx, 'the size\'s "|" is escaped, once', sized?.[1] === "\\" && !/\\\\\|/.test(row), row || "no line links the image", `the row, with "\\|${wantSize}"`);
 				const cells = cellsOf(row);
 				rec(ctx, "the row keeps its 2 cells", cells.length === 2, JSON.stringify(cells), "2 cells");
 			} else {
-				rec(ctx, "the link is left as it is", /[^\\]\|80x\d+/.test(row), row || "no line links the image", '"|80x…", with no backslash');
+				rec(ctx, "the link is left as it is", sized?.[1] === "", row || "no line links the image", `"|${wantSize}", with no backslash`);
 			}
 			const shown = await inReadingView(notePath, name);
 			const want = { width: "80", inTable };
@@ -565,6 +783,21 @@
 		await tableCase({ suite, case: "Live Preview, the cell still open: escaped once, not twice", what: note("Table open cell") }, { markdown: TABLE, link: MD, source: false });
 		if (!OPTS.bigPng) OPTS.bigPng = await drawPng(6000, 4000, 30);
 		await tableCase({ suite, case: "Live Preview, the cell left before the image is saved: escaped", what: note("Table left cell") }, { markdown: TABLE, link: MD, source: false, leave: true, png: OPTS.bigPng });
+	}
+
+	// ---------- the size a resize preset gives the link (#403)
+
+	async function sizeSuite() {
+		const suite = "size";
+		const [MD, WIKI] = LINK_PRESETS.map((p) => p.name);
+		const paragraph = { markdown: "A paragraph.\n\nBelow the table.\n", source: true, at: { line: 0, ch: 12 }, inTable: false };
+		const widthOnly = { linkSize: "width" };
+		await tableCase({ suite, case: '"Width only", a wikilink', what: note("Size wiki") }, { ...paragraph, link: WIKI, preset: widthOnly, size: "80" });
+		await tableCase({ suite, case: '"Width only", a Markdown link', what: note("Size md") }, { ...paragraph, link: MD, preset: widthOnly, size: "80" });
+		await tableCase({ suite, case: '"Width only", a table cell', what: note("Size table") }, { markdown: TABLE, link: WIKI, source: true, at: { line: 3, ch: 5 }, preset: widthOnly, size: "80" });
+		await tableCase({ suite, case: '"Width only", a preset that stretches the image: both', what: note("Size stretched") }, { ...paragraph, link: WIKI, preset: { ...widthOnly, maintainAspectRatio: false }, size: "80x\\d+" });
+		await tableCase({ suite, case: '"Width and height": both', what: note("Size both") }, { ...paragraph, link: WIKI, preset: { linkSize: "width-and-height" }, size: "80x50" });
+		await tableCase({ suite, case: "a preset saved before the choice: the width alone", what: note("Size older") }, { ...paragraph, link: WIKI, size: "80" });
 	}
 
 	// ---------- run
@@ -605,7 +838,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, off: offSuite, table: tableSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {

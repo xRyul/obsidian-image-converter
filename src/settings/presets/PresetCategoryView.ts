@@ -466,6 +466,12 @@ export class PresetCategoryView {
                 uiState.newPreset = {
                     name: "",
                     resizeDimension: "none",
+                    // The unit and scale mode an unset one means: the form showed blank dropdowns
+                    resizeUnits: "pixels",
+                    resizeScaleMode: "auto",
+                    // As the presets the plugin comes with. Without it "Width only" would keep the height of
+                    // the original image, which stretches the image
+                    maintainAspectRatio: true,
                 } as T;
             }
 

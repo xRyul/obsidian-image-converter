@@ -109,7 +109,7 @@ describe('Conflict resolution and overwrite safety (Phase 9: 27.2)', () => {
     await (plugin as any).handlePaste(items, editor, { line: 0, ch: 0 });
 
     expect((app.vault.createBinary as any).mock.calls.length).toBe(0);
-    expect(formatLink).toHaveBeenCalledWith('images/dup.webp', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    expect(formatLink).toHaveBeenCalledWith('images/dup.webp', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
     expect((editor.replaceRange as any).mock.calls.length).toBe(1);
   });
 
@@ -260,7 +260,7 @@ describe('Revert to original if larger: the saved file keeps the extension of th
     expect(createdPaths(app)).toEqual(['images/x.png']);
     const [, bufferArg] = (app.vault.createBinary as any).mock.calls[0] as [string, ArrayBuffer];
     expect(bufferArg.byteLength).toBe(file.size);
-    expect(formatLink).toHaveBeenCalledWith('images/x.png', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    expect(formatLink).toHaveBeenCalledWith('images/x.png', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
     expect((editor.replaceRange as any).mock.calls.length).toBe(1);
   });
 
@@ -278,7 +278,7 @@ describe('Revert to original if larger: the saved file keeps the extension of th
     await addImage(flow, plugin, editor, makeFile('x.png', 'image/png', 2000));
 
     expect(createdPaths(app)).toEqual(['images/x-1.png']);
-    expect(formatLink).toHaveBeenCalledWith('images/x-1.png', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    expect(formatLink).toHaveBeenCalledWith('images/x-1.png', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
   });
 
   it.each(['drop', 'paste'] as const)('Given a file already has the name of the original, When the original is used on %s with "reuse", Then nothing is written and the link points to that file', async (flow) => {
@@ -287,7 +287,7 @@ describe('Revert to original if larger: the saved file keeps the extension of th
     await addImage(flow, plugin, editor, makeFile('x.png', 'image/png', 2000));
 
     expect(createdPaths(app)).toEqual([]);
-    expect(formatLink).toHaveBeenCalledWith('images/x.png', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    expect(formatLink).toHaveBeenCalledWith('images/x.png', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
     expect((editor.replaceRange as any).mock.calls.length).toBe(1);
   });
 
@@ -321,7 +321,7 @@ describe('Revert to original if larger: the saved file keeps the extension of th
     expect(createdPaths(app)).toEqual(['images/x.png']);
     const [, bufferArg] = (app.vault.createBinary as any).mock.calls[0] as [string, ArrayBuffer];
     expect(bufferArg.byteLength).toBe(file.size);
-    expect(formatLink).toHaveBeenCalledWith('images/x.png', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    expect(formatLink).toHaveBeenCalledWith('images/x.png', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
 
     const notices = ((Notice as any).instances as { message: string }[]).map((notice) => notice.message);
     expect(notices).toEqual(expect.arrayContaining([

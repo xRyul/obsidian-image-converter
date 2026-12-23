@@ -928,6 +928,59 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     });
   });
 
+  // What follows "#" in a link, such as the #invert Obsidian inverts an image for in dark themes, was read
+  // as part of the file's name, so a resize found no link to the image. A web image's address keeps its own
+  it.each([
+    { what: 'a wikilink with #invert', src: 'app://vault/img/Shot.png?1700000000000', link: '![[img/Shot.png#invert]]', want: '![[img/Shot.png#invert|200x150]]' },
+    { what: 'a wikilink with #invert, a caption and a size', src: 'app://vault/img/Shot.png?1700000000000', link: '![[Shot.png#invert|A caption|400]]', want: '![[Shot.png#invert|A caption|200x150]]' },
+    { what: 'a wikilink with #invert in a table', src: 'app://vault/img/Shot.png?1700000000000', before: '| ', after: ' | cell |', link: '![[Shot.png#invert\\|400]]', want: '![[Shot.png#invert\\|200x150]]' },
+    { what: 'a Markdown link with #invert', src: 'app://vault/img/Shot%202.png?1700000000000', link: '![A caption|400](img/Shot%202.png#invert)', want: '![A caption|200x150](img/Shot%202.png#invert)' },
+    { what: 'a web image whose address has a #…', src: 'https://example.com/Shot.png#one', after: ' ![|300](https://example.com/Shot.png#two)', link: '![|400](https://example.com/Shot.png#one)', want: '![|200x150](https://example.com/Shot.png#one)' },
+    { what: 'an image outside the vault whose address has a #…', src: 'file:///C:/img/Shot.png#one', link: '![|400](file:///C:/img/Shot.png#one)', want: '![|200x150](file:///C:/img/Shot.png#one)' },
+  ])('13.29o Resize saves the size in $what and keeps its #…', async ({ src, before = 'before ', after = ' after ![[Other.png#invert|300]]', link, want }) => {
+    const line = `${before}${link}${after}`;
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', src);
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).toHaveBeenCalledWith({
+      changes: [{
+        from: { line: 0, ch: line.indexOf(link) },
+        to: { line: 0, ch: line.indexOf(link) + link.length },
+        text: want
+      }]
+    });
+  });
+
+  it('13.29p A click on an image puts the cursor at its link with #invert', () => {
+    const lines = ['Top', 'before ![[img/Shot.png#invert|400]] after'];
+    const editor = {
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: (line: number) => lines[line],
+      lastLine: () => lines.length - 1,
+    };
+    const { resizer } = makeResizer({ viewMode: 'source' });
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', 'app://vault/img/Shot.png?1700000000000');
+
+    const position = (resizer as any).getCursorPositionForImageClickInEditor(img, new MouseEvent('click'), editor);
+
+    expect(position).toEqual({ line: 1, ch: lines[1].indexOf(' after') });
+  });
+
   // An HTML <img> tag was drawn at its new size and the note kept the old one, so the size was gone once
   // the note was opened again (#402). The size drawn goes into the tag, and a height only when the tag
   // gives one or the image is drawn in another shape than its file's (400×300 here).
@@ -2417,6 +2470,108 @@ describe('ImageResizer drops the inline size once the link holds it (13.33)', ()
   });
 });
 
+// The link gets the width alone, as Obsidian's own resize handle writes it, or both numbers (#403). The file
+// is 800x737, a shape whose heights are not whole numbers.
+describe('ImageResizer writes the size the setting asks for (13.33b, #403)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** An image drawn at its inline width, or its width attribute's, in an editor that sizes it from its link as Obsidian does */
+  function setup(link: string, overrides: Record<string, unknown> = {}) {
+    const made = makeResizer({ viewMode: 'source', overrides: { resizeLinkSize: 'width', ...overrides } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 737, configurable: true });
+    const widthOf = () => parseFloat(img.style.width) || Number(img.getAttribute('width')) || 800;
+    const heightOf = () => parseFloat(img.style.height) || Number(img.getAttribute('height')) || (widthOf() * 737) / 800;
+    Object.defineProperty(img, 'clientWidth', { get: widthOf, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { get: heightOf, configurable: true });
+    img.getBoundingClientRect = () => new DOMRect(0, 0, widthOf(), heightOf());
+    let line = link;
+    const sizeImage = () => {
+      const size = /\|(\d+)(?:x(\d+))?\]\]/.exec(line);
+      for (const [name, value] of [['width', size?.[1]], ['height', size?.[2]]] as const) {
+        if (value) img.setAttribute(name, value);
+        else img.removeAttribute(name);
+      }
+    };
+    sizeImage();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      setCursor: vi.fn(),
+      transaction: vi.fn(({ changes: [change] }: any) => {
+        line = `${line.slice(0, change.from.ch)}${change.text}${line.slice(change.to.ch)}`;
+        sizeImage();
+      }),
+    };
+    (made.markdownView as any).editor = editor;
+    (made.resizer as any).editor = editor;
+    (made.resizer as any).getMaxWidthForImage = () => 700;
+    return { ...made, img, currentLine: () => line };
+  }
+
+  /** Scrolls over the image, each step settled before the next, as separate scrolls are */
+  function scroll(img: HTMLImageElement, steps: number, deltaY: number) {
+    const timers = setupFakeTimers();
+    try {
+      for (let step = 0; step < steps; step++) {
+        img.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+        timers.advance(400);
+      }
+    } finally {
+      timers.restore();
+    }
+  }
+
+  it.each([
+    { what: 'a width', link: '![[imgs/pic.jpg|400]]', want: '![[imgs/pic.jpg|364]]' },
+    { what: 'a width and a height in the file\'s shape', link: '![[imgs/pic.jpg|400x369]]', want: '![[imgs/pic.jpg|364]]' },
+    { what: 'a height 3px off, as rounding left it', link: '![[imgs/pic.jpg|440x402]]', want: '![[imgs/pic.jpg|400]]' },
+    { what: 'a stretched image\'s size', link: '![[imgs/pic.jpg|400x150]]', want: '![[imgs/pic.jpg|364x136]]' },
+    { what: 'a caption', link: '![[imgs/pic.jpg|A caption|400]]', want: '![[imgs/pic.jpg|A caption|364]]' },
+  ])('13.33b.1 Width only, a link with $what', ({ link, want }) => {
+    const { img, currentLine } = setup(link);
+    scroll(img, 1, 10);
+    expect(currentLine()).toBe(want);
+  });
+
+  it('13.33b.2 Width and height writes both, in the file\'s shape after many steps', () => {
+    const { img, currentLine } = setup('![[imgs/pic.jpg|400]]', { resizeLinkSize: 'width-and-height' });
+    scroll(img, 12, 10);
+    scroll(img, 12, -10);
+
+    const [, width, height] = /\|(\d+)x(\d+)\]\]/.exec(currentLine())!.map(Number);
+    expect(Math.abs(height - (width * 737) / 800)).toBeLessThanOrEqual(1);
+  });
+
+  it('13.33b.3 The inline size goes once a link with a width alone holds it, so Obsidian\'s handle can resize the image', () => {
+    const { img, currentLine } = setup('![[imgs/pic.jpg|400]]');
+    scroll(img, 1, 10);
+
+    expect(currentLine()).toBe('![[imgs/pic.jpg|364]]');
+    expect(img.getAttribute('width')).toBe('364');
+    expect(img.style.width).toBe('');
+    expect(img.style.height).toBe('');
+  });
+
+  it('13.33b.4 A side handle with the aspect ratio not locked stretches the image, and the link keeps its height', () => {
+    const { resizer, img, currentLine } = setup('![[imgs/pic.jpg|400]]', { isDragAspectRatioLocked: false });
+
+    (resizer as any).handleImageHover({ target: img } as any);
+    const handle = (img as any).matchParent('.image-resize-container')!.querySelector('.image-resize-handle-e') as HTMLElement;
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: -150, clientY: 0, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+    expect(currentLine()).toBe('![[imgs/pic.jpg|250x369]]');
+  });
+});
+
 describe('ImageResizer writes the link without scrolling the note (13.34)', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
@@ -3039,5 +3194,51 @@ describe('ImageResizer puts the resize frame in place once (13.38)', () => {
     expect(frame.parentElement).toBe(embed);
     expect(frame.nextElementSibling).toBe(after);
     expect(frame.ownerDocument).toBe(img.ownerDocument);
+  });
+});
+
+// While Shift is held, macOS turns a mouse wheel's step sideways: deltaX holds it and deltaY is 0. A step was
+// read from deltaY alone, and 0 counted as a step down, so Shift and the wheel only made images smaller (#134).
+describe('ImageResizer reads a wheel step that macOS turned sideways (13.39)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** Sends one step over a 200x100 image, and returns the event and the image's inline width after it */
+  function step(modifier: 'Shift' | 'Alt' | 'None', init: WheelEventInit, viewMode: 'source' | 'preview' = 'source') {
+    makeResizer({ viewMode, overrides: { isScrollResizeEnabled: true, isResizeInReadingModeEnabled: true, scrollwheelModifier: modifier, resizeSensitivity: 0.1 } });
+    const { container } = setupView();
+    const img = addInternalImage(container);
+    setRect(img, { left: 0, top: 0, width: 200, height: 100 });
+    Object.defineProperty(img, 'clientWidth', { value: 200, configurable: true });
+    Object.defineProperty(img, 'clientHeight', { value: 100, configurable: true });
+    const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
+    // happy-dom's WheelEvent leaves the modifier keys out
+    for (const key of ['shiftKey', 'altKey'] as const) Object.defineProperty(wheel, key, { value: init[key] ?? false });
+    img.dispatchEvent(wheel);
+    return { wheel, width: img.style.width };
+  }
+
+  for (const viewMode of ['source', 'preview'] as const) {
+    it(`13.39.1 Shift and a step up turned sideways makes the image larger, and a step down smaller (${viewMode})`, () => {
+      expect(step('Shift', { deltaX: -10, deltaY: 0, shiftKey: true }, viewMode).width).toBe('220px');
+      document.body.innerHTML = '';
+      expect(step('Shift', { deltaX: 10, deltaY: 0, shiftKey: true }, viewMode).width).toBe('182px');
+    });
+  }
+
+  it('13.39.2 Shift and a vertical step, as Windows and Linux give it, goes by deltaY whatever deltaX is', () => {
+    expect(step('Shift', { deltaX: 3, deltaY: -10, shiftKey: true }).width).toBe('220px');
+    document.body.innerHTML = '';
+    expect(step('Shift', { deltaX: -3, deltaY: 10, shiftKey: true }).width).toBe('182px');
+  });
+
+  it('13.39.3 A sideways scroll without Shift resizes nothing and is left to the note', () => {
+    for (const [modifier, keys] of [['None', {}], ['Alt', { altKey: true }]] as const) {
+      const { wheel, width } = step(modifier, { deltaX: -10, deltaY: 0, ...keys });
+      expect(width).toBe('');
+      expect(wheel.defaultPrevented).toBe(false);
+      document.body.innerHTML = '';
+    }
   });
 });

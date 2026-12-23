@@ -8,6 +8,7 @@ import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 import { isNoteImage } from './utils/noteImage';
 import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from './utils/htmlImageTag';
 import { diskPathInAddress } from './utils/vaultAddress';
+import { formatLinkSize, hasFileShape } from './utils/linkSize';
 
 type ResizeCursor = 'nwse-resize' | 'nesw-resize' | 'ns-resize' | 'ew-resize' | 'default';
 
@@ -390,17 +391,28 @@ export class ImageResizer extends Component {
      * wrote it to the link, and each scroll step squeezed the image further.
      * A size set inline by a resize wins, as it does on screen, then the link's width and height, then
      * the file's own shape. The drawn shape is left for when none of them is known.
+     * A size in the file's shape gives that shape, not its own: both its numbers are rounded, and each
+     * resize worked out from the one before drifted, 3px in 16 scroll steps.
      */
     private getImageAspectRatio(image: HTMLImageElement | HTMLVideoElement, drawnWidth: number, drawnHeight: number): number {
-        const ratioOf = (width: number, height: number) => (width > 0 && height > 0 ? width / height : 0);
+        const fileRatio = this.getFileAspectRatio(image);
+        const ratioOf = (width: number, height: number) => {
+            if (hasFileShape(width, height, fileRatio)) return fileRatio;
+            return width > 0 && height > 0 ? width / height : 0;
+        };
         const pixels = (value: string) => (value.endsWith("px") ? parseFloat(value) : 0);
-        const fileRatio = image.tagName === "VIDEO"
-            ? ratioOf((image as HTMLVideoElement).videoWidth, (image as HTMLVideoElement).videoHeight)
-            : ratioOf((image as HTMLImageElement).naturalWidth, (image as HTMLImageElement).naturalHeight);
         return ratioOf(pixels(image.style.width), pixels(image.style.height))
             || ratioOf(Number(image.getAttribute("width")), Number(image.getAttribute("height")))
             || fileRatio
             || drawnWidth / drawnHeight;
+    }
+
+    /** The shape of the image's file, its width / height, or 0 while it is not known, as before it loads */
+    private getFileAspectRatio(image: HTMLImageElement | HTMLVideoElement): number {
+        const [width, height] = image.tagName === "VIDEO"
+            ? [(image as HTMLVideoElement).videoWidth, (image as HTMLVideoElement).videoHeight]
+            : [(image as HTMLImageElement).naturalWidth, (image as HTMLImageElement).naturalHeight];
+        return width > 0 && height > 0 ? width / height : 0;
     }
 
     /**
@@ -453,6 +465,9 @@ export class ImageResizer extends Component {
      * the image's width and height attributes, which draw it the same, and the stylesheet keeps an image
      * with both in its link's shape when its line narrows, as in a narrow window. An inline height wins
      * over the stylesheet, so the image was squeezed instead: its width narrowed and its height stayed.
+     * Obsidian's own resize handle sets only the width attribute, so an inline size also kept the image, and
+     * its link, as they were while it was dragged (#403).
+     * A link with a width alone sets no height attribute: it holds the size when that is in the file's shape.
      * Not while the image is still being resized: a drag reads its size back from the inline style when
      * it ends. Obsidian may set the attributes after the edit is drawn, so this looks again a frame later.
      */
@@ -464,9 +479,15 @@ export class ImageResizer extends Component {
             const attrWidth = Number(image.getAttribute("width"));
             const attrHeight = Number(image.getAttribute("height"));
             const { width, height } = image.style;
-            if (!(attrWidth > 0 && attrHeight > 0) || !width.endsWith("px") || !height.endsWith("px")) return false;
+            if (!(attrWidth > 0) || !width.endsWith("px") || !height.endsWith("px")) return false;
+            const inlineWidth = parseFloat(width);
+            const inlineHeight = parseFloat(height);
             // Within a pixel: a resize can leave a fraction, and the link holds whole pixels
-            if (Math.abs(parseFloat(width) - attrWidth) > 1 || Math.abs(parseFloat(height) - attrHeight) > 1) return false;
+            if (Math.abs(inlineWidth - attrWidth) > 1) return false;
+            const holdsHeight = attrHeight > 0
+                ? Math.abs(inlineHeight - attrHeight) <= 1
+                : hasFileShape(inlineWidth, inlineHeight, this.getFileAspectRatio(image));
+            if (!holdsHeight) return false;
             image.style.removeProperty("width");
             image.style.removeProperty("height");
             return true;
@@ -1521,6 +1542,8 @@ export class ImageResizer extends Component {
         // Early permission check
         if (!this.plugin.settings.isScrollResizeEnabled) return;
         if (!this.checkModifierKey(event)) return;
+        // A sideways scroll is neither up nor down: it is left to the note
+        if (this.getWheelDirection(event) === 0) return;
 
         // Get the target element
         const target = event.target as HTMLElement;
@@ -1712,6 +1735,18 @@ export class ImageResizer extends Component {
     }
 
     /**
+     * Tells which way a wheel step goes. While Shift is held, macOS turns a mouse wheel's step sideways:
+     * deltaX holds it and deltaY is 0 (#134).
+     *
+     * @param event - The WheelEvent object.
+     * @returns Below 0 for a step up, above 0 for a step down, 0 for a sideways scroll.
+     */
+    private getWheelDirection(event: WheelEvent): number {
+        if (event.deltaY !== 0) return Math.sign(event.deltaY);
+        return event.shiftKey ? Math.sign(event.deltaX) : 0;
+    }
+
+    /**
      * Calculates new dimensions for an image or video element based on scroll wheel input.
      *
      * @param event - The WheelEvent object.
@@ -1722,7 +1757,7 @@ export class ImageResizer extends Component {
         // Prevent default scroll behavior
         // event.preventDefault();
 
-        const delta = Math.sign(event.deltaY);
+        const delta = this.getWheelDirection(event);
 
         // Use resizeSensitivity from plugin settings
         const sensitivity = this.plugin.settings.resizeSensitivity;
@@ -1923,8 +1958,10 @@ export class ImageResizer extends Component {
 
         // An <img> tag gets the size drawn: its width, and its height when it gives one or the image is
         // drawn in another shape than its file's, which its width alone would not keep (#402)
-        const naturalHeight = image.naturalWidth > 0 ? (resolvedWidth * image.naturalHeight) / image.naturalWidth : null;
-        const reshaped = naturalHeight !== null && Math.abs(resolvedHeight - naturalHeight) > 1;
+        const fileRatio = this.getFileAspectRatio(image);
+        const reshaped = fileRatio > 0 && !hasFileShape(resolvedWidth, resolvedHeight, fileRatio);
+        // A link gets its width alone, or both, as the setting says
+        const dimensionPart = formatLinkSize(resolvedWidth, resolvedHeight, fileRatio, this.plugin.settings.resizeLinkSize);
 
         this.forEachLineOutsideFrontmatter(editor, (lineContent, line, lineContext) => {
             for (const tag of findHtmlImageTags(lineContent)) {
@@ -1934,10 +1971,8 @@ export class ImageResizer extends Component {
                 if (updatedTag !== tag.fullMatch) addChange(line, tag.index, tag.index + tag.fullMatch.length, updatedTag);
             }
 
-            const matches = this.findAllMatches(lineContent, lineContext.isTableRow).filter(match => {
-                const matchFilename = this.isBase64Image(match.path) ? match.path : this.getFilenameFromPath(match.path);
-                return matchFilename === normalizedTargetName;
-            });
+            const matches = this.findAllMatches(lineContent, lineContext.isTableRow)
+                .filter(match => this.getFilenameFromLink(match.path) === normalizedTargetName);
 
             matches.forEach(match => {
                 let widthParam = "";
@@ -1949,7 +1984,6 @@ export class ImageResizer extends Component {
 
                 const cachedWidth = cachedAlignment?.width || undefined; // Default to undefined if not found which we later filter out
                 const cachedHeight = cachedAlignment?.height || undefined; // Default to undefined if not found which we later filter out
-                const dimensionPart = `${Math.round(resolvedWidth)}x${Math.round(resolvedHeight)}`;
 
                 if (match.type === "md") {
 
@@ -2153,10 +2187,7 @@ export class ImageResizer extends Component {
 
         this.forEachLineOutsideFrontmatter(editor, (lineContent, line) => {
             for (const match of this.findAllMatches(lineContent)) {
-                const matchFilename = this.isBase64Image(match.path)
-                    ? match.path
-                    : this.getFilenameFromPath(match.path);
-                if (matchFilename !== normalizedTargetName) continue;
+                if (this.getFilenameFromLink(match.path) !== normalizedTargetName) continue;
 
                 const candidate = {
                     line,
@@ -2226,6 +2257,15 @@ export class ImageResizer extends Component {
     private getFilenameFromPath(path: string): string {
         const normalized = this.normalizePath(path);
         return normalized.split("/").pop() || normalized;
+    }
+
+    /**
+     * The image name a link gives, without the #… after a vault image's, such as #invert. An address keeps
+     * its own, which the image's src has too.
+     */
+    private getFilenameFromLink(linkPath: string): string {
+        if (this.isBase64Image(linkPath)) return linkPath;
+        return this.getFilenameFromPath(linkPath.includes("://") ? linkPath : linkPath.split("#")[0]);
     }
 
     /**

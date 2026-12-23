@@ -115,7 +115,7 @@ describe('LinkFormatter — core behaviors', () => {
     expect(out).toBe('![](/img/p#ic(1).png)');
   });
 
-  it('resizes in wikilink appends |WxH', async () => {
+  it('a resize preset adds |width to a wikilink', async () => {
     const { formatter, files } = makeFormatterWithFiles(['img/pic.png']);
     const preset: NonDestructiveResizePreset = {
       name: 'Width 50',
@@ -128,10 +128,10 @@ describe('LinkFormatter — core behaviors', () => {
     };
     setMockImageSize(100, 100);
     const out = await formatter.formatLink(files[0].path, 'wikilink', 'absolute', null, preset);
-    expect(out).toBe('![[/img/pic.png|50x50]]');
+    expect(out).toBe('![[/img/pic.png|50]]');
   });
 
-  it('resizes in markdown uses alt text equal to |WxH', async () => {
+  it('a resize preset gives a Markdown link |width as its alt text', async () => {
     const { formatter, files } = makeFormatterWithFiles(['img/pic.png']);
     const preset: NonDestructiveResizePreset = {
       name: 'Width 40',
@@ -144,7 +144,7 @@ describe('LinkFormatter — core behaviors', () => {
     };
     setMockImageSize(100, 100);
     const out = await formatter.formatLink(files[0].path, 'markdown', 'absolute', null, preset);
-    expect(out).toBe('![|40x40](/img/pic.png)');
+    expect(out).toBe('![|40](/img/pic.png)');
   });
 
   it('no resize => empty alt for markdown', async () => {
@@ -170,6 +170,40 @@ describe('LinkFormatter — core behaviors', () => {
     const { formatter, files } = makeFormatterWithFiles(['Assets/image with spaces.png']);
     const link = await formatter.formatLink(files[0].path, 'markdown', 'shortest', null);
     expect(link).toBe('![](image%20with%20spaces.png)');
+  });
+});
+
+// -----------------------------------------------------------------------------
+// The caption typed in the "Show window" window (#516)
+// -----------------------------------------------------------------------------
+
+describe('LinkFormatter — captions (#516)', () => {
+  const width50: NonDestructiveResizePreset = {
+    name: 'Width 50',
+    resizeDimension: 'width',
+    width: 50,
+    resizeScaleMode: 'auto',
+    respectEditorMaxWidth: false,
+    maintainAspectRatio: true,
+    resizeUnits: 'pixels',
+  };
+  beforeEach(() => setMockImageSize(640, 480));
+
+  it.each<[string, LinkFormat, NonDestructiveResizePreset | null, string, string]>([
+    ['a wikilink', 'wikilink', null, 'A red fox', '![[/img/my pic.png|A red fox]]'],
+    ['a Markdown link', 'markdown', null, 'A red fox', '![A red fox](/img/my%20pic.png)'],
+    ['a wikilink with a size', 'wikilink', width50, 'A red fox', '![[/img/my pic.png|A red fox|50]]'],
+    ['a Markdown link with a size', 'markdown', width50, 'A red fox', '![A red fox|50](/img/my%20pic.png)'],
+    ['a wikilink, none typed', 'wikilink', width50, '  ', '![[/img/my pic.png|50]]'],
+    ['a Markdown link, none typed', 'markdown', null, '', '![](/img/my%20pic.png)'],
+    ['a Markdown link, with what would break it', 'markdown', null, 'Figure [1] | a \\', '![Figure (1) / a](/img/my%20pic.png)'],
+    // Alone, Obsidian would read these as the image's size. The image's own width after them changes nothing else
+    ['a wikilink, a number alone', 'wikilink', null, '2024', '![[/img/my pic.png|2024|640]]'],
+    ['a Markdown link, a number alone', 'markdown', null, '300x200', '![300x200|640](/img/my%20pic.png)'],
+    ['a wikilink, a number with a size', 'wikilink', width50, '2024', '![[/img/my pic.png|2024|50]]'],
+  ])('%s', async (_what, format, preset, caption, link) => {
+    const { formatter, files } = makeFormatterWithFiles(['img/my pic.png']);
+    expect(await formatter.formatLink(files[0].path, format, 'absolute', null, preset, caption)).toBe(link);
   });
 });
 

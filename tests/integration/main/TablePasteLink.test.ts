@@ -44,6 +44,11 @@ describe('A pasted image link in a table (#568)', () => {
     expect(editor.replaceRange).toHaveBeenCalledWith('![[image.webp\\|300]]', { line: 4, ch: 7 });
   });
 
+  it('Given a wikilink with a caption and a size, When it goes into a table cell, Then both "|" are escaped', async () => {
+    const editor = await insertInto(TABLE, { line: 3, ch: 5 }, '![[image.webp|A red fox|300]]');
+    expect(editor.replaceRange).toHaveBeenCalledWith('![[image.webp\\|A red fox\\|300]]', { line: 3, ch: 5 });
+  });
+
   it('Given the cursor is outside a table, When the link goes in, Then it is written as it is', async () => {
     const editor = await insertInto(`Text\n\n${TABLE}\n\nAfter | the table`, { line: 7, ch: 5 }, '![|300x179](./assets/image.webp)');
     expect(editor.replaceRange).toHaveBeenCalledWith('![|300x179](./assets/image.webp)', { line: 7, ch: 5 });

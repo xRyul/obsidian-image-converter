@@ -113,6 +113,8 @@ export class ImageAlignment extends Component {
                 .setTitle('Align image')
                 .setIcon('align-justify')
                 .setSubmenu()
+                // A submenu does not take this from the menu it is in: with "Native menus" on it opened as a native one (#215)
+                .setUseNativeMenu(false)
                 .addItem((subItem) => {
                     const currentAlignment = this.getCurrentImageAlignment(img);
                     subItem

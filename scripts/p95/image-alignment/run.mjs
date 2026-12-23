@@ -22,7 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/alignment";
 const DEFAULT_THEMES = ["", "Arcane", "Baseline", "Blue Topaz", "Border", "Cupertino", "Flexoki", "ITS Theme", "Lorens", "Minimal", "Shimmering Focus", "Things", "Tiniri", "Tokyo Night"];
 const QUICK_THEMES = ["", "Minimal", "Blue Topaz"];
-const ALL_SUITES = ["layout", "captions", "mouse", "persistence", "windows", "icons", "perf"];
+const ALL_SUITES = ["layout", "captions", "mouse", "resize", "persistence", "windows", "icons", "perf"];
 // The suites that check the cases of the cases note, which --cases picks from
 const CASE_SUITES = ["layout", "captions", "mouse"];
 const VIEWS = ["lp", "reading"];

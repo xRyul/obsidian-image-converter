@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
+import { ImageAlignment } from '../../../src/ImageAlignment';
 import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
 import { fakeApp, fakeTFile, fakeVault, fakePluginManifest, makeObsidianAppResourcePath } from '../../factories/obsidian';
 import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
@@ -475,6 +476,41 @@ expect(modalSpy).toHaveBeenCalled();
       img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       expect(alignmentSpy).not.toHaveBeenCalled();
       (ctx as any).onunload?.();
+    });
+  });
+
+  // A native menu shows only its items' titles, so the panel's fields were a blank row in one (#215)
+  describe('Native menus', () => {
+    let ctx: any;
+
+    afterEach(() => {
+      (Menu as any).useNativeMenu = false;
+      ctx?.unload();
+    });
+
+    it.each([
+      ['on', true],
+      ['never changed, which Obsidian takes as on on macOS', null],
+    ])('Given "Native menus" is %s, When an image is right-clicked, Then its menu and submenu are Obsidian\'s own, with the fields', (_name, stored) => {
+      (Menu as any).useNativeMenu = true;
+      app.vault.getConfig = vi.fn((key: string) => (key === 'nativeMenus' ? stored : ''));
+      const showSpy = vi.spyOn((Menu as any).prototype, 'showAtMouseEvent').mockReturnThis();
+      const alignment = new ImageAlignment(app as any, plugin, { getImageAlignment: () => null } as any);
+      plugin.ImageAlignmentManager = alignment as any;
+      (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({ getViewType: () => 'markdown' }));
+      (app.workspace.getActiveFile as any) = vi.fn(() => fakeTFile({ path: 'n1.md', name: 'n1.md', extension: 'md' }));
+      ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => 'imgs/pic.jpg' } as any, {} as any);
+
+      setupImg().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+
+      expect(showSpy).toHaveBeenCalledTimes(1);
+      const menu = showSpy.mock.contexts[0] as any;
+      const align = menu.items.find((item: any) => item.title === 'Align image');
+      expect(menu.useNativeMenu).toBe(false);
+      expect(align.submenu.items.map((item: any) => item.title)).toContain('Center');
+      expect(align.submenu.useNativeMenu).toBe(false);
+      // The mock's items have no element to draw the fields in, so the panel is its title alone
+      expect(menu.items[0].title).toBe('Image tools');
     });
   });
 
@@ -1243,6 +1279,37 @@ describe('14.18 The caption and size fields change only the right-clicked image\
       expect(editor.text()).toBe(`Top\nx ![New caption|300x225](${target}) ${other}`);
       (ctx as any).onunload?.();
     });
+  });
+
+  // What follows "#" in a link, such as the #invert Obsidian inverts an image for in dark themes, was read
+  // as part of the file's name, so the menu found no link to the image
+  describe.each([
+    { what: 'a wikilink with #invert', link: '![[img/Shot.png#invert|Caption|200]]', want: '![[img/Shot.png#invert|New caption|300x225]]' },
+    { what: 'a wikilink to the name alone with another #…', link: '![[Shot.png#part|Caption|200]]', want: '![[Shot.png#part|New caption|300x225]]' },
+    { what: 'a Markdown link with #invert', link: '![Caption|200](img/Shot.png#invert)', want: '![New caption|300x225](img/Shot.png#invert)' },
+    { what: 'a Markdown link from ./ with #invert', link: '![Caption|200](./img/Shot.png#invert)', want: '![New caption|300x225](./img/Shot.png#invert)' },
+    { what: 'a wikilink with #invert in a table', before: '| ', after: ' | ![[Other.png#invert\\|200]] |', link: '![[Shot.png#invert\\|Caption\\|200]]', want: '![[Shot.png#invert\\|New caption\\|300x225]]' },
+  ])('14.18.11 $what', ({ before = 'x ', after = ' ![[Other.png#invert|200]]', link, want }) => {
+    it('is found, whole, and a new caption and size keep its #…', async () => {
+      const { ctx, editor } = menuFor('img/Shot.png', `Top\n${before}${link}${after}`);
+
+      const matches = await (ctx as any).findImageMatches(editor, 'img/Shot.png', false);
+      expect(matches.map((found: any) => [found.fullMatch, found.index])).toEqual([[link, before.length]]);
+
+      await confirm(ctx, 'New caption', '300', '225');
+
+      expect(editor.text()).toBe(`Top\n${before}${want}${after}`);
+      (ctx as any).onunload?.();
+    });
+  });
+
+  it('14.18.12 a web image\'s link is found by its whole address, its #… too', async () => {
+    const { ctx, editor } = menuFor('img/Shot.png', '![One](https://example.com/a.png#one) ![Two](https://example.com/a.png#two)');
+
+    const matches = await (ctx as any).findImageMatches(editor, null, true, 'https://example.com/a.png#two');
+
+    expect(matches.map((found: any) => found.fullMatch)).toEqual(['![Two](https://example.com/a.png#two)']);
+    (ctx as any).onunload?.();
   });
 
   it('14.18.9 in Reading view the change goes to the note\'s file, which Reading view shows, not to its editor', async () => {

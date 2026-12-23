@@ -567,22 +567,28 @@ export class MenuItem {
   icon = '';
   warning = false;
   checked: boolean | null = null;
+  submenu: Menu | null = null;
   private click: (() => void) | null = null;
   setTitle(title: string) { this.title = title; return this; }
   setIcon(iconName: string) { this.icon = iconName; return this; }
   setWarning(isWarning: boolean) { this.warning = isWarning; return this; }
   setChecked(checked: boolean | null) { this.checked = checked; return this; }
   onClick(cb: () => void) { this.click = cb; return this; }
+  setSubmenu() { this.submenu ??= new Menu(); return this.submenu; }
   trigger() { this.click?.(); }
 }
 
 export class Menu extends Component {
   /** The menu that showAtPosition last showed, for tests to pick its items. */
   static lastShown: Menu | null = null;
+  /** Obsidian's "Native menus" setting: each new menu, a submenu too, starts with it. */
+  static useNativeMenu = false;
+  useNativeMenu = Menu.useNativeMenu;
   items: MenuItem[] = [];
   private hideCallbacks: Array<() => void> = [];
   addItem(cb: (item: MenuItem) => void) { const i = new MenuItem(); cb(i); this.items.push(i); return this; }
   addSeparator() { return this; }
+  setUseNativeMenu(useNativeMenu: boolean) { this.useNativeMenu = useNativeMenu; return this; }
   showAtMouseEvent(_evt: MouseEvent) {
     // In integration-lite tests, simulate user clicking actionable items
     // Trigger each item's click handler once to exercise flows

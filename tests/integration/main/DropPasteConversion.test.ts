@@ -107,7 +107,7 @@ describe('Saving a dropped or pasted image without conversion', () => {
 
     expect(imageProcessor.processImage).not.toHaveBeenCalled();
     expect(saved(app)).toEqual([{ path: 'Images/Note-image.png', bytes: pngBytes }]);
-    expect(linkFormatter.formatLink).toHaveBeenCalledWith('Images/Note-image.png', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    expect(linkFormatter.formatLink).toHaveBeenCalledWith('Images/Note-image.png', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
     expect((plugin as any).showSizeComparisonNotification).not.toHaveBeenCalled();
     expect(noticeMessages()).toEqual([]);
   });
@@ -173,5 +173,57 @@ describe('Saving a dropped or pasted image without conversion', () => {
     await paste(plugin, [png()], true);
 
     expect(conversionOff).toEqual([false, true]);
+  });
+
+  describe('the caption typed in the window goes in the image\'s link (#516)', () => {
+    // The window for each image, applied with the caption `About <the image's name>`
+    function applyWithCaption() {
+      vi.spyOn(PresetSelectionModal.prototype, 'open').mockImplementation(function (this: any) {
+        this.onApply(this.selectedConversionPreset, this.selectedFilenamePreset, this.selectedFolderPreset, this.selectedLinkFormatPreset, this.selectedResizePreset, `About ${this.image.name}`);
+      });
+    }
+    /** The path and caption each link was made with, by path. */
+    const captions = (linkFormatter: any) => linkFormatter.formatLink.mock.calls
+      .map(([path, , , , , caption]: any[]) => [path, caption])
+      .sort(([a]: string[], [b]: string[]) => a.localeCompare(b));
+
+    it.each([['converted', false], ['saved as they are', true]])('Given several images, %s, When they are dropped or pasted, Then each link gets its own image\'s caption', async (_how, skipConversion) => {
+      const extension = skipConversion ? 'png' : 'webp';
+      for (const add of [drop, paste]) {
+        const { plugin, linkFormatter } = await makePlugin();
+        (plugin as any).settings.modalBehavior = 'always';
+        applyWithCaption();
+
+        await add(plugin, [png('a.png'), png('b.png')], skipConversion);
+
+        expect(captions(linkFormatter)).toEqual([
+          [`Images/Note-a.${extension}`, 'About a.png'],
+          [`Images/Note-b.${extension}`, 'About b.png'],
+        ]);
+      }
+    });
+
+    it('Given the image is already in the vault and is reused, When it is dropped or pasted, Then the new link gets the caption', async () => {
+      for (const add of [drop, paste]) {
+        const { app, plugin, linkFormatter } = await makePlugin();
+        const { settings } = plugin as any;
+        settings.modalBehavior = 'always';
+        settings.filenamePresets.find((preset: any) => preset.name === 'Shot').conflictResolution = 'reuse';
+        applyWithCaption();
+        await add(plugin, [png('a.png')]);
+        await add(plugin, [png('a.png')]);
+
+        expect(saved(app)).toHaveLength(1);
+        expect(captions(linkFormatter)).toEqual([['Images/Note-a.webp', 'About a.png'], ['Images/Note-a.webp', 'About a.png']]);
+      }
+    });
+
+    it('Given "Show window" is off, When an image is pasted, Then its link gets no caption', async () => {
+      const { plugin, linkFormatter } = await makePlugin();
+
+      await paste(plugin, [png('a.png')]);
+
+      expect(captions(linkFormatter)).toEqual([['Images/Note-a.webp', '']]);
+    });
   });
 });

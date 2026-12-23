@@ -103,7 +103,7 @@ describe('An image saved to a folder Obsidian hides (#305)', () => {
 
       await save[how](plugin);
 
-      expect(linkFormatter.formatLink).toHaveBeenCalledWith('.image/photo.webp', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+      expect(linkFormatter.formatLink).toHaveBeenCalledWith('.image/photo.webp', expect.anything(), expect.anything(), expect.anything(), expect.anything(), '');
       expect(notices()).toEqual([]);
     });
 

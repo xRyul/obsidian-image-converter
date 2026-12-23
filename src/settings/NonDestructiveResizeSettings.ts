@@ -1,3 +1,5 @@
+import { LinkSize } from "../utils/linkSize";
+
 export type ResizeDimension =
     | "width"
     | "height"
@@ -27,6 +29,8 @@ export interface NonDestructiveResizePreset {
     respectEditorMaxWidth: boolean;
     maintainAspectRatio: boolean; // New: Toggle aspect ratio preservation
     resizeUnits: ResizeUnits; // New: Pixels or percentage
+    /** What the link gets: the width alone, or both. DEFAULT_LINK_SIZE when unset, as in presets saved before the choice. */
+    linkSize?: LinkSize;
 }
 
 export class NonDestructiveResizeSettings {

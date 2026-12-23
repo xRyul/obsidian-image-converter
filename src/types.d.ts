@@ -46,9 +46,9 @@ declare module 'obsidian' {
     interface MenuItem {
         /**
          * Creates a submenu for this menu item.
-         * @returns The submenu's MenuItem instance.
+         * @returns The submenu.
          */
-        setSubmenu(): MenuItem;
+        setSubmenu(): Menu;
 
         /**
          * Adds a new item to the submenu.

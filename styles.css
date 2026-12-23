@@ -3759,6 +3759,34 @@ button.image-converter-encoder-detected:hover,
 	overflow: hidden;
 }
 
+/* The caption's group, as wide as the folder's and the filename's together */
+.image-converter-caption-input-group {
+	min-width: 0;
+	max-width: none;
+}
+
+/* The image the window is for: a small picture of it and its name */
+.image-converter-modal-image {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.image-converter-modal-image-picture {
+	flex: 0 0 auto;
+	max-width: 96px;
+	max-height: 64px;
+	border-radius: var(--radius-s);
+}
+
+.image-converter-modal-image-name {
+	min-width: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	overflow-wrap: anywhere;
+}
+
 /* Row 1: Label and Dropdown on same line */
 .image-converter-label-dropdown-row {
 	display: flex;

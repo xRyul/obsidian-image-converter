@@ -1,6 +1,6 @@
 {
 	"name": "image-converter",
-	"version": "1.5.23",
+	"version": "1.5.25",
 	"description": "Convert, compress, resize, annotate, markup, draw, crop, rotate, flip, align images directly in Obsidian. Drag-resize, rename with variables, batch process. WEBP, JPG, PNG, HEIC, TIF.",
 	"main": "main.js",
 	"scripts": {
@@ -23,7 +23,8 @@
 		"test:drop-paste": "node scripts/p95/drop-paste/run.mjs",
 		"test:annotate": "node scripts/p95/annotate/run.mjs",
 		"test:crop": "node scripts/p95/crop/run.mjs",
-		"test:batch-windows": "node scripts/p95/batch-windows/run.mjs"
+		"test:batch-windows": "node scripts/p95/batch-windows/run.mjs",
+		"test:remote": "node scripts/p95/remote.mjs"
 	},
 	"keywords": [],
 	"author": "",
