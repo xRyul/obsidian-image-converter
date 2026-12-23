@@ -1695,7 +1695,8 @@ export class ContextMenu extends Component {
 			for (const match of wikiMatches) {
 				const fullMatch = match[0].trim();
 
-				const filename = this.extractFilenameFromLink(fullMatch);
+				// A #… after the name, such as #invert, is no part of it
+				const filename = this.extractFilenameFromLink(fullMatch)?.split("#")[0];
 				if (filename && !isExternal) {
 					const resolvedPath = resolveRelativePath(
 						filename,
@@ -1721,8 +1722,9 @@ export class ContextMenu extends Component {
 				const { fullMatch, path: linkPath, index } = markdownLink;
 
 				if (!isExternal && linkPath) {
+					const [filePath] = linkPath.split("#");
 					const resolvedPath = resolveRelativePath(
-						linkPath,
+						filePath,
 						activeFile.path
 					);
 
@@ -1737,9 +1739,9 @@ export class ContextMenu extends Component {
 						}
 
 						// Additional check for paths starting with ./
-						if (linkPath.startsWith("./")) {
+						if (filePath.startsWith("./")) {
 							const normalizedLinkPathWithoutDotSlash =
-								this.normalizeImagePath(linkPath.substring(2));
+								this.normalizeImagePath(filePath.substring(2));
 							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
 								addMatch(i, line, fullMatch, index);
 							}

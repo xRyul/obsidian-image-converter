@@ -1281,6 +1281,37 @@ describe('14.18 The caption and size fields change only the right-clicked image\
     });
   });
 
+  // What follows "#" in a link, such as the #invert Obsidian inverts an image for in dark themes, was read
+  // as part of the file's name, so the menu found no link to the image
+  describe.each([
+    { what: 'a wikilink with #invert', link: '![[img/Shot.png#invert|Caption|200]]', want: '![[img/Shot.png#invert|New caption|300x225]]' },
+    { what: 'a wikilink to the name alone with another #…', link: '![[Shot.png#part|Caption|200]]', want: '![[Shot.png#part|New caption|300x225]]' },
+    { what: 'a Markdown link with #invert', link: '![Caption|200](img/Shot.png#invert)', want: '![New caption|300x225](img/Shot.png#invert)' },
+    { what: 'a Markdown link from ./ with #invert', link: '![Caption|200](./img/Shot.png#invert)', want: '![New caption|300x225](./img/Shot.png#invert)' },
+    { what: 'a wikilink with #invert in a table', before: '| ', after: ' | ![[Other.png#invert\\|200]] |', link: '![[Shot.png#invert\\|Caption\\|200]]', want: '![[Shot.png#invert\\|New caption\\|300x225]]' },
+  ])('14.18.11 $what', ({ before = 'x ', after = ' ![[Other.png#invert|200]]', link, want }) => {
+    it('is found, whole, and a new caption and size keep its #…', async () => {
+      const { ctx, editor } = menuFor('img/Shot.png', `Top\n${before}${link}${after}`);
+
+      const matches = await (ctx as any).findImageMatches(editor, 'img/Shot.png', false);
+      expect(matches.map((found: any) => [found.fullMatch, found.index])).toEqual([[link, before.length]]);
+
+      await confirm(ctx, 'New caption', '300', '225');
+
+      expect(editor.text()).toBe(`Top\n${before}${want}${after}`);
+      (ctx as any).onunload?.();
+    });
+  });
+
+  it('14.18.12 a web image\'s link is found by its whole address, its #… too', async () => {
+    const { ctx, editor } = menuFor('img/Shot.png', '![One](https://example.com/a.png#one) ![Two](https://example.com/a.png#two)');
+
+    const matches = await (ctx as any).findImageMatches(editor, null, true, 'https://example.com/a.png#two');
+
+    expect(matches.map((found: any) => found.fullMatch)).toEqual(['![Two](https://example.com/a.png#two)']);
+    (ctx as any).onunload?.();
+  });
+
   it('14.18.9 in Reading view the change goes to the note\'s file, which Reading view shows, not to its editor', async () => {
     const text = 'Top\r\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]\r\n';
     const { ctx, editor } = menuFor('b.webp', 'Top\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]\n', 'preview');

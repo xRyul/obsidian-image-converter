@@ -928,6 +928,59 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     });
   });
 
+  // What follows "#" in a link, such as the #invert Obsidian inverts an image for in dark themes, was read
+  // as part of the file's name, so a resize found no link to the image. A web image's address keeps its own
+  it.each([
+    { what: 'a wikilink with #invert', src: 'app://vault/img/Shot.png?1700000000000', link: '![[img/Shot.png#invert]]', want: '![[img/Shot.png#invert|200x150]]' },
+    { what: 'a wikilink with #invert, a caption and a size', src: 'app://vault/img/Shot.png?1700000000000', link: '![[Shot.png#invert|A caption|400]]', want: '![[Shot.png#invert|A caption|200x150]]' },
+    { what: 'a wikilink with #invert in a table', src: 'app://vault/img/Shot.png?1700000000000', before: '| ', after: ' | cell |', link: '![[Shot.png#invert\\|400]]', want: '![[Shot.png#invert\\|200x150]]' },
+    { what: 'a Markdown link with #invert', src: 'app://vault/img/Shot%202.png?1700000000000', link: '![A caption|400](img/Shot%202.png#invert)', want: '![A caption|200x150](img/Shot%202.png#invert)' },
+    { what: 'a web image whose address has a #…', src: 'https://example.com/Shot.png#one', after: ' ![|300](https://example.com/Shot.png#two)', link: '![|400](https://example.com/Shot.png#one)', want: '![|200x150](https://example.com/Shot.png#one)' },
+    { what: 'an image outside the vault whose address has a #…', src: 'file:///C:/img/Shot.png#one', link: '![|400](file:///C:/img/Shot.png#one)', want: '![|200x150](file:///C:/img/Shot.png#one)' },
+  ])('13.29o Resize saves the size in $what and keeps its #…', async ({ src, before = 'before ', after = ' after ![[Other.png#invert|300]]', link, want }) => {
+    const line = `${before}${link}${after}`;
+    const transaction = vi.fn();
+    const editor = {
+      getValue: () => line,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => line,
+      lastLine: () => 0,
+      transaction,
+      setCursor: vi.fn()
+    };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', src);
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).toHaveBeenCalledWith({
+      changes: [{
+        from: { line: 0, ch: line.indexOf(link) },
+        to: { line: 0, ch: line.indexOf(link) + link.length },
+        text: want
+      }]
+    });
+  });
+
+  it('13.29p A click on an image puts the cursor at its link with #invert', () => {
+    const lines = ['Top', 'before ![[img/Shot.png#invert|400]] after'];
+    const editor = {
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: (line: number) => lines[line],
+      lastLine: () => lines.length - 1,
+    };
+    const { resizer } = makeResizer({ viewMode: 'source' });
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', 'app://vault/img/Shot.png?1700000000000');
+
+    const position = (resizer as any).getCursorPositionForImageClickInEditor(img, new MouseEvent('click'), editor);
+
+    expect(position).toEqual({ line: 1, ch: lines[1].indexOf(' after') });
+  });
+
   // An HTML <img> tag was drawn at its new size and the note kept the old one, so the size was gone once
   // the note was opened again (#402). The size drawn goes into the tag, and a height only when the tag
   // gives one or the image is drawn in another shape than its file's (400×300 here).

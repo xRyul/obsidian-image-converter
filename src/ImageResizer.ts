@@ -1971,10 +1971,8 @@ export class ImageResizer extends Component {
                 if (updatedTag !== tag.fullMatch) addChange(line, tag.index, tag.index + tag.fullMatch.length, updatedTag);
             }
 
-            const matches = this.findAllMatches(lineContent, lineContext.isTableRow).filter(match => {
-                const matchFilename = this.isBase64Image(match.path) ? match.path : this.getFilenameFromPath(match.path);
-                return matchFilename === normalizedTargetName;
-            });
+            const matches = this.findAllMatches(lineContent, lineContext.isTableRow)
+                .filter(match => this.getFilenameFromLink(match.path) === normalizedTargetName);
 
             matches.forEach(match => {
                 let widthParam = "";
@@ -2189,10 +2187,7 @@ export class ImageResizer extends Component {
 
         this.forEachLineOutsideFrontmatter(editor, (lineContent, line) => {
             for (const match of this.findAllMatches(lineContent)) {
-                const matchFilename = this.isBase64Image(match.path)
-                    ? match.path
-                    : this.getFilenameFromPath(match.path);
-                if (matchFilename !== normalizedTargetName) continue;
+                if (this.getFilenameFromLink(match.path) !== normalizedTargetName) continue;
 
                 const candidate = {
                     line,
@@ -2262,6 +2257,15 @@ export class ImageResizer extends Component {
     private getFilenameFromPath(path: string): string {
         const normalized = this.normalizePath(path);
         return normalized.split("/").pop() || normalized;
+    }
+
+    /**
+     * The image name a link gives, without the #… after a vault image's, such as #invert. An address keeps
+     * its own, which the image's src has too.
+     */
+    private getFilenameFromLink(linkPath: string): string {
+        if (this.isBase64Image(linkPath)) return linkPath;
+        return this.getFilenameFromPath(linkPath.includes("://") ? linkPath : linkPath.split("#")[0]);
     }
 
     /**
