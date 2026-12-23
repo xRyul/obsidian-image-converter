@@ -19,8 +19,9 @@
 //   cut and delete Cut and "Delete image and link" take the image's link out of the note as saved, in
 //                  Live Preview and Reading view, and leave the rest of it: also for an image linked
 //                  alone on two lines, and twice on one line, and for Markdown links whose path has
-//                  brackets (#377) or is in <…> (#447). Delete moves the image to the trash. A web
-//                  image's links go too, and another web image's link stays
+//                  brackets (#377) or is in <…> (#447), and links with #invert. Delete moves the image to
+//                  the trash. A web image's links go too, and another web image's link stays, also one
+//                  whose address differs only in its #…
 //   convert        "Convert/compress..." then Process leaves the image's links as written, in Live
 //                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
 //                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
@@ -869,6 +870,24 @@
 			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
 			trashed: true,
 		},
+		// What follows "#" in a link, such as the #invert Obsidian inverts an image for in dark themes, was
+		// read as part of the file's name: the menu found no link to the image
+		{
+			key: "cut-wiki-invert",
+			item: "Cut",
+			what: "Cut a wikilink with #invert",
+			lines: (img) => [`Before ![[${img}#invert|300]] after`, "", `![[${KEEP}|200]]`],
+			want: ["Before after", "", `![[${KEEP}|200]]`],
+			clipboard: (img) => `![[${img}#invert|300]]`,
+		},
+		{
+			key: "delete-markdown-invert",
+			item: "Delete image and link",
+			what: "Delete a Markdown link with #invert, with another image's below",
+			lines: (img) => ["Above", `![|300](${img}#invert)`, "Below", "", `![|200](${KEEP}#invert)`],
+			want: ["Above", "Below", "", `![|200](${KEEP}#invert)`],
+			trashed: true,
+		},
 	];
 	// Cut and Delete of a web image took every web image's link in the note, whatever its address, after
 	// asking whether to take them all: one of two web images could not be deleted. web: name is a web
@@ -896,6 +915,16 @@
 				want: ["Above", "Below", "", link(WEB_DOG, 200)],
 			},
 			{
+				key: "cut-web-hash",
+				item: "Cut",
+				what: "Cut a web image whose address has a #…, with the same address with another #… below",
+				web: true,
+				name: () => `${WEB_CAT}#one`,
+				lines: () => [`Before ${link(`${WEB_CAT}#one`, 300)} after`, "", link(`${WEB_CAT}#two`, 200)],
+				want: ["Before after", "", link(`${WEB_CAT}#two`, 200)],
+				clipboard: () => link(`${WEB_CAT}#one`, 300),
+			},
+			{
 				key: "delete-web-twice",
 				item: "Delete image and link",
 				what: "Delete a web image linked twice, with another web image between, and confirm deleting both",
@@ -909,7 +938,8 @@
 		];
 	};
 	const MODE_NAME = { lp: "Live Preview", reading: "Reading view" };
-	const fileOfImg = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src") || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
+	// A vault image's embed holds its link, with the link's #…, such as #invert
+	const fileOfImg = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src")?.split("#")[0] || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
 	const imagesOf = (lf, mode, name) => {
 		const root = lf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-preview-view" : ".markdown-source-view");
 		return [...(root?.querySelectorAll("img") || [])].filter((img) => img.isConnected && !img.classList.contains("cm-widgetBuffer") && fileOfImg(img) === name);

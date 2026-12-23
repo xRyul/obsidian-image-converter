@@ -14,7 +14,8 @@
 //   menu           the right-click menu's size field, Cut and "Delete image and link" change the note
 //                  without moving it to the text cursor
 //   paths          a scroll-wheel resize, a drag and the menu's size field save the new size in Markdown
-//                  links whose path has brackets (#377) or is written in <…> (#447)
+//                  links whose path has brackets (#377) or is written in <…> (#447), and in links with a
+//                  #… after the image's name, such as #invert, which stays
 //   highlight      a highlight's colour dot (Obsidian 1.14, ==🔴text==) gets no resize handles, stays
 //                  still under the pointer, a click on it opens the colour menu, and a right-click
 //                  Obsidian's menu, not the plugin's image menu (#446)
@@ -882,6 +883,12 @@
 		{ key: "title", what: "Markdown link with a title, a name with brackets", file: "Titled (4).png", link: `![|400](${IMG}/Titled%20(4).png "A title")`, sized: (s) => `![|${s}](${IMG}/Titled%20(4).png "A title")` },
 		{ key: "caption", what: "Markdown link with a caption, a name with brackets", file: "Caption (5).png", link: `![A caption|400](${IMG}/Caption%20(5).png)`, sized: (s) => `![A caption|${s}](${IMG}/Caption%20(5).png)` },
 		{ key: "wiki-paren", what: "wikilink to a name with brackets (worked before)", file: "Wiki (6).png", link: `![[${IMG}/Wiki (6).png|400]]`, sized: (s) => `![[${IMG}/Wiki (6).png|${s}]]` },
+		// What follows "#" is not part of the file's name: Obsidian inverts an image whose link ends in #invert
+		// in dark themes. The plugin read it as part of the name, so it found no link to the image
+		{ key: "hash-wiki", what: "wikilink with #invert, no size", file: "Hash 7.png", link: `![[${IMG}/Hash 7.png#invert]]`, sized: (s) => `![[${IMG}/Hash 7.png#invert|${s}]]` },
+		{ key: "hash-wiki-caption", what: "wikilink with #invert, a caption and a size", file: "Hash 8.png", link: `![[${IMG}/Hash 8.png#invert|A caption|400]]`, sized: (s) => `![[${IMG}/Hash 8.png#invert|A caption|${s}]]` },
+		{ key: "hash-markdown", what: "Markdown link with #invert, no size", file: "Hash 9.png", link: `![](${IMG}/Hash%209.png#invert)`, sized: (s) => `![|${s}](${IMG}/Hash%209.png#invert)` },
+		{ key: "hash-other", what: "wikilink with another #…, with a size", file: "Hash 10.png", link: `![[${IMG}/Hash 10.png#part|400]]`, sized: (s) => `![[${IMG}/Hash 10.png#part|${s}]]` },
 	];
 	const pathsText = () => ["Top.", "", ...PATH_CASES.flatMap((c) => [`${c.key}: ${c.link}`, ""]), "After.", ""].join("\n");
 	const pathLabel = (c) => `${c.key}: `;

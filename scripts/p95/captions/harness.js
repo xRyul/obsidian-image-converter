@@ -9,8 +9,9 @@
 //             right-clicked and no other: not another image on its line (#284), whichever link style
 //             either uses, not an image whose file name ends the clicked one's name. The same image twice
 //             on one line is asked about, then both links change. A web image's link changes, and not
-//             the web image's beside it. Live Preview and Reading view, and the size field with captions
-//             turned off. The captions drawn afterwards are the ones in the links
+//             the web image's beside it. A link with #invert changes and keeps it, in a table too. Live
+//             Preview and Reading view, and the size field with captions turned off. The captions drawn
+//             afterwards are the ones in the links
 //   keys      Enter in the caption or a size field applies them (#346). The arrow keys move the cursor
 //             and step a number, and leave the menu's highlight where it was: the up arrow then Enter
 //             once ran "Delete image and link". Escape closes the menu and changes nothing
@@ -277,7 +278,8 @@
 	const fileOf = (img) => {
 		const src = img.getAttribute("src") || "";
 		if (src.startsWith("data:")) return dataNames.get(src) || "";
-		return decodedPath((vaultEmbedOf(img)?.getAttribute("src") || src).split("?")[0]).split("/").pop();
+		// a vault image's embed holds its link, with the link's #…, such as #invert
+		return decodedPath((vaultEmbedOf(img)?.getAttribute("src")?.split("#")[0] || src).split("?")[0]).split("/").pop();
 	};
 	// Obsidian may draw a Markdown link's image without an embed around it
 	const holder = (img) => img.closest(".image-embed") || vaultEmbedOf(img) || img;
@@ -518,6 +520,53 @@
 			caption: "Starter",
 			want: ["![[antipasta.png|Starter|200]]", "", "![[pasta.png|Pasta|200]]"],
 			shown: ["antipasta.png: Starter", "pasta.png: Pasta"],
+		},
+		// What follows "#" in a link, such as the #invert Obsidian inverts an image for in dark themes, was read
+		// as part of the file's name: the fields were empty, and a change found no link to the image
+		...["lp", "reading"].map((mode) => ({
+			key: "invert-wiki",
+			mode,
+			what: "a wiki link with #invert: change its caption",
+			files: ["cap-invert-wiki.png"],
+			lines: ["![[cap-invert-wiki.png#invert|Old caption|200]]"],
+			click: { file: "cap-invert-wiki.png" },
+			captionBefore: "Old caption",
+			caption: "New caption",
+			want: ["![[cap-invert-wiki.png#invert|New caption|200]]"],
+			shown: ["cap-invert-wiki.png: New caption"],
+		})),
+		{
+			key: "invert-markdown",
+			what: "a Markdown link with #invert: change its size",
+			files: ["cap-invert-md.png"],
+			lines: ["![Kept caption|200](cap-invert-md.png#invert)"],
+			click: { file: "cap-invert-md.png" },
+			captionBefore: "Kept caption",
+			size: ["300", "225"],
+			want: ["![Kept caption|300x225](cap-invert-md.png#invert)"],
+			shown: ["cap-invert-md.png: Kept caption"],
+		},
+		{
+			key: "invert-table",
+			what: "a wiki link with #invert in a table: change its caption",
+			files: ["cap-invert-table.png"],
+			lines: ["| Image | Text |", "| --- | --- |", "| ![[cap-invert-table.png#invert\\|Old caption\\|200]] | Cell |"],
+			click: { file: "cap-invert-table.png" },
+			captionBefore: "Old caption",
+			caption: "New caption",
+			want: ["| Image | Text |", "| --- | --- |", "| ![[cap-invert-table.png#invert\\|New caption\\|200]] | Cell |"],
+		},
+		{
+			key: "invert-and-plain",
+			what: "the same image with #invert and without it: change its caption, confirm updating both",
+			files: ["cap-invert-twice.png"],
+			lines: ["![[cap-invert-twice.png|One|200]] ![[cap-invert-twice.png#invert|Two|150]]"],
+			click: { file: "cap-invert-twice.png" },
+			captionBefore: "One",
+			caption: "Both",
+			asks: 2,
+			want: ["![[cap-invert-twice.png|Both|200]] ![[cap-invert-twice.png#invert|Both|200]]"],
+			shown: ["cap-invert-twice.png: Both", "cap-invert-twice.png: Both"],
 		},
 		{
 			key: "web-image",
@@ -885,6 +934,16 @@
 			newPath: "ren-md-new.png",
 			lines: ["Before ![Old caption|200x150](ren-md.png) after"],
 			want: ["Before ![New caption|200x150](ren-md-new.png) after"],
+		},
+		{
+			key: "rename-invert",
+			what: "a new name and a new caption, for a link with #invert",
+			image: "ren-invert",
+			name: "ren-invert-new",
+			caption: "New caption",
+			newPath: "ren-invert-new.png",
+			lines: ["![[ren-invert.png#invert|Old caption|200x150]]"],
+			want: ["![[ren-invert-new.png#invert|New caption|200x150]]"],
 		},
 		{
 			key: "rename-size-enter",
