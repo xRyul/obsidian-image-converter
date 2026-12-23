@@ -9,7 +9,8 @@
 //             right-clicked and no other: not another image on its line (#284), whichever link style
 //             either uses, not an image whose file name ends the clicked one's name. The same image twice
 //             on one line is asked about, then both links change. A web image's link changes, and not
-//             the web image's beside it. A link with #invert changes and keeps it, in a table too. Live
+//             the web image's beside it. A link with #invert changes and keeps it, in a table too; one
+//             with no caption shows none, nor does one whose type is in "Skip caption extensions". Live
 //             Preview and Reading view, and the size field with captions turned off. The captions drawn
 //             afterwards are the ones in the links
 //   keys      Enter in the caption or a size field applies them (#346). The arrow keys move the cursor
@@ -535,6 +536,46 @@
 			want: ["![[cap-invert-wiki.png#invert|New caption|200]]"],
 			shown: ["cap-invert-wiki.png: New caption"],
 		})),
+		// Obsidian gives a link with #invert and no caption the alt "image.png > invert", which was drawn as its
+		// caption, and the image's type was read as "png#invert", which "Skip caption extensions" does not list
+		...["lp", "reading"].map((mode) => ({
+			key: "invert-no-caption",
+			mode,
+			what: "a wiki link with #invert and no caption beside another image: change the other's caption",
+			files: ["cap-invert-none.png", "cap-invert-other.png"],
+			lines: ["![[cap-invert-none.png#invert]] ![[cap-invert-other.png|Other|200]]"],
+			click: { file: "cap-invert-other.png" },
+			captionBefore: "Other",
+			caption: "New other",
+			want: ["![[cap-invert-none.png#invert]] ![[cap-invert-other.png|New other|200]]"],
+			shown: ["cap-invert-none.png: ", "cap-invert-other.png: New other"],
+		})),
+		// Obsidian leaves the empty parts between #s out of the alt: "image.png" for image.png#, and
+		// "image.png > invert" for image.png##invert
+		...["lp", "reading"].map((mode) => ({
+			key: "invert-empty-parts",
+			mode,
+			what: "wiki links ending in # and in ##invert, with no caption, beside another image: change the other's caption",
+			files: ["cap-hash-end.png", "cap-hash-double.png", "cap-hash-other.png"],
+			lines: ["![[cap-hash-end.png#]] ![[cap-hash-double.png##invert]] ![[cap-hash-other.png|Other|200]]"],
+			click: { file: "cap-hash-other.png" },
+			captionBefore: "Other",
+			caption: "New other",
+			want: ["![[cap-hash-end.png#]] ![[cap-hash-double.png##invert]] ![[cap-hash-other.png|New other|200]]"],
+			shown: ["cap-hash-end.png: ", "cap-hash-double.png: ", "cap-hash-other.png: New other"],
+		})),
+		{
+			key: "invert-skipped",
+			what: "a wiki link with #invert whose type is in Skip caption extensions: change its size",
+			settings: { skipCaptionExtensions: "icns, png" },
+			files: ["cap-invert-skipped.png"],
+			lines: ["![[cap-invert-skipped.png#invert|Hidden caption|200]]"],
+			click: { file: "cap-invert-skipped.png" },
+			captionBefore: "Hidden caption",
+			size: ["300", "225"],
+			want: ["![[cap-invert-skipped.png#invert|Hidden caption|300x225]]"],
+			shown: ["cap-invert-skipped.png: "],
+		},
 		{
 			key: "invert-markdown",
 			what: "a Markdown link with #invert: change its size",
