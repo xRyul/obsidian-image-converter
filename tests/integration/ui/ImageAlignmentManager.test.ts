@@ -1765,10 +1765,11 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
     });
   });
 
-  describe('imageAlignmentDefaultWrap modes (off / new / force)', () => {
+  describe('imageAlignmentDefaultWrap and toggleWrapForNote', () => {
     const note = 'notes/wrap-modes.md';
     const newImgSrc = 'app://local/vault/assets/new-img.png';
     const existingImgSrc = 'app://local/vault/assets/existing-img.png';
+    const secondImgSrc = 'app://local/vault/assets/second-img.png';
     const noneImgSrc = 'app://local/vault/assets/none-img.png';
 
     function makeImg(src: string): HTMLImageElement {
@@ -1779,9 +1780,9 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       return viewEl.querySelector('img')!;
     }
 
-    it('off: applies no wrap to new images and preserves existing wrap: false', async () => {
+    it('false (default): applies no wrap to new images and preserves existing wrap: false', async () => {
       plugin.settings.imageAlignmentDefaultAlignment = 'left';
-      plugin.settings.imageAlignmentDefaultWrap = 'off';
+      plugin.settings.imageAlignmentDefaultWrap = false;
 
       const newImg = makeImg(newImgSrc);
       await manager.alignImage(newImg, note);
@@ -1796,9 +1797,9 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       expect(existingImg.classList.contains('image-wrap')).toBe(false);
     });
 
-    it('new: applies wrap to new images but preserves existing wrap: false', async () => {
+    it('true: applies wrap to new images but preserves existing wrap: false', async () => {
       plugin.settings.imageAlignmentDefaultAlignment = 'left';
-      plugin.settings.imageAlignmentDefaultWrap = 'new';
+      plugin.settings.imageAlignmentDefaultWrap = true;
 
       const newImg = makeImg(newImgSrc);
       await manager.alignImage(newImg, note);
@@ -1813,35 +1814,50 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       expect(existingImg.classList.contains('image-wrap')).toBe(false);
     });
 
-    it('force: applies wrap to new images and forces wrap on existing aligned images, but not position: none', async () => {
-      plugin.settings.imageAlignmentDefaultAlignment = 'left';
-      plugin.settings.imageAlignmentDefaultWrap = 'force';
-
-      const newImg = makeImg(newImgSrc);
-      await manager.alignImage(newImg, note);
-      expect(newImg.classList.contains('image-wrap')).toBe(true);
-      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
-
-      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
-      const existingImg = makeImg(existingImgSrc);
-      manager.alignImage(existingImg, note);
-      expect(existingImg.classList.contains('image-wrap')).toBe(true);
-      expect(existingImg.classList.contains('image-no-wrap')).toBe(false);
+    it('toggleWrapForNote returns count 0 when no aligned images exist in cache', async () => {
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
 
       await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
-      const noneImg = makeImg(noneImgSrc);
-      manager.alignImage(noneImg, note);
-      expect(noneImg.classList.contains('image-wrap')).toBe(false);
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
     });
 
-    it('supports legacy boolean true as new', async () => {
+    it('toggleWrapForNote wraps all aligned images when any are unwrapped, unwraps when all are wrapped, and leaves individual edits intact', async () => {
       plugin.settings.imageAlignmentDefaultAlignment = 'left';
-      (plugin.settings as any).imageAlignmentDefaultWrap = true;
+      plugin.settings.imageAlignmentDefaultWrap = true;
 
-      const newImg = makeImg(newImgSrc);
-      await manager.alignImage(newImg, note);
-      expect(newImg.classList.contains('image-wrap')).toBe(true);
-      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      await manager.saveImageAlignmentToCache(note, secondImgSrc, 'right', '', '', true);
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+
+      const firstImg = makeImg(existingImgSrc);
+      const secondImg = makeImg(secondImgSrc);
+      const noneImg = makeImg(noneImgSrc);
+
+      // Mixed state (one unwrapped, one wrapped) -> wraps all aligned images
+      const wrapResult = await manager.toggleWrapForNote(note);
+      expect(wrapResult).toEqual({ wrapped: true, count: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, noneImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-wrap')).toBe(true);
+      expect(secondImg.classList.contains('image-wrap')).toBe(true);
+      expect(noneImg.classList.contains('image-wrap')).toBe(false);
+
+      // Unwrap a single image manually -> stays unwrapped on re-apply
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      manager.alignImage(firstImg, note);
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(firstImg.classList.contains('image-wrap')).toBe(false);
+
+      // Wrap again so all are wrapped, then toggling unwraps all aligned images
+      await manager.toggleWrapForNote(note);
+      const unwrapResult = await manager.toggleWrapForNote(note);
+      expect(unwrapResult).toEqual({ wrapped: false, count: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(secondImg.classList.contains('image-no-wrap')).toBe(true);
     });
   });
 });

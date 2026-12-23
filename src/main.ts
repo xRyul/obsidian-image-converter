@@ -381,6 +381,28 @@ export default class ImageConverterPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'toggle-wrap-all-images-current-note',
+            name: 'Wrap/Unwrap all images in the note',
+            callback: async () => {
+                if (!this.settings.isImageAlignmentEnabled || !this.ImageAlignmentManager) {
+                    new Notice('Image alignment is disabled');
+                    return;
+                }
+                const activeFile = this.app.workspace.getActiveFile();
+                if (!activeFile) {
+                    new Notice('No active file detected');
+                    return;
+                }
+                const { wrapped, count } = await this.ImageAlignmentManager.toggleWrapForNote(activeFile.path);
+                if (count === 0) {
+                    new Notice('No aligned images found in the current note');
+                } else {
+                    new Notice(`${wrapped ? 'Wrapped' : 'Unwrapped'} text around ${count} image${count === 1 ? '' : 's'} in the note`);
+                }
+            }
+        });
+
+        this.addCommand({
             id: 'open-image-converter-settings',
             // Keeps the plugin name: renaming the command would break users' hotkey bindings.
             name: 'Open Image Converter Settings',
@@ -1503,8 +1525,7 @@ export default class ImageConverterPlugin extends Plugin {
         ) {
             try {
                 const defaultAlign = this.settings.imageAlignmentDefaultAlignment;
-                const wrapMode = this.settings.imageAlignmentDefaultWrap;
-                const defaultWrap = wrapMode === 'new' || wrapMode === 'force' || (wrapMode as unknown) === true;
+                const defaultWrap = Boolean(this.settings.imageAlignmentDefaultWrap);
                 const alignmentAdded = await this.ImageAlignmentManager.ensureDefaultAlignment(
                     activeFile.path,
                     linkPath,

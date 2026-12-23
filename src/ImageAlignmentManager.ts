@@ -516,6 +516,39 @@ export class ImageAlignmentManager {
 	}
 
 	/**
+	 * Toggles text wrapping for all aligned images in a note.
+	 * If any aligned image is unwrapped, wraps all of them; otherwise unwraps all of them.
+	 * Saved entries remain normal cache entries so individual images can be toggled afterwards.
+	 */
+	public async toggleWrapForNote(notePath: string): Promise<{ wrapped: boolean; count: number }> {
+		if (!notePath) return { wrapped: false, count: 0 };
+
+		const result = await this.lock.acquire("cacheOperation", async () => {
+			const noteCache = this.cache[notePath];
+			if (!noteCache) return { wrapped: false, count: 0 };
+
+			const aligned = Object.entries(noteCache).filter(([, entry]) => entry.position !== "none");
+			if (aligned.length === 0) return { wrapped: false, count: 0 };
+
+			const shouldWrap = aligned.some(([, entry]) => !entry.wrap);
+			for (const [imageHash, entry] of aligned) {
+				this.setAlignmentInCacheInternal(notePath, imageHash, {
+					...entry,
+					wrap: shouldWrap,
+				});
+			}
+
+			await this.saveCache();
+			return { wrapped: shouldWrap, count: aligned.length };
+		});
+
+		if (result.count > 0) {
+			await this.applyAlignmentsToNote(notePath);
+		}
+		return result;
+	}
+
+	/**
 	 * The path an image's alignment is saved under: its vault path, the same on every device, or a web
 	 * image's URL. An app:// or file:// src, or a mobile app's address, always gives the same path, so it is
 	 * worked out once: this runs each time an image is drawn.
@@ -727,18 +760,14 @@ export class ImageAlignmentManager {
 		}
 
 		const saved = this.cache[notePath] ? this.getImageAlignment(notePath, src) : null;
-		const wrapMode = (defaultWrap as unknown) === true ? "new" : defaultWrap || "off";
 		if (saved) {
 			// position 'none' is saved when alignment is turned off, and removes the classes
-			const effectiveSaved = wrapMode === "force" && saved.position !== "none" && !saved.wrap
-				? { ...saved, wrap: true }
-				: saved;
-			this.imageAlignment.applyAlignmentToImage(img, effectiveSaved);
+			this.imageAlignment.applyAlignmentToImage(img, saved);
 			return null;
 		}
 
 		if (useDefault) {
-			const wrap = wrapMode === "new" || wrapMode === "force";
+			const wrap = Boolean(defaultWrap);
 			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap });
 			return this.ensureDefaultAlignment(notePath, src, defaultAlign, wrap).catch((error) => {
 				console.error("Failed to save the default alignment:", error);
