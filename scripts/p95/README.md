@@ -18,7 +18,7 @@ npm run test:crop            # the crop dialog: its size, selections, snapping t
 npm run test:batch-windows   # the top of the three batch windows on a desktop, a tablet and a phone, and the images the folder window counts (about half a minute)
 ```
 
-Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
+Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed, what was skipped and why, and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
 
 Each report records the build it tested: the commit checked out, how many files weren't committed, and a short hash of the `main.js` copied into the vault, so two runs of builds with the same version can be told apart. The report prints it as **Plugin tested**. What changed since the previous run starts with what changed around the plugin: Obsidian, Chromium, the window, the zoom, the themes' versions and the build. A check that fails in several themes is listed once, with the number of themes it failed in and what it got in each, the checks failing in most themes first: one failing in every theme is more likely the plugin's, one failing in a single theme more likely the theme's.
 
@@ -70,7 +70,7 @@ npm run test:alignment -- --cases y2,x5 --views lp --themes Default   # two case
 2. Creates a vault called `image-converter-e2e` in Obsidian's temp folder (or uses it, if an earlier run made it), opens it in a new window, copies the build in and turns the plugin on. `--vault-dir` puts the vault somewhere else, and `--fresh` deletes and recreates it.
 3. Installs any missing themes from the community list.
 4. Copies `harness.js` into the vault and runs it with `obsidian eval`. The harness draws its own images, writes its notes under `_pi/alignment/`, and serves web images from a small local server, so nothing depends on files you have.
-5. Prints what failed, the known failures, the speed figures, and what changed since the previous run, then exits non-zero if anything unexpected failed.
+5. Prints what failed, what was skipped and why, the known failures, the speed figures, and what changed since the previous run, then exits non-zero if anything unexpected failed.
 
 `--cases` checks only the cases named, by their keys in `CASES` in `image-alignment/harness.js` (and `d1`, the mouse suite's handle drags), in `layout`, `captions` and `mouse`; with no `--suites` it runs only those three. The note still holds every case, so each case is laid out as in a full run. `--views lp` or `--views reading` checks one view; `persistence`, and turning the plugin off in `windows`, switch views, so they run in both.
 

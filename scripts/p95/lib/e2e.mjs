@@ -363,6 +363,7 @@ export function summarise(report, known = []) {
 	const knownFor = (id) => known.find((k) => k.match.test(id));
 	const rows = new Map();
 	const failed = [];
+	const skipped = [];
 	const knownFailing = new Map();
 	const matched = new Map();
 	for (const c of report.checks) {
@@ -371,8 +372,10 @@ export function summarise(report, known = []) {
 		const row = rows.get(c.suite) || { checks: 0, passed: 0, failed: 0, known: 0, skipped: 0 };
 		row.checks++;
 		if (k) matched.set(k, (matched.get(k) || 0) + 1);
-		if (c.ok === null) row.skipped++;
-		else if (c.ok) row.passed++;
+		if (c.ok === null) {
+			row.skipped++;
+			skipped.push(c);
+		} else if (c.ok) row.passed++;
 		else if (k) {
 			row.known++;
 			const list = knownFailing.get(k) || [];
@@ -385,7 +388,7 @@ export function summarise(report, known = []) {
 		rows.set(c.suite, row);
 	}
 	const fixed = [...matched.keys()].filter((k) => !knownFailing.has(k)).map((k) => ({ k, checks: matched.get(k) }));
-	return { rows, failed, known: knownFailing, fixed };
+	return { rows, failed, skipped, known: knownFailing, fixed };
 }
 
 // The same check in every theme it ran in: its id without the theme
@@ -427,14 +430,21 @@ function printFailure(g, themesRun) {
 	if (byGot.size > shown.length) console.log(`      … and ${byGot.size - shown.length} more results in the report`);
 }
 
-// The table of suites, what failed and the known failures. knownIn: the file that lists them.
+// A line of the table of suites. Passed, failed, skipped and known add up to the checks
+const COLUMNS = ["checks", "passed", "failed", "skipped", "known"];
+const tableLine = (name, cells) => `${name.padEnd(15)}${cells.map((cell) => String(cell).padStart(9)).join("")}`;
+
+// The table of suites, what failed, what was skipped and why, and the known failures. knownIn: the file that
+// lists them.
 export function printChecks(report, known = [], knownIn = "run.mjs") {
 	if (report.build) console.log(`Plugin tested: ${buildLabel(report.build)}`);
 	if (report.fatal) console.log(`\nThe run stopped early:\n${report.fatal}`);
 	const s = summarise(report, known);
 	console.log("");
-	console.log(`${"Suite".padEnd(13)}${"Checks".padStart(8)}${"Passed".padStart(8)}${"Failed".padStart(8)}${"Known".padStart(8)}`);
-	for (const [suite, r] of s.rows) console.log(`${suite.padEnd(13)}${String(r.checks).padStart(8)}${String(r.passed).padStart(8)}${String(r.failed).padStart(8)}${String(r.known).padStart(8)}`);
+	console.log(tableLine("Suite", ["Checks", "Passed", "Failed", "Skipped", "Known"]));
+	const rows = [...s.rows.values()];
+	for (const [suite, r] of s.rows) console.log(tableLine(suite, COLUMNS.map((column) => r[column])));
+	if (rows.length > 1) console.log(tableLine("Total", COLUMNS.map((column) => rows.reduce((sum, r) => sum + r[column], 0))));
 
 	if (s.failed.length) {
 		// how many themes ran each check, failing or not
@@ -450,6 +460,13 @@ export function printChecks(report, known = [], knownIn = "run.mjs") {
 		console.log(`\nFailed (${s.failed.length}${together}):`);
 		for (const g of groups.slice(0, 60)) printFailure(g, themesRun.get(g.key)?.size ?? 0);
 		if (groups.length > 60) console.log(`  … and ${groups.length - 60} more in the report`);
+	}
+	if (s.skipped.length) {
+		// got says why, or what was measured where nothing is wrong or right
+		const groups = groupAcrossThemes(s.skipped);
+		console.log(`\nSkipped, neither passed nor failed (${s.skipped.length}):`);
+		for (const g of groups.slice(0, 30)) console.log(`  ${groupLine(g)}: ${[...new Set(g.checks.map((c) => fmt(c.got)))].join("; ")}`);
+		if (groups.length > 30) console.log(`  … and ${groups.length - 30} more in the report`);
 	}
 	if (s.known.size) {
 		console.log("\nKnown failures, not counted:");
