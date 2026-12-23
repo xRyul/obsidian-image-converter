@@ -1764,4 +1764,84 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       expect(app.vault.cachedRead).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('imageAlignmentDefaultWrap modes (off / new / force)', () => {
+    const note = 'notes/wrap-modes.md';
+    const newImgSrc = 'app://local/vault/assets/new-img.png';
+    const existingImgSrc = 'app://local/vault/assets/existing-img.png';
+    const noneImgSrc = 'app://local/vault/assets/none-img.png';
+
+    function makeImg(src: string): HTMLImageElement {
+      const viewEl = document.createElement('div');
+      viewEl.className = 'workspace-leaf-content';
+      viewEl.innerHTML = `<div class="markdown-source-view"><div class="cm-content"><div class="cm-line"><div class="internal-embed image-embed" src="${src}"><img src="${src}"></div></div></div></div>`;
+      document.body.appendChild(viewEl);
+      return viewEl.querySelector('img')!;
+    }
+
+    it('off: applies no wrap to new images and preserves existing wrap: false', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = 'off';
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(newImg.classList.contains('image-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(false);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('new: applies wrap to new images but preserves existing wrap: false', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = 'new';
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-wrap')).toBe(true);
+      expect(newImg.classList.contains('image-no-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('force: applies wrap to new images and forces wrap on existing aligned images, but not position: none', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = 'force';
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-wrap')).toBe(true);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(false);
+
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+      const noneImg = makeImg(noneImgSrc);
+      manager.alignImage(noneImg, note);
+      expect(noneImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('supports legacy boolean true as new', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      (plugin.settings as any).imageAlignmentDefaultWrap = true;
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-wrap')).toBe(true);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
+    });
+  });
 });
