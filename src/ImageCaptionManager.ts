@@ -79,6 +79,14 @@ function extensionsOf(src: string): string[] {
     return name.includes('.') ? [(name.split('.').pop() ?? '').toLowerCase()] : [];
 }
 
+/**
+ * A vault image's link as Obsidian writes it for the alt of an image whose link gives no caption:
+ * image.png#invert is "image.png > invert", and the empty parts of image.png# and image.png##invert are left
+ * out. In Reading view, a link with a size and no caption has the link itself as its alt, which this makes
+ * the same.
+ */
+const linkAsAlt = (link: string) => link.split('#').filter(Boolean).join(' > ').trim().toLowerCase();
+
 const skippedExtensions = (setting: string) => setting.split(',').map(ext => ext.trim().toLowerCase());
 
 /** The CodeMirror view of a note's editor */
@@ -332,7 +340,7 @@ export class ImageCaptionManager {
 
         const embedSrc = embed.getAttribute('src') || '';
         let altText = img.getAttribute('alt') || '';
-        const extension = embedSrc.split('.').pop()?.split('?')[0]?.toLowerCase() || '';
+        const extension = embedSrc.split('#')[0].split('.').pop()?.split('?')[0]?.toLowerCase() || '';
         const excludedExtensions = skipCaptionExtensions.split(',').map(ext => ext.trim().toLowerCase());
 
         // Fix: Strip trailing backslash from alt text
@@ -348,7 +356,7 @@ export class ImageCaptionManager {
         }
 
         // Handle caption visibility
-        const isFilename = altText.trim().toLowerCase() === embedSrc.trim().toLowerCase();
+        const isFilename = linkAsAlt(altText) === linkAsAlt(embedSrc);
         const shouldHideCaption = excludedExtensions.includes(extension) || isFilename;
 
         // Both ways: an extension taken off the skip list brings its captions back
@@ -568,7 +576,7 @@ export class ImageCaptionManager {
                 } else if (img) {
                     const embedSrc = embed.getAttribute('src') ?? '';
                     let altText = img.getAttribute('alt') ?? '';
-                    const extension = embedSrc.split('.').pop()?.split('?')[0]?.toLowerCase() ?? '';
+                    const extension = embedSrc.split('#')[0].split('.').pop()?.split('?')[0]?.toLowerCase() ?? '';
 
                     // Fix: Strip trailing backslash from alt text in tables
                     const isInTable = embed.closest('table, .table-cell-wrapper, .cm-table-widget') !== null;
@@ -578,7 +586,7 @@ export class ImageCaptionManager {
                         embed.setAttribute('alt', altText);
                     }
 
-                    const isFilename = altText.trim().toLowerCase() === embedSrc.trim().toLowerCase();
+                    const isFilename = linkAsAlt(altText) === linkAsAlt(embedSrc);
                     const shouldHideCaption = excludedExtensions.includes(extension) || isFilename;
 
                     embed.classList.toggle(NO_CAPTION_CLASS, shouldHideCaption);

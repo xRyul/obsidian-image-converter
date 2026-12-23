@@ -211,6 +211,28 @@ describe('ImageCaptionManager (integration)', () => {
     expect(embed.getAttribute('alt')).toBe('Back again');
   });
 
+  // The alts Obsidian gives a link with a #… and no caption. The link's #… is no part of the file's name
+  const HASH_LINKS = [
+    { what: 'the path before " > "', src: 'imgs/pic.png#invert', alt: 'imgs/pic.png > invert', skip: 'icns', hidden: true },
+    { what: 'more than one #', src: 'pic.png#one#two', alt: 'pic.png > one > two', skip: 'icns', hidden: true },
+    { what: 'a # with nothing after it, which Obsidian leaves out', src: 'pic.png#', alt: 'pic.png', skip: 'icns', hidden: true },
+    { what: 'two #s together, one of which Obsidian leaves out', src: 'pic.png##invert', alt: 'pic.png > invert', skip: 'icns', hidden: true },
+    { what: 'the link as written, as Reading view gives one with a size', src: 'pic.png#invert', alt: 'pic.png#invert', skip: 'icns', hidden: true },
+    { what: 'a type in Skip caption extensions', src: 'pic.png#invert', alt: 'A caption', skip: 'icns, png', hidden: true },
+    { what: 'a caption', src: 'pic.png#invert', alt: 'Figure #1 > details', skip: 'icns', hidden: false },
+    { what: 'no #, a name with " > " of its own', src: 'a > b.png', alt: 'a > b.png', skip: 'icns', hidden: true },
+  ];
+
+  it.each(HASH_LINKS)('15.7d Links with a #…: $what, when refreshed, then its caption is hidden: $hidden', ({ src, alt, skip, hidden }) => {
+    plugin.settings.skipCaptionExtensions = skip;
+    const { embed, img } = setupEmbed(alt, src);
+
+    makeManager().refresh();
+
+    expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(hidden);
+    expect(img.getAttribute('alt')).toBe(alt);
+  });
+
   it('15.7c Cleanup: given hidden captions, when the manager is cleaned up, then no embed keeps the class', () => {
     plugin.settings.skipCaptionExtensions = 'jpg';
     const { embed, img } = setupEmbed('Skip me', 'imgs/pic.jpg');
@@ -376,6 +398,16 @@ describe('ImageCaptionManager (integration)', () => {
       expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(true);
       // the image keeps the alt text Obsidian gave it
       expect(img.getAttribute('alt')).toBe('imgs/pic.png');
+      manager.cleanup();
+    });
+
+    it.each(HASH_LINKS)('a link with a #…: $what, its caption is hidden: $hidden', async ({ src, alt, skip, hidden }) => {
+      plugin.settings.skipCaptionExtensions = skip;
+      const { embed } = drawEmbed('span', src, alt);
+      view.appendChild(embed);
+      await mutationsDelivered();
+
+      expect(embed.classList.contains(NO_CAPTION_CLASS)).toBe(hidden);
       manager.cleanup();
     });
 
