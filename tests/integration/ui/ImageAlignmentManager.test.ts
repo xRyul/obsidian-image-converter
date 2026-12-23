@@ -1859,5 +1859,33 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
       expect(secondImg.classList.contains('image-no-wrap')).toBe(true);
     });
+
+    it('applyWrapToAllImages updates aligned images across notes, skips position: none, and allows individual edits afterwards', async () => {
+      const otherNote = 'notes/other-wrap.md';
+      const otherImgSrc = 'app://local/vault/assets/other-img.png';
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+      await manager.saveImageAlignmentToCache(otherNote, otherImgSrc, 'right', '', '', false);
+
+      expect(await manager.applyWrapToAllImages(true)).toEqual({ noteCount: 2, imageCount: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(otherNote, otherImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, noneImgSrc)?.wrap).toBe(false);
+
+      // Re-running with the same value makes no changes
+      expect(await manager.applyWrapToAllImages(true)).toEqual({ noteCount: 0, imageCount: 0 });
+
+      // Unwrapping a single image persists normally
+      const firstImg = makeImg(existingImgSrc);
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      manager.alignImage(firstImg, note);
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+
+      // Applying false unwraps remaining wrapped aligned images
+      expect(await manager.applyWrapToAllImages(false)).toEqual({ noteCount: 1, imageCount: 1 });
+      expect(manager.getImageAlignment(otherNote, otherImgSrc)?.wrap).toBe(false);
+    });
   });
 });

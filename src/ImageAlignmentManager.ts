@@ -549,6 +549,44 @@ export class ImageAlignmentManager {
 	}
 
 	/**
+	 * Applies a wrap setting to all already-aligned images across the vault cache.
+	 * Saved entries remain normal cache entries so individual images can be toggled afterwards.
+	 */
+	public async applyWrapToAllImages(wrap: boolean): Promise<{ noteCount: number; imageCount: number }> {
+		const result = await this.lock.acquire("cacheOperation", async () => {
+			let noteCount = 0;
+			let imageCount = 0;
+
+			for (const [notePath, noteCache] of Object.entries(this.cache)) {
+				let noteUpdated = false;
+				for (const [imageHash, entry] of Object.entries(noteCache)) {
+					if (entry.position === "none" || entry.wrap === wrap) continue;
+					this.setAlignmentInCacheInternal(notePath, imageHash, {
+						...entry,
+						wrap,
+					});
+					imageCount++;
+					noteUpdated = true;
+				}
+				if (noteUpdated) noteCount++;
+			}
+
+			if (imageCount > 0) {
+				await this.saveCache();
+			}
+			return { noteCount, imageCount };
+		});
+
+		if (result.imageCount > 0) {
+			const activeFile = this.app.workspace.getActiveFile();
+			if (activeFile) {
+				await this.applyAlignmentsToNote(activeFile.path);
+			}
+		}
+		return result;
+	}
+
+	/**
 	 * The path an image's alignment is saved under: its vault path, the same on every device, or a web
 	 * image's URL. An app:// or file:// src, or a mobile app's address, always gives the same path, so it is
 	 * worked out once: this runs each time an image is drawn.
