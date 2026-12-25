@@ -1529,7 +1529,12 @@ export class ContextMenu extends Component {
 		if (!path) return "";
 
 		// Decode URL encoded characters first
-		let normalizedPath = decodeURIComponent(path);
+		let normalizedPath = path;
+		try {
+			normalizedPath = decodeURIComponent(path);
+		} catch {
+			// a literal % in the name
+		}
 
 		// Remove any URL parameters
 		const [pathWithoutQuery] = normalizedPath.split("?");
