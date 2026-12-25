@@ -515,22 +515,64 @@ export class ImageAlignmentManager {
 		});
 	}
 
+	private isImageKeyPath(keyPath: string): boolean {
+		if (!keyPath) return false;
+		if (/^data:image\//i.test(keyPath) || /^https?:\/\//i.test(keyPath)) return true;
+		return this.supportedImageFormats.isSupported(undefined, keyPath);
+	}
+
 	/**
-	 * Toggles text wrapping for all aligned images in a note.
-	 * If any aligned image is unwrapped, wraps all of them; otherwise unwraps all of them.
+	 * Reads a markdown note and returns deduplicated canonical image key paths
+	 * (including off-screen / unrendered images not yet present in `this.cache`).
+	 */
+	private async discoverNoteImageKeys(notePath: string): Promise<string[]> {
+		const { vault } = this.app;
+		if (!notePath || typeof vault.getAbstractFileByPath !== "function" || typeof vault.cachedRead !== "function") return [];
+
+		const file = vault.getAbstractFileByPath(notePath);
+		if (!file || (file as TFile).extension !== "md") return [];
+
+		const content = await vault.cachedRead(file as TFile);
+		if (!content.includes("![") && !content.toLowerCase().includes("<img")) return [];
+
+		const links = this.extractImageLinks(content);
+		if (links.length === 0) return [];
+
+		const keyPaths = this.linkedImageKeyPaths(notePath, links);
+		const unique = new Set<string>();
+		for (const keyPath of keyPaths) {
+			if (this.isImageKeyPath(keyPath)) {
+				unique.add(keyPath);
+			}
+		}
+		return Array.from(unique);
+	}
+
+	/**
+	 * Toggles text wrapping for all images in a note (including off-screen / unrendered images).
+	 * If any aligned or uncached image is unwrapped, wraps all of them; otherwise unwraps all of them.
 	 * Saved entries remain normal cache entries so individual images can be toggled afterwards.
 	 */
 	public async toggleWrapForNote(notePath: string): Promise<{ wrapped: boolean; count: number }> {
 		if (!notePath) return { wrapped: false, count: 0 };
 
+		// Read note outside cacheOperation lock to avoid blocking concurrent cache reads/writes
+		const discoveredKeys = await this.discoverNoteImageKeys(notePath);
+		const defaultAlign = this.plugin.settings.imageAlignmentDefaultAlignment;
+		const fallbackPos = defaultAlign && defaultAlign !== "none" ? defaultAlign : null;
+
 		const result = await this.lock.acquire("cacheOperation", async () => {
-			const noteCache = this.cache[notePath];
-			if (!noteCache) return { wrapped: false, count: 0 };
-
+			const noteCache = this.cache[notePath] ?? {};
 			const aligned = Object.entries(noteCache).filter(([, entry]) => entry.position !== "none");
-			if (aligned.length === 0) return { wrapped: false, count: 0 };
+			const uncachedKeys = fallbackPos
+				? discoveredKeys.filter((keyPath) => !this.findStoredImageHash(notePath, keyPath))
+				: [];
 
-			const shouldWrap = aligned.some(([, entry]) => !entry.wrap);
+			if (aligned.length === 0 && uncachedKeys.length === 0) {
+				return { wrapped: false, count: 0 };
+			}
+
+			const shouldWrap = aligned.some(([, entry]) => !entry.wrap) || uncachedKeys.length > 0;
 			for (const [imageHash, entry] of aligned) {
 				this.setAlignmentInCacheInternal(notePath, imageHash, {
 					...entry,
@@ -538,8 +580,20 @@ export class ImageAlignmentManager {
 				});
 			}
 
+			if (fallbackPos) {
+				for (const keyPath of uncachedKeys) {
+					const imageHash = alignmentKey(notePath, keyPath);
+					this.setAlignmentInCacheInternal(notePath, imageHash, {
+						position: fallbackPos,
+						width: "",
+						height: "",
+						wrap: shouldWrap,
+					});
+				}
+			}
+
 			await this.saveCache();
-			return { wrapped: shouldWrap, count: aligned.length };
+			return { wrapped: shouldWrap, count: aligned.length + uncachedKeys.length };
 		});
 
 		if (result.count > 0) {
@@ -549,16 +603,32 @@ export class ImageAlignmentManager {
 	}
 
 	/**
-	 * Applies a wrap setting to all already-aligned images across the vault cache.
+	 * Applies a wrap setting to all aligned images across the vault, and when enabling wrap
+	 * with a default alignment set, also discovers and wraps uncached images in unopened notes
+	 * and off-screen areas of long notes.
 	 * Saved entries remain normal cache entries so individual images can be toggled afterwards.
 	 */
 	public async applyWrapToAllImages(wrap: boolean): Promise<{ noteCount: number; imageCount: number }> {
+		const defaultAlign = this.plugin.settings.imageAlignmentDefaultAlignment;
+		const fallbackPos = defaultAlign && defaultAlign !== "none" ? defaultAlign : null;
+
+		// Scan vault markdown files outside cacheOperation lock
+		const discoveredByNote = new Map<string, string[]>();
+		if (wrap && fallbackPos && typeof this.app.vault.getMarkdownFiles === "function" && typeof this.app.vault.cachedRead === "function") {
+			const files = this.app.vault.getMarkdownFiles();
+			for (const file of files) {
+				const keys = await this.discoverNoteImageKeys(file.path);
+				if (keys.length > 0) {
+					discoveredByNote.set(file.path, keys);
+				}
+			}
+		}
+
 		const result = await this.lock.acquire("cacheOperation", async () => {
-			let noteCount = 0;
+			const updatedNotes = new Set<string>();
 			let imageCount = 0;
 
 			for (const [notePath, noteCache] of Object.entries(this.cache)) {
-				let noteUpdated = false;
 				for (const [imageHash, entry] of Object.entries(noteCache)) {
 					if (entry.position === "none" || entry.wrap === wrap) continue;
 					this.setAlignmentInCacheInternal(notePath, imageHash, {
@@ -566,15 +636,31 @@ export class ImageAlignmentManager {
 						wrap,
 					});
 					imageCount++;
-					noteUpdated = true;
+					updatedNotes.add(notePath);
 				}
-				if (noteUpdated) noteCount++;
+			}
+
+			if (wrap && fallbackPos) {
+				for (const [notePath, keys] of discoveredByNote.entries()) {
+					for (const keyPath of keys) {
+						if (this.findStoredImageHash(notePath, keyPath)) continue;
+						const imageHash = alignmentKey(notePath, keyPath);
+						this.setAlignmentInCacheInternal(notePath, imageHash, {
+							position: fallbackPos,
+							width: "",
+							height: "",
+							wrap: true,
+						});
+						imageCount++;
+						updatedNotes.add(notePath);
+					}
+				}
 			}
 
 			if (imageCount > 0) {
 				await this.saveCache();
 			}
-			return { noteCount, imageCount };
+			return { noteCount: updatedNotes.size, imageCount };
 		});
 
 		if (result.imageCount > 0) {

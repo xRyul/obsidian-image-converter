@@ -1711,7 +1711,56 @@
 		await namesOnDisk();
 		setStatus("persistence · the mobile apps' addresses");
 		await phoneAddresses();
+		setStatus("persistence · auto wrap & bulk wrap");
+		await bulkWrapSettings();
 		closeTestLeaf();
+	}
+
+	// Checks automatic default wrap, toggleWrapForNote (including uncached images), and
+	// applyWrapToAllImages across unopened vault notes without disturbing later suites.
+	async function bulkWrapSettings() {
+		const p = plugin();
+		const m = mgr();
+		const prevAlign = p.settings.imageAlignmentDefaultAlignment;
+		const prevWrap = p.settings.imageAlignmentDefaultWrap;
+		const noteOpen = `${DIR}/wrap-open.md`;
+		const noteClosed = `${DIR}/wrap-closed.md`;
+		const imgOpen = `${IMG}/wrap-open.png`;
+		const imgClosed = `${IMG}/wrap-closed.png`;
+		const checkWrap = (what, ok, got, want) =>
+			record({ suite: "persistence", case: "wrap", what, check: what, ok: Boolean(ok), got, want });
+
+		try {
+			await writeBinary(imgOpen, await drawPng(400, 300, "wrap-open", 120));
+			await writeBinary(imgClosed, await drawPng(400, 300, "wrap-closed", 160));
+			await writeText(noteOpen, `![[${imgOpen}|200]]\n\nParagraph text beside image.`);
+			await writeText(noteClosed, `![[${imgClosed}|200]]\n\nUnopened note text.`);
+
+			p.settings.imageAlignmentDefaultAlignment = "left";
+			p.settings.imageAlignmentDefaultWrap = false;
+
+			// 1. toggleWrapForNote wraps an uncached image in the active note
+			const wrapRes = await m.toggleWrapForNote(noteOpen);
+			checkWrap("toggleWrapForNote wraps uncached image", wrapRes.wrapped === true && wrapRes.count >= 1, JSON.stringify(wrapRes), "wrapped:true, count>=1");
+			await openAndWait(noteOpen, "lp");
+			const openImg = activeImgs().find((el) => (el.getAttribute("src") || "").includes("wrap-open"));
+			checkWrap("toggleWrapForNote applies image-wrap in Live Preview", openImg?.classList.contains("image-wrap"), openImg?.className || "missing", "has image-wrap");
+
+			// 2. toggleWrapForNote toggles back to unwrapped
+			const unwrapRes = await m.toggleWrapForNote(noteOpen);
+			checkWrap("toggleWrapForNote unwraps on second call", unwrapRes.wrapped === false && unwrapRes.count >= 1, JSON.stringify(unwrapRes), "wrapped:false, count>=1");
+			await waitSettle();
+			const openImgAfter = activeImgs().find((el) => (el.getAttribute("src") || "").includes("wrap-open"));
+			checkWrap("toggleWrapForNote applies image-no-wrap in Live Preview", openImgAfter?.classList.contains("image-no-wrap"), openImgAfter?.className || "missing", "has image-no-wrap");
+
+			// 3. applyWrapToAllImages(true) wraps an uncached image inside an unopened note
+			const allRes = await m.applyWrapToAllImages(true);
+			const savedClosed = m.getImageAlignment(noteClosed, imgClosed);
+			checkWrap("applyWrapToAllImages wraps unopened note image", allRes.imageCount >= 1 && savedClosed?.wrap === true, JSON.stringify({ allRes, savedClosed }), "imageCount>=1, wrap:true");
+		} finally {
+			p.settings.imageAlignmentDefaultAlignment = prevAlign;
+			p.settings.imageAlignmentDefaultWrap = prevWrap;
+		}
 	}
 
 	// Markdown links whose path has brackets, as Obsidian links a file named "pq (1).png", or is

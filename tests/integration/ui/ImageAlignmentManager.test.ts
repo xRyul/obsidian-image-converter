@@ -1887,5 +1887,64 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       expect(await manager.applyWrapToAllImages(false)).toEqual({ noteCount: 1, imageCount: 1 });
       expect(manager.getImageAlignment(otherNote, otherImgSrc)?.wrap).toBe(false);
     });
+
+    it('toggleWrapForNote discovers and wraps off-screen/uncached images, skips non-image embeds, and deduplicates repeats', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      const longNote = 'notes/long.md';
+      const visibleSrc = 'assets/visible.png';
+      const offscreenWiki = 'assets/offscreen-wiki.png';
+      const offscreenMd = 'assets/offscreen-md.webp';
+
+      const fakeFile = { path: longNote, name: 'long.md', extension: 'md' };
+      app.vault.getAbstractFileByPath = vi.fn((p: string) => (p === longNote ? fakeFile : null));
+      app.vault.cachedRead = vi.fn().mockResolvedValue([
+        '![[assets/visible.png]]',
+        '![[assets/offscreen-wiki.png|300]]',
+        '![[assets/offscreen-wiki.png]]', // duplicate should only count once
+        '![Alt](assets/offscreen-md.webp)',
+        '![[notes/other.md]]', // non-image embed must be skipped
+      ].join('\n'));
+      app.metadataCache.getFirstLinkpathDest = vi.fn((p: string) => ({ path: p }));
+
+      // Only the visible image was in cache (already wrapped)
+      await manager.saveImageAlignmentToCache(longNote, visibleSrc, 'left', '', '', true);
+
+      // Should detect the 2 off-screen uncached images and wrap all 3
+      const result = await manager.toggleWrapForNote(longNote);
+      expect(result).toEqual({ wrapped: true, count: 3 });
+      expect(manager.getImageAlignment(longNote, offscreenWiki)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(longNote, offscreenMd)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(longNote, 'notes/other.md')).toBeNull();
+
+      // Now all 3 are wrapped -> next toggle unwraps all 3
+      const unwrapResult = await manager.toggleWrapForNote(longNote);
+      expect(unwrapResult).toEqual({ wrapped: false, count: 3 });
+      expect(manager.getImageAlignment(longNote, visibleSrc)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(longNote, offscreenWiki)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(longNote, offscreenMd)?.wrap).toBe(false);
+    });
+
+    it('applyWrapToAllImages discovers and wraps uncached images across unopened vault notes when default alignment is set', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'right';
+      const unopenedA = { path: 'notes/a.md', name: 'a.md', extension: 'md' };
+      const unopenedB = { path: 'notes/b.md', name: 'b.md', extension: 'md' };
+      const contents: Record<string, string> = {
+        'notes/a.md': '![[img/one.png]]\n<img src="https://example.com/web.jpg">',
+        'notes/b.md': 'No images here at all',
+      };
+
+      app.vault.getMarkdownFiles = vi.fn(() => [unopenedA, unopenedB]);
+      app.vault.getAbstractFileByPath = vi.fn((p: string) =>
+        p === 'notes/a.md' ? unopenedA : p === 'notes/b.md' ? unopenedB : null
+      );
+      app.vault.cachedRead = vi.fn((f: { path: string }) => Promise.resolve(contents[f.path] ?? ''));
+      app.metadataCache.getFirstLinkpathDest = vi.fn((p: string) => ({ path: p }));
+
+      const res = await manager.applyWrapToAllImages(true);
+      expect(res).toEqual({ noteCount: 1, imageCount: 2 });
+      expect(manager.getImageAlignment('notes/a.md', 'img/one.png')).toMatchObject({ position: 'right', wrap: true });
+      expect(manager.getImageAlignment('notes/a.md', 'https://example.com/web.jpg')).toMatchObject({ position: 'right', wrap: true });
+      expect(manager.getImageAlignment('notes/b.md', 'img/one.png')).toBeNull();
+    });
   });
 });
