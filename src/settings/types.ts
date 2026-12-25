@@ -177,6 +177,7 @@ export interface ImageConverterSettings {
 
     isImageAlignmentEnabled: boolean;
     imageAlignmentDefaultAlignment: 'none' | 'left' | 'center' | 'right';
+    imageAlignmentDefaultWrap: boolean;
     imageAlignmentCacheCleanupInterval: number;
     imageAlignmentCacheLocation: "config" | "plugin";
 

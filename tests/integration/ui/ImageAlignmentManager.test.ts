@@ -1764,4 +1764,187 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       expect(app.vault.cachedRead).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('imageAlignmentDefaultWrap and toggleWrapForNote', () => {
+    const note = 'notes/wrap-modes.md';
+    const newImgSrc = 'app://local/vault/assets/new-img.png';
+    const existingImgSrc = 'app://local/vault/assets/existing-img.png';
+    const secondImgSrc = 'app://local/vault/assets/second-img.png';
+    const noneImgSrc = 'app://local/vault/assets/none-img.png';
+
+    function makeImg(src: string): HTMLImageElement {
+      const viewEl = document.createElement('div');
+      viewEl.className = 'workspace-leaf-content';
+      viewEl.innerHTML = `<div class="markdown-source-view"><div class="cm-content"><div class="cm-line"><div class="internal-embed image-embed" src="${src}"><img src="${src}"></div></div></div></div>`;
+      document.body.appendChild(viewEl);
+      return viewEl.querySelector('img')!;
+    }
+
+    it('false (default): applies no wrap to new images and preserves existing wrap: false', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = false;
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(newImg.classList.contains('image-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(false);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('true: applies wrap to new images but preserves existing wrap: false', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = true;
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-wrap')).toBe(true);
+      expect(newImg.classList.contains('image-no-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('toggleWrapForNote returns count 0 when no aligned images exist in cache', async () => {
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
+
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
+    });
+
+    it('toggleWrapForNote wraps all aligned images when any are unwrapped, unwraps when all are wrapped, and leaves individual edits intact', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = true;
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      await manager.saveImageAlignmentToCache(note, secondImgSrc, 'right', '', '', true);
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+
+      const firstImg = makeImg(existingImgSrc);
+      const secondImg = makeImg(secondImgSrc);
+      const noneImg = makeImg(noneImgSrc);
+
+      // Mixed state (one unwrapped, one wrapped) -> wraps all aligned images
+      const wrapResult = await manager.toggleWrapForNote(note);
+      expect(wrapResult).toEqual({ wrapped: true, count: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, noneImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-wrap')).toBe(true);
+      expect(secondImg.classList.contains('image-wrap')).toBe(true);
+      expect(noneImg.classList.contains('image-wrap')).toBe(false);
+
+      // Unwrap a single image manually -> stays unwrapped on re-apply
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      manager.alignImage(firstImg, note);
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(firstImg.classList.contains('image-wrap')).toBe(false);
+
+      // Wrap again so all are wrapped, then toggling unwraps all aligned images
+      await manager.toggleWrapForNote(note);
+      const unwrapResult = await manager.toggleWrapForNote(note);
+      expect(unwrapResult).toEqual({ wrapped: false, count: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(secondImg.classList.contains('image-no-wrap')).toBe(true);
+    });
+
+    it('applyWrapToAllImages updates aligned images across notes, skips position: none, and allows individual edits afterwards', async () => {
+      const otherNote = 'notes/other-wrap.md';
+      const otherImgSrc = 'app://local/vault/assets/other-img.png';
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+      await manager.saveImageAlignmentToCache(otherNote, otherImgSrc, 'right', '', '', false);
+
+      expect(await manager.applyWrapToAllImages(true)).toEqual({ noteCount: 2, imageCount: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(otherNote, otherImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, noneImgSrc)?.wrap).toBe(false);
+
+      // Re-running with the same value makes no changes
+      expect(await manager.applyWrapToAllImages(true)).toEqual({ noteCount: 0, imageCount: 0 });
+
+      // Unwrapping a single image persists normally
+      const firstImg = makeImg(existingImgSrc);
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      manager.alignImage(firstImg, note);
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+
+      // Applying false unwraps remaining wrapped aligned images
+      expect(await manager.applyWrapToAllImages(false)).toEqual({ noteCount: 1, imageCount: 1 });
+      expect(manager.getImageAlignment(otherNote, otherImgSrc)?.wrap).toBe(false);
+    });
+
+    it('toggleWrapForNote discovers and wraps off-screen/uncached images, skips non-image embeds, and deduplicates repeats', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      const longNote = 'notes/long.md';
+      const visibleSrc = 'assets/visible.png';
+      const offscreenWiki = 'assets/offscreen-wiki.png';
+      const offscreenMd = 'assets/offscreen-md.webp';
+
+      const fakeFile = fakeTFile({ path: longNote, name: 'long.md', extension: 'md' });
+      app.vault.getAbstractFileByPath = vi.fn((p: string) => (p === longNote ? fakeFile : null));
+      app.vault.cachedRead = vi.fn().mockResolvedValue([
+        '![[assets/visible.png]]',
+        '![[assets/offscreen-wiki.png|300]]',
+        '![[assets/offscreen-wiki.png]]', // duplicate should only count once
+        '![Alt](assets/offscreen-md.webp)',
+        '![[notes/other.md]]', // non-image embed must be skipped
+      ].join('\n'));
+      app.metadataCache.getFirstLinkpathDest = vi.fn((p: string) => ({ path: p }));
+
+      // Only the visible image was in cache (already wrapped)
+      await manager.saveImageAlignmentToCache(longNote, visibleSrc, 'left', '', '', true);
+
+      // Should detect the 2 off-screen uncached images and wrap all 3
+      const result = await manager.toggleWrapForNote(longNote);
+      expect(result).toEqual({ wrapped: true, count: 3 });
+      expect(manager.getImageAlignment(longNote, offscreenWiki)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(longNote, offscreenMd)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(longNote, 'notes/other.md')).toBeNull();
+
+      // Now all 3 are wrapped -> next toggle unwraps all 3
+      const unwrapResult = await manager.toggleWrapForNote(longNote);
+      expect(unwrapResult).toEqual({ wrapped: false, count: 3 });
+      expect(manager.getImageAlignment(longNote, visibleSrc)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(longNote, offscreenWiki)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(longNote, offscreenMd)?.wrap).toBe(false);
+    });
+
+    it('applyWrapToAllImages discovers and wraps uncached images across unopened vault notes when default alignment is set', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'right';
+      const unopenedA = fakeTFile({ path: 'notes/a.md', name: 'a.md', extension: 'md' });
+      const unopenedB = fakeTFile({ path: 'notes/b.md', name: 'b.md', extension: 'md' });
+      const contents: Record<string, string> = {
+        'notes/a.md': '![[img/one.png]]\n<img src="https://example.com/web.jpg">',
+        'notes/b.md': 'No images here at all',
+      };
+
+      app.vault.getMarkdownFiles = vi.fn(() => [unopenedA, unopenedB]);
+      app.vault.getAbstractFileByPath = vi.fn((p: string) =>
+        p === 'notes/a.md' ? unopenedA : p === 'notes/b.md' ? unopenedB : null
+      );
+      app.vault.cachedRead = vi.fn((f: { path: string }) => Promise.resolve(contents[f.path] ?? ''));
+      app.metadataCache.getFirstLinkpathDest = vi.fn((p: string) => ({ path: p }));
+
+      const res = await manager.applyWrapToAllImages(true);
+      expect(res).toEqual({ noteCount: 1, imageCount: 2 });
+      expect(manager.getImageAlignment('notes/a.md', 'img/one.png')).toMatchObject({ position: 'right', wrap: true });
+      expect(manager.getImageAlignment('notes/a.md', 'https://example.com/web.jpg')).toMatchObject({ position: 'right', wrap: true });
+      expect(manager.getImageAlignment('notes/b.md', 'img/one.png')).toBeNull();
+    });
+  });
 });

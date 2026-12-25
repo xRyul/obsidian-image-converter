@@ -1781,4 +1781,38 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     const encoderSetting = page.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
     expect(encoderSetting.classList.contains('image-converter-encoder-detected')).toBe(false);
   });
+
+  it('shows wrap text toggle and apply button only when image alignment is enabled, and button calls applyWrapToAllImages', async () => {
+    plugin.settings.isImageAlignmentEnabled = false;
+    const wrapToggle = definitionNamed(tab, 'Wrap text around new images');
+    const applyDef = definitionNamed(tab, 'Apply wrap setting to existing images');
+
+    expect(isVisible(wrapToggle)).toBe(false);
+    expect(isVisible(applyDef)).toBe(false);
+
+    plugin.settings.isImageAlignmentEnabled = true;
+    plugin.settings.imageAlignmentDefaultWrap = true;
+    expect(isVisible(wrapToggle)).toBe(true);
+    expect(isVisible(applyDef)).toBe(true);
+
+    const applyWrapToAllImages = vi.fn().mockResolvedValue({ noteCount: 2, imageCount: 3 });
+    (plugin as any).ImageAlignmentManager = { applyWrapToAllImages };
+
+    const setting = new Setting(document.createElement('div'));
+    applyDef.render(setting);
+    const button = setting.settingEl.querySelector('button') as HTMLButtonElement;
+    expect(button.textContent).toBe('Apply to all existing images');
+
+    button.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(applyWrapToAllImages).toHaveBeenCalledWith(true);
+
+    applyWrapToAllImages.mockResolvedValueOnce({ noteCount: 0, imageCount: 0 });
+    plugin.settings.imageAlignmentDefaultWrap = false;
+    button.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(applyWrapToAllImages).toHaveBeenCalledWith(false);
+  });
 });

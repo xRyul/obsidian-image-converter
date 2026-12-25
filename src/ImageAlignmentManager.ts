@@ -515,6 +515,163 @@ export class ImageAlignmentManager {
 		});
 	}
 
+	private isImageKeyPath(keyPath: string): boolean {
+		if (!keyPath) return false;
+		if (/^data:image\//i.test(keyPath) || /^https?:\/\//i.test(keyPath)) return true;
+		return this.supportedImageFormats.isSupported(undefined, keyPath);
+	}
+
+	/**
+	 * Reads a markdown note and returns deduplicated canonical image key paths
+	 * (including off-screen / unrendered images not yet present in `this.cache`).
+	 */
+	private async discoverNoteImageKeys(notePath: string): Promise<string[]> {
+		const { vault } = this.app;
+		if (!notePath || typeof vault.getAbstractFileByPath !== "function" || typeof vault.cachedRead !== "function") return [];
+
+		const file = vault.getAbstractFileByPath(notePath);
+		if (!(file instanceof TFile) || file.extension !== "md") return [];
+
+		const content = await vault.cachedRead(file);
+		if (!content.includes("![") && !content.toLowerCase().includes("<img")) return [];
+
+		const links = this.extractImageLinks(content);
+		if (links.length === 0) return [];
+
+		const keyPaths = this.linkedImageKeyPaths(notePath, links);
+		const unique = new Set<string>();
+		for (const keyPath of keyPaths) {
+			if (this.isImageKeyPath(keyPath)) {
+				unique.add(keyPath);
+			}
+		}
+		return Array.from(unique);
+	}
+
+	/**
+	 * Toggles text wrapping for all images in a note (including off-screen / unrendered images).
+	 * If any aligned or uncached image is unwrapped, wraps all of them; otherwise unwraps all of them.
+	 * Saved entries remain normal cache entries so individual images can be toggled afterwards.
+	 */
+	public async toggleWrapForNote(notePath: string): Promise<{ wrapped: boolean; count: number }> {
+		if (!notePath) return { wrapped: false, count: 0 };
+
+		// Read note outside cacheOperation lock to avoid blocking concurrent cache reads/writes
+		const discoveredKeys = await this.discoverNoteImageKeys(notePath);
+		const defaultAlign = this.plugin.settings.imageAlignmentDefaultAlignment;
+		const fallbackPos = defaultAlign && defaultAlign !== "none" ? defaultAlign : null;
+
+		const result = await this.lock.acquire("cacheOperation", async () => {
+			const noteCache = this.cache[notePath] ?? {};
+			const aligned = Object.entries(noteCache).filter(([, entry]) => entry.position !== "none");
+			const uncachedKeys = fallbackPos
+				? discoveredKeys.filter((keyPath) => !this.findStoredImageHash(notePath, keyPath))
+				: [];
+
+			if (aligned.length === 0 && uncachedKeys.length === 0) {
+				return { wrapped: false, count: 0 };
+			}
+
+			const shouldWrap = aligned.some(([, entry]) => !entry.wrap) || uncachedKeys.length > 0;
+			for (const [imageHash, entry] of aligned) {
+				this.setAlignmentInCacheInternal(notePath, imageHash, {
+					...entry,
+					wrap: shouldWrap,
+				});
+			}
+
+			if (fallbackPos) {
+				for (const keyPath of uncachedKeys) {
+					const imageHash = alignmentKey(notePath, keyPath);
+					this.setAlignmentInCacheInternal(notePath, imageHash, {
+						position: fallbackPos,
+						width: "",
+						height: "",
+						wrap: shouldWrap,
+					});
+				}
+			}
+
+			await this.saveCache();
+			return { wrapped: shouldWrap, count: aligned.length + uncachedKeys.length };
+		});
+
+		if (result.count > 0) {
+			await this.applyAlignmentsToNote(notePath);
+		}
+		return result;
+	}
+
+	/**
+	 * Applies a wrap setting to all aligned images across the vault, and when enabling wrap
+	 * with a default alignment set, also discovers and wraps uncached images in unopened notes
+	 * and off-screen areas of long notes.
+	 * Saved entries remain normal cache entries so individual images can be toggled afterwards.
+	 */
+	public async applyWrapToAllImages(wrap: boolean): Promise<{ noteCount: number; imageCount: number }> {
+		const defaultAlign = this.plugin.settings.imageAlignmentDefaultAlignment;
+		const fallbackPos = defaultAlign && defaultAlign !== "none" ? defaultAlign : null;
+
+		// Scan vault markdown files outside cacheOperation lock
+		const discoveredByNote = new Map<string, string[]>();
+		if (wrap && fallbackPos && typeof this.app.vault.getMarkdownFiles === "function" && typeof this.app.vault.cachedRead === "function") {
+			const files = this.app.vault.getMarkdownFiles();
+			for (const file of files) {
+				const keys = await this.discoverNoteImageKeys(file.path);
+				if (keys.length > 0) {
+					discoveredByNote.set(file.path, keys);
+				}
+			}
+		}
+
+		const result = await this.lock.acquire("cacheOperation", async () => {
+			const updatedNotes = new Set<string>();
+			let imageCount = 0;
+
+			for (const [notePath, noteCache] of Object.entries(this.cache)) {
+				for (const [imageHash, entry] of Object.entries(noteCache)) {
+					if (entry.position === "none" || entry.wrap === wrap) continue;
+					this.setAlignmentInCacheInternal(notePath, imageHash, {
+						...entry,
+						wrap,
+					});
+					imageCount++;
+					updatedNotes.add(notePath);
+				}
+			}
+
+			if (wrap && fallbackPos) {
+				for (const [notePath, keys] of discoveredByNote.entries()) {
+					for (const keyPath of keys) {
+						if (this.findStoredImageHash(notePath, keyPath)) continue;
+						const imageHash = alignmentKey(notePath, keyPath);
+						this.setAlignmentInCacheInternal(notePath, imageHash, {
+							position: fallbackPos,
+							width: "",
+							height: "",
+							wrap: true,
+						});
+						imageCount++;
+						updatedNotes.add(notePath);
+					}
+				}
+			}
+
+			if (imageCount > 0) {
+				await this.saveCache();
+			}
+			return { noteCount: updatedNotes.size, imageCount };
+		});
+
+		if (result.imageCount > 0) {
+			const activeFile = this.app.workspace.getActiveFile();
+			if (activeFile) {
+				await this.applyAlignmentsToNote(activeFile.path);
+			}
+		}
+		return result;
+	}
+
 	/**
 	 * The path an image's alignment is saved under: its vault path, the same on every device, or a web
 	 * image's URL. An app:// or file:// src, or a mobile app's address, always gives the same path, so it is
@@ -707,7 +864,11 @@ export class ImageAlignmentManager {
 		const src = img.getAttribute("src");
 		if (!src) return null;
 
-		const { isImageAlignmentEnabled, imageAlignmentDefaultAlignment: defaultAlign } = this.plugin.settings;
+		const {
+			isImageAlignmentEnabled,
+			imageAlignmentDefaultAlignment: defaultAlign,
+			imageAlignmentDefaultWrap: defaultWrap,
+		} = this.plugin.settings;
 		const useDefault = isImageAlignmentEnabled && defaultAlign && defaultAlign !== "none";
 		// Asked only when an alignment could apply: in Reading view it may read the note's text
 		if (this.cache[notePath] || useDefault) {
@@ -730,8 +891,9 @@ export class ImageAlignmentManager {
 		}
 
 		if (useDefault) {
-			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap: false });
-			return this.ensureDefaultAlignment(notePath, src, defaultAlign, false).catch((error) => {
+			const wrap = Boolean(defaultWrap);
+			this.imageAlignment.applyAlignmentToImage(img, { position: defaultAlign, wrap });
+			return this.ensureDefaultAlignment(notePath, src, defaultAlign, wrap).catch((error) => {
 				console.error("Failed to save the default alignment:", error);
 				return false;
 			});
