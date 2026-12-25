@@ -530,9 +530,9 @@ export class ImageAlignmentManager {
 		if (!notePath || typeof vault.getAbstractFileByPath !== "function" || typeof vault.cachedRead !== "function") return [];
 
 		const file = vault.getAbstractFileByPath(notePath);
-		if (!file || (file as TFile).extension !== "md") return [];
+		if (!(file instanceof TFile) || file.extension !== "md") return [];
 
-		const content = await vault.cachedRead(file as TFile);
+		const content = await vault.cachedRead(file);
 		if (!content.includes("![") && !content.toLowerCase().includes("<img")) return [];
 
 		const links = this.extractImageLinks(content);

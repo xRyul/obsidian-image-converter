@@ -1895,7 +1895,7 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
       const offscreenWiki = 'assets/offscreen-wiki.png';
       const offscreenMd = 'assets/offscreen-md.webp';
 
-      const fakeFile = { path: longNote, name: 'long.md', extension: 'md' };
+      const fakeFile = fakeTFile({ path: longNote, name: 'long.md', extension: 'md' });
       app.vault.getAbstractFileByPath = vi.fn((p: string) => (p === longNote ? fakeFile : null));
       app.vault.cachedRead = vi.fn().mockResolvedValue([
         '![[assets/visible.png]]',
@@ -1926,8 +1926,8 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
 
     it('applyWrapToAllImages discovers and wraps uncached images across unopened vault notes when default alignment is set', async () => {
       plugin.settings.imageAlignmentDefaultAlignment = 'right';
-      const unopenedA = { path: 'notes/a.md', name: 'a.md', extension: 'md' };
-      const unopenedB = { path: 'notes/b.md', name: 'b.md', extension: 'md' };
+      const unopenedA = fakeTFile({ path: 'notes/a.md', name: 'a.md', extension: 'md' });
+      const unopenedB = fakeTFile({ path: 'notes/b.md', name: 'b.md', extension: 'md' });
       const contents: Record<string, string> = {
         'notes/a.md': '![[img/one.png]]\n<img src="https://example.com/web.jpg">',
         'notes/b.md': 'No images here at all',
