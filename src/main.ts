@@ -60,6 +60,14 @@ interface ChosenPresets {
     caption: string;
 }
 
+/** A saved image's link, before it is put in the note. */
+interface ImageLink {
+    path: string;
+    linkFormatPreset?: LinkFormatPreset;
+    resizePreset?: NonDestructiveResizePreset;
+    caption?: string;
+}
+
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
 
@@ -544,12 +552,14 @@ export default class ImageConverterPlugin extends Plugin {
      * the extension of the original, so that its name matches its content.
      *
      * @param convertedFilename - The name that the converted image would get.
+     * @param takenPaths - The paths the images of the same drop or paste are saved to.
      * @returns The vault path to link to, or null when the path is not safe to write.
      */
     private async saveOriginalImage(
         file: File,
         destinationPath: string,
         convertedFilename: string,
+        takenPaths: Set<string>,
         selectedFilenamePreset?: FilenamePreset
     ): Promise<string | null> {
         let filename = this.folderAndFilenameManagement.getFilenameForOriginal(convertedFilename, file);
@@ -558,7 +568,7 @@ export default class ImageConverterPlugin extends Plugin {
         // another extension is a new name, so apply the rule to it too.
         const isNewName = filename !== convertedFilename;
         if (isNewName && selectedFilenamePreset?.conflictResolution === "increment") {
-            filename = await this.folderAndFilenameManagement.handleNameConflicts(destinationPath, filename, "increment");
+            filename = await this.folderAndFilenameManagement.handleNameConflicts(destinationPath, filename, "increment", takenPaths);
         }
 
         const fullPath = this.folderAndFilenameManagement.combinePath(destinationPath, filename);
@@ -883,10 +893,15 @@ export default class ImageConverterPlugin extends Plugin {
             return;
         }
 
+        // The link of each image that got one, at the image's own place, whichever is saved first
+        const links: ImageLink[] = [];
+        // The paths these images are saved to, so that no two of them take the same one
+        const takenPaths = new Set<string>();
+
         // Step 3: Map Files to Processing Promises
         // - Create an array of promises, each responsible for processing one file.
         // - This allows for sequential processing, avoiding concurrency issues.
-        const filePromises = supportedFiles.map(async (file) => {
+        const filePromises = supportedFiles.map(async (file, index) => {
             // The name {counter:N} reserves for this image, freed as soon as it is saved or has
             // failed, not once the whole drop is done
             let counterName: string | undefined;
@@ -943,7 +958,8 @@ export default class ImageConverterPlugin extends Plugin {
                         newFilename = await this.folderAndFilenameManagement.handleNameConflicts(
                             destinationPath,
                             newFilename,
-                            "increment"
+                            "increment",
+                            takenPaths
                         );
                         existingFile = this.app.vault.getAbstractFileByPath(
                             `${destinationPath}/${newFilename}`
@@ -979,15 +995,9 @@ export default class ImageConverterPlugin extends Plugin {
                 if (!skipFurtherProcessing) {
 
                     // Step 3.5.1: Reuse Existing File (if applicable)
-                    // - If a file exists and the preset is set to "reuse," insert a link to the existing file and skip processing.
+                    // - If a file exists and the preset is set to "reuse," link to the existing file and skip processing.
                     if (existingFile && selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "reuse") {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for reused file:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
+                        links[index] = { path: existingFile.path, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                         return; // Resolve this promise
                     }
 
@@ -1006,14 +1016,8 @@ export default class ImageConverterPlugin extends Plugin {
                         const tfile = await this.createImageFile(newFullPath, fileBuffer);
                         if (!tfile) return; // Resolve this promise
 
-                        // Insert a link to the newly created (but unprocessed) file.
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, tfile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped conversion:", errorMessage);
-                            new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                        }
+                        // Link to the newly created (but unprocessed) file.
+                        links[index] = { path: tfile.path, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
 
                     } else {
                         // Step 3.5.3: Process the Image (ONLY if not skipped)
@@ -1078,7 +1082,7 @@ export default class ImageConverterPlugin extends Plugin {
                                 }
 
                                 // The original is saved with its own extension, not that of the converted image.
-                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, selectedFilenamePreset);
+                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, takenPaths, selectedFilenamePreset);
                                 if (originalPath === null) {
                                     return; // Resolve this promise
                                 }
@@ -1090,15 +1094,8 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = tfile.path;
                             }
 
-                            // Step 3.5.5: Insert Link into Editor
-                            // - Insert the Markdown link to the newly created image file into the editor at the current cursor position.
-                            try {
-                                await this.insertLinkAtCursorPosition(editor, linkPath, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                            } catch (error) {
-                                const errorMessage = error instanceof Error ? error.message : String(error);
-                                console.error("Failed to insert link after processing:", errorMessage);
-                                new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                            }
+                            // Step 3.5.5: Link to the newly created image file
+                            links[index] = { path: linkPath, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                         } catch (error) {
                             // Step 3.5.6: Handle Image Processing Errors
                             // - Catch and display errors that occur during image processing.
@@ -1123,15 +1120,9 @@ export default class ImageConverterPlugin extends Plugin {
                     }
                 } else {
                     // Step 3.6: Handle Skipped Processing
-                    // - If further processing is skipped due to filename conflict resolution, insert a link to an existing file (if applicable).
+                    // - If further processing is skipped due to filename conflict resolution, link to an existing file (if applicable).
                     if (existingFile) {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped processing:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
+                        links[index] = { path: existingFile.path, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                     }
                 }
             } catch (error) {
@@ -1148,7 +1139,11 @@ export default class ImageConverterPlugin extends Plugin {
         // Step 4: Wait for All Promises to Complete
         // - Use `Promise.all` to wait for all the file processing promises to settle (either fulfilled or rejected).
         await Promise.all(filePromises);
-        
+
+        // Step 5: Insert the Links
+        // - Only now, so that they are in the order of the images, however long each one took.
+        await this.insertLinksAtCursorPosition(editor, links.filter(Boolean), cursor);
+
         if (this.settings.enableImageCaptions) {
             this.captionManager?.refresh();
         }
@@ -1175,9 +1170,14 @@ export default class ImageConverterPlugin extends Plugin {
             return;
         }
 
+        // The link of each image that got one, at the image's own place, whichever is saved first
+        const links: ImageLink[] = [];
+        // The paths these images are saved to, so that no two of them take the same one
+        const takenPaths = new Set<string>();
+
         // Step 3: Map Files to Processing Promises
         // - Create an array of promises, each responsible for processing one pasted file.
-        const filePromises = supportedFiles.map(async (file) => {
+        const filePromises = supportedFiles.map(async (file, index) => {
             // The name {counter:N} reserves for this image, freed as soon as it is saved or has
             // failed, not once the whole paste is done
             let counterName: string | undefined;
@@ -1241,7 +1241,8 @@ export default class ImageConverterPlugin extends Plugin {
                         newFilename = await this.folderAndFilenameManagement.handleNameConflicts(
                             destinationPath,
                             newFilename,
-                            "increment"
+                            "increment",
+                            takenPaths
                         );
                         existingFile = this.app.vault.getAbstractFileByPath(
                             `${destinationPath}/${newFilename}`
@@ -1275,15 +1276,9 @@ export default class ImageConverterPlugin extends Plugin {
                 // Step 3.5: Process, Reuse, or Skip
                 if (!skipFurtherProcessing) {
                     // Step 3.5.1: Reuse Existing File (if applicable)
-                    // - If the file exists and the preset is set to "reuse," insert a link to the existing file.
+                    // - If the file exists and the preset is set to "reuse," link to the existing file.
                     if (existingFile && selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "reuse") {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for reused file:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
+                        links[index] = { path: existingFile.path, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                         return;
                     }
 
@@ -1301,14 +1296,8 @@ export default class ImageConverterPlugin extends Plugin {
                         const tfile = await this.createImageFile(newFullPath, fileBuffer);
                         if (!tfile) return; // Resolve this promise
 
-                        // Insert a link to the newly created (unprocessed) file.
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, tfile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped conversion:", errorMessage);
-                            new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                        }
+                        // Link to the newly created (unprocessed) file.
+                        links[index] = { path: tfile.path, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                     } else {
                         // Step 3.5.3: Process the Image (ONLY if not skipped)
                         // - Process the image using the selected or default settings.
@@ -1370,7 +1359,7 @@ export default class ImageConverterPlugin extends Plugin {
                                 }
 
                                 // The original is saved with its own extension, not that of the converted image.
-                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, selectedFilenamePreset);
+                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, takenPaths, selectedFilenamePreset);
                                 if (originalPath === null) {
                                     return; // Resolve this promise
                                 }
@@ -1382,15 +1371,8 @@ export default class ImageConverterPlugin extends Plugin {
                                 linkPath = tfile.path;
                             }
 
-                            // Step 3.5.5: Insert Link into Editor
-                            // - Insert the link to the new image into the editor.
-                            try {
-                                await this.insertLinkAtCursorPosition(editor, linkPath, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                            } catch (error) {
-                                const errorMessage = error instanceof Error ? error.message : String(error);
-                                console.error("Failed to insert link after processing:", errorMessage);
-                                new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                            }
+                            // Step 3.5.5: Link to the new image
+                            links[index] = { path: linkPath, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                         } catch (error) {
                             // Step 3.5.6: Handle Image Processing Errors
                             // - Handle errors during image processing.
@@ -1412,15 +1394,9 @@ export default class ImageConverterPlugin extends Plugin {
                     }
                 } else {
                     // Step 3.6: Handle Skipped Processing
-                    // - If skipping, insert a link to an existing file or do nothing.
+                    // - If skipping, link to an existing file or do nothing.
                     if (existingFile) {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped processing:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
+                        links[index] = { path: existingFile.path, linkFormatPreset: selectedLinkFormatPreset, resizePreset: selectedResizePreset, caption };
                     }
                 }
             } catch (error) {
@@ -1439,41 +1415,73 @@ export default class ImageConverterPlugin extends Plugin {
         // - Wait for all file processing promises to settle.
         await Promise.all(filePromises);
 
+        // Step 5: Insert the Links
+        // - Only now, so that they are in the order of the images, however long each one took.
+        await this.insertLinksAtCursorPosition(editor, links.filter(Boolean), cursor);
+
         if (this.settings.enableImageCaptions) {
             this.captionManager?.refresh();
         }
     }
 
-    // Helper function to insert link at the specified cursor position
-    private async insertLinkAtCursorPosition(
-        editor: Editor,
-        linkPath: string,
-        cursor: EditorPosition,
-        selectedLinkFormatPreset?: LinkFormatPreset,
-        selectedResizePreset?: NonDestructiveResizePreset,
-        caption = ""
-    ) {
+    /** Inserts the links one after the other, in their order, at the specified cursor position. */
+    private async insertLinksAtCursorPosition(editor: Editor, links: ImageLink[], cursor: EditorPosition) {
         const activeFile = this.app.workspace.getActiveFile();
+        // All links are ready before the first goes in, so that nothing typed meanwhile gets between them
+        const formattedLinks = await Promise.all(links.map((link) => this.formatImageLink(link, editor, cursor, activeFile)));
+        const inserted: string[] = [];
+        let { ch } = cursor;
+        for (const [index, formattedLink] of formattedLinks.entries()) {
+            if (formattedLink === null) continue;
+            try {
+                // ----- FRONT or BACK ---------
+                // Insert the link at the saved cursor position
+                // - FRONT:Keeps the cursor at the front by default (by doing nothing) when cursorLocation is "front"
+                editor.replaceRange(formattedLink, { line: cursor.line, ch });
+                ch += formattedLink.length;
 
+                // Use positive check for "back"
+                // - We have to be carefull not to place it to the back 2 times.
+                if (this.settings.dropPasteCursorLocation === "back") {
+                    editor.setCursor({ line: cursor.line, ch });
+                }
+                inserted.push(links[index].path);
+            } catch (error) {
+                this.reportLinkFailure(error);
+            }
+        }
+
+        for (const linkPath of inserted) {
+            await this.applyDefaultAlignment(linkPath, activeFile);
+        }
+    }
+
+    private reportLinkFailure(error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        console.error('Failed to insert image link:', errorMessage);
+        new Notice('Failed to insert image link. Check console for details.');
+    }
+
+    /** The link as it goes into the note, or null, with a notice, when it can't be made. */
+    private async formatImageLink(link: ImageLink, editor: Editor, cursor: EditorPosition, activeFile: TFile | null): Promise<string | null> {
         // Use the passed presets or fall back to the plugin settings
-        const linkFormatPresetToUse = selectedLinkFormatPreset || this.settings.linkFormatSettings.linkFormatPresets.find(
+        const linkFormatPresetToUse = link.linkFormatPreset || this.settings.linkFormatSettings.linkFormatPresets.find(
             (preset) => preset.name === this.settings.linkFormatSettings.selectedLinkFormatPreset
         );
 
-        const resizePresetToUse = selectedResizePreset || this.settings.nonDestructiveResizeSettings.resizePresets.find(
+        const resizePresetToUse = link.resizePreset || this.settings.nonDestructiveResizeSettings.resizePresets.find(
             (preset) => preset.name === this.settings.nonDestructiveResizeSettings.selectedResizePreset
         );
 
-        let formattedLink: string;
         try {
             // Await the result of formatLink
-            formattedLink = await this.linkFormatter.formatLink(
-                linkPath, // Pass the original linkPath
+            let formattedLink = await this.linkFormatter.formatLink(
+                link.path, // Pass the original linkPath
                 linkFormatPresetToUse?.linkFormat || "wikilink",
                 linkFormatPresetToUse?.pathFormat || "shortest",
                 activeFile,
                 resizePresetToUse, // Now using the selected resize preset
-                caption
+                link.caption
             );
 
             // In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads
@@ -1482,27 +1490,14 @@ export default class ImageConverterPlugin extends Plugin {
             if (formattedLink.includes("|") && isInMarkdownTable((line) => editor.getLine(line), editor.lineCount(), cursor.line)) {
                 formattedLink = escapeUnescapedPipes(formattedLink);
             }
-
-            // ----- FRONT or BACK ---------
-            // Insert the link at the saved cursor position
-            // - FRONT:Keeps the cursor at the front by default (by doing nothing) when cursorLocation is "front"
-            editor.replaceRange(formattedLink, cursor);
-
-            // Use positive check for "back"
-            // - We have to be carefull not to place it to the back 2 times.
-            if (this.settings.dropPasteCursorLocation === "back") {
-                editor.setCursor({
-                    line: cursor.line,
-                    ch: cursor.ch + formattedLink.length,
-                });
-            }
+            return formattedLink;
         } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            console.error('Failed to insert image link:', errorMessage);
-            new Notice('Failed to insert image link. Check console for details.');
-            return;
+            this.reportLinkFailure(error);
+            return null;
         }
+    }
 
+    private async applyDefaultAlignment(linkPath: string, activeFile: TFile | null) {
         // Apply default alignment if enabled
         if (
             this.settings.isImageAlignmentEnabled &&

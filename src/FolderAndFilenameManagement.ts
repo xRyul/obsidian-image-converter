@@ -715,7 +715,8 @@ export class FolderAndFilenameManagement {
     async handleNameConflicts(
         destinationDir: string,
         baseFilename: string,
-        conflictMode: "reuse" | "increment" = "reuse"
+        conflictMode: "reuse" | "increment" = "reuse",
+        takenPaths?: Set<string>
     ): Promise<string> {
         const normalizedDestination = normalizePath(destinationDir);
         const lastDotIndex = baseFilename.lastIndexOf('.');
@@ -733,13 +734,22 @@ export class FolderAndFilenameManagement {
             return finalFilename;
         }
 
+        // Takes the path of a free name. There is no await between looking in takenPaths and adding
+        // to it, so an image saved at the same time cannot take the path too.
+        const take = async (filename: string): Promise<boolean> => {
+            const path = `${normalizedDestination}/${filename}`;
+            if (await this.app.vault.adapter.exists(path)) return false;
+            const key = path.toLowerCase();
+            if (takenPaths?.has(key)) return false;
+            takenPaths?.add(key);
+            return true;
+        };
+
         // Increment mode logic
-        if (await this.app.vault.adapter.exists(`${normalizedDestination}/${finalFilename}`)) {
-            let conflictCounter = 1;
-            while (await this.app.vault.adapter.exists(`${normalizedDestination}/${nameWithoutExt}-${conflictCounter}${extension}`)) {
-                conflictCounter++;
-            }
+        let conflictCounter = 1;
+        while (!(await take(finalFilename))) {
             finalFilename = `${nameWithoutExt}-${conflictCounter}${extension}`;
+            conflictCounter++;
         }
 
         return finalFilename;
