@@ -12,6 +12,9 @@ export interface PresetUIState {
 }
 
 export interface PresetCategoryUIState<T> {
+    /** The stored preset being edited. Save copies the draft into this object. */
     editingPreset: T | null;
+    /** The editable copy of editingPreset, retained across redraws. */
+    draft?: T | null;
     newPreset: T | null;
 }

@@ -1566,6 +1566,100 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
     expect(plugin.settings.conversionPresets.some((preset: ConversionPreset) => preset.name === 'TMP conv updated')).toBe(true);
   });
 
+  describe('editing a preset', () => {
+    const edit = (page: PresetCategoryRow, name: string) => click(findCard(page, name).querySelector('.image-converter-preset-card-actions button'));
+    const nameInput = (page: PresetCategoryRow) => page.formContainer.querySelector('input') as HTMLInputElement;
+    const rename = (page: PresetCategoryRow, name: string) => {
+      nameInput(page).value = name;
+      nameInput(page).dispatchEvent(new Event('change'));
+    };
+    const press = (page: PresetCategoryRow, text: string) => click(
+      Array.from(page.formContainer.querySelectorAll('.image-converter-form-buttons button')).find(button => button.textContent === text) as HTMLElement
+    );
+
+    beforeEach(() => {
+      vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+      // Isolate the preset arrays because the default settings are shared between tests.
+      const { settings } = plugin;
+      settings.folderPresets = [...settings.folderPresets];
+      settings.filenamePresets = [...settings.filenamePresets];
+      settings.conversionPresets = [...settings.conversionPresets];
+      settings.linkFormatSettings = { ...settings.linkFormatSettings, linkFormatPresets: [...settings.linkFormatSettings.linkFormatPresets] };
+      settings.nonDestructiveResizeSettings = { ...settings.nonDestructiveResizeSettings, resizePresets: [...settings.nonDestructiveResizeSettings.resizePresets] };
+    });
+
+    it.each([
+      ['folder', 'selectedFolderPreset'],
+      ['filename', 'selectedFilenamePreset'],
+      ['conversion', 'selectedConversionPreset'],
+      ['linkformat', 'selectedLinkFormatPreset'],
+      ['resize', 'selectedResizePreset'],
+    ] as const)('Cancel leaves a %s preset as it was, and Save changes it in place', async (category, setting) => {
+      const presets = getPresets(plugin.settings, setting);
+      const preset = { ...presets[0], name: 'Mine' };
+      const before = { ...preset };
+      presets.push(preset as any);
+      const page = openPresetPage(tab, category);
+
+      edit(page, 'Mine');
+      rename(page, 'Changed');
+      press(page, 'Cancel');
+      expect(preset).toEqual(before);
+
+      edit(page, 'Mine');
+      expect(nameInput(page).value).toBe('Mine');
+      rename(page, 'Changed');
+      expect(preset).toEqual(before);
+      press(page, 'Save');
+      expect(preset).toEqual({ ...before, name: 'Changed' });
+      expect(presets[presets.length - 1]).toBe(preset);
+      await vi.waitFor(() => expect(() => findCard(page, 'Changed')).not.toThrow());
+    });
+
+    it('Cancel undoes a changed conversion option too', () => {
+      const preset = { ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Mine' };
+      plugin.settings.conversionPresets.push(preset);
+      const page = openPresetPage(tab, 'conversion');
+
+      edit(page, 'Mine');
+      const slider = page.formContainer.querySelector('input[type="range"]') as HTMLInputElement;
+      slider.value = '10';
+      slider.dispatchEvent(new Event('input'));
+      press(page, 'Cancel');
+
+      expect(preset.quality).toBe(75);
+    });
+
+    it('keeps what was typed when the tab draws the row again, and drops it when another category is picked', () => {
+      const preset = { ...DEFAULT_SETTINGS.filenamePresets[0], name: 'Mine' };
+      plugin.settings.filenamePresets.push(preset);
+      const page = openPresetPage(tab, 'filename');
+      edit(page, 'Mine');
+      rename(page, 'Changed');
+
+      page.display();
+      expect(nameInput(page).value).toBe('Changed');
+
+      click(segment(page, 'folder'));
+      click(segment(page, 'filename'));
+      edit(page, 'Mine');
+      expect(nameInput(page).value).toBe('Mine');
+    });
+
+    it('does not save a name another preset has', () => {
+      const preset = { ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Mine' };
+      plugin.settings.conversionPresets.push(preset, { ...preset, name: 'Taken' });
+      const page = openPresetPage(tab, 'conversion');
+
+      edit(page, 'Mine');
+      rename(page, 'Taken');
+      press(page, 'Save');
+
+      expect(preset.name).toBe('Mine');
+      expect(plugin.saveSettings).not.toHaveBeenCalled();
+    });
+  });
+
   it('11.5 Preset deletion: deleting a selected non-default link format preset removes it and resets selection', async () => {
     // Add a non-default link format preset and select it
     const custom: LinkFormatPreset = { name: 'Custom Link', linkFormat: 'markdown', pathFormat: 'absolute', prependCurrentDir: false, hideFolders: false };

@@ -11,8 +11,8 @@ export class ConversionPresetForm {
         private readonly plugin: ImageConverterPlugin
     ) {}
 
-    renderConversionPresetFormFields(formContainer: HTMLElement, preset: ConversionPreset): void {
-        const tools = new ConversionToolSettings(this.app, this.plugin, preset, () => conversion.refreshFormatOptions());
+    renderConversionPresetFormFields(formContainer: HTMLElement, preset: ConversionPreset, savedPreset: ConversionPreset | null): void {
+        const tools = new ConversionToolSettings(this.app, this.plugin, preset, savedPreset, () => conversion.refreshFormatOptions());
         const conversion = new ConversionModule(preset, this.plugin.settings, (containerEl) => tools.render(containerEl));
         conversion.render(formContainer);
     }

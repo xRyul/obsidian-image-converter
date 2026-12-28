@@ -14,13 +14,15 @@ type SharedToolSettings = Partial<Pick<
 
 /**
  * Renders the tool settings for the preset editor. Tool paths and the detected encoder are shared
- * with the other windows and saved immediately.
+ * with the other windows and the saved preset. These changes are saved immediately.
  */
 export class ConversionToolSettings {
     constructor(
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
         private readonly options: ConversionOptions,
+        /** The stored preset when editing, or null for a new preset. */
+        private readonly savedPreset: ConversionOptions | null,
         private readonly onEncoderChange: () => void
     ) {}
 
@@ -175,17 +177,19 @@ export class ConversionToolSettings {
     private share(values: SharedToolSettings): void {
         const { settings } = this.plugin;
         Object.assign(settings, values);
+        if (this.savedPreset) Object.assign(this.savedPreset, values);
         if (settings.singleImageModalSettings) {
             Object.assign(settings.singleImageModalSettings, values);
         }
         void this.plugin.saveSettings();
     }
 
-    /** Shares the encoder only with windows using the same FFmpeg path. */
+    /** Updates the encoder in settings objects that use this FFmpeg path. */
     private shareEncoder(encoder: string, path: string): void {
         const { settings } = this.plugin;
         const { singleImageModalSettings } = settings;
         if (settings.ffmpegExecutablePath === path) settings.detectedEncoder = encoder;
+        if (this.savedPreset?.ffmpegExecutablePath === path) this.savedPreset.detectedEncoder = encoder;
         if (singleImageModalSettings?.ffmpegExecutablePath === path) singleImageModalSettings.detectedEncoder = encoder;
         void this.plugin.saveSettings();
     }

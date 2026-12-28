@@ -34,7 +34,6 @@ export interface PresetViewContext {
  * draw it under their segmented control, into the element they set as its container.
  */
 export class PresetCategoryView {
-    editingPresetKey: string | null = null;
     formContainer!: HTMLElement;
     /** Where the view draws. The preset tabs set it each time they draw the row. */
     containerEl!: HTMLElement;
@@ -62,11 +61,11 @@ export class PresetCategoryView {
         );
     }
 
-    /** Drops a form left open, as switching to another category does. */
+    /** Closes the form and discards its draft. */
     closeForm(): void {
         this.uiState.editingPreset = null;
+        this.uiState.draft = null;
         this.uiState.newPreset = null;
-        this.editingPresetKey = null;
     }
 
     renderPresetGroup<
@@ -134,27 +133,12 @@ export class PresetCategoryView {
             this.formContainer.addClass("visible");
         }
 
-        // Editing uses the separate form below the grid; the card remains usable.
-        const editingPreset = uiState.editingPreset ?? presets.find(
-            preset => this.editingPresetKey === this.getPresetKey(preset)
-        );
-        if (!uiState.newPreset && editingPreset) {
-            this.renderPresetForm(this.formContainer, editingPreset, false, activePresetSetting, uiState);
+        // Redraws reuse the draft instead of reopening the saved preset.
+        if (!uiState.newPreset && uiState.editingPreset) {
+            uiState.draft ??= { ...uiState.editingPreset };
+            this.renderPresetForm(this.formContainer, uiState.draft, false, activePresetSetting, uiState);
             this.formContainer.addClass("visible");
         }
-    }
-
-    // Helper to get a unique key for a preset
-    getPresetKey<
-        T extends FolderPreset | FilenamePreset | ConversionPreset | LinkFormatPreset | NonDestructiveResizePreset
-    >(preset: T): string {
-        if ('type' in preset) { // Check if the property exists to narrow down the type
-            return `${preset.name}-${preset.type}`;
-        }
-        if ('linkFormat' in preset) {
-            return `${preset.name}-${preset.linkFormat}`;
-        }
-        return `${preset.name}`;
     }
 
     /** Moves a preset to another place in its category, as dragging its card does. */
@@ -224,7 +208,6 @@ export class PresetCategoryView {
                         correctActivePresetSetting = "selectedLinkFormatPreset";
                     }
 
-                    uiState.editingPreset = preset;
                     this.showPresetForm(preset, false, correctActivePresetSetting, uiState);
                 });
 
@@ -297,18 +280,14 @@ export class PresetCategoryView {
         activePresetSetting: ActivePresetSetting,
         uiState: PresetCategoryUIState<T>
     ) {
-        // Add the 'visible' class to show the form
-        this.formContainer.addClass("visible");
-
-        this.editingPresetKey = isNew ? "new" : this.getPresetKey(preset);
+        const formPreset = isNew ? preset : { ...preset };
         uiState.editingPreset = isNew ? null : preset;
+        uiState.draft = isNew ? null : formPreset;
         uiState.newPreset = isNew ? preset : null;
 
-        // Clear and render the form
+        this.formContainer.addClass("visible");
         this.formContainer.empty();
-        this.renderPresetForm(this.formContainer, preset, isNew, activePresetSetting, uiState);
-
-        // Scroll the form into view
+        this.renderPresetForm(this.formContainer, formPreset, isNew, activePresetSetting, uiState);
         this.formContainer.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -373,7 +352,8 @@ export class PresetCategoryView {
         } else {
             this.context.conversionPresetForm.renderConversionPresetFormFields(
                 formContainer,
-                preset as ConversionPreset
+                preset as ConversionPreset,
+                uiState.editingPreset as ConversionPreset | null
             );
             // Add Skip Patterns Setting for Conversion Preset
             addSkipPatternsSetting(formContainer, preset as ConversionPreset, 'skipConversionPatterns', 'Skip conversion patterns');
@@ -383,7 +363,7 @@ export class PresetCategoryView {
         // Save/Cancel Buttons
         const buttonContainer = formContainer.createDiv("image-converter-form-buttons");
         this.addSaveButton(buttonContainer, preset, isNew, activePresetSetting, uiState);
-        this.addCancelButton(buttonContainer, uiState);
+        this.addCancelButton(buttonContainer);
     }
 
     isDefaultPreset<
@@ -508,32 +488,11 @@ export class PresetCategoryView {
                     return;
                 }
 
-                // Check for duplicate names
-                if (
-                    !this.isDefaultPreset(preset, activePresetSetting) &&
-                    (
-                        (activePresetSetting === "selectedFolderPreset" &&
-                            this.plugin.settings.folderPresets.some(
-                                (presetItem) => presetItem.name === preset.name && presetItem !== preset
-                            )) ||
-                        (activePresetSetting === "selectedFilenamePreset" &&
-                            this.plugin.settings.filenamePresets.some(
-                                (presetItem) => presetItem.name === preset.name && presetItem !== preset
-                            )) ||
-                        (activePresetSetting === "selectedConversionPreset" &&
-                            this.plugin.settings.conversionPresets.some(
-                                (presetItem) => presetItem.name === preset.name && presetItem !== preset
-                            )) ||
-                        (activePresetSetting === "selectedLinkFormatPreset" &&
-                            this.plugin.settings.linkFormatSettings.linkFormatPresets.some(
-                                (presetItem) => presetItem.name === preset.name && presetItem !== preset
-                            )) ||
-                        (activePresetSetting === "selectedResizePreset" && // Add this check
-                            this.plugin.settings.nonDestructiveResizeSettings.resizePresets.some(
-                                (presetItem) => presetItem.name === preset.name && presetItem !== preset
-                            ))
-                    )
-                ) {
+                // Check for duplicate names, excluding the preset being edited.
+                const isDuplicate = getPresets(this.plugin.settings, activePresetSetting).some(
+                    presetItem => presetItem.name === preset.name && presetItem !== uiState.editingPreset
+                );
+                if (!this.isDefaultPreset(preset, activePresetSetting) && isDuplicate) {
                     new Notice("A preset with this name already exists.");
                     return;
                 }
@@ -550,37 +509,22 @@ export class PresetCategoryView {
                     } else if (activePresetSetting === "selectedResizePreset") { // Add this case
                         this.plugin.settings.nonDestructiveResizeSettings.resizePresets.push(preset as NonDestructiveResizePreset);
                     }
-                } else {
-                    // Update existing preset (handled by reference)
+                } else if (uiState.editingPreset) {
+                    Object.assign(uiState.editingPreset, preset);
                 }
 
                 await this.plugin.saveSettings();
 
-                // Reset UI state
-                uiState.editingPreset = null;
-                uiState.newPreset = null;
-                this.editingPresetKey = null;
-
+                this.closeForm();
                 this.display();
             });
     }
 
-    private addCancelButton<T extends FolderPreset | FilenamePreset | ConversionPreset | LinkFormatPreset | NonDestructiveResizePreset>(
-        buttonContainer: HTMLElement,
-        uiState: PresetCategoryUIState<T>
-    ): void {
+    private addCancelButton(buttonContainer: HTMLElement): void {
         new ButtonComponent(buttonContainer)
             .setButtonText("Cancel")
             .onClick(() => {
-                uiState.editingPreset = null;
-                uiState.newPreset = null;
-
-                // Reset the expanded state
-                this.editingPresetKey = null;
-
-                // Hide the form container by removing the 'visible' class - visbility and opacity
-                this.formContainer.removeClass("visible");
-
+                this.closeForm();
                 this.display();
             });
     }
