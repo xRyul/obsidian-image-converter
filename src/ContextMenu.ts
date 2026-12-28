@@ -77,6 +77,14 @@ export class ContextMenu extends Component {
 
 	private readonly stopPropagationHandler = (e: Event) => e.stopPropagation();
 
+	private decodeURIComponentSafely(value: string): string {
+		try {
+			return decodeURIComponent(value);
+		} catch {
+			return value;
+		}
+	}
+
 	/**
 	 * Safely gets the image path from an HTMLImageElement.
 	 * Encapsulates the optional chaining pattern for FolderAndFilenameManagement.getImagePath.
@@ -99,12 +107,7 @@ export class ContextMenu extends Component {
 	private imageFileOrNotice(img: HTMLImageElement): TFile | null {
 		const [address] = (img.currentSrc || img.src).split("?");
 		const lastSegment = address.split("/").pop() ?? "";
-		let name = lastSegment;
-		try {
-			name = decodeURIComponent(lastSegment);
-		} catch {
-			// a name with a % that is not an escape
-		}
+		const name = this.decodeURIComponentSafely(lastSegment);
 		const byAddress = this.app.vault.getFiles().find(
 			(file) => file.name === name && this.app.vault.getResourcePath(file).split("?")[0] === address
 		);
@@ -1506,14 +1509,6 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * Normalizes an image path for consistent comparison.
-	 * Converts backslashes to forward slashes, replaces '%20' with spaces,
-	 * removes query parameters, converts to lowercase, and trims whitespace.
-	 *
-	 * @param path - The image path to normalize.
-	 * @returns The normalized image path, always starting with a '/'.
-	 */
-	/**
 	 * Whether a link's path, normalized, names the image's: the same path, or its end after a folder, as a
 	 * link by file name gives. "img/antipasta.png" ends with "pasta.png", but a link to "pasta.png" is
 	 * another image.
@@ -1525,31 +1520,61 @@ export class ContextMenu extends Component {
 		return image === link || image.endsWith(`/${link}`);
 	}
 
-	private normalizeImagePath(path: string): string {
-		if (!path) return "";
+	/**
+	 * Normalizes an image path for consistent comparison.
+	 * Converts backslashes to forward slashes, replaces '%20' with spaces,
+	 * removes query parameters and converts to lowercase.
+	 *
+	 * @param path - The image path to normalize.
+	 * @returns Decoded and raw normalized forms, and whether decoding failed.
+	 */
+	private normalizeImagePath(path: string): { path: string; rawPath: string; exactPath: string; literal: boolean } {
+		if (!path) return { path: "", rawPath: "", exactPath: "", literal: false };
 
-		// Decode URL encoded characters first
-		let normalizedPath = decodeURIComponent(path);
+		const normalize = (value: string, decoded: boolean) => {
+			// Remove any URL parameters
+			const [pathWithoutQuery] = value.split("?");
+			let normalizedPath = pathWithoutQuery;
 
-		// Remove any URL parameters
-		const [pathWithoutQuery] = normalizedPath.split("?");
-		normalizedPath = pathWithoutQuery;
+			// Convert backslashes to forward slashes
+			normalizedPath = normalizedPath.replace(/\\/g, "/");
 
-		// Convert backslashes to forward slashes
-		normalizedPath = normalizedPath.replace(/\\/g, "/");
+			// Handle spaces in paths; a name compared as written keeps its "%20"
+			if (decoded) normalizedPath = normalizedPath.replace(/%20/g, " ");
 
-		// Handle spaces in paths
-		normalizedPath = normalizedPath.replace(/%20/g, " ");
+			// Ensure consistent leading slash
+			if (!normalizedPath.startsWith("/")) {
+				normalizedPath = `/${normalizedPath}`;
+			}
 
-		// Ensure consistent leading slash
-		if (!normalizedPath.startsWith("/")) {
-			normalizedPath = `/${normalizedPath}`;
+			// Normalize any '../' or './' sequences
+			normalizedPath = normalizePath(normalizedPath);
+
+			return normalizedPath.toLowerCase();
+		};
+
+		const rawPath = normalize(path, false);
+		try {
+			// Preserve the base behavior for every path that can be decoded.
+			const decodedPath = decodeURIComponent(path);
+			return { path: normalize(decodedPath, true), rawPath, exactPath: normalize(decodedPath, false), literal: false };
+		} catch {
+			return { path: rawPath, rawPath, exactPath: rawPath, literal: true };
+		}
+	}
+
+	private normalizedLinkPathNamesImage(
+		image: { path: string; rawPath: string; exactPath: string; literal: boolean },
+		link: { path: string; rawPath: string; exactPath: string; literal: boolean },
+		markdown = false
+	): boolean {
+		if (!image.literal && !link.literal) {
+			return this.linkPathNamesImage(image.path, link.path);
 		}
 
-		// Normalize any '../' or './' sequences
-		normalizedPath = normalizePath(normalizedPath);
-
-		return normalizedPath.toLowerCase();
+		// A Markdown link's target is URL-encoded once; decoded, it is the name as written
+		const linkPath = markdown ? link.exactPath : link.rawPath;
+		return this.linkPathNamesImage(image.rawPath, linkPath);
 	}
 
 	/**
@@ -1709,7 +1734,7 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+						if (this.normalizedLinkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
 							addMatch(i, line, fullMatch, match.index);
 						}
 					}
@@ -1734,7 +1759,7 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+						if (this.normalizedLinkPathNamesImage(normalizedImagePath, normalizedResolvedPath, true)) {
 							addMatch(i, line, fullMatch, index);
 						}
 
@@ -1742,7 +1767,7 @@ export class ContextMenu extends Component {
 						if (filePath.startsWith("./")) {
 							const normalizedLinkPathWithoutDotSlash =
 								this.normalizeImagePath(filePath.substring(2));
-							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
+							if (this.normalizedLinkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash, true)) {
 								addMatch(i, line, fullMatch, index);
 							}
 						}
