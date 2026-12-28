@@ -167,8 +167,9 @@ beforeEach(() => {
     };
   }
   if (!proto.createEl) {
-    proto.createEl = function (tag: string, opts?: { cls?: string; text?: string; type?: string; attr?: Record<string, string> }) {
+    proto.createEl = function (tag: string, opts?: { cls?: string; text?: string; type?: string; value?: string; attr?: Record<string, string> }) {
       const el = document.createElement(tag);
+      if (opts?.value !== undefined) el.setAttribute('value', opts.value);
       // As Obsidian's createEl: an input's type, such as a checkbox's
       if (opts?.type) el.setAttribute('type', opts.type);
       if (opts?.cls) el.className = opts.cls;
@@ -181,7 +182,8 @@ beforeEach(() => {
     };
   }
   if (!proto.createSpan) {
-    proto.createSpan = function (opts?: { cls?: string; text?: string }) {
+    proto.createSpan = function (clsOrOpts?: string | { cls?: string; text?: string }) {
+      const opts = typeof clsOrOpts === 'string' ? { cls: clsOrOpts } : clsOrOpts as { cls?: string; text?: string } | undefined;
       const el = document.createElement('span');
       if (opts?.cls) el.className = opts.cls;
       if (opts?.text) el.textContent = opts.text;
@@ -258,7 +260,8 @@ beforeEach(() => {
     };
   }
   if (!dfProto.createSpan) {
-    dfProto.createSpan = function (opts?: { cls?: string; text?: string }) {
+    dfProto.createSpan = function (clsOrOpts?: string | { cls?: string; text?: string }) {
+      const opts = typeof clsOrOpts === 'string' ? { cls: clsOrOpts } : clsOrOpts as { cls?: string; text?: string } | undefined;
       const el = document.createElement('span');
       if (opts?.cls) el.className = opts.cls;
       if (opts?.text) el.textContent = opts.text;

@@ -2,7 +2,7 @@ import type { ImageProcessor } from "../ImageProcessor";
 import { ConversionOptions, ImageConverterSettings } from "../settings/types";
 
 /** Adds the plugin's tool paths and AVIF encoder when the options omit them. */
-function withToolPaths(options: ConversionOptions, settings: ImageConverterSettings): ConversionOptions {
+export function withToolPaths(options: ConversionOptions, settings: ImageConverterSettings): ConversionOptions {
     return {
         ...options,
         pngquantExecutablePath: options.pngquantExecutablePath || settings.pngquantExecutablePath,
@@ -21,7 +21,7 @@ export function getMissingTool(options: ConversionOptions, settings: ImageConver
     return null;
 }
 
-/** Passes an image to the processor with the window's conversion options. */
+/** Converts an image. Callers must check for the original bytes returned when conversion fails. */
 export function convertImage(
     imageProcessor: Pick<ImageProcessor, "processImage">,
     image: Blob,

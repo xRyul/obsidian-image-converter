@@ -21,14 +21,11 @@ import { ImageAlignmentManager } from './ImageAlignmentManager';
 import { indentedLines } from './ImageAlignmentIndentedLines';
 import { ImageResizer } from "./ImageResizer";
 import { BatchImageProcessor } from "./BatchImageProcessor";
-import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
-import { ProcessFolderModal } from "./ProcessFolderModal";
-import { ProcessCurrentNote } from "./ProcessCurrentNote";
-import { ProcessAllVaultModal } from "./ProcessAllVaultModal"
+import { ConvertTarget, ConvertWindow } from "./window/ConvertWindow";
 import { ImageCaptionManager } from "./ImageCaptionManager"
 import { transferMetadata } from "./metadata/transferMetadata";
 import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
-import { migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migrations";
+import { migrateConversionWindows, migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migrations";
 import { loadOsAndPath } from "./utils/nodeModules";
 import { isInMarkdownTable } from "./utils/markdownTables";
 import { escapeUnescapedPipes } from "./utils/markdownPipes";
@@ -83,14 +80,7 @@ export default class ImageConverterPlugin extends Plugin {
     imageResizer: ImageResizer | null = null;
     // batch processing
     batchImageProcessor!: BatchImageProcessor;
-    // Single Image Modal
-    processSingleImageModal?: ProcessSingleImageModal;
-    // Process whole fodler
-    processFolderModal?: ProcessFolderModal;
-    // Processcurrent note/canvas
-    processCurrentNote?: ProcessCurrentNote;
-    // ProcessAllVault
-    processAllVaultModal?: ProcessAllVaultModal;
+    private convertWindow?: ConvertWindow;
     // captions
     captionManager?: ImageCaptionManager;
     
@@ -319,7 +309,7 @@ export default class ImageConverterPlugin extends Plugin {
                         item.setTitle("Process image")
                             .setIcon("cog")
                             .onClick(() => {
-                                new ProcessSingleImageModal(this.app, this, file).open();
+                                this.openConvertWindow({ type: "image", file });
                             });
                     });
                 } else if (file instanceof TFolder) {
@@ -327,7 +317,7 @@ export default class ImageConverterPlugin extends Plugin {
                         item.setTitle("Process all images in Folder")
                             .setIcon("cog")
                             .onClick(() => {
-                                new ProcessFolderModal(this.app, this, file.path, this.batchImageProcessor).open();
+                                this.openConvertWindow({ type: "folder", path: file.path, recursive: false, source: "direct" });
                             });
                     });
                 } else if (file instanceof TFile && (file.extension === 'md' || file.extension === 'canvas')) {
@@ -335,7 +325,7 @@ export default class ImageConverterPlugin extends Plugin {
                         item.setTitle(`Process all images in ${file.extension === 'md' ? 'note' : 'canvas'}`)
                             .setIcon("cog")
                             .onClick(() => {
-                                new ProcessCurrentNote(this.app, this, file, this.batchImageProcessor).open();
+                                this.openConvertWindow({ type: "note", file });
                             });
                     });
                 }
@@ -347,7 +337,7 @@ export default class ImageConverterPlugin extends Plugin {
             id: 'process-all-vault-images',
             name: 'Process all vault images',
             callback: () => {
-                new ProcessAllVaultModal(this.app, this, this.batchImageProcessor).open();
+                this.openConvertWindow({ type: "vault" });
             }
         });
 
@@ -374,10 +364,12 @@ export default class ImageConverterPlugin extends Plugin {
             name: 'Process all images in current note',
             callback: () => {
                 const activeFile = this.app.workspace.getActiveFile();
-                if (activeFile) {
-                    new ProcessCurrentNote(this.app, this, activeFile, this.batchImageProcessor).open();
-                } else {
+                if (!activeFile) {
                     new Notice('No active file detected');
+                } else if (activeFile.extension === 'md' || activeFile.extension === 'canvas') {
+                    this.openConvertWindow({ type: "note", file: activeFile });
+                } else {
+                    new Notice('Error: active file must be a markdown or canvas file.');
                 }
             }
         });
@@ -440,20 +432,8 @@ export default class ImageConverterPlugin extends Plugin {
             this.removeChild(contextMenu);
         }
 
-        // Clean up any open modals
-        [
-            this.processSingleImageModal,
-            this.processFolderModal,
-            this.processCurrentNote,
-            this.processAllVaultModal
-        ].forEach(modal => {
-            if (modal?.close) modal.close();
-        });
-
-        this.processSingleImageModal = undefined;
-        this.processFolderModal = undefined;
-        this.processCurrentNote = undefined;
-        this.processAllVaultModal = undefined;
+        this.convertWindow?.close();
+        this.convertWindow = undefined;
 
         if (this.captionManager) {
             this.captionManager.cleanup();
@@ -483,10 +463,10 @@ export default class ImageConverterPlugin extends Plugin {
                 this.settings.nonDestructiveResizeSettings.selectedResizePreset = defaultGlobalPreset.resizePreset;
             }
         } else {
-            // Both steps run: each changes what it finds out of date
             const revertMigrated = migrateRevertToOriginal(loadedSettings, this.settings);
             const pathsMigrated = migrateExecutablePaths(loadedSettings, this.settings);
-            if (revertMigrated || pathsMigrated) await this.saveSettings();
+            const windowsMigrated = migrateConversionWindows(loadedSettings, this.settings);
+            if (revertMigrated || pathsMigrated || windowsMigrated) await this.saveSettings();
         }
 
         // Legacy stored value, kept for migration; this is not used as a path.
@@ -501,6 +481,12 @@ export default class ImageConverterPlugin extends Plugin {
     async saveSettings() {
         await this.saveData(this.settings);
         this.updateBodyStateClasses();
+    }
+
+    openConvertWindow(target: ConvertTarget): void {
+        this.convertWindow?.close();
+        this.convertWindow = new ConvertWindow(this.app, this, target);
+        this.convertWindow.open();
     }
 
     // Command to open settings tab
@@ -1561,7 +1547,7 @@ export default class ImageConverterPlugin extends Plugin {
         }
     }
 
-    private formatFileSize(bytes: number): string {
+    formatFileSize(bytes: number): string {
         if (bytes < 1024) {
             return `${bytes} bytes`;
         }

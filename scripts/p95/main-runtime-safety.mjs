@@ -184,12 +184,7 @@ async function measureMainRuntimeSafetyInObsidian(config) {
   const fixtureNotePath = `${fixtureDir}/fixture.md`;
   const bodyStateClass = "image-converter-disable-native-image-selection";
   const captionBodyClass = "image-captions-enabled";
-  const modalProperties = [
-    "processSingleImageModal",
-    "processFolderModal",
-    "processCurrentNote",
-    "processAllVaultModal",
-  ];
+  const modalProperties = ["convertWindow"];
 
   const metrics = {
     syntheticActiveDocClassApplied: 0,

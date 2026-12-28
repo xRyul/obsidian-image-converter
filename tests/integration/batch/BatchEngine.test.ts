@@ -3,12 +3,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Notice, TFile } from 'obsidian';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
 import { BatchScope, findBatchImages, selectBatchImages } from '../../../src/batch/batchImages';
-import { getBatchWindowSettings } from '../../../src/batch/batchWindowSettings';
+import { readLegacyBatchSettings } from '../../../src/settings/legacyBatchSettings';
 import { FolderAndFilenameManagement } from '../../../src/FolderAndFilenameManagement';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import type { ConversionOptions, ImageConverterSettings } from '../../../src/settings/types';
 import { fakeApp, fakeVault, fakeTFile, fakeTFolder } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
+import { runNote, runFolder, runLinkedInFolder, runVault } from '../../helpers/batch-runs';
 
 const NOTE = 'images/n.md';
 const BOARD = 'images/board.canvas';
@@ -45,11 +46,11 @@ function setup(imagePaths: string[], settings: Partial<ImageConverterSettings> =
 }
 
 const runs = {
-  note: ({ batch, note }: ReturnType<typeof setup>) => batch.processImagesInNote(note),
-  canvas: ({ batch, board }: ReturnType<typeof setup>) => batch.processImagesInNote(board),
-  folder: ({ batch }: ReturnType<typeof setup>) => batch.processImagesInFolder('images', true),
-  linkedInFolder: ({ batch }: ReturnType<typeof setup>) => batch.processLinkedImagesInFolder('images', true),
-  vault: ({ batch }: ReturnType<typeof setup>) => batch.processAllVaultImages()
+  note: ({ batch, note }: ReturnType<typeof setup>) => runNote(batch, note),
+  canvas: ({ batch, board }: ReturnType<typeof setup>) => runNote(batch, board),
+  folder: ({ batch }: ReturnType<typeof setup>) => runFolder(batch, 'images', true),
+  linkedInFolder: ({ batch }: ReturnType<typeof setup>) => runLinkedInFolder(batch, 'images', true),
+  vault: ({ batch }: ReturnType<typeof setup>) => runVault(batch)
 };
 type RunName = keyof typeof runs;
 const runNames = Object.keys(runs) as RunName[];
@@ -115,7 +116,7 @@ describe('image selection', () => {
       ProcessCurrentNoteSkipFormats: 'GIF',
       ProcessAllVaultSkipFormats: ' gif ,'
     });
-    const { options, skip } = getBatchWindowSettings(env.plugin.settings, name === 'vault' ? 'vault' : 'noteOrFolder');
+    const { options, skip } = readLegacyBatchSettings(env.plugin.settings, name === 'vault' ? 'vault' : 'noteOrFolder');
     const found = await findBatchImages(env.app, env.plugin.supportedImageFormats, scopes[name](env));
     const counted = selectBatchImages(found, options, skip, env.management).length;
 
@@ -133,7 +134,7 @@ describe('image selection', () => {
       ProcessCurrentNoteskipImagesInTargetFormat: true,
       ProcessAllVaultskipImagesInTargetFormat: true
     });
-    const { options, skip } = getBatchWindowSettings(env.plugin.settings, name === 'vault' ? 'vault' : 'noteOrFolder');
+    const { options, skip } = readLegacyBatchSettings(env.plugin.settings, name === 'vault' ? 'vault' : 'noteOrFolder');
     const found = await findBatchImages(env.app, env.plugin.supportedImageFormats, scopes[name](env));
 
     expect(found).toHaveLength(4);
@@ -191,7 +192,7 @@ describe('image selection', () => {
 });
 
 describe('conversion options', () => {
-  const OPTIONS: ConversionOptions = getBatchWindowSettings(DEFAULT_SETTINGS, 'vault').options;
+  const OPTIONS: ConversionOptions = readLegacyBatchSettings(DEFAULT_SETTINGS, 'vault').options;
   const NO_SKIP = { formats: '', folders: '', targetFormat: false };
 
   it('skips the folders and preset patterns it is given', async () => {
@@ -222,9 +223,9 @@ describe('conversion options', () => {
   });
 });
 
-describe('window settings', () => {
+describe('settings of older versions', () => {
   it("reads the note and folder windows' values as conversion options", () => {
-    const { options, skip } = getBatchWindowSettings({
+    const { options, skip } = readLegacyBatchSettings({
       ...DEFAULT_SETTINGS,
       ProcessCurrentNoteconvertTo: 'jpg', ProcessCurrentNotequality: 0.29, ProcessCurrentNoteResizeModalresizeMode: 'Fit',
       ProcessCurrentNoteresizeModaldesiredWidth: 1, ProcessCurrentNoteresizeModaldesiredHeight: 2, ProcessCurrentNoteresizeModaldesiredLength: 3,
@@ -240,6 +241,6 @@ describe('window settings', () => {
   });
 
   it('reads the vault window\'s "Same as original" value as ORIGINAL', () => {
-    expect(getBatchWindowSettings({ ...DEFAULT_SETTINGS, ProcessAllVaultconvertTo: 'disabled' }, 'vault').options.outputFormat).toBe('ORIGINAL');
+    expect(readLegacyBatchSettings({ ...DEFAULT_SETTINGS, ProcessAllVaultconvertTo: 'disabled' }, 'vault').options.outputFormat).toBe('ORIGINAL');
   });
 });

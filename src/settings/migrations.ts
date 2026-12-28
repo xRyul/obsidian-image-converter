@@ -1,13 +1,14 @@
 // Brings settings saved by an older version up to date when the plugin loads them. Each step runs
 // once: it looks for a value that older versions did not save.
 
-import type { ImageConverterSettings } from "./types";
+import type { ConversionOptions, ImageConverterSettings } from "./types";
 import {
     RevertToOriginalValues,
     getRevertPolicy,
     getSelectedConversionPreset,
-    setBatchWindowRevertValues,
 } from "../utils/keepOriginal";
+import { rememberLastUsed } from "../window/presetChoices";
+import { readLegacyBatchSettings, setLegacyRevertValues } from "./legacyBatchSettings";
 
 /**
  * The batch windows and the "Process image" window used "Revert to original if larger" of the
@@ -18,12 +19,12 @@ export function migrateRevertToOriginal(
     loaded: Partial<ImageConverterSettings>,
     settings: ImageConverterSettings
 ): boolean {
-    if (loaded.ProcessCurrentNoteRevertToOriginalIfLarger !== undefined) return false;
+    if (loaded.ProcessCurrentNoteRevertToOriginalIfLarger !== undefined || loaded.batchSkipOptions !== undefined) return false;
 
     const { revertIfLarger, minSavingsKB } = getRevertPolicy(settings, getSelectedConversionPreset(settings));
     const values: RevertToOriginalValues = { revertToOriginalIfLarger: revertIfLarger, minimumCompressionSavingsInKB: minSavingsKB };
-    setBatchWindowRevertValues(settings, "noteOrFolder", values);
-    setBatchWindowRevertValues(settings, "vault", values);
+    setLegacyRevertValues(settings, "noteOrFolder", values);
+    setLegacyRevertValues(settings, "vault", values);
     settings.singleImageModalSettings = { ...values, ...settings.singleImageModalSettings };
     return true;
 }
@@ -51,6 +52,34 @@ export function migrateExecutablePaths(
             settings.ffmpegExecutablePath = avifPreset.ffmpegExecutablePath;
             settings.detectedEncoder = avifPreset.detectedEncoder;
         }
+    }
+    return true;
+}
+
+/** Moves each old window's values to "Last used", leaving the legacy settings in place. */
+export function migrateConversionWindows(
+    loaded: Partial<ImageConverterSettings>,
+    settings: ImageConverterSettings
+): boolean {
+    if (loaded.batchSkipOptions !== undefined) return false;
+
+    const noteOrFolder = readLegacyBatchSettings(settings, "noteOrFolder");
+    const vault = readLegacyBatchSettings(settings, "vault");
+    settings.batchSkipOptions = { noteOrFolder: noteOrFolder.skip, vault: vault.skip };
+    settings.lastUsedConversions = {
+        noteOrFolder: { edited: true, options: noteOrFolder.options, patterns: "" },
+        vault: { edited: true, options: vault.options, patterns: "" },
+    };
+
+    const image = settings.singleImageModalSettings;
+    if (image?.outputFormat) {
+        const { outputFormat, quality, colorDepth, resizeMode, desiredWidth, desiredHeight, desiredLongestEdge, enlargeOrReduce } = settings;
+        const saved = { ...image };
+        delete saved.conversionPresetName;
+        const options: ConversionOptions = {
+            outputFormat, quality, colorDepth, resizeMode, desiredWidth, desiredHeight, desiredLongestEdge, enlargeOrReduce, allowLargerFiles: settings.allowLargerFiles, ...saved,
+        };
+        rememberLastUsed(settings, "image", "last", { options, patterns: "" }, true);
     }
     return true;
 }

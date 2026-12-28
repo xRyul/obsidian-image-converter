@@ -403,16 +403,14 @@ describe('Settings migration (11.8)', () => {
     expect(saveDataSpy).toHaveBeenCalledWith(plugin.settings);
   });
 
-  it('Given a fresh install, When loadSettings, Then the windows start with "Revert to original if larger" off and nothing is saved', async () => {
+  it('Given a fresh install, When loadSettings, Then the windows have used nothing yet and nothing is saved', async () => {
     const plugin = new ImageConverterPlugin(makeAppWithStorage(), { id: 'image-converter' } as any);
     const saveDataSpy = vi.spyOn(plugin as any, 'saveData').mockResolvedValue(undefined);
     vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
 
     await plugin.loadSettings();
 
-    expect(plugin.settings.ProcessCurrentNoteRevertToOriginalIfLarger).toBe(false);
-    expect(plugin.settings.ProcessAllVaultRevertToOriginalIfLarger).toBe(false);
-    expect(plugin.settings.singleImageModalSettings).toBeUndefined();
+    expect(plugin.settings.lastUsedConversions).toEqual({});
     expect(saveDataSpy).not.toHaveBeenCalled();
   });
 });

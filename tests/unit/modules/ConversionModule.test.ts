@@ -22,7 +22,7 @@ const WEBP: ConversionOptions = {
 function draw(changes: Partial<ConversionOptions> = {}, renderTools?: (containerEl: HTMLElement) => void) {
   const options: ConversionOptions = { ...WEBP, ...changes };
   const containerEl = document.createElement('div');
-  const module = new ConversionModule(options, { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 12 }, renderTools);
+  const module = new ConversionModule(options, { revertDefaults: { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 12 }, renderTools });
   module.render(containerEl);
 
   // The Obsidian mock puts the name, description and controls in each setting row.
@@ -155,5 +155,62 @@ describe('ConversionModule', () => {
 
     expect(renderTools).toHaveBeenCalledTimes(2);
     expect(containerEl.querySelectorAll('.tools')).toHaveLength(1);
+  });
+});
+
+describe('ConversionModule with a baseline', () => {
+  function drawWithBaseline(changes: Partial<ConversionOptions> = {}, baseline: ConversionOptions = WEBP) {
+    const options: ConversionOptions = { ...baseline, ...changes };
+    const containerEl = document.createElement('div');
+    const onChange = vi.fn();
+    new ConversionModule(options, { baseline, onChange, revertDefaults: { revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 30 } }).render(containerEl);
+    const row = (name: string) => {
+      const el = Array.from(containerEl.querySelectorAll('div')).find((candidate) => candidate.children.length === 3 && candidate.children[0].textContent === name);
+      if (!el) throw new Error(`No row "${name}"`);
+      return el;
+    };
+    const resetButton = (name: string) => Array.from(row(name).querySelectorAll('button')).find((button) => button.textContent === 'Reset') as HTMLButtonElement;
+    const isMarked = (name: string) => row(name).classList.contains('image-converter-changed') && !resetButton(name).classList.contains('image-converter-hidden');
+    const set = (name: string, value: string, index = 0) => {
+      const control = row(name).querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')[index];
+      control.value = value;
+      control.dispatchEvent(new Event(control.type === 'range' ? 'input' : 'change'));
+    };
+    return { options, onChange, isMarked, resetButton, set };
+  }
+
+  it('marks only the rows that differ', () => {
+    const { isMarked, set } = drawWithBaseline();
+    expect(isMarked('Quality')).toBe(false);
+
+    set('Quality', '20');
+
+    expect(isMarked('Quality')).toBe(true);
+    expect(isMarked('Output format')).toBe(false);
+
+    set('Quality', '75');
+    expect(isMarked('Quality')).toBe(false);
+  });
+
+  it('resets one row and leaves the others changed', () => {
+    const { options, onChange, isMarked, resetButton } = drawWithBaseline({ quality: 20, outputFormat: 'JPEG' });
+
+    resetButton('Quality').click();
+
+    expect(options).toMatchObject({ quality: 75, outputFormat: 'JPEG' });
+    expect(isMarked('Quality')).toBe(false);
+    expect(isMarked('Output format')).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets a resize with its sizes', () => {
+    const { options, set, resetButton } = drawWithBaseline({}, { ...WEBP, resizeMode: 'Fit' });
+    set('Resize', '10', 2);
+    set('Resize', 'Width');
+    set('Resize', '20', 1);
+
+    resetButton('Resize').click();
+
+    expect(options).toMatchObject({ resizeMode: 'Fit', desiredWidth: 800, desiredHeight: 600 });
   });
 });

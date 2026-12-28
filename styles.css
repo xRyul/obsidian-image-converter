@@ -761,50 +761,6 @@ html[data-theme="dark"] {
 
 /* ----------- Modal Styling --------------------------*/
 
-/* Obsidian 1.11+ sets padding-top/bottom: 0 on modal .setting-item elements.
- * Match exact DOM structure with child combinator for maximum specificity. */
-.modal-content.process-single-image-modal > .preview-image-container {
-	border: 1px solid #ccc;
-	padding: 10px;
-	margin: 1em 0;
-	text-align: center;
-	max-height: 400px;
-	overflow-y: auto;
-	overflow-x: hidden;
-}
-
-.modal-content.process-single-image-modal > .preview-image-container .preview-image {
-	max-width: 100%;
-	max-height: 350px;
-	height: auto;
-	display: block;
-	margin: 0 auto;
-}
-
-.modal-content.process-single-image-modal > .conversion-settings-container,
-.modal-content.process-single-image-modal > .resize-settings-container,
-.modal-content.process-single-image-modal > .revert-settings-container,
-.modal-content.process-single-image-modal
-	> .process-single-image-modal-buttons {
-	padding: 5px;
-}
-
-/* Restore pre-1.11 setting-item spacing inside plugin modals */
-.modal:not(.mod-settings) .process-single-image-modal .setting-item,
-.modal:not(.mod-settings) .image-convert-modal .setting-item {
-	padding-top: var(--size-4-2, 0.75em);
-	padding-bottom: var(--size-4-2, 0.75em);
-}
-
-.modal:not(.mod-settings)
-	.process-single-image-modal
-	.setting-item:not(.setting-item-heading):last-child,
-.modal:not(.mod-settings)
-	.image-convert-modal
-	.setting-item:not(.setting-item-heading):last-child {
-	padding-bottom: var(--size-4-2, 0.75em);
-}
-
 .image-converter-confirm-modal-buttons {
 	display: flex;
 	justify-content: flex-end;
@@ -3589,95 +3545,207 @@ button.image-converter-encoder-detected:hover,
     line-height: normal;
 } */
 
-/* ------------------------------------------------------------------ */
-/* ------------------------------------------------------------------ */
+/* THE SHARED IMAGE WINDOW */
 
-/* ---------------------- MODAL - BATCH PROCESSING ------------------- */
-
-/* Convert current note */
-/* //////////////////////////////////////////////// */
-.image-convert-modal {
-	padding: 1rem;
+.image-converter-hidden {
+	display: none;
 }
 
-.image-convert-modal .image-counts-display-container {
-	margin-top: 20px;
-	text-align: center;
-	/* Center-align the counts */
+.image-converter-changes {
+	padding: 0 var(--size-4-2);
+	border-radius: var(--radius-l);
+	background-color: hsla(var(--interactive-accent-hsl), 0.25);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
 }
 
-.image-counts-display {
-	width: fit-content;
-	margin-left: auto;
-	margin-right: auto;
-	text-align: center;
+button.image-converter-reset {
+	height: auto;
+	padding: 0 var(--size-2-2);
+	background: none;
+	box-shadow: none;
+	color: var(--text-accent);
 }
 
-/* The top of the batch windows: the title, what the window works on, and under them the warning.
-   Their classes are the plugin's own: Obsidian styles its own .modal-header, and on phones lays it
-   out as a row, which put these side by side in narrow columns (#564) */
-.image-convert-modal .image-converter-batch-header {
-	text-align: center;
-	margin-bottom: 0.5rem;
+button.image-converter-reset:hover {
+	color: var(--text-accent-hover);
+	text-decoration: underline;
 }
 
-.image-convert-modal .image-converter-batch-title {
-	margin-bottom: 0;
+.image-converter-changed .setting-item-name {
+	color: var(--text-accent);
 }
 
-.image-convert-modal .image-converter-batch-subtitle {
-	margin: 0.25em 0 0;
-	font-size: 0.9em;
+.image-converter-changed :is(select, input[type="text"]) {
+	border-color: var(--interactive-accent);
+}
+
+.image-converter-window-preset {
+	padding-bottom: var(--size-4-3);
+}
+
+.image-converter-window-preset-label {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-height: 1.75em;
+	margin-bottom: var(--size-2-2);
+	font-weight: var(--font-medium);
+}
+
+.image-converter-window-preset-picker {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+}
+
+.image-converter-window-preset-picker select {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.image-converter-window-subject {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-3);
+	padding: var(--size-4-3) 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.image-converter-window-picture {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 60px;
+	height: 40px;
+	border-radius: var(--radius-s);
+	background-color: var(--background-secondary);
 	color: var(--text-muted);
-	/* A long note or folder name with no spaces wraps, rather than widening the window */
+	overflow: hidden;
+}
+
+.image-converter-window-picture img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.image-converter-window-subject-text,
+.image-converter-module-text {
+	min-width: 0;
+	/* A long name with no spaces wraps, rather than widening the window */
 	overflow-wrap: anywhere;
 }
 
-.image-convert-modal .image-converter-batch-warning {
-	margin: 0 0 var(--p-spacing, 1rem);
-	padding: 20px;
-	border-radius: 10px;
+.image-converter-window-subject-name,
+.image-converter-module-title {
+	font-weight: var(--font-medium);
+}
+
+.image-converter-window-subject-detail,
+.image-converter-module-summary {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.image-converter-module {
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+button.image-converter-module-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-4);
+	width: 100%;
+	height: auto;
+	min-height: 52px;
+	padding: var(--size-4-2) 0;
+	background: none;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-weight: var(--font-normal);
+	text-align: start;
+	white-space: normal;
+}
+
+button.image-converter-module-header:hover .image-converter-module-title {
+	color: var(--text-accent);
+}
+
+.image-converter-module-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 var(--size-4-2);
+}
+
+.image-converter-module-chevron {
+	display: flex;
+	flex: none;
+	color: var(--text-muted);
+}
+
+[aria-expanded="true"] > .image-converter-module-chevron {
+	transform: rotate(90deg);
+}
+
+.image-converter-module-body:not(:empty) {
+	padding: 0 0 var(--size-4-2) var(--size-4-4);
+}
+
+/* Obsidian spaces setting rows according to their siblings; row groups need their own spacing. */
+.modal:not(.mod-settings) .image-converter-module-body .setting-item.setting-item {
+	padding: var(--size-4-2) 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.image-converter-window-preview {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 160px;
+	border-radius: var(--radius-m);
 	background-color: var(--background-secondary);
-	text-align: center;
-}
-
-.image-convert-modal .settings-container {
-	margin-top: 1rem;
-}
-
-.image-convert-modal .button-container {
-	margin-top: 1rem;
-	text-align: center;
-}
-
-.image-convert-modal .resize-input-setting,
-.image-convert-modal .enlarge-reduce-setting {
-	margin-top: 1em;
-}
-
-.image-convert-modal .conditional-settings {
-	margin-top: 1em;
-	padding: 1em;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 4px;
-}
-
-.image-convert-modal .image-converter-ignore-folders-help {
-	margin: -0.35rem 0 0.75rem;
-}
-
-.image-convert-modal .image-converter-ignore-folders-help-summary {
-	cursor: pointer;
 	color: var(--text-muted);
-	font-size: 0.9em;
+	overflow: hidden;
 }
 
-.image-convert-modal .image-converter-ignore-folders-help-content {
-	margin-top: 8px;
-	padding-left: 12px;
-	border-left: 2px solid var(--background-modifier-border);
+.image-converter-window-preview img {
+	display: block;
+	max-width: 100%;
+	max-height: 320px;
+}
+
+.image-converter-window-footer {
+	position: sticky;
+	bottom: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-2) var(--size-4-4);
+	padding-top: var(--size-4-3);
+	border-top: 1px solid var(--background-modifier-border);
+	background-color: var(--modal-background, var(--background-primary));
+}
+
+.image-converter-window-status {
+	flex: 1 1 150px;
 	color: var(--text-muted);
-	font-size: 0.9em;
+	font-size: var(--font-ui-small);
+}
+
+.image-converter-window-status.mod-warning {
+	color: var(--text-warning);
+}
+
+.image-converter-window-buttons {
+	display: flex;
+	gap: var(--size-4-2);
+	margin-inline-start: auto;
 }
 
 /* ============================================ */

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
-import { migrateExecutablePaths, migrateRevertToOriginal } from '../../../src/settings/migrations';
+import { migrateConversionWindows, migrateExecutablePaths, migrateRevertToOriginal } from '../../../src/settings/migrations';
 import type { ConversionPreset, ImageConverterSettings } from '../../../src/settings/types';
-import { getBatchWindowRevertValues } from '../../../src/utils/keepOriginal';
+import { readLegacyBatchSettings } from '../../../src/settings/legacyBatchSettings';
 
 function makePreset(overrides: Partial<ConversionPreset>): ConversionPreset {
   return { ...DEFAULT_SETTINGS.conversionPresets[0], ...overrides };
@@ -29,8 +29,8 @@ describe('migrateRevertToOriginal', () => {
     expect(migrateRevertToOriginal(loaded, settings)).toBe(true);
 
     const values = { revertToOriginalIfLarger: true, minimumCompressionSavingsInKB: 5 };
-    expect(getBatchWindowRevertValues(settings, 'noteOrFolder')).toEqual(values);
-    expect(getBatchWindowRevertValues(settings, 'vault')).toEqual(values);
+    expect(readLegacyBatchSettings(settings, 'noteOrFolder').options).toMatchObject(values);
+    expect(readLegacyBatchSettings(settings, 'vault').options).toMatchObject(values);
     // What the "Process image" window kept stays
     expect(settings.singleImageModalSettings).toEqual({ outputFormat: 'PNG', quality: 55, ...values });
   });
@@ -41,7 +41,7 @@ describe('migrateRevertToOriginal', () => {
     settings.ProcessCurrentNoteRevertToOriginalIfLarger = false;
 
     expect(migrateRevertToOriginal(loaded, settings)).toBe(false);
-    expect(settings.ProcessAllVaultRevertToOriginalIfLarger).toBe(false);
+    expect(settings.ProcessAllVaultRevertToOriginalIfLarger).toBeUndefined();
     expect(settings.singleImageModalSettings).toEqual({ outputFormat: 'PNG', quality: 55 });
   });
 });
@@ -86,5 +86,44 @@ describe('migrateExecutablePaths', () => {
     expect(migrateExecutablePaths(loaded, settings)).toBe(false);
     expect(settings.pngquantExecutablePath).toBe('');
     expect(settings.ffmpegExecutablePath).toBe('');
+  });
+});
+
+describe('migrateConversionWindows', () => {
+  it('makes what each window kept its "Last used", and keeps the old values', () => {
+    const { loaded, settings } = loadedFrom({
+      ProcessCurrentNoteconvertTo: 'jpg', ProcessCurrentNotequality: 0.6, ProcessCurrentNoteIgnoreFolders: 'old',
+      ProcessAllVaultconvertTo: 'disabled', ProcessAllVaultskipImagesInTargetFormat: true, allowLargerFiles: true,
+      singleImageModalSettings: { outputFormat: 'AVIF', ffmpegCrf: 31, ffmpegExecutablePath: '/bin/ffmpeg' },
+    });
+
+    expect(migrateConversionWindows(loaded, settings)).toBe(true);
+
+    expect(settings.lastUsedConversions.noteOrFolder).toMatchObject({ edited: true, options: { outputFormat: 'JPEG', quality: 60, allowLargerFiles: true } });
+    expect(settings.lastUsedConversions.vault).toMatchObject({ edited: true, options: { outputFormat: 'ORIGINAL', quality: 75, allowLargerFiles: true } });
+    expect(settings.lastUsedConversions.image?.options).toMatchObject({ outputFormat: 'AVIF', ffmpegCrf: 31, resizeMode: 'None', allowLargerFiles: true });
+    // The path belongs to the computer, and stays the plugin's
+    expect(settings.lastUsedConversions.image?.options.ffmpegExecutablePath).toBeUndefined();
+    expect(settings.batchSkipOptions).toEqual({
+      noteOrFolder: { formats: 'tif,tiff,heic', folders: 'old', targetFormat: false },
+      vault: { formats: '', folders: '', targetFormat: true },
+    });
+    expect(settings.ProcessCurrentNoteconvertTo).toBe('jpg');
+    expect(DEFAULT_SETTINGS.lastUsedConversions).toEqual({});
+  });
+
+  it('leaves the image window without a "Last used" when it was never used', () => {
+    const { loaded, settings } = loadedFrom({ singleImageModalSettings: { revertToOriginalIfLarger: true } });
+
+    migrateConversionWindows(loaded, settings);
+
+    expect(settings.lastUsedConversions.image).toBeUndefined();
+  });
+
+  it('runs once', () => {
+    const { loaded, settings } = loadedFrom({ batchSkipOptions: DEFAULT_SETTINGS.batchSkipOptions });
+
+    expect(migrateConversionWindows(loaded, settings)).toBe(false);
+    expect(migrateRevertToOriginal(loaded, settings)).toBe(false);
   });
 });

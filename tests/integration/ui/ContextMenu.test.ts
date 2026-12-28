@@ -7,6 +7,7 @@ import { fakeApp, fakeTFile, fakeVault, fakePluginManifest, makeObsidianAppResou
 import { Component, FileSystemAdapter, Menu, Platform } from 'obsidian';
 import { makePngBytes, makeWebpBytes } from '../../factories/image';
 import { failNextImageLoad, setMockImageSize } from '../../helpers/test-setup';
+import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 
 // Record Notice messages so tests can assert on user-facing feedback
 const noticeMessages = vi.hoisted(() => [] as string[]);
@@ -23,8 +24,8 @@ vi.mock('obsidian', async (importOriginal) => {
 
 // Mock modules that are constructed by ContextMenu actions. Each is given its implementation when it
 // is made, which mockReset keeps: one set with mockImplementation would be gone after the first test.
-vi.mock('../../../src/ProcessSingleImageModal.ts', () => ({
-  ProcessSingleImageModal: vi.fn(function windowMock() { return { open: vi.fn() }; })
+vi.mock('../../../src/window/ConvertWindow', () => ({
+  ConvertWindow: vi.fn(function windowMock() { return { open: vi.fn() }; })
 }));
 vi.mock('../../../src/ImageAnnotation', () => ({
   ImageAnnotationModal: vi.fn(function windowMock() { return { open: vi.fn() }; })
@@ -281,7 +282,7 @@ const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } 
   });
 
   describe('14.3/14.4 Actions', () => {
-    it('Convert/compress opens ProcessSingleImageModal for the file the image shows', async () => {
+    it('Convert/compress opens the convert window for the file the image shows', () => {
       const img = setupImg();
       (app.workspace.getActiveViewOfType as any) = vi.fn(() => ({
         getViewType: () => 'markdown',
@@ -293,15 +294,12 @@ const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } 
       (app.vault as any).getResourcePath = vi.fn((f: any) => makeObsidianAppResourcePath(f.path));
       img.src = makeObsidianAppResourcePath('imgs/pic.jpg');
 
-      const mod = await import('../../../src/ProcessSingleImageModal.ts');
-      const openSpy = vi.spyOn(mod as any, 'ProcessSingleImageModal');
-const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
+      const openSpy = vi.spyOn(plugin, 'openConvertWindow');
+      const ctx = new contextMenuCls(app as any, plugin, {} as any, {} as any);
       const evt = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
       img.dispatchEvent(evt);
 
-expect(openSpy).toHaveBeenCalled();
-      const [[, , thirdArg]] = openSpy.mock.calls as unknown[][];
-      expect((thirdArg as any).path).toBe('imgs/pic.jpg');
+      expect(openSpy).toHaveBeenCalledWith({ type: 'image', file });
       (ctx as any).onunload?.();
     });
 
@@ -333,7 +331,7 @@ expect(modalSpy).toHaveBeenCalled();
   // the note's folder: they opened, and could save over, another image of that name.
   describe('The windows open the image that was right-clicked', () => {
     const WINDOWS = [
-      { title: 'Convert/compress', module: '../../../src/ProcessSingleImageModal.ts', exportName: 'ProcessSingleImageModal' },
+      { title: 'Convert/compress', module: '../../../src/window/ConvertWindow', exportName: 'ConvertWindow' },
       { title: 'Crop/rotate/flip', module: '../../../src/Crop', exportName: 'Crop' },
       { title: 'Annotate image', module: '../../../src/ImageAnnotation', exportName: 'ImageAnnotationModal' },
     ];
@@ -355,7 +353,7 @@ expect(modalSpy).toHaveBeenCalled();
       const ctx = new contextMenuCls(app as any, plugin, { getImagePath: () => null } as any, {} as any);
       img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       (ctx as any).onunload?.();
-      return (opened.mock.calls as unknown[][]).map((args) => (args[1] as any)?.path ?? (args[2] as any)?.path);
+      return (opened.mock.calls as unknown[][]).map((args) => (args[1] as any)?.path ?? (args[2] as any)?.path ?? (args[2] as any)?.file?.path);
     }
 
     it.each(WINDOWS)('Given an image in assets/ and one of the same name beside the note, When $title is chosen, Then it opens the one in assets/', async (window) => {
@@ -445,6 +443,48 @@ expect(modalSpy).toHaveBeenCalled();
       expect(format).toBe('AVIF');
       expect(resizeMode).toBe('None');
       expect(preset).toMatchObject({ outputFormat: 'AVIF', ffmpegExecutablePath: '/usr/bin/ffmpeg', ffmpegCrf: 30, ffmpegPreset: 'slow' });
+    });
+
+    it("encodes with the preset's FFmpeg when it goes with the preset's encoder", async () => {
+      const processImage = vi.fn(async () => new ArrayBuffer(4));
+      plugin.imageProcessor = { processImage };
+      const own = { ffmpegExecutablePath: '/own/ffmpeg', detectedEncoder: 'av1_nvenc' };
+      const { opened } = await rightClick('imgs/pic.avif', {
+        ...DEFAULT_SETTINGS,
+        conversionPresets: [{ ...DEFAULT_SETTINGS.conversionPresets[0], name: 'AVIF', outputFormat: 'AVIF', ...own }],
+        ffmpegExecutablePath: '/usr/bin/ffmpeg',
+        detectedEncoder: 'libsvtav1',
+        lastUsedConversions: { image: { preset: 'conversion:AVIF', edited: false, options: DEFAULT_SETTINGS.conversionPresets[0], patterns: '' } },
+      });
+      await (opened[0][3] as any).encodeAvif(new Blob([new Uint8Array([1])], { type: 'image/png' }));
+
+      expect((processImage.mock.calls[0] as unknown[])[10]).toMatchObject(own);
+    });
+
+    it('uses current preset values for an unedited Last used image conversion', async () => {
+      const processImage = vi.fn(async () => new ArrayBuffer(4));
+      plugin.imageProcessor = { processImage };
+      const avif = DEFAULT_SETTINGS.conversionPresets.find((preset) => preset.outputFormat === 'AVIF')!;
+      const conversionPreset = { ...avif, name: 'AVIF', ffmpegExecutablePath: '/usr/bin/ffmpeg', ffmpegCrf: 30, ffmpegPreset: 'slow', detectedEncoder: undefined };
+      const { opened } = await rightClick('imgs/pic.avif', {
+        ...DEFAULT_SETTINGS,
+        globalPresets: [],
+        selectedGlobalPreset: '',
+        selectedConversionPreset: 'AVIF',
+        conversionPresets: [conversionPreset],
+        ffmpegExecutablePath: '',
+        lastUsedConversions: {
+          image: {
+            preset: 'conversion:AVIF', edited: false,
+            options: { ...conversionPreset, ffmpegCrf: 10, ffmpegPreset: 'fast' }, patterns: '',
+          },
+        },
+      });
+
+      expect(opened).toHaveLength(1);
+      await (opened[0][3] as any).encodeAvif(new Blob([new Uint8Array([1])], { type: 'image/png' }));
+      const preset = (processImage.mock.calls[0] as unknown[])[10];
+      expect(preset).toMatchObject({ ffmpegCrf: 30, ffmpegPreset: 'slow' });
     });
 
     it('Given an AVIF image on mobile, which has no FFmpeg, When right-clicked, Then the menu has no Crop/rotate/flip', async () => {

@@ -124,32 +124,11 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     neverProcessFilenames: "",
     modalBehavior: "never",
 
-    singleImageModalSettings: undefined,
-
-    ProcessCurrentNoteconvertTo: 'webp',
-    ProcessCurrentNotequality: 0.75,
-    ProcessCurrentNoteResizeModalresizeMode: 'None',
-    ProcessCurrentNoteresizeModaldesiredWidth: 600,
-    ProcessCurrentNoteresizeModaldesiredHeight: 800,
-    ProcessCurrentNoteresizeModaldesiredLength: 800,
-    ProcessCurrentNoteskipImagesInTargetFormat: false,
-    ProcessCurrentNoteEnlargeOrReduce: 'Always',
-    ProcessCurrentNoteSkipFormats: 'tif,tiff,heic',
-    ProcessCurrentNoteIgnoreFolders: '',
-    ProcessCurrentNoteRevertToOriginalIfLarger: false,
-    ProcessCurrentNoteMinimumCompressionSavingsInKB: 30,
-
-    ProcessAllVaultconvertTo: "disabled",
-    ProcessAllVaultquality: 0.75,
-    ProcessAllVaultResizeModalresizeMode: "None",
-    ProcessAllVaultResizeModaldesiredWidth: 500,
-    ProcessAllVaultResizeModaldesiredHeight: 500,
-    ProcessAllVaultResizeModaldesiredLength: 500,
-    ProcessAllVaultEnlargeOrReduce: "Always",
-    ProcessAllVaultSkipFormats: "",
-    ProcessAllVaultskipImagesInTargetFormat: false,
-    ProcessAllVaultRevertToOriginalIfLarger: false,
-    ProcessAllVaultMinimumCompressionSavingsInKB: 30,
+    lastUsedConversions: {},
+    batchSkipOptions: {
+        noteOrFolder: { formats: "tif, tiff, heic", folders: "", targetFormat: false },
+        vault: { formats: "", folders: "", targetFormat: false },
+    },
 
     annotationPresets: {
         drawing: [

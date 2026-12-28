@@ -21,7 +21,7 @@ describe('image alignment and caption styles', () => {
   // The plugin owns its classes and out-specifies themes instead. !important also beat a theme's
   // press-to-zoom and a user's own snippets
   it.each([
-    ['image alignment', 'IMAGE ALIGNMENT ----', 'MODAL - BATCH PROCESSING'],
+    ['image alignment', 'IMAGE ALIGNMENT ----', 'THE SHARED IMAGE WINDOW'],
     ['image captions', 'IMAGE CAPTION STYLING', 'MODAL WINDOW - each drop'],
   ])('%s use no !important', (_name, heading, nextHeading) => {
     const rules = withoutComments(section(heading, nextHeading));

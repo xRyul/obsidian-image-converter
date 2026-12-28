@@ -1,0 +1,204 @@
+import { App, ButtonComponent, ExtraButtonComponent, Modal, setIcon } from "obsidian";
+import ImageConverterPlugin from "../main";
+import { PresetChoice, PresetChoices } from "./presetChoices";
+
+/** A collapsible section with a title, summary and optional change count. */
+export interface WindowModule {
+    title: string;
+    summary: () => string;
+    /** How many of its options differ from the preset */
+    changes?: () => number;
+    render: (containerEl: HTMLElement) => void;
+    unload?: () => void;
+}
+
+export interface WindowFooter {
+    status: string;
+    isWarning?: boolean;
+    action: string;
+    disabled?: boolean;
+}
+
+interface DrawnModule {
+    module: WindowModule;
+    headerEl: HTMLElement;
+    summaryEl: HTMLElement;
+    changesEl: HTMLElement;
+    bodyEl: HTMLElement;
+}
+
+const countChanges = (count: number) => `${count} ${count === 1 ? "change" : "changes"}`;
+
+/**
+ * The frame every image window shares: the title, the preset list, what the window is for, the folded
+ * modules, and a footer with one main button.
+ */
+export abstract class ImageWindow extends Modal {
+    private presetEl!: HTMLElement;
+    private drawnModules: DrawnModule[] = [];
+    private statusEl!: HTMLElement;
+    private actionButton!: ButtonComponent;
+    private totalEl!: HTMLElement;
+    private resetAllButton!: ButtonComponent;
+    private isSubmitting = false;
+
+    protected constructor(app: App, protected readonly plugin: ImageConverterPlugin) {
+        super(app);
+    }
+
+    protected abstract readonly heading: string;
+    protected abstract readonly modules: WindowModule[];
+    protected abstract choice: PresetChoice;
+    protected abstract getChoices(): PresetChoices;
+    protected abstract pickPreset(choice: PresetChoice): void;
+    protected abstract resetToPreset(): void;
+    protected abstract renderSubject(containerEl: HTMLElement): void;
+    protected abstract getFooter(): WindowFooter;
+    protected abstract submit(): void | Promise<void>;
+
+    onOpen(): void {
+        const { contentEl } = this;
+        this.titleEl.setText(this.heading);
+        contentEl.empty();
+        contentEl.addClass("image-converter-window");
+
+        this.presetEl = contentEl.createDiv("image-converter-window-preset");
+        this.renderPreset();
+        this.renderSubject(contentEl.createDiv("image-converter-window-subject"));
+        this.drawnModules = this.modules.map((module) => this.drawModule(contentEl, module));
+        this.renderFooter(contentEl.createDiv("image-converter-window-footer"));
+        this.refresh();
+    }
+
+    onClose(): void {
+        for (const { module } of this.drawnModules) module.unload?.();
+        this.drawnModules = [];
+        this.contentEl.empty();
+    }
+
+    private renderPreset(): void {
+        const labelRow = this.presetEl.createDiv("image-converter-window-preset-label");
+        const selectId = "image-converter-window-preset";
+        labelRow.createEl("label", { text: "Preset", attr: { for: selectId } });
+        this.totalEl = labelRow.createSpan("image-converter-changes");
+        this.resetAllButton = new ButtonComponent(labelRow)
+            .setButtonText("Reset all")
+            .setClass("image-converter-reset")
+            .onClick(() => {
+                this.resetToPreset();
+                this.redrawModules();
+            });
+
+        const pickerRow = this.presetEl.createDiv("image-converter-window-preset-picker");
+        const select = pickerRow.createEl("select", { cls: "dropdown", attr: { id: selectId } });
+        const { last, presets, conversions } = this.getChoices();
+        if (last) select.createEl("option", { value: "last", text: last });
+        for (const [label, choices] of [["Presets", presets], ["Conversion only", conversions]] as const) {
+            if (choices.length === 0) continue;
+            const group = select.createEl("optgroup", { attr: { label } });
+            for (const { value, name } of choices) group.createEl("option", { value, text: name });
+        }
+        select.value = this.choice;
+        select.addEventListener("change", () => {
+            this.pickPreset(select.value as PresetChoice);
+            this.redrawModules();
+        });
+
+        new ExtraButtonComponent(pickerRow)
+            .setIcon("sliders-horizontal")
+            .setTooltip("Edit presets")
+            .onClick(() => {
+                this.close();
+                void this.plugin.commandOpenSettingsTab();
+            });
+    }
+
+    private drawModule(containerEl: HTMLElement, module: WindowModule): DrawnModule {
+        const sectionEl = containerEl.createDiv("image-converter-module");
+        const headerEl = sectionEl.createEl("button", {
+            cls: "image-converter-module-header",
+            attr: { type: "button", "aria-expanded": "false" },
+        });
+        const textEl = headerEl.createDiv("image-converter-module-text");
+        const titleEl = textEl.createDiv("image-converter-module-title");
+        titleEl.createSpan({ text: module.title });
+        const changesEl = titleEl.createSpan("image-converter-changes");
+        const summaryEl = textEl.createDiv("image-converter-module-summary");
+        setIcon(headerEl.createSpan("image-converter-module-chevron"), "chevron-right");
+        const bodyEl = sectionEl.createDiv("image-converter-module-body");
+
+        const drawn: DrawnModule = { module, headerEl, summaryEl, changesEl, bodyEl };
+        headerEl.addEventListener("click", () => this.setModuleOpen(drawn, !this.isModuleOpen(drawn)));
+        return drawn;
+    }
+
+    private isModuleOpen({ headerEl }: DrawnModule): boolean {
+        return headerEl.getAttribute("aria-expanded") === "true";
+    }
+
+    private setModuleOpen(drawn: DrawnModule, isOpen: boolean): void {
+        const { module, headerEl, bodyEl } = drawn;
+        module.unload?.();
+        bodyEl.empty();
+        headerEl.setAttribute("aria-expanded", String(isOpen));
+        if (isOpen) module.render(bodyEl);
+    }
+
+    protected openModule(module: WindowModule): void {
+        const drawn = this.drawnModules.find((candidate) => candidate.module === module);
+        if (drawn && !this.isModuleOpen(drawn)) this.setModuleOpen(drawn, true);
+    }
+
+    /** Draws the open modules again after their options were replaced. */
+    private redrawModules(): void {
+        for (const drawn of this.drawnModules) {
+            if (this.isModuleOpen(drawn)) this.setModuleOpen(drawn, true);
+        }
+        this.refresh();
+    }
+
+    private renderFooter(containerEl: HTMLElement): void {
+        this.statusEl = containerEl.createDiv({ cls: "image-converter-window-status", attr: { "aria-live": "polite" } });
+        const buttonsEl = containerEl.createDiv("image-converter-window-buttons");
+        new ButtonComponent(buttonsEl)
+            .setButtonText("Cancel")
+            .onClick(() => this.close());
+        this.actionButton = new ButtonComponent(buttonsEl)
+            .setCta()
+            .onClick(() => void this.submitOnce());
+    }
+
+    /** Ignores further clicks until the first one is dealt with. */
+    private async submitOnce(): Promise<void> {
+        if (this.isSubmitting) return;
+        this.isSubmitting = true;
+        try {
+            await this.submit();
+        } finally {
+            this.isSubmitting = false;
+        }
+    }
+
+    protected refresh(): void {
+        if (this.drawnModules.length === 0) return;
+        let total = 0;
+        for (const { module, summaryEl, changesEl } of this.drawnModules) {
+            summaryEl.setText(module.summary());
+            const changes = module.changes?.() ?? 0;
+            total += changes;
+            this.showChanges(changesEl, changes);
+        }
+        this.showChanges(this.totalEl, total);
+        this.resetAllButton.buttonEl.classList.toggle("image-converter-hidden", total === 0);
+
+        const { status, isWarning = false, action, disabled = false } = this.getFooter();
+        this.statusEl.setText(status);
+        this.statusEl.classList.toggle("mod-warning", isWarning);
+        this.actionButton.setButtonText(action).setDisabled(disabled);
+    }
+
+    private showChanges(el: HTMLElement, count: number): void {
+        el.setText(countChanges(count));
+        el.classList.toggle("image-converter-hidden", count === 0);
+    }
+}

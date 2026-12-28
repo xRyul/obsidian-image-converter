@@ -4,6 +4,7 @@ import { Notice } from 'obsidian';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
 import { fakeApp, fakeVault, fakeTFile, fakeTFolder } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
+import { runNote, runFolder, runLinkedInFolder, runVault } from '../../helpers/batch-runs';
 
 const ORIGINAL_SIZE = 100;
 const NOTE_TEXT = '![a](images/a.png) and ![b](images/b.jpg)';
@@ -65,10 +66,10 @@ describe('BatchImageProcessor — the original image is kept', () => {
   let folderAndFilenameManagement: any;
 
   const commands = {
-    note: (bip: BatchImageProcessor) => bip.processImagesInNote(note),
-    folder: (bip: BatchImageProcessor) => bip.processImagesInFolder('images', false),
-    linkedInFolder: (bip: BatchImageProcessor) => bip.processLinkedImagesInFolder('images', false),
-    vault: (bip: BatchImageProcessor) => bip.processAllVaultImages(),
+    note: (bip: BatchImageProcessor) => runNote(bip, note),
+    folder: (bip: BatchImageProcessor) => runFolder(bip, 'images', false),
+    linkedInFolder: (bip: BatchImageProcessor) => runLinkedInFolder(bip, 'images', false),
+    vault: (bip: BatchImageProcessor) => runVault(bip),
   };
   const commandNames = Object.keys(commands) as (keyof typeof commands)[];
 

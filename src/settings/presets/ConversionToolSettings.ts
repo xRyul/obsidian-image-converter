@@ -12,18 +12,14 @@ type SharedToolSettings = Partial<Pick<
     "pngquantExecutablePath" | "ffmpegExecutablePath" | "detectedEncoder"
 >>;
 
-/**
- * Renders the tool settings for the preset editor. Tool paths and the detected encoder are shared
- * with the other windows and the saved preset. These changes are saved immediately.
- */
+/** Edits the shared pngquant and FFmpeg paths and the detected AVIF encoder. */
 export class ConversionToolSettings {
     constructor(
         private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
         private readonly options: ConversionOptions,
-        /** The stored preset when editing, or null for a new preset. */
         private readonly savedPreset: ConversionOptions | null,
-        private readonly onEncoderChange: () => void
+        private readonly onChange: () => void
     ) {}
 
     /** Renders the tool settings needed by the selected output format. */
@@ -42,6 +38,7 @@ export class ConversionToolSettings {
                     .onChange((value) => {
                         this.options.pngquantExecutablePath = value;
                         this.share({ pngquantExecutablePath: value });
+                        this.onChange();
                     });
                 text.inputEl.setAttr("spellcheck", "false");
             });
@@ -104,7 +101,7 @@ export class ConversionToolSettings {
 
     private refreshEncoder(containerEl: HTMLElement): void {
         this.renderEncoder(containerEl);
-        this.onEncoderChange();
+        this.onChange();
     }
 
     private renderEncoder(containerEl: HTMLElement): void {

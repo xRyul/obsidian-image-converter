@@ -1,5 +1,6 @@
 import { ToolPreset } from "../ImageAnnotation";
-import { SingleImageModalSettings } from "../ProcessSingleImageModal";
+import type { BatchSkipOptions } from "../batch/batchImages";
+import type { LegacyBatchSettings } from "./legacyBatchSettings";
 import { MetadataMode } from "../metadata/types";
 import { LinkSize } from "../utils/linkSize";
 import { LinkFormatSettings } from "./LinkFormatSettings";
@@ -87,8 +88,28 @@ export interface GlobalPreset {
     resizePreset: string;
 }
 
+/** The windows that convert images already in the vault. The note, canvas and folder windows share one. */
+export type ConversionWindowKey = "image" | "noteOrFolder" | "vault";
+
+/** A global preset or a conversion preset, identified by name. */
+export type PresetReference = `preset:${string}` | `conversion:${string}`;
+
+/** What a window converted with last */
+export interface LastUsedConversion {
+    preset?: PresetReference;
+    /** Whether the options differ from the preset's. An unedited preset is read again, so later changes to it apply. */
+    edited: boolean;
+    options: ConversionOptions;
+    patterns: string;
+}
+
+/** What the "Process image" window kept in older versions */
+export interface SingleImageModalSettings extends ConversionOptions {
+    conversionPresetName?: string;
+}
+
 // Interface for settings
-export interface ImageConverterSettings {
+export interface ImageConverterSettings extends Partial<LegacyBatchSettings> {
     folderPresets: FolderPreset[];
     selectedFolderPreset: string;
     filenamePresets: FilenamePreset[];
@@ -144,34 +165,10 @@ export interface ImageConverterSettings {
     neverProcessFilenames: string;
     modalBehavior: ModalBehavior;
 
-    /** What the "Process image" window keeps. Settings saved before it had a value fill in what it has no value for. */
+    lastUsedConversions: Partial<Record<ConversionWindowKey, LastUsedConversion>>;
+    batchSkipOptions: Record<Exclude<ConversionWindowKey, "image">, BatchSkipOptions>;
+    /** Read by the migration, and for the tool paths it kept */
     singleImageModalSettings?: Partial<SingleImageModalSettings>;
-
-    ProcessCurrentNoteconvertTo: string;
-    ProcessCurrentNotequality: number;
-    ProcessCurrentNoteResizeModalresizeMode: string;
-    ProcessCurrentNoteresizeModaldesiredWidth: number;
-    ProcessCurrentNoteresizeModaldesiredHeight: number;
-    ProcessCurrentNoteresizeModaldesiredLength: number;
-    ProcessCurrentNoteskipImagesInTargetFormat: boolean;
-    ProcessCurrentNoteEnlargeOrReduce: 'Always' | 'Reduce' | 'Enlarge';
-    ProcessCurrentNoteSkipFormats: string;
-    ProcessCurrentNoteIgnoreFolders: string;
-    // The note, canvas and folder windows share these, as they share the values above
-    ProcessCurrentNoteRevertToOriginalIfLarger: boolean;
-    ProcessCurrentNoteMinimumCompressionSavingsInKB: number;
-
-    ProcessAllVaultconvertTo: string;
-    ProcessAllVaultquality: number;
-    ProcessAllVaultResizeModalresizeMode: string;
-    ProcessAllVaultResizeModaldesiredWidth: number;
-    ProcessAllVaultResizeModaldesiredHeight: number;
-    ProcessAllVaultResizeModaldesiredLength: number;
-    ProcessAllVaultEnlargeOrReduce: string;
-    ProcessAllVaultSkipFormats: string;
-    ProcessAllVaultskipImagesInTargetFormat: boolean;
-    ProcessAllVaultRevertToOriginalIfLarger: boolean;
-    ProcessAllVaultMinimumCompressionSavingsInKB: number;
 
     annotationPresets: {
         drawing: ToolPreset[];

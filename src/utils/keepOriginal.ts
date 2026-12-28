@@ -62,30 +62,6 @@ export interface RevertToOriginalValues {
 /** A batch window. The note, canvas and folder windows share their values; the vault window has its own. */
 export type BatchWindow = "noteOrFolder" | "vault";
 
-/** "Revert to original if larger" as a batch window keeps it in the settings. */
-export function getBatchWindowRevertValues(settings: ImageConverterSettings, window: BatchWindow): RevertToOriginalValues {
-    return window === "vault"
-        ? {
-            revertToOriginalIfLarger: settings.ProcessAllVaultRevertToOriginalIfLarger,
-            minimumCompressionSavingsInKB: settings.ProcessAllVaultMinimumCompressionSavingsInKB,
-        }
-        : {
-            revertToOriginalIfLarger: settings.ProcessCurrentNoteRevertToOriginalIfLarger,
-            minimumCompressionSavingsInKB: settings.ProcessCurrentNoteMinimumCompressionSavingsInKB,
-        };
-}
-
-/** Stores "Revert to original if larger" of a batch window in the settings. */
-export function setBatchWindowRevertValues(settings: ImageConverterSettings, window: BatchWindow, values: RevertToOriginalValues): void {
-    if (window === "vault") {
-        settings.ProcessAllVaultRevertToOriginalIfLarger = values.revertToOriginalIfLarger;
-        settings.ProcessAllVaultMinimumCompressionSavingsInKB = values.minimumCompressionSavingsInKB;
-    } else {
-        settings.ProcessCurrentNoteRevertToOriginalIfLarger = values.revertToOriginalIfLarger;
-        settings.ProcessCurrentNoteMinimumCompressionSavingsInKB = values.minimumCompressionSavingsInKB;
-    }
-}
-
 /** The conversion preset that is selected in the settings, if it still exists. */
 export function getSelectedConversionPreset(
     settings: Pick<ImageConverterSettings, "conversionPresets" | "selectedConversionPreset">

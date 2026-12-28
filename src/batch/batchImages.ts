@@ -54,14 +54,15 @@ export function selectBatchImages(
         && !(skip.targetFormat && keepsFormat(image, options))
         && !(skip.folders.trim() && management.matchesPathPatterns(image.path, skip.folders))
         && !(skip.patterns?.trim() && management.matchesPatterns(image.name, skip.patterns))
-        && !changesNothing(image, options));
+        && !conversionWouldChangeNothing(image, options));
 }
 
 function keepsFormat(image: TFile, { outputFormat }: ConversionOptions): boolean {
     return outputFormat === "ORIGINAL" || outputFormat === "NONE" || extensionMatchesFormat(image.extension, outputFormat);
 }
 
-function changesNothing(image: TFile, options: ConversionOptions): boolean {
+/** Whether this conversion would leave the image unchanged. */
+export function conversionWouldChangeNothing(image: TFile, options: ConversionOptions): boolean {
     if (options.resizeMode !== "None") return false;
     switch (options.outputFormat) {
         case "NONE":

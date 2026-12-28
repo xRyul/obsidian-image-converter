@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
 import { fakeApp, fakeVault, fakeTFile, fakeTFolder } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
+import { runNote, runFolder, runLinkedInFolder, runVault } from '../../helpers/batch-runs';
 
 function makePluginStub(overrides: any = {}) {
   return {
@@ -84,7 +85,7 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     plugin.settings.ProcessCurrentNoteSkipFormats = 'webp,jpg';
 
     // Act
-    await bip.processImagesInFolder('images', false);
+    await runFolder(bip, 'images', false);
 
     // Assert
     // webp and jpg skipped, png processed, gif not supported
@@ -110,7 +111,7 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     const ffm1 = { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) };
     const bip1 = new BatchImageProcessor(app1, plugin1, imageProcessor1 as any, ffm1 as any);
 
-    await bip1.processImagesInFolder('images', false);
+    await runFolder(bip1, 'images', false);
     const nonRecursiveRenames = (app1.fileManager.renameFile as any).mock.calls.length;
 
     // Fresh environment for recursive
@@ -127,7 +128,7 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     const ffm2 = { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) };
     const bip2 = new BatchImageProcessor(app2, plugin2, imageProcessor2 as any, ffm2 as any);
 
-    await bip2.processImagesInFolder('images', true);
+    await runFolder(bip2, 'images', true);
     const recursiveRenames = (app2.fileManager.renameFile as any).mock.calls.length;
 
     expect(recursiveRenames).toBeGreaterThan(nonRecursiveRenames);
@@ -157,7 +158,7 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     const bip = new BatchImageProcessor(app, plugin as any, imageProcessor as any, ffm as any);
 
     // Act
-    await bip.processLinkedImagesInFolder('Welcome', false);
+    await runLinkedInFolder(bip, 'Welcome', false);
 
     // Assert
     const renameCalls = (app.fileManager.renameFile as any).mock.calls.map((args: any[]) => (args[0] as any).path);
@@ -166,9 +167,9 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
   });
 
   it.each([
-    ['processImagesInFolder', 'images'],
-    ['processLinkedImagesInFolder', 'notes'],
-  ] as const)('Given the metadata setting, When %s runs, Then processImage receives the plugin settings', async (method, folderPath) => {
+    ['a folder', runFolder, 'images'],
+    ['linked images', runLinkedInFolder, 'notes'],
+  ] as const)('Given the metadata setting, When a run on %s starts, Then processImage receives the plugin settings', async (_name, run, folderPath) => {
     // Linked mode processes the images that the notes in the folder link to.
     const notesFolder = fakeTFolder({ path: 'notes', name: 'notes' });
     const vault = fakeVault({ files: [note, aPng], folders: [folderA, notesFolder] }) as any;
@@ -178,7 +179,7 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     plugin.settings.metadataMode = 'strip-location';
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
-    await bip[method](folderPath, false);
+    await run(bip, folderPath, false);
 
     expect(imageProcessor.processImage).toHaveBeenCalled();
     for (const call of imageProcessor.processImage.mock.calls) {
@@ -187,12 +188,7 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
   });
 });
 describe('BatchImageProcessor — a JPEG image saved as JPEG keeps its name (#330)', () => {
-  it.each([
-    ['processImagesInNote'],
-    ['processImagesInFolder'],
-    ['processLinkedImagesInFolder'],
-    ['processAllVaultImages'],
-  ] as const)('Given convertTo=jpg, When %s compresses .jpeg and .JPG images, Then they keep their names and only the .png is renamed', async (method) => {
+  it.each(['note', 'folder', 'linked', 'vault'] as const)('Given convertTo=jpg, When a %s run compresses .jpeg and .JPG images, Then they keep their names and only the .png is renamed', async (scope) => {
     const folder = fakeTFolder({ path: 'images', name: 'images' });
     const notesFolder = fakeTFolder({ path: 'notes', name: 'notes' });
     const note = fakeTFile({ path: 'notes/n.md' });
@@ -221,13 +217,13 @@ describe('BatchImageProcessor — a JPEG image saved as JPEG keeps its name (#33
     const imageProcessor = { processImage: vi.fn(async (_blob: Blob, format: string) => makeImageBytesOfSize(format, 4)) };
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) } as any);
 
-    if (method === 'processImagesInNote') {
-      await bip.processImagesInNote(note);
-    } else if (method === 'processAllVaultImages') {
-      await bip.processAllVaultImages();
-    } else {
-      await bip[method](method === 'processImagesInFolder' ? 'images' : 'notes', false);
-    }
+    const runs = {
+      note: () => runNote(bip, note),
+      folder: () => runFolder(bip, 'images', false),
+      linked: () => runLinkedInFolder(bip, 'notes', false),
+      vault: () => runVault(bip),
+    };
+    await runs[scope]();
 
     expect(imageProcessor.processImage).toHaveBeenCalledTimes(3);
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
@@ -282,7 +278,7 @@ describe('BatchImageProcessor — revert to original when output is larger', () 
   it('Given revert enabled, When processed output is larger, Then the file is left untouched', async () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
-    await bip.processImagesInFolder('images', false);
+    await runFolder(bip, 'images', false);
 
     // a.png (larger output) must not be renamed or rewritten; b.jpg processed normally
     const renamedPaths = (app.fileManager.renameFile as any).mock.calls.map((args: any[]) => args[0].basename);
@@ -297,7 +293,7 @@ describe('BatchImageProcessor — revert to original when output is larger', () 
     plugin.settings.ProcessCurrentNoteMinimumCompressionSavingsInKB = 30;
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
-    await bip.processImagesInFolder('images', false);
+    await runFolder(bip, 'images', false);
 
     // Even the 20-byte JPG output saves only 80 bytes (< 30 KB), so nothing is written
     expect(app.fileManager.renameFile).not.toHaveBeenCalled();
@@ -310,7 +306,7 @@ describe('BatchImageProcessor — revert to original when output is larger', () 
     plugin.settings.ProcessCurrentNoteRevertToOriginalIfLarger = false;
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
-    await bip.processImagesInFolder('images', false);
+    await runFolder(bip, 'images', false);
 
     const renamedPaths = (app.fileManager.renameFile as any).mock.calls.map((args: any[]) => args[0].basename);
     expect(renamedPaths.sort()).toEqual(['a', 'b']);

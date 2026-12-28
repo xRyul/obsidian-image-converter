@@ -25,7 +25,7 @@
 //   percent        Cut and "Delete image and link" work with a % in a name (#572): an image's own name or
 //                  folder, in wikilinks and Markdown links, and another image's in the same note. A name
 //                  with "%25" in it is another image's than the one with "%"
-//   convert        "Convert/compress..." then Process leaves the image's links as written, in Live
+//   convert        "Convert/compress..." then Convert image leaves the image's links as written, in Live
 //                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
 //                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
 //                  link updates off, Obsidian's question is answered "Just once" and "Do not update".
@@ -1209,16 +1209,25 @@
 		}
 	}
 
+	// Use a conversion preset with the options this case needs.
+	const WINDOW_PRESET = "IC e2e";
+	function startWindowWith(options) {
+		const { settings } = plugin();
+		const others = settings.conversionPresets.filter((preset) => preset.name !== WINDOW_PRESET);
+		const preset = { ...others[0], enlargeOrReduce: "Auto", revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 0, skipConversionPatterns: "", ...options, name: WINDOW_PRESET };
+		Object.assign(settings, { conversionPresets: [...others, preset], selectedConversionPreset: WINDOW_PRESET, selectedGlobalPreset: "" });
+	}
+
 	// ---------- suite: convert
 
-	// "Convert/compress..." then "Process" in the image's window. The image's links in the note stay as
+	// "Convert/compress..." then "Convert image" in the image's window. The image's links in the note stay as
 	// they were written: a Markdown link stays a Markdown link and keeps its caption and width, and takes
 	// the image's new name when a new format gives it one (#432). Each case is a note of its own, saved
 	// and closed, then read back from its file. ext: the image's extension. format: the window's output
 	// format. newExt: the extension that format gives the image. lines: the note's lines, given the
 	// image's name; afterwards they must be the same lines with the image's new name.
 	// With "Automatically update internal links" off (updateLinks: false), Obsidian asks whether to
-	// update the links while Process waits, and the case clicks answer. With "Do not update" the links
+	// update the links while the window waits, and the case clicks answer. With "Do not update" the links
 	// keep the old name (keepsOldName), as for any rename in Obsidian, and as they did before #432 too
 	const CONVERT_DIR = `${DIR}/convert`;
 	const OTHER = "cv-other.png";
@@ -1348,15 +1357,7 @@
 		await frames(2);
 		await wait(200);
 
-		// What the image's window starts with: it keeps its own values, apart from the presets
-		plugin().settings.singleImageModalSettings = {
-			...plugin().settings.singleImageModalSettings,
-			outputFormat: c.format,
-			quality: 50,
-			resizeMode: "None",
-			revertToOriginalIfLarger: false,
-			minimumCompressionSavingsInKB: 0,
-		};
+		startWindowWith({ outputFormat: c.format, quality: 50, resizeMode: "None" });
 		await closeMenus(mainWc, document);
 		const p = freePoint(imagesOf(testLeaf, mode, name)[0]);
 		if (!p) return rec(ctx, "the plugin's menu opens", false, "no point on the image is free of menus", "opens");
@@ -1371,18 +1372,17 @@
 		const r = item.getBoundingClientRect();
 		await click(mainWc, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
 		await mouseMove(mainWc, 2, 2);
-		const content = await waitFor(() => document.querySelector(".modal-container .process-single-image-modal"), 3000, 30);
+		const content = await waitFor(() => document.querySelector(".modal-container .image-converter-window"), 3000, 30);
 		if (!content) {
 			rec(ctx, "the image's window opens", false, "not open", "open");
 			// in case it opens late
 			await wait(1500);
 			return closeModals(mainWc, document);
 		}
-		// the window draws its buttons once the preview is made
-		const processButton = await waitFor(() => [...content.querySelectorAll("button")].find((b) => b.textContent === "Process"), 8000, 50);
+		const processButton = await waitFor(() => [...content.querySelectorAll("button")].find((b) => b.textContent === "Convert image"), 8000, 50);
 		if (!processButton) {
 			await closeModals(mainWc, document);
-			return rec(ctx, "the image's window has Process", false, "missing", "there");
+			return rec(ctx, "the image's window has Convert image", false, "missing", "there");
 		}
 		// in a short window the button can be below the window's fold
 		processButton.scrollIntoView({ block: "center" });
@@ -1391,21 +1391,21 @@
 		const at = { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
 		if (!processButton.contains(document.elementFromPoint(at.x, at.y))) {
 			await closeModals(mainWc, document);
-			return rec(ctx, "Process can be clicked", false, "something else is under it", "it is under the pointer");
+			return rec(ctx, "Convert image can be clicked", false, "something else is under it", "it is under the pointer");
 		}
 		const whyOpen = watchWhy();
 		const { vault } = app;
 		const modifyBinary = vault.modifyBinary;
 		if (c.failWrite) {
 			vault.modifyBinary = function (file, ...rest) {
-				if (file?.path === newPath) return Promise.reject(new Error("ENOSPC: no space left on device (made by the e2e check)"));
+				if (file?.path === imgPath) return Promise.reject(new Error("ENOSPC: no space left on device (made by the e2e check)"));
 				return modifyBinary.call(this, file, ...rest);
 			};
 		}
 		try {
 			await click(mainWc, at.x, at.y, "left");
 			if (c.failWrite) {
-				const notice = await waitFor(() => [...document.querySelectorAll(".notice")].find((n) => /^Failed to process image/.test(n.textContent)), 10000, 50);
+				const notice = await waitFor(() => [...document.querySelectorAll(".notice")].find((n) => n.textContent.startsWith(`Failed to process image "${name}"`)), 10000, 50);
 				rec(ctx, "a notice says why", Boolean(notice), notice ? notice.textContent : `no notice${whyOpen()}`, "Failed to process image … ENOSPC …");
 			}
 		} finally {
@@ -1432,7 +1432,7 @@
 			await click(mainWc, Math.round(a.left + a.width / 2), Math.round(a.top + a.height / 2), "left");
 		}
 		const closed = c.failWrite || (await waitFor(() => !content.isConnected, 15000, 50));
-		if (!c.failWrite) rec(ctx, "Process saves the image and closes the window", Boolean(closed), closed ? "closed" : `still open${whyOpen()}`, "closed");
+		if (!c.failWrite) rec(ctx, "Convert image saves the image and closes the window", Boolean(closed), closed ? "closed" : `still open${whyOpen()}`, "closed");
 		if (!closed) return closeModals(mainWc, document);
 
 		const saved = !c.failWrite && app.vault.getAbstractFileByPath(newPath);
@@ -1567,6 +1567,8 @@
 			await click(mainWc, Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), "left");
 			await mouseMove(mainWc, 2, 2);
 			opened = await waitFor(() => modalsIn(document)[0], 2000, 30);
+			// Open the folded preview so the window reads the image.
+			[...(opened?.querySelectorAll(".image-converter-module-header") || [])].find((h) => /^Preview/.test(h.textContent))?.click();
 			if (opened) await waitFor(() => reads.length, 3000, 30);
 			else await wait(500);
 		} finally {
@@ -1689,29 +1691,20 @@
 			await click(mainWc, s.x, s.y, "left");
 			return (await waitFor(() => !modal.isConnected, 10000, 50)) ? true : "the dialog is still open after Save";
 		}
-		const content = await waitFor(() => document.querySelector(".modal-container .process-single-image-modal"), 3000, 30);
+		const content = await waitFor(() => document.querySelector(".modal-container .image-converter-window"), 3000, 30);
 		if (!content) return "the image's window did not open";
-		const processButton = await waitFor(() => [...content.querySelectorAll("button")].find((b) => b.textContent === "Process"), 8000, 50);
-		if (!processButton) return "the image's window has no Process";
+		const processButton = await waitFor(() => [...content.querySelectorAll("button")].find((b) => b.textContent === "Convert image"), 8000, 50);
+		if (!processButton) return "the image's window has no Convert image";
 		processButton.scrollIntoView({ block: "center" });
 		await frames(2);
 		const p = centreOf(processButton);
 		await click(mainWc, p.x, p.y, "left");
-		return (await waitFor(() => !content.isConnected, 15000, 50)) ? true : "the image's window is still open after Process";
+		return (await waitFor(() => !content.isConnected, 15000, 50)) ? true : "the image's window is still open after Convert image";
 	}
 
-	// Process in the image's window then saves a PNG as a PNG 200 pixels wide
+	// Convert image saves a PNG resized to 200 pixels wide.
 	function processTo200Wide() {
-		plugin().settings.singleImageModalSettings = {
-			...plugin().settings.singleImageModalSettings,
-			outputFormat: "PNG",
-			quality: 100,
-			resizeMode: "Width",
-			desiredWidth: 200,
-			enlargeOrReduce: "Auto",
-			revertToOriginalIfLarger: false,
-			minimumCompressionSavingsInKB: 0,
-		};
+		startWindowWith({ outputFormat: "PNG", quality: 100, resizeMode: "Width", desiredWidth: 200 });
 	}
 
 	async function refreshCase(item, kind) {
@@ -2121,9 +2114,10 @@
 			await ensureBinary(`${IMG}/${KEY}.png`, await drawPng(SIZE[0], SIZE[1]));
 			await ensureFile(NOTE, noteText(LINK_WIDTH));
 			await useSettings(SETTINGS);
-			savedClipboard = saveClipboard();
-
 			const runs = (suite) => !OPTS.suites || OPTS.suites.includes(suite);
+			const leavesClipboard = ["convert", "windows", "refresh", "phone"];
+			if (!OPTS.suites?.every((suite) => leavesClipboard.includes(suite))) savedClipboard = saveClipboard();
+
 			const suites = [
 				["main", "main window", mainSuite],
 				["popout", "popout window", popoutSuite],

@@ -22,10 +22,10 @@ import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 import { VariableProcessor, VariableContext } from "./VariableProcessor";
 import { ImageAnnotationModal } from "./ImageAnnotation";
 import { Crop, cropSaveFormat } from "./Crop";
-import { ProcessSingleImageModal } from "./ProcessSingleImageModal";
 import { isNoteImage } from "./utils/noteImage";
 import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from "./utils/htmlImageTag";
 import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
+import { resolvePreset } from "./window/presetChoices";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
 import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
@@ -2071,7 +2071,7 @@ export class ContextMenu extends Component {
 
 						const file = this.imageFileOrNotice(img);
 						if (file) {
-							new ProcessSingleImageModal(this.app, this.plugin, file).open();
+							this.plugin.openConvertWindow({ type: "image", file });
 						}
 					} catch (error) {
 						console.error("Error processing image:", error);
@@ -2138,10 +2138,12 @@ export class ContextMenu extends Component {
 		return dotIndex > -1 ? name.substring(dotIndex + 1).toLowerCase() : "";
 	}
 
-	/** FFmpeg's path and AVIF settings, as the Convert/compress window starts from them. */
+	/** FFmpeg's path and AVIF settings kept for the image window. */
 	private ffmpegSettings() {
 		const { settings } = this.plugin;
-		const fromWindow = settings.singleImageModalSettings ?? {};
+		const fromWindow = settings.lastUsedConversions?.image
+			? resolvePreset(settings, "image", "last").options
+			: settings.singleImageModalSettings ?? {};
 		return {
 			ffmpegExecutablePath: fromWindow.ffmpegExecutablePath || settings.ffmpegExecutablePath || "",
 			ffmpegCrf: fromWindow.ffmpegCrf ?? settings.ffmpegCrf ?? 23,

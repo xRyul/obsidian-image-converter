@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
 import { fakeApp, fakeVault, fakeTFile } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
+import { runNote } from '../../helpers/batch-runs';
 
 function makePluginStub(overrides: any = {}) {
   return {
@@ -98,7 +99,7 @@ describe('BatchImageProcessor orchestration', () => {
 
     await app.vault.modify(note, '![alt](images/a.png)');
 
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
     // Renamed to .webp per settings
     const newPath = 'images/a.webp';
@@ -116,7 +117,7 @@ describe('BatchImageProcessor orchestration', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note, '![alt](images/a.png)');
 
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
     expect(imageProcessor.processImage).toHaveBeenCalledTimes(1);
     const settingsArg = imageProcessor.processImage.mock.calls[0][11];
@@ -128,9 +129,9 @@ describe('BatchImageProcessor orchestration', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note, '![a](images/a.png) and ![b](images/b.jpg)');
 
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
-    // Ensure both were processed in sequence (renameFile called twice)
+    // Both images are processed in sequence.
     expect(app.fileManager.renameFile).toHaveBeenCalledTimes(2);
     const calls = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[0].basename);
     expect(calls).toEqual(['a', 'b']);
@@ -150,7 +151,7 @@ describe('BatchImageProcessor orchestration', () => {
     plugin.settings.ProcessCurrentNoteSkipFormats = 'gif';
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
     // GIF should not be renamed
     expect(app.fileManager.renameFile).toHaveBeenCalledTimes(2);
@@ -162,7 +163,7 @@ describe('BatchImageProcessor orchestration', () => {
     plugin.settings.ProcessCurrentNoteResizeModalresizeMode = 'None';
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
     // No processing should happen
     expect(app.fileManager.renameFile).not.toHaveBeenCalled();
@@ -180,9 +181,9 @@ describe('BatchImageProcessor orchestration', () => {
     plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = true;
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
-    // Only png should be renamed; webp skipped. Assert on target path for robustness.
+    // Only png should be renamed; webp is skipped.
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
     expect(renameTargets).toEqual(['images/a.webp']);
   });
@@ -197,7 +198,7 @@ describe('BatchImageProcessor orchestration', () => {
     plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = true;
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
     expect(renameTargets).toEqual(['images/a.jpg']);
@@ -216,7 +217,7 @@ describe('BatchImageProcessor orchestration', () => {
     plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat = false;
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
-    await bip.processImagesInNote(note);
+    await runNote(bip, note);
 
     expect(app.fileManager.renameFile).not.toHaveBeenCalled();
     expect(imageProcessor.processImage).not.toHaveBeenCalled();
@@ -277,7 +278,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     vi.useFakeTimers();
 
     // Act
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     // Assert
     const status = plugin.addStatusBarItem.mock.results[0].value;
@@ -297,7 +298,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     await app.vault.modify(note2, '![a](images/a.png)');
 
     // Act
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     // Obsidian owns link updates; neither note is written.
     expect(app.fileManager.renameFile).toHaveBeenCalledWith(expect.anything(), 'images/a.webp');
@@ -310,7 +311,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     await app.vault.modify(note1, '![a](images/a.png)');
 
     vi.useFakeTimers();
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     const status = plugin.addStatusBarItem.mock.results[0].value;
     expect(status.setText).toHaveBeenCalled();
@@ -323,34 +324,23 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     const status = plugin.addStatusBarItem.mock.results[0].value;
     const calls = status.setText.mock.calls.map((callArgs: any[]) => callArgs[0]);
     expect(calls.some((text: string) => text.startsWith('Finished processing ') && text.includes(' images, total time: '))).toBe(true);
   });
 
-  it('4.9 Given renamed file cannot be retrieved, When continuing, Then skip that file and continue others', async () => {
-    // Arrange: force getAbstractFileByPath to return null for newPath once
-    const originalGet = app.vault.getAbstractFileByPath;
-    let failedOnce = false;
-    app.vault.getAbstractFileByPath = vi.fn((path: string) => {
-      if (/\.webp$/i.test(path) && !failedOnce) {
-        failedOnce = true;
-        return null; // simulate a single failure retrieving the first renamed file
-      }
-      return originalGet(path);
-    });
+  it('4.9 Given an image that cannot be renamed, Then it keeps its name and the others are renamed', async () => {
+    app.fileManager.renameFile.mockRejectedValueOnce(new Error('in use'));
 
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
     // Act
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
-    // Assert: we hit the retrieval-failure path, skipped that file, and continued processing the rest
-    expect(failedOnce).toBe(true);
-    expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
+    expect(app.vault.modifyBinary).toHaveBeenCalledTimes(2);
 
     // The failed image keeps its original path.
     expect(app.vault.getAbstractFileByPath('images/a.png')).toBeTruthy();
@@ -368,7 +358,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
     // Act
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     // Assert: first image stays unchanged, second is processed
     expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
@@ -390,7 +380,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
@@ -418,7 +408,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
-    const runPromise = bip.processImagesInNote(note1);
+    const runPromise = runNote(bip, note1);
 
     // Until the first promise resolves, the loop must not advance to the second image.
     await firstCalled;
@@ -447,7 +437,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
 
     // The first image is renamed back; the second succeeds.
     expect(app.vault.modifyBinary.mock.calls.length).toBe(2);
@@ -460,7 +450,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![ext](https://example.com/a.png) and ![ext2](http://example.com/b.jpg)');
     app.metadataCache.resolvedLinks[note1.path] = {};
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
     expect(app.fileManager.renameFile).not.toHaveBeenCalled();
     expect(app.vault.modifyBinary).not.toHaveBeenCalled();
   });
@@ -470,7 +460,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const missingPath = 'images/missing.png';
     app.metadataCache.resolvedLinks[note1.path] = { [missingPath]: 1, [imgA.path]: 1 };
     await app.vault.modify(note1, '![m](images/missing.png) and ![a](images/a.png)');
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
     expect(app.fileManager.renameFile).toHaveBeenCalledTimes(1);
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
     expect(renameTargets).toEqual(['images/a.webp']);
@@ -480,7 +470,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     app.metadataCache.resolvedLinks[note1.path] = { [imgA.path]: 2 };
     await app.vault.modify(note1, '![a](images/a.png) and ![a2](images/a.png)');
-    await bip.processImagesInNote(note1);
+    await runNote(bip, note1);
     expect(app.fileManager.renameFile).toHaveBeenCalledTimes(1);
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
     expect(renameTargets).toEqual(['images/a.webp']);

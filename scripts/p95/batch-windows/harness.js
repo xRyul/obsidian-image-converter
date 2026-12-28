@@ -4,27 +4,26 @@
 // file into the vault, starts it with window.__icBatchWindowsE2E.start(options) and reads the report it
 // writes to <options.dir>/report.json. It is plain JavaScript because Obsidian evaluates it as it is.
 //
-// It opens the three "Convert, compress and resize" windows as people do: "Process all images in
-// current note" and "Process all images in vault" from the command palette, and "Process all images in
-// Folder" from a folder's menu. The notes and folders have the issue's name (未命名 2), a long Chinese
-// name and a long name with no spaces. For each window it checks the top of the window: the title, what
-// the window works on (the note or folder) and the warning:
+// It opens the windows that convert the images of a note, a folder and the vault as people do: "Process
+// all images in current note" and "Process all images in vault" from the command palette, and "Process
+// all images in Folder" from a folder's menu. The notes and folders have the name of #564 (未命名 2), a
+// long Chinese name and a long name with no spaces. For each window it checks that a preset is picked,
+// every module starts folded and opens, and the main button says how many images it converts. As the
+// window opens and with every module open, it also checks:
 //
-//   - they are one under another, in that order, each as wide as the window's column. On phones
-//     Obsidian lays out its own .modal-header as a row, and the windows' header had that class, so
-//     they stood side by side in narrow columns, a word or two per line (#564)
-//   - no text overlaps other text, or the warning's box
+//   - the title, the preset, what the window works on, its modules and its footer are one under another
+//   - adjacent parts do not overlap (#564)
 //   - all their text is inside the window, a long name with no spaces too, and the window does not
 //     scroll sideways
 //   - Obsidian's close button covers none of it
-//   - the subtitle names the note or folder in full
+//   - it names the note, folder or vault in full
 //   - none of the window's own parts has a class of Obsidian's (modal-…), and no rule of the plugin's
 //     styles.css applies to Obsidian's window frame, its header or its title
 //   - the folder and vault windows' title is where the note window's is, at the same size
 //
-// As a desktop only, it also checks what "Process all images in Folder" counts with Linked images
-// selected: a folder's note links four images, with brackets in a path, in <…>, relative to the note
-// and as a wikilink, and the window counts all four, as Process processes them (#565).
+// As a desktop only, it also checks what "Process all images in Folder" counts with the images its notes
+// link to: a folder's note links four images, with brackets in a path, in <…>, relative to the note and
+// as a wikilink, and the window counts all four, as the run converts them (#565).
 //
 // options.windows runs only some of them: note, folder, vault, linked. The checks' suite is the mode.
 // Screenshots of each window go next to the report unless options.screenshots is false.
@@ -133,7 +132,7 @@
 	// ---------- the windows
 
 	const openModals = () => [...document.querySelectorAll(".modal-container .modal")];
-	const batchWindow = () => openModals().find((m) => /Convert, compress and resize/.test(m.querySelector(".modal-content h2")?.textContent || ""));
+	const batchWindow = () => openModals().find((m) => m.querySelector(".modal-content.image-converter-window"));
 	async function closeModals() {
 		for (let i = 0; i < 4 && openModals().length; i++) {
 			const m = openModals().pop();
@@ -221,33 +220,19 @@
 	const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
 	const top = (rects) => Math.min(...rects.map((r) => r.top));
 	const bottom = (rects) => Math.max(...rects.map((r) => r.bottom));
-	// Where an element's children go: inside its padding, and left of its scrollbar
-	const contentBox = (el) => {
-		const r = el.getBoundingClientRect();
-		const cs = getComputedStyle(el);
-		const left = r.left + el.clientLeft + parseFloat(cs.paddingLeft);
-		const right = r.left + el.clientLeft + el.clientWidth - parseFloat(cs.paddingRight);
-		return { left, right, width: right - left };
-	};
 
-	// The parts of a batch window's top, found by what they are, not by their classes, so the
-	// checks measure the same things whatever the classes are
 	function partsOf(modalEl) {
 		const contentEl = modalEl.querySelector(".modal-content");
-		const title = contentEl?.querySelector("h2");
-		const header = title?.parentElement;
-		const subtitle = title?.nextElementSibling;
-		const warning = [...(contentEl?.querySelectorAll("p, div") || [])].find((el) => !el.querySelector("p, div") && /^⚠️/.test(el.textContent.trim()));
-		const counts = contentEl?.querySelector(".image-counts-display, .image-counts-display-container");
-		const firstSetting = contentEl?.querySelector(".setting-item .setting-item-name");
-		return { contentEl, header, title, subtitle, warning, counts, firstSetting };
+		const find = (name) => contentEl.querySelector(`.image-converter-${name}`);
+		const modules = [...contentEl.querySelectorAll(".image-converter-module")];
+		return { contentEl, title: modalEl.querySelector(".modal-title"), preset: find("window-preset"), subject: find("window-subject"), name: find("window-subject-name"), detail: find("window-subject-detail"), modules, footer: find("window-footer"), action: contentEl.querySelector(".image-converter-window-buttons .mod-cta") };
 	}
 
 	// The plugin's styles.css, as Obsidian adds it: the style element with its rules
 	function pluginRules() {
 		const sheet = [...document.styleSheets].find((s) => {
 			try {
-				return !s.href && [...s.cssRules].some((r) => /\.image-convert-modal\b/.test(r.cssText));
+				return !s.href && [...s.cssRules].some((r) => /\.image-converter-window\b/.test(r.cssText));
 			} catch (error) {
 				return false;
 			}
@@ -298,76 +283,77 @@
 	// The note window's title: where the other windows' should be
 	let noteTitle = null;
 
+	// Its parts are in order, and their text stays inside the window
+	function checkLayout(ctx, modalEl, p, when) {
+		// the footer stays in view while the rest scrolls under it, so it is only compared at the end
+		p.contentEl.scrollTop = p.contentEl.scrollHeight;
+		modalEl.scrollTop = modalEl.scrollHeight;
+		const parts = [["title", p.title], ["preset", p.preset], ["what it works on", p.subject], ...p.modules.map((m) => [m.querySelector(".image-converter-module-title span").textContent, m]), ["footer", p.footer]];
+		const rects = parts.map(([part, el]) => [part, textRects(el)]);
+		// a phone's title is above what scrolls
+		const inFlow = p.contentEl.scrollTop > 0 ? rects.slice(1) : rects;
+		const wrong = [];
+		for (let i = 1; i < inFlow.length; i++) {
+			const [a, above] = inFlow[i - 1];
+			const [b, below] = inFlow[i];
+			if (top(below) < bottom(above) - 1) wrong.push(`${b} starts at ${R(top(below))}, above the end of ${a} at ${R(bottom(above))}`);
+		}
+		rec(ctx, `its parts are one under another${when}`, wrong.length === 0, wrong.length ? wrong : "in order", "each below the one before");
+
+		const modalBox = modalEl.getBoundingClientRect();
+		const contentRect = p.contentEl.getBoundingClientRect();
+		const shown = { left: Math.max(0, modalBox.left, contentRect.left), right: Math.min(innerWidth, modalBox.right, contentRect.right) };
+		const outside = rects.slice(1).filter(([, own]) => own.some((r) => r.left < shown.left - 0.5 || r.right > shown.right + 0.5)).map(([part]) => part);
+		rec(ctx, `all its text is inside the window${when}`, outside.length === 0, outside.length ? outside : "inside", `inside ${R(shown.left)}–${R(shown.right)}`);
+		const sideways = [p.contentEl, modalEl].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el === modalEl ? "window" : "content"} ${el.scrollWidth} px in ${el.clientWidth} px`);
+		rec(ctx, `the window does not scroll sideways${when}`, sideways.length === 0, sideways.length ? sideways : "no", "no");
+	}
+
 	async function checkWindow(ctx, open, name, kind) {
 		await closeModals();
 		await open();
 		const modalEl = await waitFor(() => {
 			const m = batchWindow();
 			const p = m && partsOf(m);
-			return p && p.warning && p.firstSetting ? m : null;
+			// it counts the images after it opens
+			return p?.action && /image/.test(p.detail?.textContent) && !/…/.test(p.detail.textContent) ? m : null;
 		}, 8000);
-		if (!modalEl) throw new Error("the window did not open, or has no title, warning or settings");
-		// The note window adds its counts after it has counted the note's images
+		if (!modalEl) throw new Error("the window did not open, or did not count its images");
+		// on a phone the window slides in
 		await wait(400);
 		await frames(3);
 		const p = partsOf(modalEl);
-		const columnEl = p.header.parentElement;
-		const column = contentBox(columnEl);
+
+		const select = p.preset.querySelector("select");
+		rec(ctx, "a preset is picked", Boolean(select?.value), select?.selectedOptions[0]?.textContent || "none", "one of the list");
+		const headers = p.modules.map((m) => m.querySelector("button"));
+		const isOpen = (h) => h.getAttribute("aria-expanded") === "true";
+		rec(ctx, "every module is folded", headers.length > 0 && !headers.some(isOpen), `${headers.filter(isOpen).length} of ${headers.length} open`, "none open");
+		rec(ctx, "the main button says how many images it converts", /^Convert [\d.,\s]+ images?$/.test(p.action.textContent), p.action.textContent, "Convert … images");
+
+		checkLayout(ctx, modalEl, p, "");
+		await screenshot(`${OPTS.mode}-${ctx.case}`);
+		for (const h of headers) h.click();
+		await frames(3);
+		const shut = p.modules.filter((m, i) => !isOpen(headers[i]) || !m.querySelector(".setting-item")).map((m, i) => headers[i].textContent);
+		rec(ctx, "every module opens", shut.length === 0, shut.length ? shut : "all open", "all open");
+		checkLayout(ctx, modalEl, p, ", with every module open");
+		await screenshot(`${OPTS.mode}-${ctx.case}-open`);
+		for (const h of headers) h.click();
+		p.contentEl.scrollTop = 0;
+		modalEl.scrollTop = 0;
+		await frames(2);
+
 		const modalBox = modalEl.getBoundingClientRect();
-		const contentBoxR = p.contentEl.getBoundingClientRect();
-		const shown = { left: Math.max(0, modalBox.left, contentBoxR.left), right: Math.min(innerWidth, modalBox.right, contentBoxR.right) };
-
-		const text = { title: textRects(p.title), subtitle: textRects(p.subtitle), warning: textRects(p.warning), counts: textRects(p.counts), setting: textRects(p.firstSetting) };
-		const warningBox = p.warning.getBoundingClientRect();
-
-		// One under another, in order
-		const order = [
-			["title", "subtitle", bottom(text.title), top(text.subtitle)],
-			["subtitle", "warning", bottom(text.subtitle), warningBox.top],
-		];
-		const outOfOrder = order.filter(([, , above, below]) => !(below >= above - 1)).map(([a, b, above, below]) => `${b} starts at ${R(below)}, above the end of the ${a} at ${R(above)}`);
-		rec(ctx, "the title, what it works on and the warning are one under another", outOfOrder.length === 0, outOfOrder.length ? outOfOrder : "in order", "each below the one before");
-
-		// Each as wide as the column
-		const narrow = [
-			["title", p.title],
-			["subtitle", p.subtitle],
-			["warning", p.warning],
-		]
-			.map(([part, el]) => [part, el.getBoundingClientRect().width])
-			.filter(([, width]) => width < column.width - 2)
-			.map(([part, width]) => `${part} ${R(width)} px`);
-		rec(ctx, "the title, what it works on and the warning are each as wide as the window", narrow.length === 0, narrow.length ? `${narrow.join(", ")} of ${R(column.width)} px` : `${R(column.width)} px`, `${R(column.width)} px each`);
-
-		// No text over other text, or over the warning's box
-		const overlaps = [];
-		const names = Object.keys(text);
-		for (let i = 0; i < names.length; i++) {
-			for (let j = i + 1; j < names.length; j++) {
-				if (text[names[i]].some((a) => text[names[j]].some((b) => meet(a, b)))) overlaps.push(`${names[i]} and ${names[j]}`);
-			}
-		}
-		for (const other of ["title", "subtitle", "counts", "setting"]) if (text[other].some((r) => meet(r, warningBox))) overlaps.push(`the warning's box and the ${other}`);
-		rec(ctx, "no text overlaps other text", overlaps.length === 0, overlaps.length ? overlaps : "none", "none");
-
-		// Inside the window, not cut off
-		const outside = [];
-		for (const part of ["title", "subtitle", "warning"]) {
-			const out = text[part].filter((r) => r.left < shown.left - 0.5 || r.right > shown.right + 0.5);
-			if (out.length) outside.push(`${part}: ${out.map((r) => `${R(r.left)}–${R(r.right)}`).join(", ")}`);
-		}
-		rec(ctx, "all its text is inside the window", outside.length === 0, outside.length ? `${outside.join("; ")}; window ${R(shown.left)}–${R(shown.right)}` : "inside", `inside ${R(shown.left)}–${R(shown.right)}`);
-		const sideways = [p.contentEl, modalEl].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el === modalEl ? "window" : "content"} ${el.scrollWidth} px in ${el.clientWidth} px`);
-		rec(ctx, "the window does not scroll sideways", sideways.length === 0, sideways.length ? sideways : "no", "no");
+		const text = { title: textRects(p.title), subject: textRects(p.subject) };
 
 		// Obsidian's close button covers none of it
 		const buttons = [...modalEl.querySelectorAll(".modal-close-button, .modal-header-button")].filter(visible);
-		const covered = buttons.filter((b) => [...text.title, ...text.subtitle, ...text.warning].some((r) => meet(r, b.getBoundingClientRect()))).map((b) => b.className);
+		const covered = buttons.filter((b) => [...text.title, ...textRects(p.preset), ...text.subject].some((r) => meet(r, b.getBoundingClientRect()))).map((b) => b.className);
 		rec(ctx, "the close button covers none of it", covered.length === 0, covered.length ? covered : buttons.length ? "none covered" : "no close button", "none covered");
 
 		// What it works on, in full
-		const subtitleText = p.subtitle.textContent.trim();
-		rec(ctx, "it names what it works on in full", subtitleText.includes(name), subtitleText, `… ${name}`);
+		rec(ctx, "it names what it works on in full", p.name.textContent.includes(name), p.name.textContent, name);
 
 		// Its own parts' classes, and Obsidian's frame
 		const obsidianClasses = [...p.contentEl.querySelectorAll("*")].flatMap((el) => [...el.classList].filter((c) => /^modal-/.test(c)));
@@ -389,17 +375,16 @@
 			} else rec(ctx, "the title is where the note window's is, at its size", null, "the note window was not checked", null);
 		}
 
-		REPORT.measured.push({ mode: OPTS.mode, case: ctx.case, column: R(column.width), shown: { left: R(shown.left), right: R(shown.right) }, title: box(titleBox), subtitle: box(p.subtitle.getBoundingClientRect()), warning: box(warningBox), lines: { title: new Set(text.title.map((r) => R(r.top))).size, warning: new Set(text.warning.map((r) => R(r.top))).size } });
-		await screenshot(`${OPTS.mode}-${ctx.case}`);
+		REPORT.measured.push({ mode: OPTS.mode, case: ctx.case, window: box(modalBox), title: box(titleBox), subject: box(p.subject.getBoundingClientRect()) });
 		await closeModals();
 	}
 
-	// "Process all images in Folder" with Linked images selected counts the images the folder's notes
-	// link to, as Process processes them. It read a Markdown link's path up to its first ")", from
-	// the vault's root and still encoded, so it missed all but the wikilink (#565).
+	// "Process all images in Folder" with the linked images selected counts the images the folder's notes
+	// link to. It used to read a Markdown link's path up to its first ")", from the vault's root and still
+	// encoded, so it missed all but the wikilink (#565).
 	async function checkLinkedCount(ctx) {
 		const want = LINKED_IMAGES.map((image) => `${LINKED}/img/${image.file}`);
-		// What Obsidian finds the note links to, which is what Process processes
+		// What Obsidian finds the note links to, which is what the run converts
 		const resolved = () => Object.keys(app.metadataCache.resolvedLinks[LINKED_NOTE] || {});
 		await waitFor(() => want.every((p) => resolved().includes(p)), 5000);
 		const missing = want.filter((p) => !resolved().includes(p));
@@ -409,14 +394,18 @@
 		await openFolderWindow(LINKED);
 		const modalEl = await waitFor(() => batchWindow(), 8000);
 		if (!modalEl) throw new Error("the window did not open");
-		const linkedButton = await waitFor(() => [...modalEl.querySelectorAll(".setting-item")].find((s) => s.querySelector(".setting-item-name")?.textContent.trim() === "Linked images")?.querySelector(".clickable-icon"), 3000);
-		if (!linkedButton) throw new Error('the window has no "Linked images" button');
-		linkedButton.click();
-		const total = () => Number((/Total images found:\s*(\d+)/.exec(modalEl.querySelector(".image-counts-display-container")?.textContent || "") || [])[1]);
-		await waitFor(() => /linked in notes/i.test(modalEl.querySelector(".image-source-description")?.textContent || "") && total() === want.length, 3000);
+		const p = partsOf(modalEl);
+		const scope = p.modules.map((m) => m.querySelector("button")).find((h) => /^Which images/.test(h.textContent));
+		if (!scope) throw new Error('the window has no "Which images"');
+		scope.click();
+		const source = await waitFor(() => p.modules[0].querySelector("select"), 3000);
+		source.value = "linked";
+		source.dispatchEvent(new Event("change"));
+		const total = () => Number((/^(\d+) images? found/.exec(p.detail.textContent) || [])[1]);
+		await waitFor(() => total() === want.length, 3000);
 		// a count that is still going up
 		await wait(500);
-		rec(ctx, "with Linked images, it counts each image the folder's note links to", total() === want.length, total(), `${want.length}: ${LINKED_IMAGES.map((image) => image.file).join(", ")}`);
+		rec(ctx, "with the images linked from its notes, it counts each image the folder's note links to", total() === want.length, total(), `${want.length}: ${LINKED_IMAGES.map((image) => image.file).join(", ")}`);
 		await screenshot(`${OPTS.mode}-${ctx.case}`);
 		await closeModals();
 	}
@@ -483,11 +472,11 @@
 			}
 			if (windows.includes("vault")) {
 				const ctx = { suite, case: "vault", what: '"Process all images in vault"' };
-				await runCase(ctx, () => checkWindow(ctx, openVaultWindow, "In the vault", "vault"));
+				await runCase(ctx, () => checkWindow(ctx, openVaultWindow, app.vault.getName(), "vault"));
 			}
 			// What the window counts is the same in every mode
 			if (windows.includes("linked") && OPTS.mode === "desktop") {
-				const ctx = { suite, case: "linked", what: '"Process all images in Folder", Linked images, links with brackets, in <…> and relative to the note' };
+				const ctx = { suite, case: "linked", what: '"Process all images in Folder", the images its notes link to, links with brackets, in <…> and relative to the note' };
 				await runCase(ctx, () => checkLinkedCount(ctx));
 			}
 		} catch (error) {

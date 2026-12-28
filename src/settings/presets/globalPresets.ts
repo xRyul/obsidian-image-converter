@@ -58,6 +58,10 @@ export function renamePresetReferences(settings: ImageConverterSettings, activeP
     for (const globalPreset of settings.globalPresets) {
         if (globalPreset[field] === oldName) globalPreset[field] = newName;
     }
+    if (activePresetSetting !== "selectedConversionPreset") return;
+    for (const last of Object.values(settings.lastUsedConversions)) {
+        if (last.preset === `conversion:${oldName}`) last.preset = `conversion:${newName}`;
+    }
 }
 
 /** Category names as a sentence: "folder", "folder and resize", "folder, filename and resize". */

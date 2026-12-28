@@ -13,7 +13,10 @@ export class ConversionPresetForm {
 
     renderConversionPresetFormFields(formContainer: HTMLElement, preset: ConversionPreset, savedPreset: ConversionPreset | null): void {
         const tools = new ConversionToolSettings(this.app, this.plugin, preset, savedPreset, () => conversion.refreshFormatOptions());
-        const conversion = new ConversionModule(preset, this.plugin.settings, (containerEl) => tools.render(containerEl));
+        const conversion = new ConversionModule(preset, {
+            revertDefaults: this.plugin.settings,
+            renderTools: (containerEl) => tools.render(containerEl),
+        });
         conversion.render(formContainer);
     }
 }
