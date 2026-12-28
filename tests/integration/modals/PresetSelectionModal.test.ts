@@ -748,3 +748,97 @@ describe('PresetSelectionModal: the image it is for, and its caption (#516)', ()
     await vi.waitFor(() => expect(content.querySelector('.image-converter-preview-path-compact')?.textContent).toBe('shots/holiday'));
   });
 });
+
+describe('PresetSelectionModal: the quality slider and the saved conversion presets', () => {
+  async function openWindow() {
+    const app = makeAppWithVault(['img.png']);
+    const plugin = new ImageConverterPlugin(app, { id: 'image-converter' } as any);
+    vi.spyOn(plugin as any, 'loadData').mockResolvedValue(undefined);
+    await plugin.loadSettings();
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    // Clone the presets so this test doesn't modify the shared defaults
+    plugin.settings.conversionPresets = plugin.settings.conversionPresets.map((preset) => ({ ...preset }));
+    plugin.settings.conversionPresets.push({ ...plugin.settings.conversionPresets[1], name: 'Small', outputFormat: 'JPEG', quality: 40 });
+    plugin.settings.globalPresets = [
+      ...plugin.settings.globalPresets,
+      { ...plugin.settings.globalPresets[0], name: 'Blog', conversionPreset: 'Small' }
+    ];
+
+    const onApply = vi.fn();
+    const modal = new PresetSelectionModal(app, plugin.settings, image(), onApply, plugin, new VariableProcessor(app, plugin.settings));
+    modal.onOpen();
+    const container = (modal as any).contentEl as HTMLElement;
+    const find = <T extends HTMLElement>(selector: string) => container.querySelector(selector) as T;
+    return {
+      modal,
+      onApply,
+      slider: find<HTMLInputElement>('input.image-converter-quality-slider'),
+      header: find('.image-converter-quality-header'),
+      summary: find('.image-converter-processing-preview-text'),
+      format: find<HTMLSelectElement>('select.image-converter-format-dropdown'),
+      global: find<HTMLSelectElement>('.image-converter-global-mini select'),
+      setQuality: (quality: number) => {
+        const slider = find<HTMLInputElement>('input.image-converter-quality-slider');
+        slider.value = String(quality);
+        slider.dispatchEvent(new Event('input'));
+      },
+      apply: () => {
+        const buttons = container.querySelectorAll<HTMLButtonElement>('.image-converter-compact-actions button');
+        buttons[buttons.length - 1].click();
+      },
+      savedQuality: (name: string) => plugin.settings.conversionPresets.find((preset) => preset.name === name)?.quality
+    };
+  }
+
+  it('Given the slider was moved, When the window is applied, Then this image gets that quality and the saved preset keeps its own', async () => {
+    const { setQuality, apply, onApply, savedQuality } = await openWindow();
+
+    setQuality(20);
+    apply();
+
+    expect(onApply.mock.calls[0][0]).toMatchObject({ name: 'WEBP (75, no resizing)', quality: 20 });
+    expect(savedQuality('WEBP (75, no resizing)')).toBe(75);
+  });
+
+  it('Given the slider was moved, When the window is closed without Apply, Then the saved preset keeps its quality', async () => {
+    const { modal, setQuality, savedQuality } = await openWindow();
+
+    setQuality(20);
+    modal.close();
+
+    expect(savedQuality('WEBP (75, no resizing)')).toBe(75);
+  });
+
+  it('When another format is picked, Then the slider, its heading and the summary show the quality of that preset', async () => {
+    const { format, slider, header, summary } = await openWindow();
+
+    changeSelect(format, 'Small');
+
+    expect(slider.value).toBe('40');
+    expect(header.textContent).toBe('Quality 40%');
+    expect(summary.textContent).toContain('Small 40%');
+  });
+
+  it('When another preset is picked at the top, Then the slider, its heading and the summary show the quality it brings', async () => {
+    const { global, format, slider, header, summary } = await openWindow();
+
+    changeSelect(global, 'Blog');
+
+    expect(format.value).toBe('Small');
+    expect(slider.value).toBe('40');
+    expect(header.textContent).toBe('Quality 40%');
+    expect(summary.textContent).toContain('Small 40%');
+  });
+
+  it('Given the slider was moved, When the preset is picked again after another, Then it has its saved quality', async () => {
+    const { format, setQuality, slider, savedQuality } = await openWindow();
+
+    setQuality(20);
+    changeSelect(format, 'Small');
+    changeSelect(format, 'WEBP (75, no resizing)');
+
+    expect(slider.value).toBe('75');
+    expect(savedQuality('WEBP (75, no resizing)')).toBe(75);
+    expect(savedQuality('Small')).toBe(40);
+  });
+});

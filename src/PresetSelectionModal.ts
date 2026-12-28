@@ -1,4 +1,4 @@
-import { Modal, Notice, App, Setting, ButtonComponent, DropdownComponent, TextComponent } from "obsidian";
+import { Modal, Notice, App, Setting, ButtonComponent, DropdownComponent, SliderComponent, TextComponent } from "obsidian";
 import {
     ImageConverterSettings,
     ConversionPreset,
@@ -16,13 +16,15 @@ import ImageConverterPlugin from "./main";
 export class PresetSelectionModal extends Modal {
     private variableProcessor: VariableProcessor;
 
+    /** A working copy of the conversion preset. Slider changes don't alter the saved preset. */
     private selectedConversionPreset: ConversionPreset;
     private selectedFilenamePreset: FilenamePreset;
     private selectedFolderPreset: FolderPreset;
     private selectedLinkFormatPreset: LinkFormatPreset;
     private selectedResizePreset: NonDestructiveResizePreset;
 
-    private conversionQualitySetting: Setting | null = null;
+    private qualitySlider: SliderComponent | null = null;
+    private qualityHeader: HTMLElement | null = null;
 
     private selectedGlobalPreset: GlobalPreset | null = null;
 
@@ -87,11 +89,12 @@ export class PresetSelectionModal extends Modal {
         ) || null;
 
         // Initialize selected presets with current settings or defaults
-        this.selectedConversionPreset = this.plugin.getPresetByName(
+        const conversionPreset = this.plugin.getPresetByName(
             this.settings.selectedConversionPreset,
             this.settings.conversionPresets,
             'Conversion'
         );
+        this.selectedConversionPreset = { ...conversionPreset };
 
         this.selectedFilenamePreset = this.plugin.getPresetByName(
             this.settings.selectedFilenamePreset,
@@ -446,9 +449,8 @@ export class PresetSelectionModal extends Modal {
                 dropdown.setValue(this.selectedConversionPreset.name);
                 dropdown.setDisabled(this.conversionOff);
                 dropdown.onChange((value) => {
-                    this.selectedConversionPreset = this.settings.conversionPresets.find(preset => preset.name === value) || this.settings.conversionPresets[0];
-                    this.updateConversionSettings(card);
-                    this.updateProcessingPreview();
+                    this.selectConversionPreset(value);
+                    this.updateConversionQuality();
                 });
                 // Pre-fill with "jpeg 1000 ▼" appearance
                 dropdown.selectEl.addClass("image-converter-format-dropdown");
@@ -477,10 +479,11 @@ export class PresetSelectionModal extends Modal {
         // Column Header Row 2: Resize and Quality
         const headerRow2 = this.processingCardContent.createDiv("image-converter-grid-header-row");
         headerRow2.createDiv({ text: "Resize", cls: "image-converter-grid-header" });
-        const qualityHeader = headerRow2.createDiv({ 
+        const qualityHeader = headerRow2.createDiv({
             text: `Quality ${this.selectedConversionPreset.quality}%`, 
             cls: "image-converter-grid-header image-converter-quality-header" 
         });
+        this.qualityHeader = qualityHeader;
         if (this.conversionOff) qualityHeader.addClass("image-converter-conversion-off");
         
         // Component Row 2: Resize dropdown and Quality slider
@@ -507,8 +510,9 @@ export class PresetSelectionModal extends Modal {
         // Quality slider
         const qualityDiv = componentRow2.createDiv("image-converter-grid-component");
         if (this.conversionOff) qualityDiv.addClass("image-converter-conversion-off");
-        this.conversionQualitySetting = new Setting(qualityDiv)
+        const qualitySetting = new Setting(qualityDiv)
             .addSlider((slider) => {
+                this.qualitySlider = slider;
                 slider
                     .setLimits(0, 100, 1)
                     .setValue(this.selectedConversionPreset.quality)
@@ -522,7 +526,7 @@ export class PresetSelectionModal extends Modal {
                 slider.sliderEl.addClass("image-converter-quality-slider");
             });
         // Remove default setting styling
-        this.conversionQualitySetting.settingEl.addClass("image-converter-grid-slider-setting");
+        qualitySetting.settingEl.addClass("image-converter-grid-slider-setting");
 
         // Add click handler to toggle using DOM onclick (Obsidian-safe pattern)
         cardHeader.onclick = () => {
@@ -539,12 +543,17 @@ export class PresetSelectionModal extends Modal {
         this.previewContainer = previewSection.createDiv("image-converter-preview-content-compact");
     }
 
-    private updateConversionSettings(_container: HTMLElement): void {
-        // This method is now simplified since we don't need to recreate the quality slider
-        // The quality slider is already properly positioned in the 2x2 grid
-        
-        // Only handle color depth for PNG if needed in future updates
-        // For now, we keep the 2x2 grid layout clean and simple
+    private selectConversionPreset(name: string): void {
+        const { conversionPresets } = this.settings;
+        const preset = conversionPresets.find((candidate) => candidate.name === name) || conversionPresets[0];
+        this.selectedConversionPreset = { ...preset };
+    }
+
+    private updateConversionQuality(): void {
+        const { quality } = this.selectedConversionPreset;
+        this.qualitySlider?.setValue(quality);
+        this.qualityHeader?.setText(`Quality ${quality}%`);
+        this.updateProcessingPreview();
     }
 
     /**
@@ -634,10 +643,7 @@ export class PresetSelectionModal extends Modal {
                     if (value === "none") {
                         this.selectedGlobalPreset = null;
                         // Reset to current settings
-                        this.selectedConversionPreset =
-                            this.settings.conversionPresets.find(
-                                (preset) => preset.name === this.settings.selectedConversionPreset
-                            ) || this.settings.conversionPresets[0];
+                        this.selectConversionPreset(this.settings.selectedConversionPreset);
                         this.selectedFilenamePreset =
                             this.settings.filenamePresets.find(
                                 (preset) => preset.name === this.settings.selectedFilenamePreset
@@ -659,10 +665,7 @@ export class PresetSelectionModal extends Modal {
                             this.settings.globalPresets.find((preset) => preset.name === value) || null;
                         if (this.selectedGlobalPreset) {
                             // Apply global preset
-                            this.selectedConversionPreset =
-                                this.settings.conversionPresets.find(
-                                    (preset) => preset.name === (this.selectedGlobalPreset?.conversionPreset || '')
-                                ) || this.settings.conversionPresets[0];
+                            this.selectConversionPreset(this.selectedGlobalPreset.conversionPreset);
                             this.selectedFilenamePreset =
                                 this.settings.filenamePresets.find(
                                     (preset) => preset.name === (this.selectedGlobalPreset?.filenamePreset || '')
@@ -700,11 +703,7 @@ export class PresetSelectionModal extends Modal {
                         this.customFilenameText.setValue(this.temporaryCustomFilenameOverride);
                     }
 
-                    // Update conversion settings
-                    const processingSections = contentEl.closest('.image-converter-compact-container')?.querySelectorAll('.image-converter-compact-processing');
-                    if (processingSections && processingSections.length > 0) {
-                        this.updateConversionSettings(processingSections[0] as HTMLElement);
-                    }
+                    this.updateConversionQuality();
 
                     void this.updatePreviews();
                 });
@@ -852,7 +851,8 @@ export class PresetSelectionModal extends Modal {
             this.updateTimeout = null;
         }
 
-        this.conversionQualitySetting = null;
+        this.qualitySlider = null;
+        this.qualityHeader = null;
         this.customFilenameText = null;
         this.customFolderText = null;
         this.captionText = null;
