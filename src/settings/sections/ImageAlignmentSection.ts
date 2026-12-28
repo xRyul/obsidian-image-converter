@@ -28,7 +28,7 @@ export class ImageAlignmentSection implements SettingsSection {
                 },
                 {
                     name: "Default alignment for new images",
-                    desc: "Automatically apply this alignment when inserting new images. Set to 'none' to disable.",
+                    desc: "Automatically apply this alignment when inserting new images, and to images with no alignment yet when their note is opened. Set to 'none' to disable.",
                     visible: isEnabled,
                     control: {
                         type: "dropdown",
@@ -40,6 +40,13 @@ export class ImageAlignmentSection implements SettingsSection {
                             right: "Right",
                         },
                     },
+                },
+                {
+                    name: "Wrap text by default",
+                    desc: "Also wrap text around images that get the default alignment. To wrap or unwrap the images already aligned in a note, use the \"Wrap/unwrap all aligned images in current note\" command.",
+                    // Centred images never wrap
+                    visible: () => isEnabled() && ["left", "right"].includes(this.plugin.settings.imageAlignmentDefaultAlignment),
+                    control: { type: "toggle", key: "imageAlignmentDefaultWrap" },
                 },
                 {
                     name: "Image alignment cache location",

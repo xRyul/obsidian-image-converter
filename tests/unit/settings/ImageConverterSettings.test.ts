@@ -1781,4 +1781,17 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     const encoderSetting = page.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
     expect(encoderSetting.classList.contains('image-converter-encoder-detected')).toBe(false);
   });
+
+  it('shows "Wrap text by default" only with a default alignment that can wrap', () => {
+    const wrap = definitionNamed(tab, 'Wrap text by default');
+    expect(wrap.control).toMatchObject({ type: 'toggle', key: 'imageAlignmentDefaultWrap' });
+
+    plugin.settings.isImageAlignmentEnabled = true;
+    for (const [alignment, visible] of [['none', false], ['left', true], ['center', false], ['right', true]] as const) {
+      plugin.settings.imageAlignmentDefaultAlignment = alignment;
+      expect(isVisible(wrap), alignment).toBe(visible);
+    }
+    plugin.settings.isImageAlignmentEnabled = false;
+    expect(isVisible(wrap)).toBe(false);
+  });
 });

@@ -190,6 +190,10 @@ export function fakeVault(options: {
     read: vi.fn(async (file: TFile) => {
       return fileContents.get(file.path) ?? '';
     }),
+
+    cachedRead: vi.fn(async (file: TFile) => {
+      return fileContents.get(file.path) ?? '';
+    }),
     
     readBinary: vi.fn(async (file: TFile) => {
       return binaryContents.get(file.path) ?? new ArrayBuffer(0);

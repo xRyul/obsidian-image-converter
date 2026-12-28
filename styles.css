@@ -3175,10 +3175,11 @@ button.image-converter-encoder-detected:hover,
 
 /* ===== Live Preview: the embed is as wide as its image, and holds the floated image ===== */
 /* The note tab's [data-type="markdown"] makes these (0,8,0): Baseline and Cupertino give an embed
-   without a width attribute width: 100% (0,6,1) */
+   without a width attribute width: 100% (0,6,1). A canvas's card is edited in an iframe, a document with no
+   tab around the editor: there it is .mod-inside-iframe, and :is() gives it the tab's weight */
 
 /* Left alignment WITH wrapping */
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-left {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .image-embed.image-wrap.image-position-left {
 	width: fit-content;
 	float: left;
 	margin: 0 2em 1em 0;
@@ -3186,7 +3187,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Right alignment WITH wrapping */
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-wrap.image-position-right {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .image-embed.image-wrap.image-position-right {
 	width: fit-content;
 	float: right;
 	margin: 0 0 1em 2em;
@@ -3194,7 +3195,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Left alignment WITHOUT wrapping */
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-left {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-left {
 	display: flow-root;
 	width: fit-content;
 	margin: 0 auto 0 0;
@@ -3203,7 +3204,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Right alignment WITHOUT wrapping */
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-right {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .image-embed.image-no-wrap.image-position-right {
 	display: flow-root;
 	width: fit-content;
 	margin: 0 0 0 auto;
@@ -3212,7 +3213,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Center alignment (always no wrap) */
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
 	display: flow-root;
 	width: fit-content;
 	margin: 0 auto;
@@ -3289,42 +3290,42 @@ button.image-converter-encoder-detected:hover,
 	initial-value: 0px;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):not(:has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap)) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):not(:has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap)) {
 	display: flow-root;
 	width: auto;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap):not([style*="padding-inline-start"]) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap):not([style*="padding-inline-start"]) {
 	display: flow-root;
 	width: auto;
 }
 
 @container style(--content-margin: auto) {
-	.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):not(:has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap)),
-	.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap):not([style*="padding-inline-start"]) {
+	:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):not(:has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap)),
+	:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content:has(> .cm-line > .image-embed.image-wrap.image-position-left, > .cm-line > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-line > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap, > .cm-html-embed > img.image-converter-aligned.image-wrap:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap):not([style*="padding-inline-start"]) {
 		--content-margin: max(calc(50% - var(--line-width) / 2), calc(50% - var(--max-width) / 2));
 	}
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap.image-position-left, > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)):has(> .image-embed.image-wrap.image-position-left, > .cm-html-embed > img.image-converter-aligned.image-wrap.image-position-left:only-child, > .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) {
 	--image-converter-line-height: calc(var(--line-height-normal) * 1em);
 	--image-converter-line-height: 1lh;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .image-embed.image-wrap.image-position-left,
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .cm-html-embed:has(> img.image-converter-aligned.image-wrap.image-position-left:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .image-embed.image-wrap.image-position-left,
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .cm-html-embed:has(> img.image-converter-aligned.image-wrap.image-position-left:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) {
 	margin-top: var(--image-converter-line-height);
 	shape-outside: inset(var(--image-converter-line-height) 0 0 0);
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .image-embed.image-wrap:is(.image-position-left, .image-position-right) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content > :is(.HyperMD-list-line, .HyperMD-quote, .image-converter-indented-line:not(.HyperMD-codeblock)) > .image-embed.image-wrap:is(.image-position-left, .image-position-right) {
 	clear: both;
 }
 
-/* ===== Reading view ===== */
+/* ===== Reading view, and a canvas's cards (.canvas-node), which show their Markdown as Reading view does ===== */
 
 /* Left alignment WITH wrapping */
-.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-wrap.image-position-left {
+:is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered .image-embed.image-wrap.image-position-left {
 	width: fit-content;
 	float: left;
 	margin: 0 2em 1em 0;
@@ -3332,7 +3333,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Right alignment WITH wrapping */
-.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-wrap.image-position-right {
+:is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered .image-embed.image-wrap.image-position-right {
 	width: fit-content;
 	float: right;
 	margin: 0 0 1em 2em;
@@ -3341,14 +3342,14 @@ button.image-converter-encoder-detected:hover,
 
 /* Without wrapping, the embed spans the line and holds the floated image. The margins
    place a captioned embed, which is only as wide as its image */
-.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-no-wrap.image-position-left {
+:is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered .image-embed.image-no-wrap.image-position-left {
 	display: flow-root;
 	margin: 0 auto 0 0;
 	clear: both;
 	float: none;
 }
 
-.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-no-wrap.image-position-right {
+:is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered .image-embed.image-no-wrap.image-position-right {
 	display: flow-root;
 	margin: 0 0 0 auto;
 	clear: both;
@@ -3356,7 +3357,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Center alignment (always no wrap) */
-.markdown-reading-view .markdown-preview-view.markdown-rendered .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
+:is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered .image-embed.image-position-center:is(.image-wrap, .image-no-wrap) {
 	display: flow-root;
 	margin: 0 auto;
 	clear: both;
@@ -3367,11 +3368,11 @@ button.image-converter-encoder-detected:hover,
 /* A wrapped image in a list item or quote is placed below any wrapped image still beside it, as
    in Live Preview, instead of beside it with a narrow gap between them that the list's text is
    squeezed into. (0,6,1), over the wrapped embed's own clear (0,6,0) */
-.markdown-reading-view .markdown-preview-view.markdown-rendered :is(li, blockquote) .image-embed.image-wrap:is(.image-position-left, .image-position-right) {
+:is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered :is(li, blockquote) .image-embed.image-wrap:is(.image-position-left, .image-position-right) {
 	clear: both;
 }
 
-/* ===== An image without an embed (an external image in Reading view) ===== */
+/* ===== An image without an embed (an external image in Reading view or a canvas's card) ===== */
 /* :not(.image-embed img, ...) leaves out images inside an embed, which the embed lays out, and an HTML
    <img> tag in Live Preview, which its .cm-html-embed lays out (below). :where() keeps the second at
    the first's (0,1,1).
@@ -3380,28 +3381,28 @@ button.image-converter-encoder-detected:hover,
    right-aligned image centred and left a wrapped one without its gap */
 
 /* Left alignment WITH wrapping */
-.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-left:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
+:is(.workspace-leaf-content:is([data-type="markdown"], [data-type="canvas"]) :is(.markdown-reading-view .markdown-preview-view, .canvas-node .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content), .mod-inside-iframe.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-left:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
 	float: left;
 	margin: 0 2em 1em 0;
 	clear: left;
 }
 
 /* Right alignment WITH wrapping */
-.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-right:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
+:is(.workspace-leaf-content:is([data-type="markdown"], [data-type="canvas"]) :is(.markdown-reading-view .markdown-preview-view, .canvas-node .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content), .mod-inside-iframe.mod-cm6 .cm-content) img.image-converter-aligned.image-wrap.image-position-right:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
 	float: right;
 	margin: 0 0 1em 2em;
 	clear: right;
 }
 
 /* Left and right alignment WITHOUT wrapping */
-.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-left:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
+:is(.workspace-leaf-content:is([data-type="markdown"], [data-type="canvas"]) :is(.markdown-reading-view .markdown-preview-view, .canvas-node .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content), .mod-inside-iframe.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-left:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
 	display: block;
 	margin: 0 auto 0 0;
 	clear: both;
 	float: none;
 }
 
-.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-right:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
+:is(.workspace-leaf-content:is([data-type="markdown"], [data-type="canvas"]) :is(.markdown-reading-view .markdown-preview-view, .canvas-node .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content), .mod-inside-iframe.mod-cm6 .cm-content) img.image-converter-aligned.image-no-wrap.image-position-right:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
 	display: block;
 	margin: 0 0 0 auto;
 	clear: both;
@@ -3409,7 +3410,7 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Center alignment (always no wrap) */
-.workspace-leaf-content[data-type="markdown"] :is(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-converter-aligned.image-position-center:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
+:is(.workspace-leaf-content:is([data-type="markdown"], [data-type="canvas"]) :is(.markdown-reading-view .markdown-preview-view, .canvas-node .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content), .mod-inside-iframe.mod-cm6 .cm-content) img.image-converter-aligned.image-position-center:not(.image-embed img, :where(.cm-html-embed) > img:only-child) {
 	display: block;
 	margin: 0 auto;
 	clear: both;
@@ -3428,40 +3429,40 @@ button.image-converter-encoder-detected:hover,
    the image in the frame, not at the frame, whose classes are copied from the image as the hover
    starts. That makes them (0,11,1), and the image's and frame's (0,10,1), over the bare image's
    (0,9,2). The frame's rules leave this frame out */
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned:is(.image-wrap, .image-no-wrap):only-child, > .image-resize-container:only-child > img.image-converter-aligned:is(.image-wrap, .image-no-wrap)) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned:is(.image-wrap, .image-no-wrap):only-child, > .image-resize-container:only-child > img.image-converter-aligned:is(.image-wrap, .image-no-wrap)) {
 	display: block;
 	width: fit-content;
 	float: none;
 	clear: both;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-wrap.image-position-left:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-wrap.image-position-left:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-left) {
 	float: left;
 	margin: 0 2em 1em 0;
 	clear: left;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-wrap.image-position-right:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-right) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-wrap.image-position-right:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-wrap.image-position-right) {
 	float: right;
 	margin: 0 0 1em 2em;
 	clear: right;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-no-wrap.image-position-left:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-no-wrap.image-position-left) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-no-wrap.image-position-left:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-no-wrap.image-position-left) {
 	margin: 0 auto 0 0;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-no-wrap.image-position-right:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-no-wrap.image-position-right) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-no-wrap.image-position-right:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-no-wrap.image-position-right) {
 	margin: 0 0 0 auto;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-position-center:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-position-center) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed:has(> img.image-converter-aligned.image-position-center:only-child, > .image-resize-container:only-child > img.image-converter-aligned.image-position-center) {
 	margin: 0 auto;
 }
 
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed > img.image-converter-aligned:is(.image-wrap, .image-no-wrap):only-child,
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed > .image-resize-container:only-child:has(> img.image-converter-aligned:is(.image-wrap, .image-no-wrap)),
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view.mod-cm6 .cm-content .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned:is(.image-wrap, .image-no-wrap) {
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed > img.image-converter-aligned:is(.image-wrap, .image-no-wrap):only-child,
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed > .image-resize-container:only-child:has(> img.image-converter-aligned:is(.image-wrap, .image-no-wrap)),
+:is(.workspace-leaf-content[data-type="markdown"] .markdown-source-view, .mod-inside-iframe).mod-cm6 .cm-content .cm-html-embed > .image-resize-container:only-child > img.image-converter-aligned:is(.image-wrap, .image-no-wrap) {
 	display: block;
 	float: none;
 	clear: none;
@@ -3470,7 +3471,7 @@ button.image-converter-encoder-detected:hover,
 
 /* In a list item or quote, below any wrapped image still beside it, as an embed is. (0,9,3), over
    the rules above (0,9,2) */
-.workspace-leaf-content[data-type="markdown"] .markdown-reading-view .markdown-preview-view.markdown-rendered :is(li, blockquote) img.image-converter-aligned.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
+.workspace-leaf-content:is([data-type="markdown"], [data-type="canvas"]) :is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered :is(li, blockquote) img.image-converter-aligned.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
 	clear: both;
 }
 
@@ -3551,8 +3552,8 @@ button.image-converter-encoder-detected:hover,
    position: relative without offsets moves nothing, and z-index: 1 lifts the image above them.
    :where() keeps this rule weak (0,3,0 and 0,3,2), so a theme's press-to-zoom, which makes the
    embed or image position: fixed while it is :active (Lorens 0,5,1, Blue Topaz 0,4,2), wins */
-:where(.markdown-source-view.mod-cm6 .cm-content, .markdown-reading-view .markdown-preview-view.markdown-rendered) .image-embed.image-wrap:is(.image-position-left, .image-position-right),
-:where(.markdown-reading-view .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
+:where(.markdown-source-view.mod-cm6 .cm-content, :is(.markdown-reading-view, .canvas-node) .markdown-preview-view.markdown-rendered) .image-embed.image-wrap:is(.image-position-left, .image-position-right),
+:where(:is(.markdown-reading-view, .canvas-node) .markdown-preview-view, .markdown-source-view.mod-cm6 .cm-content) img.image-wrap:is(.image-position-left, .image-position-right):not(.image-embed img) {
 	position: relative;
 	z-index: 1;
 }

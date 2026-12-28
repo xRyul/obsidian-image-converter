@@ -33,6 +33,8 @@
 //   size      a resize preset with "Width only" gives the link its width alone ("|80"), in a wikilink, a
 //             Markdown link and a table cell, and so does one saved before it had the choice; one that
 //             stretches the image, or with "Width and height", gives both numbers (#403)
+//   wrap      with a default alignment left and "Wrap text by default" on, a pasted and two dropped images come in
+//             aligned left with the text beside them, and are saved so; with it off, not wrapped (#430)
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -800,6 +802,44 @@
 		await tableCase({ suite, case: "a preset saved before the choice: the width alone", what: note("Size older") }, { ...paragraph, link: WIKI, size: "80" });
 	}
 
+	// ---------- the default alignment, wrapped (#430)
+
+	async function wrapSuite() {
+		const suite = "wrap";
+		for (const [name, wrap, names] of [["Wrap paste", true, null], ["Wrap drop", true, ["a.png", "b.png"]], ["Wrap off", false, null]]) {
+			const ctx = { suite, case: `Default alignment left, "Wrap text by default" ${wrap ? "on" : "off"}: ${names ? "two dropped images" : "a pasted image"}`, what: note(name) };
+			await runCase(ctx, async () => {
+				const s = plugin().settings;
+				const before = [s.imageAlignmentDefaultAlignment, s.imageAlignmentDefaultWrap];
+				[s.imageAlignmentDefaultAlignment, s.imageAlignmentDefaultWrap] = ["left", wrap];
+				try {
+					await app.vault.create(ctx.what, `# ${name}\n\n`);
+					usePresets(names ? "E2E note and image name" : "E2E note name");
+					const r = names ? await drop(ctx.what, names.map(() => OPTS.png), names) : await paste(ctx.what, OPTS.png);
+					rec(ctx, "saved", r.created.length === (names?.length ?? 1), savedAs(r), `${names?.length ?? 1} image${names ? "s" : ""}`);
+					const want = `image-position-left ${wrap ? "image-wrap, float left" : "image-no-wrap, float none"}`;
+					for (const saved of r.created) {
+						const file = saved.split("/").pop();
+						const stateOf = () => {
+							const img = [...leaf.view.contentEl.querySelectorAll(".cm-content .image-embed img[src]")].find((i) => decodeURIComponent(i.src).includes(`/${file}`));
+							if (!img) return "not drawn";
+							const embed = img.closest(".image-embed");
+							const classes = ["image-position-left", "image-position-center", "image-position-right", "image-wrap", "image-no-wrap"].filter((c) => embed.classList.contains(c));
+							return `${classes.join(" ") || "not aligned"}, float ${getComputedStyle(embed).float}`;
+						};
+						await waitFor(() => stateOf() === want, 2000);
+						rec(ctx, `${file} is shown so`, stateOf() === want, stateOf(), want);
+						const entry = plugin().ImageAlignmentManager.getImageAlignment(ctx.what, app.vault.getResourcePath(app.vault.getAbstractFileByPath(saved)));
+						const got = entry ? `${entry.position}${entry.wrap ? ", wrap" : ""}` : "nothing saved";
+						rec(ctx, `${file} is saved so`, got === `left${wrap ? ", wrap" : ""}`, got, `left${wrap ? ", wrap" : ""}`);
+					}
+				} finally {
+					[s.imageAlignmentDefaultAlignment, s.imageAlignmentDefaultWrap] = before;
+				}
+			});
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -838,7 +878,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
