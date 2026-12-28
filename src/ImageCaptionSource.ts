@@ -256,8 +256,10 @@ function withoutInlineCode(paragraph: string): string {
  * its quote and callout markers, line for line. Inline code may go on to the next line, but ends with its
  * paragraph, as with each list item, heading and table cell: a backtick with no partner there is only a
  * backtick.
+ *
+ * @param keepComments - Keeps %% comments, whose images Live Preview draws
  */
-export function withoutCode(markdown: string): string {
+export function withoutCode(markdown: string, keepComments = false): string {
     const blocks: string[] = [];
     let paragraph: string[] = [];
     const endParagraph = () => {
@@ -270,7 +272,8 @@ export function withoutCode(markdown: string): string {
         else paragraph.push(text);
     }
     endParagraph();
-    return emptied(emptied(blocks.join('\n'), /%%[\s\S]*?%%/g), /<!--[\s\S]*?-->/g);
+    const text = blocks.join('\n');
+    return emptied(keepComments ? text : emptied(text, /%%[\s\S]*?%%/g), /<!--[\s\S]*?-->/g);
 }
 
 // A backslash and the character it escapes, which is then no image's "!" or tag's "<"; an HTML <img> tag (a

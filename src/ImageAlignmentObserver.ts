@@ -1,7 +1,6 @@
 import { App, View } from "obsidian";
-
-/** Where a note's content is drawn: Live Preview and Source mode, and Reading view */
-const NOTE_CONTENT = ".cm-content, .markdown-preview-sizer";
+import { isInNoteContent } from "./AlignableImages";
+import { cardEditorsIn, inPage } from "./utils/cardEditors";
 
 /**
  * Aligns each image the moment Obsidian draws it.
@@ -16,6 +15,9 @@ const NOTE_CONTENT = ".cm-content, .markdown-preview-sizer";
  * the alignment classes it adds itself, never wake it. Its callback looks only at <img> elements
  * inside a note's content and aligns them from the in-memory cache, synchronously. The callback
  * runs as a microtask, before the browser paints, so an image never shows unaligned.
+ *
+ * A canvas's card is edited in an iframe, whose changes the window's observer does not see: it is given one
+ * of its own while the card is edited, or an image on the right was on the left until the card was left.
  */
 export class ImageAlignmentObserver {
 	private readonly observers = new Map<Node, MutationObserver>();
@@ -41,6 +43,17 @@ export class ImageAlignmentObserver {
 		});
 		this.observers.set(root, observer);
 		this.alignImagesIn(root);
+		this.observeCardEditors(root);
+	}
+
+	/** Obsidian adds the iframe empty, then draws the card's editor in the same document */
+	private observeCardEditors(root: Element): void {
+		for (const { contentDocument, contentWindow } of cardEditorsIn(root)) {
+			const body = contentDocument?.body;
+			if (!body) continue;
+			this.observe(body);
+			contentWindow?.addEventListener("pagehide", () => this.unobserve(body), { once: true });
+		}
 	}
 
 	unobserve(root: Node): void {
@@ -79,13 +92,14 @@ export class ImageAlignmentObserver {
 					const found = element.getElementsByTagName("img");
 					for (let j = 0; j < found.length; j++) images.add(found[j]);
 				}
+				this.observeCardEditors(element);
 			}
 		}
 		images.forEach((img) => this.alignIfInNote(img));
 	}
 
 	private alignIfInNote(img: HTMLImageElement): void {
-		if (!img.isConnected || !img.closest(NOTE_CONTENT)) return;
+		if (!img.isConnected || !isInNoteContent(img)) return;
 		const notePath = this.notePathOf(img);
 		if (!notePath) return;
 		try {
@@ -97,7 +111,7 @@ export class ImageAlignmentObserver {
 	}
 
 	private notePathOf(img: HTMLImageElement): string | null {
-		const viewEl = img.closest(".workspace-leaf-content");
+		const viewEl = inPage(img).closest(".workspace-leaf-content");
 		if (!viewEl) return null;
 		let view = this.views.get(viewEl);
 		if (!view) {

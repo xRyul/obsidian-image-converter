@@ -384,7 +384,7 @@ export default class ImageConverterPlugin extends Plugin {
 
         this.addCommand({
             id: 'toggle-wrap-all-images-current-note',
-            name: 'Wrap/Unwrap all images in the note',
+            name: 'Wrap/unwrap all aligned images in current note',
             callback: async () => {
                 if (!this.settings.isImageAlignmentEnabled || !this.ImageAlignmentManager) {
                     new Notice('Image alignment is disabled');
@@ -395,11 +395,16 @@ export default class ImageConverterPlugin extends Plugin {
                     new Notice('No active file detected');
                     return;
                 }
-                const { wrapped, count } = await this.ImageAlignmentManager.toggleWrapForNote(activeFile.path);
-                if (count === 0) {
-                    new Notice('No aligned images found in the current note');
-                } else {
-                    new Notice(`${wrapped ? 'Wrapped' : 'Unwrapped'} text around ${count} image${count === 1 ? '' : 's'} in the note`);
+                try {
+                    const { wrapped, count } = await this.ImageAlignmentManager.toggleWrapForNote(activeFile.path);
+                    if (count === 0) {
+                        new Notice('No images aligned left or right in the current note');
+                    } else {
+                        new Notice(`${wrapped ? 'Wrapped' : 'Unwrapped'} text around ${count} image${count === 1 ? '' : 's'} in the note`);
+                    }
+                } catch (error) {
+                    console.error('Failed to wrap or unwrap the images in the note:', error);
+                    new Notice('Failed to wrap or unwrap the images in the note. Check console for details.');
                 }
             }
         });
@@ -1526,21 +1531,14 @@ export default class ImageConverterPlugin extends Plugin {
         }
 
         // Apply default alignment if enabled
-        if (
-            this.settings.isImageAlignmentEnabled &&
-            this.settings.imageAlignmentDefaultAlignment &&
-            this.settings.imageAlignmentDefaultAlignment !== 'none' &&
-            activeFile &&
-            this.ImageAlignmentManager
-        ) {
+        const defaultAlignment = this.ImageAlignmentManager?.getDefaultAlignment();
+        if (defaultAlignment && activeFile && this.ImageAlignmentManager) {
             try {
-                const defaultAlign = this.settings.imageAlignmentDefaultAlignment;
-                const defaultWrap = Boolean(this.settings.imageAlignmentDefaultWrap);
                 const alignmentAdded = await this.ImageAlignmentManager.ensureDefaultAlignment(
                     activeFile.path,
                     linkPath,
-                    defaultAlign,
-                    defaultWrap
+                    defaultAlignment.position,
+                    defaultAlignment.wrap
                 );
 
                 // If alignment was added, refresh the view to apply it

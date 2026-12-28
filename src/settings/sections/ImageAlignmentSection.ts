@@ -1,4 +1,4 @@
-import { Notice, SettingDefinitionGroup } from "obsidian";
+import { SettingDefinitionGroup } from "obsidian";
 import ImageConverterPlugin from "../../main";
 import { SettingChangeHandlers, SettingKey, SettingsSection, showReloadNotice } from "../settingsSection";
 
@@ -28,7 +28,7 @@ export class ImageAlignmentSection implements SettingsSection {
                 },
                 {
                     name: "Default alignment for new images",
-                    desc: "Automatically apply this alignment when inserting new images. Set to 'none' to disable.",
+                    desc: "Automatically apply this alignment when inserting new images, and to images with no alignment yet when their note is opened. Set to 'none' to disable.",
                     visible: isEnabled,
                     control: {
                         type: "dropdown",
@@ -42,33 +42,11 @@ export class ImageAlignmentSection implements SettingsSection {
                     },
                 },
                 {
-                    name: "Wrap text around new images",
-                    desc: "Automatically wrap text around new images when default alignment is applied. Use the \"Wrap/Unwrap all images in the note\" command to toggle wrap on existing images.",
-                    visible: isEnabled,
+                    name: "Wrap text by default",
+                    desc: "Also wrap text around images that get the default alignment. To wrap or unwrap the images already aligned in a note, use the \"Wrap/unwrap all aligned images in current note\" command.",
+                    // Centred images never wrap
+                    visible: () => isEnabled() && ["left", "right"].includes(this.plugin.settings.imageAlignmentDefaultAlignment),
                     control: { type: "toggle", key: "imageAlignmentDefaultWrap" },
-                },
-                {
-                    name: "Apply wrap setting to existing images",
-                    desc: "Set text wrapping on all already-aligned images in your vault to match the toggle above. Individual images can still be toggled afterwards.",
-                    visible: isEnabled,
-                    render: (setting) => {
-                        setting.addButton((button) => button
-                            .setButtonText("Apply to all existing images")
-                            .onClick(async () => {
-                                const manager = this.plugin.ImageAlignmentManager;
-                                if (!manager) {
-                                    new Notice("Image alignment is not ready");
-                                    return;
-                                }
-                                const wrap = this.plugin.settings.imageAlignmentDefaultWrap;
-                                const { noteCount, imageCount } = await manager.applyWrapToAllImages(wrap);
-                                if (imageCount === 0) {
-                                    new Notice(`All aligned images already have wrap ${wrap ? "enabled" : "disabled"}`);
-                                } else {
-                                    new Notice(`${wrap ? "Wrapped" : "Unwrapped"} ${imageCount} image${imageCount === 1 ? "" : "s"} across ${noteCount} note${noteCount === 1 ? "" : "s"}`);
-                                }
-                            }));
-                    },
                 },
                 {
                     name: "Image alignment cache location",

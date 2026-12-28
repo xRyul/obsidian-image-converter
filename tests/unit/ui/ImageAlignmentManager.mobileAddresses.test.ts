@@ -36,6 +36,8 @@ function setup(addressOf?: (path: string) => string) {
   const metadataCache: any = fakeMetadataCache({ resolvedLinks: new Map([[NOTE, { [PIC]: 1, [SPACED]: 1 }]]) });
   metadataCache.getFirstLinkpathDest = (linkpath: string) => files.find((file) => file.path === linkpath) ?? null;
   const app: any = fakeApp({ vault, metadataCache });
+  // The note's tab, which is the page here
+  app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { containerEl: document.body, file: files[0] } });
   const plugin: any = new ImageConverterPlugin(app, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
   plugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' };
   plugin.settings = {
