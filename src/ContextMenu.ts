@@ -1559,7 +1559,8 @@ export class ContextMenu extends Component {
 			const decodedPath = decodeURIComponent(path);
 			return { path: normalize(decodedPath, true), rawPath, exactPath: normalize(decodedPath, false), literal: false };
 		} catch {
-			return { path: rawPath, rawPath, exactPath: rawPath, literal: true };
+			// Obsidian encodes the spaces in a Markdown link's path and leaves a "%" as it is: "50%%20off.png"
+			return { path: rawPath, rawPath, exactPath: normalize(path, true), literal: true };
 		}
 	}
 

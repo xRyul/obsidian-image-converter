@@ -1312,6 +1312,21 @@ describe('14.18 The caption and size fields change only the right-clicked image\
     (ctx as any).onunload?.();
   });
 
+  // A "%" that is not an escape, in the image's path or in any link of the note, threw "URI malformed"
+  it.each([
+    ['a wikilink to a name with a %', 'img/50% off.png', '![[50% off.png|200]]'],
+    ['a Markdown link to a name with a %, as Obsidian writes it', 'img/50% off.png', '![](img/50%%20off.png)'],
+    ['a Markdown link to a name with an encoded %', 'img/50% off.png', '![](img/50%25%20off.png)'],
+    ['a link beside one to a name with a %', 'img/Shot.png', '![[Shot.png|200]]'],
+  ])('14.18.13 %s is found', async (_what, imagePath, link) => {
+    const { ctx, editor } = menuFor(imagePath, `![[100%.png]]\n${link}\n![](img/100%.png)`);
+
+    const matches = await (ctx as any).findImageMatches(editor, imagePath, false);
+
+    expect(matches.map((found: any) => found.fullMatch)).toEqual([link]);
+    (ctx as any).onunload?.();
+  });
+
   it('14.18.9 in Reading view the change goes to the note\'s file, which Reading view shows, not to its editor', async () => {
     const text = 'Top\r\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]\r\n';
     const { ctx, editor } = menuFor('b.webp', 'Top\n![[a.webp|Ship|250x233]] ![[b.webp|Pastafarian|250x233]]\n', 'preview');
@@ -1575,6 +1590,16 @@ describe('14.19 Cut and Delete image and link take out the right links, and save
 
     expect(editor.text()).toBe('![[pic.png|300]]\nBelow\n');
     expect(app.fileManager.trashFile).not.toHaveBeenCalled();
+    (ctx as any).onunload?.();
+  });
+
+  it('14.19.11 Delete image and link works in a note that links an image with a % in its name', async () => {
+    const { ctx, editor } = menuFor('![[50% off.png]]\n![[pic.png|300]]\nBelow\n');
+
+    await (ctx as any).deleteImageAndLinkFromNote(rightClicked());
+
+    expect(editor.text()).toBe('![[50% off.png]]\nBelow\n');
+    expect(app.fileManager.trashFile).toHaveBeenCalledWith(image);
     (ctx as any).onunload?.();
   });
 
