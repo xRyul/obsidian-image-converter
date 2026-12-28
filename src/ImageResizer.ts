@@ -4,6 +4,7 @@ import { ImagePositionData } from './ImageAlignmentManager';
 import { LinkFormatter } from './LinkFormatter';
 import { hasUnescapedPipe } from './utils/markdownPipes';
 import { findMarkdownImageLinks } from './utils/markdownImageLinks';
+import { decodeMarkdownPath } from './utils/markdownLinkPath';
 import { transactionWithoutScrolling } from './utils/editorWithoutScrolling';
 import { isNoteImage } from './utils/noteImage';
 import { findHtmlImageTags, htmlImageTagSize, htmlTagShowsImage, setHtmlImageTagSize } from './utils/htmlImageTag';
@@ -1899,7 +1900,7 @@ export class ImageResizer extends Component {
             return;
         }
 
-        const normalizedTargetName = this.isBase64Image(imageName) ? imageName : this.getFilenameFromPath(imageName);
+        const normalizedTargetName = this.getNameInLinks(imageName);
 
         let notePath = updateTarget?.notePath;
         if (!notePath) {
@@ -1972,7 +1973,7 @@ export class ImageResizer extends Component {
             }
 
             const matches = this.findAllMatches(lineContent, lineContext.isTableRow)
-                .filter(match => this.getFilenameFromLink(match.path) === normalizedTargetName);
+                .filter(match => this.getFilenameFromLink(match) === normalizedTargetName);
 
             matches.forEach(match => {
                 let widthParam = "";
@@ -2179,7 +2180,7 @@ export class ImageResizer extends Component {
             return anchorPosition;
         }
 
-        const normalizedTargetName = this.isBase64Image(imageName) ? imageName : this.getFilenameFromPath(imageName);
+        const normalizedTargetName = this.getNameInLinks(imageName);
         const nearest = {
             candidate: null as { line: number; startCh: number; endCh: number } | null,
             score: Number.POSITIVE_INFINITY,
@@ -2187,7 +2188,7 @@ export class ImageResizer extends Component {
 
         this.forEachLineOutsideFrontmatter(editor, (lineContent, line) => {
             for (const match of this.findAllMatches(lineContent)) {
-                if (this.getFilenameFromLink(match.path) !== normalizedTargetName) continue;
+                if (this.getFilenameFromLink(match) !== normalizedTargetName) continue;
 
                 const candidate = {
                     line,
@@ -2261,11 +2262,24 @@ export class ImageResizer extends Component {
 
     /**
      * The image name a link gives, without the #… after a vault image's, such as #invert. An address keeps
-     * its own, which the image's src has too.
+     * its own, which the image's src has too. A vault image's is read as Obsidian reads it: a wikilink's as
+     * it is written, as "a%20b.png" is another file than "a b.png".
      */
-    private getFilenameFromLink(linkPath: string): string {
-        if (this.isBase64Image(linkPath)) return linkPath;
-        return this.getFilenameFromPath(linkPath.includes("://") ? linkPath : linkPath.split("#")[0]);
+    private getFilenameFromLink({ path, type }: Pick<ImageLinkMatch, "path" | "type">): string {
+        if (this.isBase64Image(path)) return path;
+        if (path.includes("://")) return this.getFilenameFromPath(path);
+        const [linkPath] = path.split("#");
+        return this.getLastPart(type === "md" ? decodeMarkdownPath(linkPath) : linkPath);
+    }
+
+    /** The name links must give to be the image's. getImageName() gives a file's name decoded, an address as it is */
+    private getNameInLinks(imageName: string): string {
+        if (this.isBase64Image(imageName)) return imageName;
+        return imageName.includes("://") ? this.getFilenameFromPath(imageName) : this.getLastPart(imageName);
+    }
+
+    private getLastPart(path: string): string {
+        return path.split(/[/\\]/).pop() || path;
     }
 
     /**

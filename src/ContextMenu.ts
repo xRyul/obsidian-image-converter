@@ -29,6 +29,7 @@ import { pngToDataUrl, shownImageToPng } from "./utils/clipboardImage";
 
 import { escapeUnescapedPipes, hasUnescapedPipe, splitOnUnescapedPipes } from "./utils/markdownPipes";
 import { findMarkdownImageLinks, parseMarkdownImageLink } from "./utils/markdownImageLinks";
+import { decodeMarkdownPath } from "./utils/markdownLinkPath";
 import { replaceRangeWithoutScrolling, setLineWithoutScrolling } from "./utils/editorWithoutScrolling";
 
 /**
@@ -1521,61 +1522,14 @@ export class ContextMenu extends Component {
 	}
 
 	/**
-	 * Normalizes an image path for consistent comparison.
-	 * Converts backslashes to forward slashes, replaces '%20' with spaces,
-	 * removes query parameters and converts to lowercase.
-	 *
-	 * @param path - The image path to normalize.
-	 * @returns Decoded and raw normalized forms, and whether decoding failed.
+	 * An image's path, or one a link gives, for linkPathNamesImage() to compare: with forward slashes, no query
+	 * parameters and in lowercase. It decodes nothing: the image's is a vault path, in which "%20" is part of a
+	 * name, and a wikilink's is written as it is. A Markdown link's is decoded first (decodeMarkdownPath()).
 	 */
-	private normalizeImagePath(path: string): { path: string; rawPath: string; exactPath: string; literal: boolean } {
-		if (!path) return { path: "", rawPath: "", exactPath: "", literal: false };
-
-		const normalize = (value: string, decoded: boolean) => {
-			// Remove any URL parameters
-			const [pathWithoutQuery] = value.split("?");
-			let normalizedPath = pathWithoutQuery;
-
-			// Convert backslashes to forward slashes
-			normalizedPath = normalizedPath.replace(/\\/g, "/");
-
-			// Handle spaces in paths; a name compared as written keeps its "%20"
-			if (decoded) normalizedPath = normalizedPath.replace(/%20/g, " ");
-
-			// Ensure consistent leading slash
-			if (!normalizedPath.startsWith("/")) {
-				normalizedPath = `/${normalizedPath}`;
-			}
-
-			// Normalize any '../' or './' sequences
-			normalizedPath = normalizePath(normalizedPath);
-
-			return normalizedPath.toLowerCase();
-		};
-
-		const rawPath = normalize(path, false);
-		try {
-			// Preserve the base behavior for every path that can be decoded.
-			const decodedPath = decodeURIComponent(path);
-			return { path: normalize(decodedPath, true), rawPath, exactPath: normalize(decodedPath, false), literal: false };
-		} catch {
-			// Obsidian encodes the spaces in a Markdown link's path and leaves a "%" as it is: "50%%20off.png"
-			return { path: rawPath, rawPath, exactPath: normalize(path, true), literal: true };
-		}
-	}
-
-	private normalizedLinkPathNamesImage(
-		image: { path: string; rawPath: string; exactPath: string; literal: boolean },
-		link: { path: string; rawPath: string; exactPath: string; literal: boolean },
-		markdown = false
-	): boolean {
-		if (!image.literal && !link.literal) {
-			return this.linkPathNamesImage(image.path, link.path);
-		}
-
-		// A Markdown link's target is URL-encoded once; decoded, it is the name as written
-		const linkPath = markdown ? link.exactPath : link.rawPath;
-		return this.linkPathNamesImage(image.rawPath, linkPath);
+	private normalizeImagePath(path: string): string {
+		if (!path) return "";
+		const [pathWithoutQuery] = path.split("?");
+		return normalizePath(`/${pathWithoutQuery.replace(/\\/g, "/").replace(/^\/+/, "")}`).toLowerCase();
 	}
 
 	/**
@@ -1735,7 +1689,7 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						if (this.normalizedLinkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
 							addMatch(i, line, fullMatch, match.index);
 						}
 					}
@@ -1748,7 +1702,7 @@ export class ContextMenu extends Component {
 				const { fullMatch, path: linkPath, index } = markdownLink;
 
 				if (!isExternal && linkPath) {
-					const [filePath] = linkPath.split("#");
+					const filePath = decodeMarkdownPath(linkPath.split("#")[0]);
 					const resolvedPath = resolveRelativePath(
 						filePath,
 						activeFile.path
@@ -1760,7 +1714,7 @@ export class ContextMenu extends Component {
 						const normalizedResolvedPath =
 							this.normalizeImagePath(resolvedPath);
 
-						if (this.normalizedLinkPathNamesImage(normalizedImagePath, normalizedResolvedPath, true)) {
+						if (this.linkPathNamesImage(normalizedImagePath, normalizedResolvedPath)) {
 							addMatch(i, line, fullMatch, index);
 						}
 
@@ -1768,7 +1722,7 @@ export class ContextMenu extends Component {
 						if (filePath.startsWith("./")) {
 							const normalizedLinkPathWithoutDotSlash =
 								this.normalizeImagePath(filePath.substring(2));
-							if (this.normalizedLinkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash, true)) {
+							if (this.linkPathNamesImage(normalizedImagePath, normalizedLinkPathWithoutDotSlash)) {
 								addMatch(i, line, fullMatch, index);
 							}
 						}

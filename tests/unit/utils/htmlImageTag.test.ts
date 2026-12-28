@@ -117,6 +117,8 @@ describe('htmlTagShowsImage', () => {
     ['another web address of the same file name', 'https://y.test/a.png', 'https://x.test/a.png', false],
     ['a vault path, against the app:// address it is drawn with', 'img/Shot (1).png', 'app://123abc/C:/vault/img/Shot%20(1).png?1700000000000', true],
     ['a vault path, against its file name', 'img/Shot%20(1).png', 'Shot (1).png', true],
+    ['a name with %20 in it, against the file name', 'img/Shot%2520a.png', 'Shot%20a.png', true],
+    ['a name with a space, against the file name of one with %20 there', 'img/Shot%20a.png', 'Shot%20a.png', false],
     ['a vault path with backslashes', 'img\\Shot.png', 'app://123abc/vault/img/Shot.png', true],
     ['another file name', 'img/Other.png', 'app://123abc/vault/img/Shot.png', false],
     ['a web address, against a vault image of its name', 'https://x.test/Shot.png', 'app://123abc/vault/img/Shot.png', false],

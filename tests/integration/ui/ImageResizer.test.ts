@@ -965,6 +965,30 @@ describe('ImageResizer additional behaviors (13.4–13.6, 13.7–13.14, 13.19, 1
     });
   });
 
+  // Obsidian decodes a Markdown link's path once and a wikilink's never. Each name was decoded once more, so a
+  // resize saved no size for a name with "%20" in it, and changed the link of "my pic.png" beside it (#572)
+  it.each([
+    { what: 'a Markdown link to a name with a %', src: 'sale%2050%25%20off.png', link: '![](sale%2050%25%20off.png)', want: '![|200x150](sale%2050%25%20off.png)', other: '![[sale 50%25 off.png|300]]' },
+    { what: 'a Markdown link to a name with %20 in it', src: 'my%2520pic.png', link: '![](my%2520pic.png)', want: '![|200x150](my%2520pic.png)', other: '![|300](my%20pic.png)' },
+    { what: 'a wikilink to a name with %20 in it', src: 'my%2520pic.png', link: '![[my%20pic.png]]', want: '![[my%20pic.png|200x150]]', other: '![[my pic.png|300]]' },
+    { what: 'a wikilink to a name with a space', src: 'my%20pic.png', link: '![[my pic.png]]', want: '![[my pic.png|200x150]]', other: '![[my%20pic.png|300]]' },
+  ])('13.29q Resize saves the size in $what, and leaves the link to another name', async ({ src, link, want, other }) => {
+    const line = `before ${link} between ${other} after`;
+    const transaction = vi.fn();
+    const editor = { getValue: () => line, getCursor: () => ({ line: 0, ch: 0 }), getLine: () => line, lastLine: () => 0, transaction, setCursor: vi.fn() };
+    const { resizer, markdownView } = makeResizer({ viewMode: 'source' });
+    (markdownView as any).editor = editor;
+    (resizer as any).editor = editor;
+    const { img } = setupViewWithImageWrapper();
+    img.setAttribute('src', `app://vault/img/${src}?1700000000000`);
+
+    await (resizer as any).updateMarkdownLink(img, 200, 150, 'se');
+
+    expect(transaction).toHaveBeenCalledWith({
+      changes: [{ from: { line: 0, ch: line.indexOf(link) }, to: { line: 0, ch: line.indexOf(link) + link.length }, text: want }]
+    });
+  });
+
   it('13.29p A click on an image puts the cursor at its link with #invert', () => {
     const lines = ['Top', 'before ![[img/Shot.png#invert|400]] after'];
     const editor = {

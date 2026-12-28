@@ -18,9 +18,9 @@ function makeFormatterWithFiles(paths: string[]): { app: ReturnType<typeof fakeA
   return { app, files, formatter: new LinkFormatter(app) };
 }
 
-function encodeSpacesOnly(inputPath: string): string {
-  // Mirror LinkFormatter.encodeMarkdownPath behavior: only spaces to %20
-  return inputPath.replace(/\s/g, '%20');
+function encodeSpacesAndPercent(inputPath: string): string {
+  // Mirror encodeMarkdownPath(): a "%" to %25, as Obsidian decodes the path (#572), and spaces to %20
+  return inputPath.replace(/%/g, '%25').replace(/\s/g, '%20');
 }
 
 // -----------------------------------------------------------------------------
@@ -101,6 +101,12 @@ describe('LinkFormatter — core behaviors', () => {
     const { formatter, files } = makeFormatterWithFiles(['img/My Pic.png']);
     const out = await formatter.formatLink(files[0].path, 'markdown', 'absolute', null, null);
     expect(out).toBe('![](/img/My%20Pic.png)');
+  });
+
+  it('encodes a % in markdown and not in a wikilink, as Obsidian decodes only the first (#572)', async () => {
+    const { formatter, files } = makeFormatterWithFiles(['img/sale 50% off.png']);
+    expect(await formatter.formatLink(files[0].path, 'markdown', 'shortest', null, null)).toBe('![](sale%2050%25%20off.png)');
+    expect(await formatter.formatLink(files[0].path, 'wikilink', 'shortest', null, null)).toBe('![[sale 50% off.png]]');
   });
 
   it('preserves spaces in wikilink (absolute)', async () => {
@@ -230,7 +236,7 @@ describe('LinkFormatter — corpus coverage', () => {
   );
 
   it.each(IMAGE_FILENAMES.map((name) => `Assets/${name}`))(
-    'markdown absolute encodes spaces (and NBSP) only: %s',
+    'markdown absolute encodes spaces (and NBSP) and %% only: %s',
     async (vaultPath) => {
       const { formatter } = makeFormatterWithFiles([vaultPath]);
       const out = await formatter.formatLink(
@@ -240,7 +246,7 @@ describe('LinkFormatter — corpus coverage', () => {
         null,
         null
       );
-      expect(out).toBe(`![](${encodeSpacesOnly(`/${vaultPath}`)})`);
+      expect(out).toBe(`![](${encodeSpacesAndPercent(`/${vaultPath}`)})`);
     }
   );
 
@@ -260,7 +266,7 @@ describe('LinkFormatter — corpus coverage', () => {
     const { formatter } = makeFormatterWithFiles(paths);
     const out = await formatter.formatLink(vaultPath, 'markdown', 'relative', note, null);
     const filename = vaultPath.split('/').pop()!;
-    expect(out).toBe(`![](${encodeSpacesOnly(`./${filename}`)})`);
+    expect(out).toBe(`![](${encodeSpacesAndPercent(`./${filename}`)})`);
   });
 });
 

@@ -9,6 +9,7 @@ import { LinkFormat, PathFormat } from "./settings/LinkFormatSettings";
 import { NonDestructiveResizePreset, ResizeScaleMode, ResizeUnits } from "./settings/NonDestructiveResizeSettings";
 import { DEFAULT_LINK_SIZE, formatLinkSize } from "./utils/linkSize";
 import { captionForLink, readsAsSize } from "./utils/linkCaption";
+import { encodeMarkdownPath } from "./utils/markdownLinkPath";
 
 
 export class LinkFormatter {
@@ -61,11 +62,7 @@ export class LinkFormatter {
 
         return linkFormat === "wikilink"
             ? `![[${formattedPath}${linkCaption && `|${linkCaption}`}${resizeParams}]]`
-            : `![${linkCaption}${resizeParams}](${this.encodeMarkdownPath(formattedPath)})`;
-    }
-
-    private encodeMarkdownPath(path: string): string {
-        return path.replace(/\s/g, '%20');
+            : `![${linkCaption}${resizeParams}](${encodeMarkdownPath(formattedPath)})`;
     }
 
     private formatPath(

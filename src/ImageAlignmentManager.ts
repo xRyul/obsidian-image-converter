@@ -18,6 +18,7 @@ import { SupportedImageFormats } from "./SupportedImageFormats";
 import { CanvasCards, canvasCards, isCanvas } from "./utils/canvasCards";
 import { cardEditorsIn } from "./utils/cardEditors";
 import { findMarkdownImageLinks } from "./utils/markdownImageLinks";
+import { decodeMarkdownPath } from "./utils/markdownLinkPath";
 import { findHtmlImageTags } from "./utils/htmlImageTag";
 import { shownText } from "./utils/shownText";
 import { diskPathInAddress, vaultAddressPrefix, vaultPathOfMobileAddress } from "./utils/vaultAddress";
@@ -577,7 +578,7 @@ export class ImageAlignmentManager {
 			for (const link of shown.texts.flatMap((text) => this.extractImageLinks(text))) {
 				const linked = this.resolveLink(path, link);
 				if (linked.path.endsWith(".md")) notes.set(linked.path + linked.subpath, linked);
-				else if (!isWebEmbed(link)) keyPaths.set(linked.path, link);
+				else if (!isWebEmbed(link.path)) keyPaths.set(linked.path, link.path);
 			}
 		}
 		// And what is drawn in it now, as another plugin may draw an image from a query. Not what is hidden: a
@@ -977,8 +978,8 @@ export class ImageAlignmentManager {
 			const content = await this.app.vault.cachedRead(note);
 			for await (const { link } of this.imageLinksIn(note.path, content)) {
 				if (matcher.unmatched.size === 0) return;
-				const keyPath = addressKeyPath(link);
-				if (keyPath !== null) matcher.match(keyPath, true, link);
+				const keyPath = addressKeyPath(link.path);
+				if (keyPath !== null) matcher.match(keyPath, true, link.path);
 			}
 		} catch {
 			// A canvas only partly synced, say, or a note or embedded note that cannot be read, does not tell which
@@ -995,7 +996,7 @@ export class ImageAlignmentManager {
 	 *
 	 * @param content - The text of the note itself
 	 */
-	private async *imageLinksIn(notePath: string, content: string): AsyncGenerator<{ from: string; link: string }> {
+	private async *imageLinksIn(notePath: string, content: string): AsyncGenerator<{ from: string; link: ImageLink }> {
 		const { vault } = this.app;
 		// The note, and those it embeds, which this loop adds as it finds them
 		const paths = new Set([notePath]);
@@ -1009,7 +1010,7 @@ export class ImageAlignmentManager {
 			const { texts, notes }: CanvasCards = isCanvas(from) ? canvasCards(text) : { texts: [text], notes: [] };
 			for (const { path } of notes) paths.add(path);
 			for (const link of texts.flatMap((shown) => this.extractImageLinks(shown))) {
-				const embedded = addressKeyPath(link) === null ? this.linkedFile(from, link) : null;
+				const embedded = addressKeyPath(link.path) === null ? this.linkedFile(from, link) : null;
 				if (embedded?.path.endsWith(".md")) paths.add(embedded.path);
 				else yield { from, link };
 			}
@@ -1117,7 +1118,7 @@ export class ImageAlignmentManager {
 			try {
 				for await (const { from, link } of this.imageLinksIn(notePath, noteContent)) {
 					const keyPath = this.resolveLink(from, link).path;
-					for (const path of [keyPath, ...this.olderKeyPaths(keyPath, link)]) {
+					for (const path of [keyPath, ...this.olderKeyPaths(keyPath, link.path)]) {
 						for (const madeFrom of keyNotePaths) imageHashes.add(alignmentKey(madeFrom, path));
 					}
 				}
@@ -1158,25 +1159,29 @@ export class ImageAlignmentManager {
 	 * note's path. subpath: the link's #part, with its "#", as in ![[image.png#part|200]] or
 	 * ![[Note#Heading]], or none.
 	 */
-	private resolveLink(notePath: string, link: string): { path: string; subpath: string } {
-		const address = addressKeyPath(link);
+	private resolveLink(notePath: string, link: ImageLink): { path: string; subpath: string } {
+		const address = addressKeyPath(link.path);
 		if (address !== null) return { path: address, subpath: "" };
-		const target = withoutTableEscape(link);
+		const target = withoutTableEscape(link.path);
 		const [linkpath] = target.split("#");
 		const subpath = decodedLink(target.slice(linkpath.length));
 		return { path: this.linkedFile(notePath, link)?.path ?? this.getRelativePath(decodedLink(linkpath)), subpath };
 	}
 
-	/** The file a link names, as Obsidian finds it from the note, or null */
-	private linkedFile(notePath: string, link: string): TFile | null {
+	/**
+	 * The file a link names, as Obsidian finds it from the note, or null. A Markdown link's path is decoded, and a
+	 * wikilink's is as written: with "a b.png" and "a%20b.png" in the vault, ![](a%20b.png) shows the first and
+	 * ![[a%20b.png]] the second. The other reading is tried too, for a link Obsidian finds no file for.
+	 */
+	private linkedFile(notePath: string, { path, wiki }: ImageLink): TFile | null {
 		const { metadataCache } = this.app;
-		const [linkpath] = withoutTableEscape(link).split("#");
-		const decoded = decodedLink(linkpath);
-		return (
-			metadataCache.getFirstLinkpathDest?.(linkpath, notePath) ??
-			(decoded !== linkpath ? metadataCache.getFirstLinkpathDest?.(decoded, notePath) : null) ??
-			null
-		);
+		const [linkpath] = withoutTableEscape(path).split("#");
+		const readings = wiki ? [linkpath, decodedLink(linkpath)] : [decodeMarkdownPath(linkpath), linkpath];
+		for (const reading of new Set(readings)) {
+			const file = metadataCache.getFirstLinkpathDest?.(reading, notePath);
+			if (file) return file;
+		}
+		return null;
 	}
 
 	/**
@@ -1187,10 +1192,10 @@ export class ImageAlignmentManager {
 	 * out, so the alignment of each one was deleted when another file was deleted or renamed with the
 	 * note open, and at the hourly cleanup a pasted Base64 image's and a web image's tag's.
 	 */
-	private extractImageLinks(content: string): string[] {
-		const markdownLinks = findMarkdownImageLinks(content).map((link) => link.path);
-		const wikiLinks = [...content.matchAll(/!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g)].map((match) => match[1]);
-		const htmlTags = findHtmlImageTags(content).flatMap((tag) => (tag.src ? [tag.src] : []));
+	private extractImageLinks(content: string): ImageLink[] {
+		const markdownLinks = findMarkdownImageLinks(content).map(({ path }) => ({ path, wiki: false }));
+		const wikiLinks = [...content.matchAll(/!\[\[([^\]]+?)(?:\|[^\]]+?)?\]\]/g)].map((match) => ({ path: match[1], wiki: true }));
+		const htmlTags = findHtmlImageTags(content).flatMap(({ src }) => (src ? [{ path: src, wiki: false }] : []));
 		return [...markdownLinks, ...wikiLinks, ...htmlTags];
 	}
 
@@ -1275,6 +1280,12 @@ export class ImageAlignmentManager {
 		this.alignableImages.clear();
 		this.debouncedValidateNoteCache?.cancel(); // Cancel any pending debounced operation
 	}
+}
+
+/** An image's link in a note's text: its path as written, and whether it is a wikilink, whose path is not encoded */
+interface ImageLink {
+	path: string;
+	wiki: boolean;
 }
 
 /** A link as it is outside a table, where a "|" is escaped, which leaves a trailing "\" */

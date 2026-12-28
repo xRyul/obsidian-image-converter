@@ -77,10 +77,11 @@ export function findHtmlImageTags(line: string): HtmlImageTag[] {
 	});
 }
 
-// The file name a path or address ends with, without its query or fragment, decoded
-function fileNameOf(src: string): string {
+// The file name a path or address ends with, without its query or fragment, decoded unless it is already
+function fileNameOf(src: string, decoded = false): string {
 	const [path] = src.split(/[?#]/);
 	const name = (path ?? src).replace(/\\/g, "/").split("/").pop() ?? "";
+	if (decoded) return name;
 	try {
 		return decodeURIComponent(name);
 	} catch {
@@ -102,7 +103,7 @@ export function htmlTagShowsImage(tagSrc: string, imageSrc: string): boolean {
 	if (!tagSrc || !imageSrc) return false;
 	if (isAddress(imageSrc)) return tagSrc === imageSrc;
 	if (isAddress(tagSrc)) return false;
-	return fileNameOf(tagSrc) === fileNameOf(imageSrc);
+	return fileNameOf(tagSrc) === fileNameOf(imageSrc, !imageSrc.includes("://"));
 }
 
 /** A width or height declaration in a style: where its value starts and ends in the style, and the value */

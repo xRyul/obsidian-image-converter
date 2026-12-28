@@ -70,9 +70,11 @@ describe('ContextMenu Delete image and link with percent characters (#572)', () 
 
   it.each([
     ['a literal percent', 'images/50%.png', '![[images/50%.png]]'],
-    ['an encoded space', 'images/my image.png', '![[images/my%20image.png]]'],
-    ['an encoded Unicode name', 'images/café.png', '![[images/caf%C3%A9.png]]'],
+    ['an encoded space', 'images/my image.png', '![](images/my%20image.png)'],
+    ['an encoded Unicode name', 'images/café.png', '![](images/caf%C3%A9.png)'],
     ['an encoded percent', 'images/50%.png', '![](images/50%25.png)'],
+    ['a name with %20 in it', 'images/my%20image.png', '![](images/my%2520image.png)'],
+    ['a name with %25 in it', 'images/50%25.png', '![](images/50%2525.png)'],
   ])('matches and deletes %s', async (_case, imagePath, link) => {
     const { editor, event, image, menu } = menuFor(imagePath, `${link}\nKept`);
 
@@ -89,6 +91,21 @@ describe('ContextMenu Delete image and link with percent characters (#572)', () 
   ])('does not conflate literal wiki-link paths when deleting %s', async (imagePath, otherPath, keptLink) => {
     const text = '![[images/50%.png]]\n![[images/50%25.png]]\nKept';
     const { editor, event, image, menu } = menuFor(imagePath, text, [otherPath]);
+
+    await menu.deleteImageAndLinkFromNote(event);
+
+    expect(editor.text()).toBe(`${keptLink}\nKept`);
+    expect(app.fileManager.trashFile).toHaveBeenCalledWith(image);
+    menu.onunload();
+  });
+
+  // Obsidian never decodes a wikilink's path: it shows no image for ![[my%20image.png]] unless a file has that name
+  it.each([
+    ['images/my image.png', 'images/my%20image.png', '![[images/my%20image.png]]'],
+    ['images/my%20image.png', 'images/my image.png', '![[images/my image.png]]'],
+    ['images/café.png', 'images/caf%C3%A9.png', '![[images/caf%C3%A9.png]]'],
+  ])('takes a wikilink as it is written when deleting %s', async (imagePath, otherPath, keptLink) => {
+    const { editor, event, image, menu } = menuFor(imagePath, `![[${imagePath}]]\n${keptLink}\nKept`, [otherPath]);
 
     await menu.deleteImageAndLinkFromNote(event);
 

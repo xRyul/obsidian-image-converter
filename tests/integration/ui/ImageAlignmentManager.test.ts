@@ -1645,6 +1645,23 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
     });
   });
 
+  // With "a%20b.png" in the vault too, ![](a%20b.png) was taken for a link to it, not to "a b.png", which it shows (#572)
+  it.each([
+    ['a Markdown link to the name with a space', '![|200](a%20b.png)', ['right', 'gone']],
+    ['a Markdown link to the name with %20', '![|200](a%2520b.png)', ['gone', 'left']],
+    ['a wikilink to the name with a space', '![[a b.png|200]]', ['right', 'gone']],
+    ['a wikilink to the name with %20', '![[a%20b.png|200]]', ['gone', 'left']],
+  ])('keeps the alignment of the image shown when the saved ones are checked: %s', async (_name, text, want) => {
+    const names = ['images/a b.png', 'images/a%20b.png'];
+    app.vault.getFiles().push(...names.map((path) => fakeTFile({ path })));
+    await manager.saveImageAlignmentToCache('Notes/n1.md', names[0], 'right', '', '', true);
+    await manager.saveImageAlignmentToCache('Notes/n1.md', names[1], 'left', '', '', true);
+
+    await manager.validateNoteCache('Notes/n1.md', text);
+
+    expect(names.map((path) => manager.getImageAlignment('Notes/n1.md', path)?.position ?? 'gone')).toEqual(want);
+  });
+
   describe('web images Obsidian draws at another address than their link gives', () => {
     // The link's address, then the image's in Live Preview and in Reading view, as Obsidian 1.16 draws them
     const site = 'https://example.com/';
