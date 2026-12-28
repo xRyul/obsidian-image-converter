@@ -258,14 +258,9 @@ export class BatchImageProcessor {
                     await this.app.vault.modifyBinary(targetFile, processedImageData);
                     didWrite = true;
 
-                    // Update links only if the file was renamed (best-effort; do not fail the run)
-                    if (didRename) {
-                        try {
-                            await this.updateLinksInNote(noteFile, oldPath, newFilePath);
-                        } catch (linkError) {
-                            console.error('Error updating links in note:', linkError);
-                            new Notice(`Failed to update links in note for "${linkedFile.name}". Check console for details.`);
-                        }
+                    // renameFile has updated the links in notes. A canvas's cards are given the new name here
+                    if (didRename && noteFile.extension === 'canvas') {
+                        await this.updateCanvasFileLinks(noteFile, oldPath, newFilePath);
                     }
                 } catch (error) {
                     console.error('Error processing image in current note:', error);
@@ -527,9 +522,8 @@ export class BatchImageProcessor {
 
             const noteFiles = allFiles.filter((file) => (file.extension === 'md' || file.extension === 'canvas') && inScope(file.path));
 
-            // Build image set and reverse index of references
+            // Build image set, and which canvases have a card for each image
             const imageMap = new Map<string, TFile>();
-            const refsMd = new Map<string, Set<TFile>>();
             const refsCanvas = new Map<string, Set<TFile>>();
 
             for (const note of noteFiles) {
@@ -545,8 +539,6 @@ export class BatchImageProcessor {
                     linked = this.getLinkedImageFiles(note);
                     for (const img of linked) {
                         imageMap.set(img.path, img);
-                        if (!refsMd.has(img.path)) refsMd.set(img.path, new Set());
-                        refsMd.get(img.path)!.add(note);
                     }
                 }
             }
@@ -628,27 +620,11 @@ export class BatchImageProcessor {
                     await this.app.vault.modifyBinary(targetFile, processedImageData);
                     didWrite = true;
 
-                    // Update links only in notes within this folder that referenced this image
+                    // renameFile has updated the links in notes. The cards of this folder's canvases are given
+                    // the new name here
                     if (didRename) {
-                        const mdNotes = refsMd.get(oldPath);
-                        if (mdNotes) {
-                            for (const note of mdNotes) {
-                                try {
-                                    await this.updateLinksInNote(note, oldPath, targetPath);
-                                } catch (linkErr) {
-                                    console.error('Error updating note links:', linkErr);
-                                }
-                            }
-                        }
-                        const canvasNotes = refsCanvas.get(oldPath);
-                        if (canvasNotes) {
-                            for (const canvas of canvasNotes) {
-                                try {
-                                    await this.updateCanvasFileLinks(canvas, oldPath, targetPath);
-                                } catch (linkErr) {
-                                    console.error('Error updating canvas links:', linkErr);
-                                }
-                            }
+                        for (const canvas of refsCanvas.get(oldPath) ?? []) {
+                            await this.updateCanvasFileLinks(canvas, oldPath, targetPath);
                         }
                     }
                 } catch (error) {
@@ -847,14 +823,9 @@ export class BatchImageProcessor {
                     await this.app.vault.modifyBinary(targetFile, processedImageData);
                     didWrite = true;
 
-                    // Update links in all notes to point to the renamed file (best-effort)
+                    // renameFile has updated the links in notes. Canvases' cards are given the new name here
                     if (didRename) {
-                        try {
-                            await this.updateLinksInAllNotes(oldPath, newFilePath);
-                        } catch (linkErr) {
-                            console.error('Error updating links in all notes:', linkErr);
-                            new Notice(`Failed to update links for "${image.name}". Check console for details.`);
-                        }
+                        await this.updateLinksInAllCanvases(oldPath, newFilePath);
                     }
                 } catch (error) {
                     console.error('Error processing image in vault:', error);
@@ -956,16 +927,11 @@ export class BatchImageProcessor {
         return true;
     }
 
-    async updateLinksInAllNotes(
-        oldPath: string,
-        newPath: string
-    ): Promise<void> {
-        const allMarkdownFiles = this.app.vault.getMarkdownFiles();
-        for (const note of allMarkdownFiles) {
-            await this.updateLinksInNote(note, oldPath, newPath);
-        }
+    // The links in notes are left to Obsidian: renameFile() updates each link to a renamed image, as the
+    // user's "Automatically update internal links" says. Replacing the old path in a note's text as well
+    // changed everything else that has it: "data.png" and "https://example.com/a.png" too, for "a.png".
 
-        // Update links in canvas files as well
+    private async updateLinksInAllCanvases(oldPath: string, newPath: string): Promise<void> {
         const canvasFiles = this.app.vault
             .getFiles()
             .filter((file) => file.extension === "canvas");
@@ -974,91 +940,44 @@ export class BatchImageProcessor {
         }
     }
 
-    async updateLinksInNote(
-        noteFile: TFile,
-        oldPath: string,
-        newPath: string
-    ): Promise<void> {
-        const oldLinkText = this.escapeRegexCharacters(oldPath);
-        const content = await this.app.vault.read(noteFile);
-        // Use direct replacement string to avoid escaping characters in the new path
-        const newContent = content.replace(new RegExp(oldLinkText, "g"), newPath);
-
-        if (content !== newContent) {
-            await this.app.vault.modify(noteFile, newContent);
-            console.debug(`Links updated in ${noteFile.path}`);
-        }
-    }
-
-    private escapeRegexCharacters(text: string): string {
-        return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-
-    async updateCanvasFileLinks(
+    /**
+     * Gives a canvas's cards for a renamed image its new path. A canvas with no card for it is not written.
+     * An error is logged, not thrown: the image is converted by then.
+     */
+    private async updateCanvasFileLinks(
         canvasFile: TFile,
         oldPath: string,
         newPath: string
-    ) {
-            try {
-                const content = await this.app.vault.read(canvasFile);
-                const canvasData = JSON.parse(content) as CanvasData;
-    
-                /**
-                 * Recursively updates file paths in canvas nodes.
-                 * @mutates nodes - Modifies node.file properties in place.
-                 */
-                const updateNodePaths = (nodes: CanvasNode[]): void => {
-                    for (const node of nodes) {
-                        if (node.type === 'file' && node.file === oldPath) {
-                            node.file = newPath;
-                        }
-                        if (node.children && Array.isArray(node.children)) {
-                            updateNodePaths(node.children);
-                        }
+    ): Promise<void> {
+        try {
+            const content = await this.app.vault.read(canvasFile);
+            const canvasData = JSON.parse(content) as CanvasData;
+            let changed = false;
+
+            /**
+             * Recursively updates file paths in canvas nodes.
+             * @mutates nodes - Modifies node.file properties in place.
+             */
+            const updateNodePaths = (nodes: CanvasNode[]): void => {
+                for (const node of nodes) {
+                    if (node.type === 'file' && node.file === oldPath) {
+                        node.file = newPath;
+                        changed = true;
                     }
-                };
-    
-                if (canvasData.nodes && Array.isArray(canvasData.nodes)) {
-                    updateNodePaths(canvasData.nodes);
-                    await this.app.vault.modify(canvasFile, JSON.stringify(canvasData, null, 2));
+                    if (node.children && Array.isArray(node.children)) {
+                        updateNodePaths(node.children);
+                    }
                 }
-            } catch (error) {
-                console.error('Error updating canvas file links:', error);
+            };
+
+            if (canvasData.nodes && Array.isArray(canvasData.nodes)) {
+                updateNodePaths(canvasData.nodes);
             }
+            if (changed) {
+                await this.app.vault.modify(canvasFile, JSON.stringify(canvasData, null, 2));
+            }
+        } catch (error) {
+            console.error('Error updating canvas file links:', error);
         }
-
-    // private async updateMarkdownLinks(noteFile: TFile, oldPath: string, newPath: string): Promise<void> {
-    //     const oldLinkText = this.escapeRegexCharacters(oldPath);
-    //     const newLinkText = this.escapeRegexCharacters(newPath);
-
-    //     const content = await this.app.vault.read(noteFile);
-    //     const newContent = content.replace(new RegExp(oldLinkText, 'g'), newLinkText);
-
-    //     if (content !== newContent) {
-    //         await this.app.vault.modify(noteFile, newContent);
-    //         console.log(`Links updated in ${noteFile.path}`);
-    //     }
-    // }
-
-    // private async updateCanvasLinks(canvasFile: TFile, oldPath: string, newPath: string): Promise<void> {
-    //     try {
-    //         const content = await this.app.vault.read(canvasFile);
-    //         const canvasData = JSON.parse(content);
-
-    //         let changesMade = false;
-    //         for (const node of canvasData.nodes) {
-    //             if (node.type === 'file' && node.file === oldPath) {
-    //                 node.file = newPath;
-    //                 changesMade = true;
-    //             }
-    //         }
-
-    //         if (changesMade) {
-    //             await this.app.vault.modify(canvasFile, JSON.stringify(canvasData, null, 2));
-    //             console.log(`Links updated in canvas file ${canvasFile.path}`);
-    //         }
-    //     } catch (error) {
-    //         console.error('Error updating canvas file links:', error);
-    //     }
-    // }
+    }
 }

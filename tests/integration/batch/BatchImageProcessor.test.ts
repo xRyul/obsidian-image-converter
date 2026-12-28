@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
-import { fakeApp, fakeVault, fakeTFile } from '../../factories/obsidian';
+import { fakeApp, fakeRenameFile, fakeVault, fakeTFile } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
 
 function makePluginStub(overrides: any = {}) {
@@ -70,11 +70,7 @@ describe('BatchImageProcessor orchestration', () => {
     };
 
     app = fakeApp({ vault, metadataCache }) as any;
-    app.fileManager = {
-      renameFile: vi.fn(async (file: any, newPath: string) => {
-        await app.vault.rename(file, newPath);
-      })
-    };
+    app.fileManager = { renameFile: fakeRenameFile(app) };
 
     plugin = makePluginStub();
 
@@ -257,11 +253,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     };
 
     app = fakeApp({ vault, metadataCache }) as any;
-    app.fileManager = {
-      renameFile: vi.fn(async (file: any, newPath: string) => {
-        await app.vault.rename(file, newPath);
-      })
-    };
+    app.fileManager = { renameFile: fakeRenameFile(app) };
 
     plugin = makePluginStub();
 
@@ -294,7 +286,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     vi.useRealTimers();
   });
 
-  it('4.6 Given two notes link an image, When processing current note, Then only that note\'s links are updated', async () => {
+  it('4.6 Given two notes link an image, When processing current note, Then both notes\' links are updated, as Obsidian does on a rename', async () => {
     // Arrange
     const bip = new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement);
     await app.vault.modify(note1, '![a](images/a.png)');
@@ -306,9 +298,54 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     // Assert (note1 updated to .webp)
     const content1 = await app.vault.read(note1);
     expect(content1).toContain('images/a.webp');
-    // note2 untouched
+    // The image has its new name in note2 as well
     const content2 = await app.vault.read(note2);
-    expect(content2).toBe('![a](images/a.png)');
+    expect(content2).toBe('![a](images/a.webp)');
+  });
+
+  it('Given text that has the image\'s path in it, When processing current note, Then only the links to the image change', async () => {
+    const root = fakeTFile({ path: 'a.png' });
+    const vault = fakeVault({ files: [note1, root, fakeTFile({ path: 'data.png' }), imgA] }) as any;
+    app = fakeApp({ vault, metadataCache: { resolvedLinks: { [note1.path]: { [root.path]: 1 } } } as any }) as any;
+    app.fileManager = { renameFile: fakeRenameFile(app) };
+    const others = ['![[data.png]]', '![[images/a.png]]', '![](https://example.com/a.png)', 'I exported a.png yesterday.'];
+    await app.vault.modify(note1, ['![[a.png|200]]', '![A](a.png)', ...others].join('\n'));
+
+    await new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement).processImagesInNote(note1);
+
+    expect((await app.vault.read(note1)).split('\n')).toEqual(['![[a.webp|200]]', '![A](a.webp)', ...others]);
+  });
+
+  it('Given Obsidian leaves the links as they are ("Do not update"), When processing current note, Then the note is not written', async () => {
+    app.metadataCache.resolvedLinks[note1.path] = { [imgA.path]: 1 };
+    app.fileManager.renameFile = vi.fn(async (file: any, newPath: string) => { await app.vault.rename(file, newPath); });
+    await app.vault.modify(note1, '![a](images/a.png)');
+    app.vault.modify.mockClear();
+
+    await new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement).processImagesInNote(note1);
+
+    expect(imgA.path).toBe('images/a.webp');
+    expect(app.vault.modify).not.toHaveBeenCalled();
+  });
+
+  it('Given a canvas, When processing its images, Then the image\'s card gets the new name, and another image\'s card and the text stay', async () => {
+    const canvas = fakeTFile({ path: 'board.canvas', extension: 'canvas', name: 'board.canvas' });
+    const root = fakeTFile({ path: 'a.png' });
+    // skipped, so it keeps its name
+    const other = fakeTFile({ path: 'old/a.png.webp' });
+    const vault = fakeVault({ files: [canvas, root, other] }) as any;
+    app = fakeApp({ vault }) as any;
+    app.fileManager = { renameFile: fakeRenameFile(app) };
+    const cards = (image: string) => [
+      { id: '1', type: 'file', file: image },
+      { id: '2', type: 'file', file: other.path },
+      { id: '3', type: 'text', text: 'Made from a.png' }
+    ];
+    await app.vault.modify(canvas, JSON.stringify({ nodes: cards('a.png'), edges: [] }));
+
+    await new BatchImageProcessor(app, plugin, imageProcessor, folderAndFilenameManagement).processImagesInNote(canvas);
+
+    expect(JSON.parse(await app.vault.read(canvas)).nodes).toEqual(cards('a.webp'));
   });
 
   it('4.8 Given a run, When completed, Then status item removed after delay', async () => {
