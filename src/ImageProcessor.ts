@@ -1,7 +1,7 @@
 // ImageProcessor.ts
 import { Notice, Platform } from "obsidian";
 import { SupportedImageFormats } from "./SupportedImageFormats";
-import { ConversionPreset, ImageConverterSettings } from "./settings/types";
+import { ConversionOptions, ImageConverterSettings } from "./settings/types";
 import { DEFAULT_SETTINGS } from "./settings/defaults";
 import { normalizeExecutablePath } from "./utils/ffmpegPath";
 import { type ChildProcess, importNodeModules, importSpawn, loadOsAndPath } from "./utils/nodeModules";
@@ -67,7 +67,7 @@ export const ENCODER_CONFIGS: Record<AvifEncoder, EncoderConfig> = {
 export class ImageProcessor {
 
     supportedImageFormats: SupportedImageFormats
-    private preset: ConversionPreset | undefined;
+    private preset: ConversionOptions | undefined;
     private settings: ImageConverterSettings = DEFAULT_SETTINGS;
     private detectedEncoder: AvifEncoder | null = null;
     private static encoderDetectionCache: Map<string, AvifEncoder | null> = new Map(); // Static cache shared across instances
@@ -479,7 +479,7 @@ export class ImageProcessor {
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce,
         allowLargerFiles: boolean,
-        preset?: ConversionPreset, // Add preset parameter
+        preset?: ConversionOptions,
         settings?: ImageConverterSettings
     ): Promise<ArrayBuffer> {
         // Process the image using the helper function
@@ -558,10 +558,10 @@ export class ImageProcessor {
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce,
         allowLargerFiles: boolean,
-        preset?: ConversionPreset, // Add preset parameter
+        preset?: ConversionOptions,
         settings?: ImageConverterSettings
     ): Promise<ArrayBuffer> {
-        this.preset = preset; // Store the preset
+        this.preset = preset;
         this.settings = settings ?? DEFAULT_SETTINGS;
 
         try {

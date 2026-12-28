@@ -17,11 +17,10 @@ import ImageConverterPlugin from './main';
 // } from './ImageProcessor';
 
 import { BatchImageProcessor } from './BatchImageProcessor';
-import { CanvasData, CanvasNode } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 import { renderBatchWindowHeader } from './utils/batchWindowHeader';
-import { extensionMatchesFormat } from './utils/imageExtension';
-import { linkedImageFiles } from './utils/linkedImageFiles';
+import { findBatchImages, selectBatchImages } from './batch/batchImages';
+import { getBatchWindowSettings } from './batch/batchWindowSettings';
 
 export class ProcessCurrentNote extends Modal {
     private imageCount = 0;
@@ -556,79 +555,13 @@ export class ProcessCurrentNote extends Modal {
     }
 
     private async updateImageCounts() {
-        if (!this.activeFile) return;
+        const { settings, supportedImageFormats, folderAndFilenameManagement } = this.plugin;
+        const { options, skip } = getBatchWindowSettings(settings, "noteOrFolder");
+        const images = await findBatchImages(this.app, supportedImageFormats, { type: "note", file: this.activeFile });
 
-        const skipFormats = this.plugin.settings.ProcessCurrentNoteSkipFormats
-            .toLowerCase()
-            .split(',')
-            .map(format => format.trim())
-            .filter(format => format.length > 0);
-
-        const targetFormat = this.plugin.settings.ProcessCurrentNoteconvertTo.toLowerCase();
-        const skipTargetFormat = this.plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat;
-        const ignoreFolders = this.plugin.settings.ProcessCurrentNoteIgnoreFolders ?? '';
-        const matchesIgnoreFolders = (filePath: string) =>
-            this.plugin.folderAndFilenameManagement.matchesPathPatterns(filePath, ignoreFolders);
-
-        if (this.activeFile.extension === 'canvas') {
-            const canvasData = JSON.parse(await this.app.vault.read(this.activeFile)) as CanvasData;
-            const images = this.getImagePathsFromCanvas(canvasData);
-            this.imageCount = images.length;
-            this.processedCount = images.filter(imagePath => {
-                if (matchesIgnoreFolders(imagePath)) {
-                    return false;
-                }
-                const imageFile = this.app.vault.getAbstractFileByPath(imagePath);
-                if (!(imageFile instanceof TFile) || skipFormats.includes(imageFile.extension.toLowerCase())) {
-                    return false; // Skip if not a TFile or in skipFormats
-                }
-                if (skipTargetFormat && extensionMatchesFormat(imageFile.extension, targetFormat)) {
-                    return false; // Skip if skipTargetFormat is true and the image is already in the target format
-                }
-                return true;
-            }).length;
-            this.skippedCount = this.imageCount - this.processedCount;
-        } else {
-            // Handle markdown files (similar logic to your processCurrentNoteImages)
-            const linkedFiles = this.getLinkedImageFiles(this.activeFile);
-            this.imageCount = linkedFiles.length;
-
-            this.processedCount = linkedFiles.filter(file => {
-                if (matchesIgnoreFolders(file.path)) {
-                    return false;
-                }
-                if (skipFormats.includes(file.extension.toLowerCase())) {
-                    return false;
-                }
-                if (skipTargetFormat && extensionMatchesFormat(file.extension, targetFormat)) {
-                    return false;
-                }
-                return true;
-            }).length;
-            this.skippedCount = this.imageCount - this.processedCount;
-        }
-    }
-
-    private hasNodes(data: CanvasData | CanvasNode): data is CanvasData {
-        return 'nodes' in data && Array.isArray(data.nodes);
-    }
-
-    private getImagePathsFromCanvas(canvasData: CanvasData | CanvasNode): string[] {
-        // Type guard ensures proper narrowing: CanvasData has 'nodes', CanvasNode has 'children'
-        const nodes: CanvasNode[] = this.hasNodes(canvasData)
-            ? canvasData.nodes ?? []
-            : canvasData.children ?? [];
-
-        const imagePaths: string[] = [];
-        for (const node of nodes) {
-            if (node.type === 'file' && node.file) {
-                imagePaths.push(node.file);
-            }
-            if (Array.isArray(node.children) && node.children.length > 0) {
-                imagePaths.push(...this.getImagePathsFromCanvas(node));
-            }
-        }
-        return imagePaths;
+        this.imageCount = images.length;
+        this.processedCount = selectBatchImages(images, options, skip, folderAndFilenameManagement).length;
+        this.skippedCount = this.imageCount - this.processedCount;
     }
 
     /**
@@ -659,10 +592,6 @@ export class ProcessCurrentNote extends Modal {
                 await activeLeaf.openFile(activeFile, { active: true });
             }
         }
-    }
-
-    private getLinkedImageFiles(file: TFile): TFile[] {
-        return linkedImageFiles(this.app, file, this.plugin.supportedImageFormats);
     }
 
     private updateCountDisplays() {

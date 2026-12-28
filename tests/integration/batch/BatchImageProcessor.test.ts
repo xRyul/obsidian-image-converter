@@ -106,10 +106,6 @@ describe('BatchImageProcessor orchestration', () => {
 
     // File content updated
     expect(app.vault.modifyBinary).toHaveBeenCalled();
-
-    // Link updated in the note
-    const content = await app.vault.read(note);
-    expect(content).toContain(newPath);
   });
 
   it('Given the metadata setting, When images in a note are processed, Then processImage receives the plugin settings', async () => {
@@ -303,12 +299,10 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     // Act
     await bip.processImagesInNote(note1);
 
-    // Assert (note1 updated to .webp)
-    const content1 = await app.vault.read(note1);
-    expect(content1).toContain('images/a.webp');
-    // note2 untouched
-    const content2 = await app.vault.read(note2);
-    expect(content2).toBe('![a](images/a.png)');
+    // Obsidian owns link updates; neither note is written.
+    expect(app.fileManager.renameFile).toHaveBeenCalledWith(expect.anything(), 'images/a.webp');
+    expect(await app.vault.read(note1)).toBe('![a](images/a.png)');
+    expect(await app.vault.read(note2)).toBe('![a](images/a.png)');
   });
 
   it('4.8 Given a run, When completed, Then status item removed after delay', async () => {
@@ -358,11 +352,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     expect(failedOnce).toBe(true);
     expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
 
-    const content = await app.vault.read(note1);
-    expect(content).toContain('images/a.png');
-    expect(content).toContain('images/b.webp');
-
-    // Ensure we didn't leave a broken link by keeping the original file name for the failed item
+    // The failed image keeps its original path.
     expect(app.vault.getAbstractFileByPath('images/a.png')).toBeTruthy();
     expect(app.vault.getAbstractFileByPath('images/a.webp')).toBeNull();
     expect(app.vault.getAbstractFileByPath('images/b.webp')).toBeTruthy();
@@ -381,10 +371,6 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     await bip.processImagesInNote(note1);
 
     // Assert: first image stays unchanged, second is processed
-    const content = await app.vault.read(note1);
-    expect(content).toContain('images/a.png');
-    expect(content).toContain('images/b.webp');
-
     expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
     expect(renameTargets).toEqual(['images/b.webp']);
@@ -405,10 +391,6 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     await app.vault.modify(note1, '![a](images/a.png) and ![b](images/b.jpg)');
 
     await bip.processImagesInNote(note1);
-
-    const content = await app.vault.read(note1);
-    expect(content).toContain('images/a.png');
-    expect(content).toContain('images/b.webp');
 
     expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
     const renameTargets = app.fileManager.renameFile.mock.calls.map((callArgs: any[]) => callArgs[1]);
@@ -467,11 +449,7 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
 
     await bip.processImagesInNote(note1);
 
-    // First image should remain with original link (rename reverted); second succeeds.
-    const content = await app.vault.read(note1);
-    expect(content).toContain('images/a.png');
-    expect(content).toContain('images/b.webp');
-
+    // The first image is renamed back; the second succeeds.
     expect(app.vault.modifyBinary.mock.calls.length).toBe(2);
     expect(app.vault.getAbstractFileByPath('images/a.png')).toBeTruthy();
     expect(app.vault.getAbstractFileByPath('images/a.webp')).toBeNull();

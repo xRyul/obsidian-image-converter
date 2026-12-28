@@ -681,8 +681,7 @@ export class ProcessSingleImageModal extends Modal {
                 this.modalSettings.desiredLongestEdge,
                 this.modalSettings.enlargeOrReduce,
                 this.modalSettings.allowLargerFiles,
-                this.modalSettings.outputFormat === "PNGQUANT" ? { // Pass a dummy preset with pngquant settings
-                    name: "temp",
+                this.modalSettings.outputFormat === "PNGQUANT" ? {
                     outputFormat: "PNGQUANT",
                     quality: 100,
                     colorDepth: 1,
@@ -692,11 +691,9 @@ export class ProcessSingleImageModal extends Modal {
                     desiredLongestEdge: 0,
                     enlargeOrReduce: "Auto",
                     allowLargerFiles: false,
-                    skipConversionPatterns: "",
                     pngquantExecutablePath: this.modalSettings.pngquantExecutablePath,
                     pngquantQuality: this.modalSettings.pngquantQuality,
                 } : this.modalSettings.outputFormat === "AVIF" ? {
-                    name: "temp", // Dummy name
                     outputFormat: "AVIF",
                     quality: 100,
                     colorDepth: 1,
@@ -706,7 +703,6 @@ export class ProcessSingleImageModal extends Modal {
                     desiredLongestEdge: 0,
                     enlargeOrReduce: "Auto",
                     allowLargerFiles: false,
-                    skipConversionPatterns: "",
                     ffmpegExecutablePath: this.modalSettings.ffmpegExecutablePath,
                     ffmpegCrf: this.modalSettings.ffmpegCrf,
                     ffmpegPreset: this.modalSettings.ffmpegPreset,

@@ -6,18 +6,15 @@ import {
     Setting,
     ButtonComponent,
     ExtraButtonComponent,
-    TFile,
     TFolder,
-    TextComponent,
-    normalizePath
+    TextComponent
 } from "obsidian";
 import ImageConverterPlugin from './main';
 import { BatchImageProcessor } from './BatchImageProcessor';
-import { CanvasData } from './canvas-types';
 import { renderBatchRevertToOriginalSettings } from './utils/revertToOriginalSettings';
 import { renderBatchWindowHeader } from './utils/batchWindowHeader';
-import { extensionMatchesFormat } from './utils/imageExtension';
-import { linkedImageFiles } from './utils/linkedImageFiles';
+import { findBatchImages, selectBatchImages } from './batch/batchImages';
+import { getBatchWindowSettings } from './batch/batchWindowSettings';
 
 enum ImageSource {
     DIRECT = "direct",
@@ -687,175 +684,22 @@ export class ProcessFolderModal extends Modal {
         processed: number;
         skipped: number;
     }> {
-        const folder = this.app.vault.getAbstractFileByPath(this.folderPath);
-        if (!(folder instanceof TFolder)) {
+        if (!(this.app.vault.getAbstractFileByPath(this.folderPath) instanceof TFolder)) {
             new Notice("Error: Invalid folder path.");
             return { total: 0, processed: 0, skipped: 0 };
         }
 
-        const skipFormats = this.plugin.settings.ProcessCurrentNoteSkipFormats
-            .toLowerCase()
-            .split(",")
-            .map((format) => format.trim())
-            .filter((format) => format.length > 0);
-
-        const targetFormat = this.plugin.settings.ProcessCurrentNoteconvertTo;
-        const skipTargetFormat = this.plugin.settings.ProcessCurrentNoteskipImagesInTargetFormat;
-
-        // Use the selectedImageSource to filter images
-        const { directImages, linkedImages } = await this.getImageFiles(
-            folder,
-            this.recursive,
-            this.selectedImageSource
-        );
-
-        let total = 0;
-        let processed = 0;
-        let skipped = 0;
-
-        for (const image of directImages) {
-            total++;
-            if (skipFormats.includes(image.extension.toLowerCase())) {
-                skipped++;
-            } else if (skipTargetFormat && extensionMatchesFormat(image.extension, targetFormat)) {
-                skipped++;
-            } else {
-                processed++;
-            }
-        }
-
-        for (const image of linkedImages) {
-            total++;
-            if (skipFormats.includes(image.extension.toLowerCase())) {
-                skipped++;
-            } else if (skipTargetFormat && extensionMatchesFormat(image.extension, targetFormat)) {
-                skipped++;
-            } else {
-                processed++;
-            }
-        }
-
-        console.debug("updateImageCounts:", {
-            total,
-            processed,
-            skipped,
-            directImages,
-            linkedImages,
+        const { settings, supportedImageFormats, folderAndFilenameManagement } = this.plugin;
+        const { options, skip } = getBatchWindowSettings(settings, "noteOrFolder");
+        const images = await findBatchImages(this.app, supportedImageFormats, {
+            type: "folder",
+            path: this.folderPath,
+            recursive: this.recursive,
+            source: this.selectedImageSource,
         });
-        return { total, processed, skipped };
-    }
-
-    async getImageFiles(
-        folder: TFolder,
-        recursive: boolean,
-        selectedImageSource: ImageSource
-    ): Promise<{
-        directImages: TFile[];
-        linkedImages: TFile[];
-    }> {
-        const directImages: TFile[] = [];
-        const linkedImages: TFile[] = [];
-
-        for (const file of folder.children) {
-            if (file instanceof TFolder) {
-                if (recursive) {
-                    // Recursive case: process subfolders
-                    const {
-                        directImages: subfolderDirectImages,
-                        linkedImages: subfolderLinkedImages,
-                    } = await this.getImageFiles(
-                        file,
-                        recursive,
-                        selectedImageSource
-                    );
-                    directImages.push(...subfolderDirectImages);
-                    linkedImages.push(...subfolderLinkedImages);
-                }
-            } else if (file instanceof TFile) {
-                if (
-                    selectedImageSource === ImageSource.DIRECT &&
-                    this.plugin.supportedImageFormats.isSupported(undefined, file.name)
-                ) {
-                    // Direct image and direct source is selected
-                    directImages.push(file);
-                } else if (
-                    selectedImageSource === ImageSource.LINKED &&
-                    file.extension === "md"
-                ) {
-                    // Linked image in Markdown and linked source is selected
-                    const linkedImagesInMarkdown =
-                        await this.getImagesFromMarkdownFile(file);
-                    linkedImages.push(...linkedImagesInMarkdown);
-                } else if (
-                    selectedImageSource === ImageSource.LINKED &&
-                    file.extension === "canvas"
-                ) {
-                    // Linked image in Canvas and linked source is selected
-                    const linkedImagesInCanvas =
-                        await this.getImagesFromCanvasFile(file);
-                    linkedImages.push(...linkedImagesInCanvas);
-                }
-            }
-        }
-
-        console.debug(
-            "Images found in folder",
-            folder.path,
-            ":",
-            { directImages, linkedImages },
-            "recursive:",
-            recursive,
-            "selectedImageSource:",
-            selectedImageSource
-        );
-        return { directImages, linkedImages };
-    }
-
-    // The images Obsidian finds the note links to, as Process processes them. Reading the note's
-    // Markdown links with a regex missed paths with brackets, in <…>, relative to the note or
-    // encoded, as ![](img/Shot%20(1).png) is (#565).
-    async getImagesFromMarkdownFile(markdownFile: TFile): Promise<TFile[]> {
-        return linkedImageFiles(this.app, markdownFile, this.plugin.supportedImageFormats);
-    }
-
-    // Helper function to get the full path relative to a folder
-    getFullPath(parentFolder: TFolder | null, relativePath: string): string {
-        if (parentFolder) {
-            return normalizePath(`${parentFolder.path}/${relativePath}`);
-        }
-        // If parentFolder is null, the file is in the root of the vault
-        return normalizePath(relativePath);
-    }
-
-    async getImagesFromCanvasFile(file: TFile): Promise<TFile[]> {
-        const images: TFile[] = [];
-        const content = await this.app.vault.read(file);
-        
-        let canvasData: CanvasData;
-        try {
-            canvasData = JSON.parse(content) as CanvasData;
-        } catch (error) {
-            console.warn(`Failed to parse canvas file: ${file.path}`, error);
-            return images;
-        }
-
-        if (canvasData.nodes && Array.isArray(canvasData.nodes)) {
-            for (const node of canvasData.nodes) {
-                if (node.type === "file" && node.file) {
-                    const linkedFile =
-                        this.app.vault.getAbstractFileByPath(node.file);
-                    if (!linkedFile) {
-                        console.warn("Could not find file:", node.file);
-                        continue;
-                    }
-                    if (linkedFile instanceof TFile && this.plugin.supportedImageFormats.isSupported(undefined, linkedFile.name)) {
-                        images.push(linkedFile);
-                    }
-                }
-            }
-        }
-
-        return images;
+        // Folder runs do not apply the note window's folder exclusions.
+        const processed = selectBatchImages(images, options, { ...skip, folders: "" }, folderAndFilenameManagement).length;
+        return { total: images.length, processed, skipped: images.length - processed };
     }
 
     private updateCountDisplays(counts: {

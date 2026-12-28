@@ -2156,7 +2156,6 @@ export class ContextMenu extends Component {
 			new File([png], "crop.png", { type: "image/png" }),
 			"AVIF", 1, 1, "None", 0, 0, 0, "Auto", true,
 			{
-				name: "Crop/rotate/flip",
 				outputFormat: "AVIF",
 				quality: 100,
 				colorDepth: 1,
@@ -2166,7 +2165,6 @@ export class ContextMenu extends Component {
 				desiredLongestEdge: 0,
 				enlargeOrReduce: "Auto",
 				allowLargerFiles: true,
-				skipConversionPatterns: "",
 				...this.ffmpegSettings(),
 			},
 			this.plugin.settings

@@ -163,11 +163,6 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     const renameCalls = (app.fileManager.renameFile as any).mock.calls.map((args: any[]) => (args[0] as any).path);
     expect(renameCalls.some((pathStr: string) => pathStr.endsWith('SubSubfolder2-1757522743837.webp') || pathStr.endsWith('SubSubfolder2-1757522743837.jpg'))).toBe(true);
     expect(renameCalls.some((pathStr: string) => pathStr.endsWith('SubSubfolder2-1757527917825.webp') || pathStr.endsWith('SubSubfolder2-1757527917825.jpg'))).toBe(true);
-
-    // If convertTo is webp (default in stub), links in note should be updated
-    const contentAfter = await app.vault.read(note);
-    expect(contentAfter).toContain('SubSubfolder2-1757522743837.webp');
-    expect(contentAfter).toContain('SubSubfolder2-1757527917825.webp');
   });
 
   it.each([

@@ -392,11 +392,8 @@ describe('ProcessFolderModal UI flows (Phase 7: 8.1–8.12 subset)', () => {
     // Spy on console.warn
     const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    // Call getImagesFromCanvasFile directly
-    const images = await (modal as any).getImagesFromCanvasFile(malformedCanvas);
-
-    // Should return empty array and log warning
-    expect(images).toEqual([]);
+    (modal as any).selectedImageSource = 'linked';
+    expect(await (modal as any).updateImageCounts()).toEqual({ total: 0, processed: 0, skipped: 0 });
     expect(consoleWarnSpy).toHaveBeenCalledWith(
       `Failed to parse canvas file: ${malformedCanvas.path}`,
       expect.any(Error)

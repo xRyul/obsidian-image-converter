@@ -92,23 +92,10 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
   it('4.7/4.14 Given duplicates across notes/canvas, When processing vault-wide, Then each image processed once (dedup) and links updated everywhere', async () => {
     const bip = new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any);
 
-    // Seed note contents to verify updates after rename
-    await app.vault.modify(n1, '![a](images/a.png) and ![d](images/dup.png)');
-    await app.vault.modify(n2, '![b](images/b.jpg) and ![d](images/dup.png)');
-
     await bip.processAllVaultImages();
 
-    // Processed: a.png, b.jpg (once), more/b.jpg, dup.png (once)
-    // Ensure links updated for dup.png → dup.webp in both notes
-    const content1 = await app.vault.read(n1);
-    const content2 = await app.vault.read(n2);
-    expect(content1).toContain('images/dup.webp');
-    expect(content2).toContain('images/dup.webp');
-    // And rename attempted for dup
-    const renameArgs = (app.fileManager.renameFile as any).mock.calls;
-    const oldPaths = renameArgs.map((callArgs: any[]) => (callArgs[0] as any).path);
-    const newPaths = renameArgs.map((callArgs: any[]) => callArgs[1] as string);
-    expect(oldPaths.some((pathStr: string) => pathStr.endsWith('images/dup.png')) || newPaths.some((pathStr: string) => pathStr.endsWith('images/dup.webp'))).toBe(true);
+    const newPaths = (app.fileManager.renameFile as any).mock.calls.map((callArgs: any[]) => callArgs[1] as string);
+    expect(newPaths.sort()).toEqual(['images/a.webp', 'images/b.webp', 'images/dup.webp', 'more/b.webp']);
   });
 
   it('Given the metadata setting, When processing vault-wide, Then processImage receives the plugin settings', async () => {
@@ -200,13 +187,6 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
     const ffmIso = { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) };
     const bipIso = new BatchImageProcessor(appIso as any, pluginIso as any, imgIso as any, ffmIso as any);
 
-    // Verify skip-target-format selection logic and that PNG would be processed
-    const decisionKeep = (bipIso as any).shouldProcessImage(keep, false, 'webp', [], true);
-    const decisionConvert = (bipIso as any).shouldProcessImage(toConvert, false, 'webp', [], true);
-    expect(decisionKeep).toBe(false);
-    expect(decisionConvert).toBe(true);
-
-    // Run to ensure it executes without errors (rename may be stubbed in some envs)
     await bipIso.processAllVaultImages();
 
     // Ensure we did not attempt to rename keep.webp
@@ -227,8 +207,6 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
     const imgIso = { processImage: vi.fn(async (_blob: Blob, format: string) => makeImageBytesOfSize(format, 4)) };
     const ffmIso = { handleNameConflicts: vi.fn(async (_dir: string, name: string) => name) };
     const bipIso = new BatchImageProcessor(appIso as any, pluginIso as any, imgIso as any, ffmIso as any);
-
-    expect((bipIso as any).shouldProcessImage(pasted, false, 'jpg', [], true)).toBe(false);
 
     await bipIso.processAllVaultImages();
 
