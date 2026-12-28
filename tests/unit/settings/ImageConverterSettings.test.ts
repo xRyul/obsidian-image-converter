@@ -1728,6 +1728,40 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     detect.mockRestore();
   });
 
+  it('ignores the encoder detection result when the FFmpeg path changes', async () => {
+    const { ImageProcessor } = await import('../../../src/ImageProcessor');
+    const detection = Promise.withResolvers<'libsvtav1'>();
+    const detect = vi.spyOn(ImageProcessor.prototype, 'detectAvifEncoder')
+      .mockReturnValue(detection.promise);
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    const preset = {
+      ...DEFAULT_SETTINGS.conversionPresets[0],
+      name: 'AVIF race',
+      outputFormat: 'AVIF',
+      ffmpegExecutablePath: '/usr/bin/ffmpeg',
+    } as ConversionPreset;
+    plugin.settings.conversionPresets.push(preset);
+
+    tab.presetUIState.conversion.editingPreset = preset;
+    const page = openPresetPage(tab, 'conversion');
+    const button = page.containerEl.querySelector('.image-converter-encoder-detection button') as HTMLButtonElement;
+    button.click();
+    const pathInput = page.containerEl.querySelector('.image-converter-ffmpeg-executable-path input') as HTMLInputElement;
+    pathInput.value = '/opt/ffmpeg';
+    pathInput.dispatchEvent(new Event('change'));
+
+    detection.resolve('libsvtav1');
+    // Changing the path re-rendered the controls; wait for the original callback to finish.
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(preset.detectedEncoder).toBeUndefined();
+    expect(plugin.settings.detectedEncoder).toBeUndefined();
+    const encoderSetting = page.containerEl.querySelector('.image-converter-encoder-detection');
+    expect(encoderSetting?.classList.contains('image-converter-encoder-detected')).toBe(false);
+    detect.mockRestore();
+  });
+
   it('11.14 Encoder cache invalidates when FFmpeg path changes', async () => {
     plugin.settings.conversionPresets.push({
       name: 'AVIF change',

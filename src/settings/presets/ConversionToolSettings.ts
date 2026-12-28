@@ -150,6 +150,7 @@ export class ConversionToolSettings {
         try {
             const encoder = await new ImageProcessor(this.plugin.supportedImageFormats)
                 .detectAvifEncoder(ffmpegExecutablePath, options.detectedEncoder);
+            if (options.ffmpegExecutablePath !== ffmpegExecutablePath) return;
             if (encoder) {
                 new Notice(`✓ Working encoder: ${this.encoderLabel(encoder)}`, 5000);
                 options.detectedEncoder = encoder;
