@@ -23,8 +23,8 @@ const DIR = "_pi/context-menu";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-// main window, popout window, copy, cut and delete, convert, windows, refresh, phone, native menus
-const SUITES = ["main", "popout", "copy", "cut", "convert", "windows", "refresh", "phone", "native"];
+// main window, popout window, copy, cut and delete, a % in a name, convert, windows, refresh, phone, native menus
+const SUITES = ["main", "popout", "copy", "cut", "percent", "convert", "windows", "refresh", "phone", "native"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
@@ -32,6 +32,7 @@ function parseArgs(argv) {
 		extra: {
 			"--trials": (args, v) => (args.trials = Number(v)),
 			"--suites": (args, value) => (args.suites = suiteList(value, SUITES)),
+			"--cases": (args, value) => (args.cases = `${value}`.split(",").map((s) => s.trim()).filter(Boolean)),
 		},
 		help: `Usage: node scripts/p95/context-menu/run.mjs [options]
 
@@ -39,6 +40,7 @@ Options:
   --trials <n>         Rounds of 10 right-clicks and one Escape in the main window (default: 5)
 ${COMMON_HELP}
   --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all)
+  --cases <list>       In the percent suite, run only these cases, comma-separated, such as percent-delete-twin
   --timeout-min <n>    Give up after this many minutes (default: 10)`,
 	});
 }
@@ -74,6 +76,7 @@ async function main() {
 			runId: `${Date.now()}`,
 			trials: args.trials,
 			suites: args.suites,
+			cases: args.cases || null,
 			window: vault.own ? [1280, 860] : null,
 			collapseSidebars: vault.own,
 		},

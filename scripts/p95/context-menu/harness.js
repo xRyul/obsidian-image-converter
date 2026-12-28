@@ -22,6 +22,9 @@
 //                  brackets (#377) or is in <…> (#447), and links with #invert. Delete moves the image to
 //                  the trash. A web image's links go too, and another web image's link stays, also one
 //                  whose address differs only in its #…
+//   percent        Cut and "Delete image and link" work with a % in a name (#572): an image's own name or
+//                  folder, in wikilinks and Markdown links, and another image's in the same note. A name
+//                  with "%25" in it is another image's than the one with "%"
 //   convert        "Convert/compress..." then Process leaves the image's links as written, in Live
 //                  Preview and Reading view: a Markdown link keeps its form, caption and width, and
 //                  takes the new name when a new format gives one (#432). Wikilinks too. With automatic
@@ -46,7 +49,8 @@
 //                  titles, so the fields were a blank row (#215)
 //   general        settings put back, no uncaught errors in either window
 //
-// options.suites runs only some of them: main, popout, copy, cut, convert, windows, refresh, phone, native
+// options.suites runs only some of them: main, popout, copy, cut, percent, convert, windows,
+// refresh, phone, native
 //
 // The checks send real mouse and key input through the DevTools protocol, so leave the window alone while
 // they run. The plugin's settings, Obsidian's menu setting, the theme and the clipboard are put back afterwards.
@@ -939,7 +943,13 @@
 	};
 	const MODE_NAME = { lp: "Live Preview", reading: "Reading view" };
 	// A vault image's embed holds its link, with the link's #…, such as #invert
-	const fileOfImg = (img) => decodeURIComponent((img.closest(".internal-embed")?.getAttribute("src")?.split("#")[0] || img.getAttribute("src") || "").split("?")[0]).split("/").pop();
+	// A link with a "%" may hold it as it is or encoded, so the image's own address, always encoded, tells
+	const fileOfImg = (img) => {
+		const link = img.closest(".internal-embed")?.getAttribute("src")?.split("#")[0];
+		const address = img.getAttribute("src") || "";
+		const from = link && !(link.includes("%") && address.startsWith("app://")) ? link : address;
+		return decodeURIComponent(from.split("?")[0]).split("/").pop();
+	};
 	const imagesOf = (lf, mode, name) => {
 		const root = lf?.view?.contentEl?.querySelector(mode === "reading" ? ".markdown-preview-view" : ".markdown-source-view");
 		return [...(root?.querySelectorAll("img") || [])].filter((img) => img.isConnected && !img.classList.contains("cm-widgetBuffer") && fileOfImg(img) === name);
@@ -958,7 +968,10 @@
 		const ctx = { suite, mode: MODE_NAME[mode], case: c.key, what: c.what };
 		setStatus(`${suite} · ${ctx.mode} · ${c.key}`);
 		const name = c.name ? c.name(mode) : `cm-${c.key}-${mode}.png`;
-		const imgPath = `${EDIT_DIR}/${name}`;
+		const folder = c.folder ? `${EDIT_DIR}/${c.folder}` : EDIT_DIR;
+		const imgPath = `${folder}/${name}`;
+		if (c.folder) await ensureFolder(folder);
+		for (const other of c.others?.(mode) || []) await ensureBinary(`${EDIT_DIR}/${other}`, await drawPng(400, 300));
 		if (!c.web) await ensureBinary(imgPath, await drawPng(SIZE[0], SIZE[1]));
 		const path = `${EDIT_DIR}/${c.key}-${mode}.md`;
 		const header = ["# Cut and delete", ""];
@@ -1008,15 +1021,16 @@
 			}
 			await wait(200);
 		}
-		if (c.web) rec(ctx, "the plugin asks first only when the image is linked more than once", Boolean(dialog) === Boolean(c.asks), dialog ? "asked" : "did not ask", c.asks ? "asked" : "did not ask");
+		if (c.web || c.asks !== undefined) rec(ctx, "the plugin asks first only when the image is linked more than once", Boolean(dialog) === Boolean(c.asks), dialog ? "asked" : "did not ask", c.asks ? "asked" : "did not ask");
 
-		const want = [...header, ...c.want, ...trailer].join("\n");
+		const want = [...header, ...(typeof c.want === "function" ? c.want(mode) : c.want), ...trailer].join("\n");
 		const saved = await waitForSaved(path, want, 5000);
 		const shown = (text) => text.split("\n").slice(header.length, text.split("\n").length - trailer.length).join(" ⏎ ");
 		rec(ctx, "the note as saved", saved === want, shown(saved), shown(want));
 		if (c.clipboard) rec(ctx, "the link is on the clipboard", clipboard.readText() === c.clipboard(name), clipboard.readText(), c.clipboard(name));
 		if (c.trashed) rec(ctx, "the image is moved to the trash", !app.vault.getAbstractFileByPath(imgPath), app.vault.getAbstractFileByPath(imgPath) ? "still there" : "gone", "gone");
-		const drawn = (await waitFor(() => imagesOf(testLeaf, mode, name).length === 0, 3000, 50)) ? 0 : imagesOf(testLeaf, mode, name).length;
+		// a link that is still in the note is still drawn: no need to wait for it to go
+		const drawn = (await waitFor(() => imagesOf(testLeaf, mode, name).length === 0, saved === want ? 3000 : 300, 50)) ? 0 : imagesOf(testLeaf, mode, name).length;
 		rec(ctx, "the note no longer shows the image", drawn === 0, drawn ? `${drawn} shown` : "not shown", "not shown");
 		await closeMenus(mainWc, document);
 	}
@@ -1055,6 +1069,119 @@
 			await editSuite([...EDIT_CASES, ...webEditCases()]);
 		} finally {
 			stopWebServer();
+		}
+	}
+
+	// ---------- suite: percent
+
+	// A "%" in a name that is no escape, as in "example 50%.png", made decodeURIComponent() throw "URI
+	// malformed" while the menu looked for the image's links (#572). One such link was enough to stop Cut and
+	// Delete for each vault image in the note. Obsidian encodes the spaces in a Markdown link's path and
+	// leaves a "%" as it is; other apps write "%25". Obsidian 1.16.2 draws a Markdown link with a "%" of its own
+	// in Reading view alone, and one with "%20" beside it, as it writes for a name with spaces, in neither view:
+	// no image to right-click there, so that link is only checked beside another image.
+	const PERCENT_KEEP = "cm keep 50%.png";
+	const PERCENT_CASES = [
+		{
+			key: "percent-delete-wiki",
+			item: "Delete image and link",
+			what: "Delete an image with a % in its name, linked with a wikilink (#572)",
+			name: (mode) => `cm wiki ${mode} 50%.png`,
+			lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-beside",
+			item: "Delete image and link",
+			what: "Delete an image in a note that links another with a % in its name",
+			others: () => [PERCENT_KEEP],
+			lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", `![[${PERCENT_KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${PERCENT_KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-cut-beside",
+			item: "Cut",
+			what: "Cut an image in a note that links another with a % in its name",
+			others: () => [PERCENT_KEEP],
+			lines: (img) => [`Before ![[${img}|300]] after`, "", `![[${PERCENT_KEEP}|200]]`],
+			want: ["Before after", "", `![[${PERCENT_KEEP}|200]]`],
+			clipboard: (img) => `![[${img}|300]]`,
+		},
+		{
+			key: "percent-delete-folder",
+			item: "Delete image and link",
+			what: "Delete an image in a folder with a % in its name",
+			folder: "50% off",
+			lines: (img) => ["Above", `![[50% off/${img}|300]]`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-beside-markdown",
+			item: "Delete image and link",
+			what: "Delete an image in a note with a Markdown link, as Obsidian writes it, to a name with a % and spaces",
+			others: () => [PERCENT_KEEP],
+			lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", `![|200](${PERCENT_KEEP.replace(/ /g, "%20")})`],
+			want: ["Above", "Below", "", `![|200](${PERCENT_KEEP.replace(/ /g, "%20")})`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-markdown-nospace",
+			modes: ["reading"],
+			item: "Delete image and link",
+			what: "Delete a Markdown link to a name with a % and no spaces, as Obsidian writes it",
+			name: (mode) => `cm-md-${mode}-50%.png`,
+			lines: (img) => ["Above", `![|300](${img})`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-markdown-angle",
+			modes: ["reading"],
+			item: "Delete image and link",
+			what: "Delete a Markdown link in <…>, to a name with a % and spaces",
+			name: (mode) => `cm angle ${mode} 50%.png`,
+			lines: (img) => ["Above", `![|300](<${img}>)`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-markdown-encoded",
+			item: "Delete image and link",
+			what: "Delete a Markdown link whose % is written %25, as other apps write it",
+			name: (mode) => `cm enc ${mode} 50%.png`,
+			lines: (img) => ["Above", `![|300](${encodeURIComponent(img)})`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-twin",
+			item: "Delete image and link",
+			what: "Delete an image whose name has a %, in a note that links one with %25 there",
+			name: (mode) => `cm twin ${mode} 50%.png`,
+			others: (mode) => [`cm twin ${mode} 50%25.png`],
+			lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", `![[${img.replace("%", "%25")}|200]]`],
+			want: (mode) => ["Above", "Below", "", `![[cm twin ${mode} 50%25.png|200]]`],
+			asks: false,
+			trashed: true,
+		},
+	];
+
+	async function percentSuite() {
+		// --cases: only the cases named
+		const cases = PERCENT_CASES.filter((c) => !OPTS.cases || OPTS.cases.includes(c.key));
+		if (!cases.length) throw new Error(`No case named ${OPTS.cases.join(", ")}. The cases are ${PERCENT_CASES.map((c) => c.key).join(", ")}.`);
+		await editSuite(cases, "percent");
+		// What this Obsidian itself writes for such a name, for the report
+		const file = app.vault.getAbstractFileByPath(`${EDIT_DIR}/${PERCENT_KEEP}`);
+		const useMarkdownLinks = app.vault.getConfig("useMarkdownLinks");
+		app.vault.setConfig("useMarkdownLinks", true);
+		try {
+			REPORT.notes.push(`Obsidian's Markdown link to "${PERCENT_KEEP}": ${file ? app.fileManager.generateMarkdownLink(file, "") : "no file"}`);
+		} finally {
+			app.vault.setConfig("useMarkdownLinks", useMarkdownLinks);
 		}
 	}
 
@@ -1978,6 +2105,7 @@
 				["popout", "popout window", popoutSuite],
 				["copy", "copy", copySuite],
 				["cut", "cut and delete", cutSuite],
+				["percent", "percent", percentSuite],
 				["convert", "convert", convertSuite],
 				["windows", "windows", windowsSuite],
 				["refresh", "refresh", refreshSuite],

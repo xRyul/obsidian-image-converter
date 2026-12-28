@@ -50,7 +50,7 @@ function parseArgs(argv) {
 Options:
 ${COMMON_HELP}
   --suites <list>      Run only these suites, comma-separated: ${SUITES.join(", ")} (default: all but perf)
-  --cases <list>       In the web suite, run only these cases, comma-separated, such as web-split-tag
+  --cases <list>       In the menu and web suites, run only these cases, comma-separated, such as web-split-tag
   --perf-parts <n>     The speed note's parts, each a heading, text, a callout, a table and a paragraph,
                        with four web images (default: 150)
   --perf-runs <n>      Each speed figure is the median of this many runs (default: 3)

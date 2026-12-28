@@ -610,6 +610,17 @@
 			shown: ["cap-invert-twice.png: Both", "cap-invert-twice.png: Both"],
 		},
 		{
+			key: "percent-beside",
+			what: "an image beside one with a % in its name (#572): change its size",
+			files: ["cap keep 50%.png", "cap-percent.png"],
+			lines: ["![[cap keep 50%.png|Half|200]] ![[cap-percent.png|Whole|200]]"],
+			click: { file: "cap-percent.png" },
+			captionBefore: "Whole",
+			size: ["300", "225"],
+			want: ["![[cap keep 50%.png|Half|200]] ![[cap-percent.png|Whole|300x225]]"],
+			shown: ["cap keep 50%.png: Half", "cap-percent.png: Whole"],
+		},
+		{
 			key: "web-image",
 			what: "a web image beside another web image: change its caption",
 			web: ["cap-web-a.png", "cap-web-b.png"],
@@ -764,7 +775,8 @@
 	async function menuSuite() {
 		await ensureFolder(IMG);
 		let current = SETTINGS;
-		for (const c of CASES) {
+		// --cases: only the cases named
+		for (const c of CASES.filter(({ key }) => !OPTS.cases || OPTS.cases.includes(key))) {
 			try {
 				const settings = { ...SETTINGS, ...(c.settings || {}) };
 				if (JSON.stringify(settings) !== JSON.stringify(current)) {
