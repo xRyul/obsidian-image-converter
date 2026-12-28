@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
 // Images are aligned as Obsidian draws them, not only when a note opens (#333, #235, #295)
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ImageAlignmentManager } from '../../../src/ImageAlignmentManager';
 import { SupportedImageFormats } from '../../../src/SupportedImageFormats';
@@ -39,7 +39,10 @@ describe('ImageAlignmentManager — aligns images as they are drawn', () => {
     viewEl.className = 'workspace-leaf-content';
     const contentEl = document.createElement('div');
     contentEl.className = content === 'lp' ? 'cm-content' : 'markdown-preview-sizer';
-    viewEl.appendChild(contentEl);
+    const markdownEl = document.createElement('div');
+    markdownEl.className = content === 'lp' ? 'markdown-source-view' : 'markdown-preview-view';
+    markdownEl.appendChild(contentEl);
+    viewEl.appendChild(markdownEl);
     root.appendChild(viewEl);
     const leaf = { view: { containerEl: viewEl, file: fakeTFile({ path: notePath }) } };
     leaves.push(leaf);
@@ -67,6 +70,68 @@ describe('ImageAlignmentManager — aligns images as they are drawn', () => {
 
   afterEach(() => {
     manager.onunload();
+  });
+
+  // A canvas's card is edited in an iframe, a document of its own
+  describe('in a canvas\'s card being edited', () => {
+    const board = 'Board.canvas';
+    const src = 'imgs/card.png';
+
+    // As Obsidian does: it adds the iframe empty, then draws the editor in it
+    function editCard() {
+      const { viewEl } = addLeaf(board);
+      const card = document.createElement('div');
+      card.className = 'canvas-node';
+      viewEl.appendChild(card);
+      const iframe = document.createElement('iframe');
+      card.appendChild(iframe);
+      Object.defineProperty(iframe.contentWindow!, 'frameElement', { value: iframe });
+      return { iframe, body: iframe.contentDocument!.body };
+    }
+    function drawEditor(body: HTMLElement) {
+      body.innerHTML = `<div class="markdown-source-view mod-cm6 mod-inside-iframe"><div class="cm-content"><div class="internal-embed image-embed" src="${src}"><img src="${src}"></div></div></div>`;
+      return body.querySelector('img')!;
+    }
+    const right = ['image-converter-aligned', 'image-position-right', 'image-wrap'];
+
+    beforeEach(async () => {
+      await manager.saveImageAlignmentToCache(board, src, 'right', '', '', true);
+    });
+
+    it('aligns an image as the card\'s editor is drawn, and again when its alignment changes', async () => {
+      await manager.initialize();
+      manager.cache = { [board]: { [manager.getImageHash(board, src)]: { position: 'right', wrap: true } } };
+      const { body } = editCard();
+      await mutationsDelivered();
+      const img = drawEditor(body);
+      await mutationsDelivered();
+      expect(classesOf(img)).toEqual(right);
+
+      await manager.saveImageAlignmentToCache(board, src, 'center', '', '', false);
+      await manager.applyAlignmentsToNote(board);
+      expect(classesOf(img)).toEqual(['image-converter-aligned', 'image-no-wrap', 'image-position-center']);
+    });
+
+    it('aligns an image in a card already being edited when it starts', async () => {
+      const { body } = editCard();
+      const img = drawEditor(body);
+      const { cache } = manager;
+      manager.loadCache = async () => { manager.cache = cache; };
+      await manager.initialize();
+
+      expect(classesOf(img)).toEqual(right);
+    });
+
+    it('stops watching the card once it is no longer edited', async () => {
+      await manager.initialize();
+      const { iframe, body } = editCard();
+      await mutationsDelivered();
+      const stopped = vi.spyOn(manager.alignmentObserver!, 'unobserve');
+
+      iframe.contentWindow!.dispatchEvent(new Event('pagehide'));
+
+      expect(stopped).toHaveBeenCalledWith(body);
+    });
   });
 
   it('aligns the images already drawn when it starts', async () => {

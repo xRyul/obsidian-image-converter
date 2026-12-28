@@ -43,7 +43,7 @@ interface Attribute {
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 /** An attribute's value as the browser reads it: &amp;, &quot;, &#39; and the like decoded */
-function decodeEntities(value: string): string {
+export function decodeEntities(value: string): string {
 	return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity: string, name: string) => {
 		if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(parseInt(name.slice(2), 16));
 		if (name.startsWith("#")) return String.fromCodePoint(parseInt(name.slice(1), 10));

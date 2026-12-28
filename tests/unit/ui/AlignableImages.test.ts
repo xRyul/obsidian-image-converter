@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AlignableImages } from '../../../src/AlignableImages';
+import { AlignableImages, isInNoteContent } from '../../../src/AlignableImages';
 
 type Mode = 'source' | 'preview';
 
@@ -354,9 +354,71 @@ describe('AlignableImages (#567)', () => {
     });
   });
 
-  it('aligns an image outside a note\'s content, as before', () => {
-    const images = new AlignableImages(appWith());
-    expect(images.isAlignable(img(add(document.body, '<div class="some-view"><img src="https://example.com/x.png"></div>')))).toBe(true);
+  it.each([
+    ['a banner above the text in Live Preview, which has the menu', '<div class="markdown-source-view"><div class="cm-scroller"><img src="b.png"></div></div>', true, false],
+    ['a banner above the text in Reading view', '<div class="markdown-preview-view markdown-rendered"><div><img src="b.png"></div></div>', true, false],
+    ['a canvas\'s image card', '<div class="canvas-node-content media-embed image-embed"><img src="b.png"></div>', false, false],
+    ['an image in a tab of its own', '<div class="view-content"><img src="b.png"></div>', false, false],
+    ['an image in a canvas\'s text card', '<div class="canvas-node-content"><div class="markdown-preview-view markdown-rendered"><div class="markdown-preview-sizer"><div class="image-embed"><img src="b.png"></div></div></div></div>', true, true],
+  ])('tells where an image can be aligned, and get the default: %s', (_what, html, alignable, inContent) => {
+    const image = img(add(document.body, html));
+    expect(new AlignableImages(appWith()).isAlignable(image)).toBe(alignable);
+    expect(isInNoteContent(image)).toBe(inContent);
+  });
+
+  describe('in a canvas\'s cards', () => {
+    const web = 'https://example.com/web.png';
+    const beside = (src: string) => `<p>Text beside it <img src="${src}"></p>`;
+
+    // A canvas with these cards, each drawn as Obsidian draws it: a note's card has no src, as an embed has
+    function canvasTab(cards: Record<string, { text?: string; file?: any }>, notes: Record<string, string> = {}) {
+      const tab = noteTab('board.canvas', '', 'preview');
+      const drawn: Record<string, HTMLElement> = {};
+      const nodes = new Map(Object.entries(cards).map(([id, card]) => {
+        const nodeEl = add(tab.containerEl, '<div class="canvas-node"></div>');
+        drawn[id] = add(add(nodeEl, `<div class="canvas-node-content${card.file ? ' markdown-embed' : ''}"></div>`), '<div class="markdown-preview-view markdown-rendered"></div>');
+        return [id, { id, nodeEl, ...card }];
+      }));
+      const view = { containerEl: tab.containerEl, file: { path: 'board.canvas' }, data: JSON.stringify({ nodes: Object.values(cards) }), canvas: { nodes } };
+      const app = appWith(view);
+      const vault = vaultNotes(app, notes);
+      const realign = vi.fn();
+      return { images: new AlignableImages(app, realign), drawn, nodes, realign, vault };
+    }
+
+    it('aligns a web image with a title a text card writes beside text, and not one only another card writes', () => {
+      const { images, drawn } = canvasTab({ a: { text: `![](${web} "A title")\nText beside it` }, b: { text: 'Text beside it' } });
+      expect(images.isAlignable(img(add(drawn.a, beside(web))))).toBe(true);
+      expect(images.isAlignable(img(add(drawn.b, beside(web))))).toBe(false);
+    });
+
+    it('goes by a card\'s text as it is now', () => {
+      const { images, drawn, nodes } = canvasTab({ a: { text: 'Text beside it' } });
+      const drawnImg = img(add(drawn.a, beside(web)));
+      expect(images.isAlignable(drawnImg)).toBe(false);
+      (nodes.get('a') as any).text = `![](${web})\nText beside it`;
+      expect(images.isAlignable(drawnImg)).toBe(true);
+    });
+
+    it('aligns a web image the note a card shows writes beside text, and not an icon there', async () => {
+      const file = { path: 'Other.md', extension: 'md', stat: { mtime: 1 }, text: `![](${web})\nText beside it` };
+      const { images, drawn, realign } = canvasTab({ a: { file } });
+      const [own, icon] = [web, 'https://cdn.example.com/2b06.svg'].map((src) => img(add(drawn.a, beside(src))));
+      expect(images.isAlignable(own)).toBeNull();
+      await flush();
+      expect(realign).toHaveBeenCalledWith(own, 'board.canvas');
+      expect(images.isAlignable(own)).toBe(true);
+      expect(images.isAlignable(icon)).toBe(false);
+    });
+
+    it('resolves an embed in the note a card shows from that note', () => {
+      const file = { path: 'folder/Other.md', extension: 'md', stat: { mtime: 1 }, text: '![[Inner]]' };
+      const { images, drawn, vault } = canvasTab({ a: { file } }, { 'folder/Inner.md': `![](${web}) beside text` });
+      const embed = add(drawn.a, '<span class="internal-embed markdown-embed" src="Inner"><div class="markdown-rendered"></div></span>');
+      images.isAlignable(img(add(embed.firstElementChild as Element, beside(web))));
+      expect(vault.resolve).toHaveBeenCalledWith('Inner', 'folder/Other.md');
+      expect(vault.read).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('does not align an icon beside text in rendered Markdown of no note it can read', () => {

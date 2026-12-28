@@ -665,6 +665,37 @@ export function parseLinktext(linktext: string): { path: string; subpath?: strin
   return { path: linktext };
 }
 
+export function getFrontMatterInfo(content: string): { exists: boolean; frontmatter: string; from: number; to: number; contentStart: number } {
+  const match = /^---[ \t]*\r?\n([\s\S]*?)(?:^|\n)---[ \t]*(?:\r?\n|$)/.exec(content);
+  if (!match) return { exists: false, frontmatter: '', from: 0, to: 0, contentStart: 0 };
+  const from = content.indexOf('\n') + 1;
+  return { exists: true, frontmatter: match[1], from, to: from + match[1].length, contentStart: match[0].length };
+}
+
+/** As Obsidian's: a block by its ID, or the last of a path of headings, up to the next one as high */
+export function resolveSubpath(cache: any, subpath: string): any {
+  const parts = subpath.split('#').filter(Boolean);
+  if (parts.length === 0) return null;
+  if (parts.length === 1 && parts[0].startsWith('^')) {
+    const id = parts[0].slice(1).toLowerCase();
+    const block = cache.blocks?.[id];
+    if (!block) return null;
+    const list = cache.listItems?.find((item: any) => item.id?.toLowerCase() === id);
+    return { type: 'block', block, list, start: block.position.start, end: block.position.end };
+  }
+  const plain = (text: string) => text.replace(/[!"#$%&()*+,.:;<=>?@^`{|}~/[\]\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  let found = 0;
+  let level = 0;
+  let current: any = null;
+  for (const heading of cache.headings ?? []) {
+    if (current && heading.level <= level) return { type: 'heading', current, next: heading, start: current.position.start, end: heading.position.start };
+    if (current || heading.level <= level || plain(heading.heading) !== plain(parts[found])) continue;
+    level = heading.level;
+    if (++found === parts.length) current = heading;
+  }
+  return current && { type: 'heading', current, next: null, start: current.position.start, end: null };
+}
+
 export function setIcon(_el: HTMLElement, _icon: string): void {
   // Mock implementation
 }

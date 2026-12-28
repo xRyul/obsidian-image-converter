@@ -5,7 +5,7 @@
 // installs the build and the themes, generates images and notes, runs harness.js inside Obsidian
 // and prints what failed, the known failures, and speed figures compared with the previous run.
 //
-//   npm run test:alignment                       all suites, 14 themes (about 40 minutes)
+//   npm run test:alignment                       all suites, 14 themes (about 50 minutes)
 //   npm run test:alignment -- --themes quick     Default, Minimal, Blue Topaz (about 11 minutes)
 //   npm run test:alignment -- --suites persistence,perf --skip-build
 //   npm run test:alignment -- --cases y2,x5 --views lp --themes Default
@@ -22,7 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = "_pi/alignment";
 const DEFAULT_THEMES = ["", "Arcane", "Baseline", "Blue Topaz", "Border", "Cupertino", "Flexoki", "ITS Theme", "Lorens", "Minimal", "Shimmering Focus", "Things", "Tiniri", "Tokyo Night"];
 const QUICK_THEMES = ["", "Minimal", "Blue Topaz"];
-const ALL_SUITES = ["layout", "captions", "mouse", "resize", "persistence", "windows", "icons", "perf"];
+const ALL_SUITES = ["layout", "captions", "mouse", "resize", "persistence", "windows", "wrap", "icons", "perf"];
 // The suites that check the cases of the cases note, which --cases picks from
 const CASE_SUITES = ["layout", "captions", "mouse"];
 const VIEWS = ["lp", "reading"];
@@ -39,6 +39,16 @@ const KNOWN = [
 		issue: "theme",
 		reason: "Shimmering Focus shows images at half their height too, so the right image ends while a list line is still beside it and the left image below has started: that line gets only the gap between them",
 		match: /^(layout|captions) · Shimmering Focus · lp · g1 · words kept whole$/,
+	},
+	{
+		issue: "theme",
+		reason: "Shimmering Focus shows an image with no width at half its width in a canvas's card too",
+		match: /^wrap · Shimmering Focus · a canvas's card with a wrapped image with no width in its link · the image has its own size, on its side, and the embed is as wide$/,
+	},
+	{
+		issue: "theme",
+		reason: "Blue Topaz centres each web image in a callout in Live Preview, in a note too (margin: auto !important), and a canvas's card is edited in Live Preview",
+		match: /^wrap · Blue Topaz · a web image in a callout in a canvas's card being edited · (left|right), not wrapped$/,
 	},
 	{
 		issue: "theme",

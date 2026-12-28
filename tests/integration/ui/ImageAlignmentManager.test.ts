@@ -10,7 +10,7 @@ import { fakeApp, fakeTFile, fakeVault, makeObsidianAppResourcePath } from '../.
 function setupDomWithImage(src: string) {
   document.body.innerHTML = '';
   const container = document.createElement('div');
-  container.className = 'markdown-preview-view';
+  container.className = 'markdown-preview-sizer';
   const embed = document.createElement('div');
   embed.className = 'internal-embed image-embed';
   embed.setAttribute('src', src);
@@ -18,14 +18,21 @@ function setupDomWithImage(src: string) {
   img.setAttribute('src', src);
   embed.appendChild(img);
   container.appendChild(embed);
-  document.body.appendChild(container);
+  document.body.appendChild(inReadingView(container));
   return { img, embed };
+}
+
+function inReadingView(sizer: HTMLElement) {
+  const view = document.createElement('div');
+  view.className = 'markdown-preview-view';
+  view.appendChild(sizer);
+  return view;
 }
 
 function setupDomWithImages(srcs: string[]) {
   document.body.innerHTML = '';
   const container = document.createElement('div');
-  container.className = 'markdown-preview-view';
+  container.className = 'markdown-preview-sizer';
   srcs.forEach((src) => {
     const embed = document.createElement('div');
     embed.className = 'internal-embed image-embed';
@@ -35,7 +42,7 @@ function setupDomWithImages(srcs: string[]) {
     embed.appendChild(img);
     container.appendChild(embed);
   });
-  document.body.appendChild(container);
+  document.body.appendChild(inReadingView(container));
 }
 
 /**
@@ -81,6 +88,8 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
     const note = fakeTFile({ path: 'Notes/n1.md', name: 'n1.md', extension: 'md' });
     const vault = fakeVault({ files: [note] });
     app = fakeApp({ vault });
+    // The note's tab, which is the page here
+    app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { containerEl: document.body, file: note } });
     plugin = new ImageConverterPlugin(app as any, { id: 'image-converter', dir: '/plugins/image-converter' } as any);
     plugin.manifest = { id: 'image-converter', dir: '/plugins/image-converter' } as any;
     plugin.settings = {
@@ -777,7 +786,7 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
   });
 
   describe('ImageAlignmentManager lifecycle and popout regressions', () => {
-    it('applies alignments in activeDocument without mutating the inactive main document', async () => {
+    it('applies alignments in the popout window the note is in without mutating the main document', async () => {
       const notePath = 'Notes/n1.md';
       const src = 'imgs/popout.png';
       document.body.innerHTML = '';
@@ -786,31 +795,19 @@ describe('ImageAlignmentManager (integration-lite) — 12.x behaviors', () => {
       document.body.appendChild(mainImage);
 
       const popoutDocument = document.implementation.createHTMLDocument('popout');
+      popoutDocument.body.className = 'markdown-preview-view';
       const popoutImage = popoutDocument.createElement('img');
       popoutImage.setAttribute('src', src);
       popoutDocument.body.appendChild(popoutImage);
+      app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { containerEl: popoutDocument.body, file: { path: notePath } } });
 
-      const previousActiveDocument = (globalThis as any).activeDocument;
-      const previousActiveWindow = (globalThis as any).activeWindow;
-      (globalThis as any).activeDocument = popoutDocument;
-      (globalThis as any).activeWindow = popoutDocument.defaultView ?? window;
-      (window as any).activeDocument = popoutDocument;
-      (window as any).activeWindow = popoutDocument.defaultView ?? window;
+      await manager.saveImageAlignmentToCache(notePath, src, 'center', '120px', '', false);
+      await manager.applyAlignmentsToNote(notePath);
 
-      try {
-        await manager.saveImageAlignmentToCache(notePath, src, 'center', '120px', '', false);
-        await manager.applyAlignmentsToNote(notePath);
-
-        expect(popoutImage.classList.contains('image-position-center')).toBe(true);
-        expect(popoutImage.classList.contains('image-converter-aligned')).toBe(true);
-        expect(mainImage.classList.contains('image-position-center')).toBe(false);
-        expect(mainImage.classList.contains('image-converter-aligned')).toBe(false);
-      } finally {
-        (globalThis as any).activeDocument = previousActiveDocument;
-        (globalThis as any).activeWindow = previousActiveWindow;
-        (window as any).activeDocument = previousActiveDocument;
-        (window as any).activeWindow = previousActiveWindow;
-      }
+      expect(popoutImage.classList.contains('image-position-center')).toBe(true);
+      expect(popoutImage.classList.contains('image-converter-aligned')).toBe(true);
+      expect(mainImage.classList.contains('image-position-center')).toBe(false);
+      expect(mainImage.classList.contains('image-converter-aligned')).toBe(false);
     });
 
     it('does not mutate another open note in the same active document when images share a src', async () => {
@@ -1465,6 +1462,150 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
     expect(manager.getImageAlignment('Notes/n1.md', imgA)?.position).toBe('right');
   });
 
+  // An image's alignment is saved for the note or canvas it is shown in, whose own text may not have its link
+  describe('images shown through a note embedded or in a canvas\'s card', () => {
+    const [outer, inner, nested, board] = ['Notes/outer.md', 'Notes/inner.md', 'Notes/nested.md', 'Notes/board.canvas'];
+    const [innerWeb, nestedTag, gone] = ['inner', 'nested', 'gone'].map((name) => `https://example.com/${name}.png`);
+    const shown = [imgA, innerWeb, nestedTag];
+    const positionsIn = (path: string, srcs = [...shown, gone]) => srcs.map((src) => manager.getImageAlignment(path, src)?.position ?? 'gone');
+    let files: Record<string, any>;
+
+    beforeEach(async () => {
+      contents.set(outer, 'Text\n\n| ![[inner.md\\|300]] |\n');
+      contents.set(inner, `![[${imgA}]]\n![](${innerWeb} "A title")\n![[nested.md#Part]]\n`);
+      // They embed each other
+      contents.set(nested, `<img src="${nestedTag}">\n![[inner.md]]\n`);
+      contents.set(board, JSON.stringify({ nodes: [{ type: 'file', file: inner }, { type: 'file', file: 'Notes/deleted.md' }] }));
+      files = Object.fromEntries([outer, inner, nested, board].map((path) => [path, fakeTFile({ path, name: path.split('/').pop(), extension: path.split('.').pop() })]));
+      app.vault.getFiles().push(...Object.values(files));
+      const { getAbstractFileByPath } = app.vault;
+      app.vault.getAbstractFileByPath = vi.fn((path: string) => Object.values(files).find((file) => file.path === path) ?? getAbstractFileByPath(path));
+      for (const path of [outer, board]) {
+        for (const src of [...shown, gone]) await manager.saveImageAlignmentToCache(path, src, 'right', '', '', true);
+      }
+    });
+
+    it('keeps their alignments through cleanup, which drops one that is nowhere', async () => {
+      await manager.cleanCache();
+
+      expect(positionsIn(outer)).toEqual(['right', 'right', 'right', 'gone']);
+      expect(positionsIn(board)).toEqual(['right', 'right', 'right', 'gone']);
+    });
+
+    it('keeps their alignments when the open note\'s saved alignments are checked', async () => {
+      await manager.validateNoteCache(outer, contents.get(outer)!);
+
+      expect(positionsIn(outer)).toEqual(['right', 'right', 'right', 'gone']);
+    });
+
+    it.each([[outer, 'Archive/renamed.md'], [board, 'Archive/renamed.canvas']])('moves their alignments when %s is renamed', async (path, renamed) => {
+      contents.set(renamed, contents.get(path)!);
+      files[path].path = renamed;
+
+      await renameHandler(files[path], path);
+
+      expect(positionsIn(renamed)).toEqual(['right', 'right', 'right', 'gone']);
+      expect(manager.cache[path]).toBeUndefined();
+    });
+
+    it('takes none for gone when an embedded note cannot be read', async () => {
+      const { cachedRead } = app.vault;
+      app.vault.cachedRead = vi.fn(async (file: any) => {
+        if (file.path === nested) throw new Error('EIO');
+        return cachedRead(file);
+      });
+
+      await manager.cleanCache();
+      await manager.validateNoteCache(outer, contents.get(outer)!);
+
+      expect(positionsIn(outer)).toEqual(['right', 'right', 'right', 'right']);
+      expect(positionsIn(board)).toEqual(['right', 'right', 'right', 'right']);
+    });
+
+    // Only the text has a web image's address, which the key for the new path is made from
+    describe('renamed while a text cannot be read', () => {
+      let unreadable: string | null;
+      const rename = async (from: string, to: string) => {
+        contents.set(to, contents.get(from)!);
+        const file = Object.values(files).find((f) => f.path === from);
+        file.path = to;
+        await renameHandler(file, from);
+      };
+
+      beforeEach(() => {
+        const { cachedRead } = app.vault;
+        app.vault.cachedRead = vi.fn(async (file: any) => {
+          if (file.path === unreadable) throw new Error('EIO');
+          return cachedRead(file);
+        });
+      });
+
+      it.each([
+        ['a note it embeds', outer, nested, 'Archive/renamed.md'],
+        ['the note itself', outer, 'Archive/renamed.md', 'Archive/renamed.md'],
+        ['a note a canvas\'s card shows', board, inner, 'Archive/renamed.canvas'],
+      ])('keeps their alignments, and saves them for the new path once it can be read: %s', async (_what, path, text, renamed) => {
+        unreadable = text;
+        await rename(path, renamed);
+
+        expect(positionsIn(renamed)).toEqual(['right', 'right', 'right', 'right']);
+        expect(manager.cache[path]).toBeUndefined();
+        await manager.cleanCache();
+        expect(positionsIn(renamed)).toEqual(['right', 'right', 'right', 'right']);
+
+        unreadable = null;
+        await manager.cleanCache();
+
+        // The one that is nowhere goes now
+        expect(positionsIn(renamed)).toEqual(['right', 'right', 'right', 'gone']);
+        expect(manager.cache[renamed]).toEqual(Object.fromEntries(shown.map((src) => [manager.getImageHash(renamed, src), { position: 'right', width: '', height: '', wrap: true }])));
+      });
+
+      it('keeps them when it is renamed again before it can be read', async () => {
+        unreadable = nested;
+        await rename(outer, 'Archive/once.md');
+        await rename('Archive/once.md', 'Archive/twice.md');
+        expect(positionsIn('Archive/twice.md')).toEqual(['right', 'right', 'right', 'right']);
+
+        unreadable = null;
+        await rename('Archive/twice.md', 'Archive/renamed.md');
+
+        expect(positionsIn('Archive/renamed.md')).toEqual(['right', 'right', 'right', 'gone']);
+        expect(Object.keys(manager.cache)).toEqual(expect.not.arrayContaining([outer, 'Archive/once.md', 'Archive/twice.md']));
+      });
+
+      it('keeps them when the open note\'s saved alignments are checked', async () => {
+        unreadable = nested;
+        await rename(outer, 'Archive/renamed.md');
+        unreadable = null;
+
+        await manager.validateNoteCache('Archive/renamed.md', contents.get('Archive/renamed.md')!);
+
+        expect(positionsIn('Archive/renamed.md')).toEqual(['right', 'right', 'right', 'gone']);
+      });
+
+      it('replaces one when the image is aligned again', async () => {
+        unreadable = nested;
+        await rename(outer, 'Archive/renamed.md');
+
+        await manager.saveImageAlignmentToCache('Archive/renamed.md', innerWeb, 'left', '', '', false);
+
+        expect(positionsIn('Archive/renamed.md')).toEqual(['right', 'left', 'right', 'right']);
+        expect(Object.keys(manager.cache['Archive/renamed.md'])).toHaveLength(4);
+      });
+    });
+
+    it('reads no embedded note when the note\'s own text and the vault have every image', async () => {
+      delete manager.cache[board];
+      delete manager.cache[outer];
+      await manager.saveImageAlignmentToCache(outer, imgA, 'right', '', '', true);
+
+      await manager.cleanCache();
+
+      expect(app.vault.cachedRead.mock.calls.map(([file]: any[]) => file.path)).not.toContain(inner);
+    });
+  });
+
   describe('Markdown links with brackets in their path or in <…> (#565)', () => {
     const paren = 'images/pic (1).png';
     const angled = 'images/pic (2).png';
@@ -1504,6 +1645,101 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
     });
   });
 
+  describe('web images Obsidian draws at another address than their link gives', () => {
+    // The link's address, then the image's in Live Preview and in Reading view, as Obsidian 1.16 draws them
+    const site = 'https://example.com/';
+    const images = [
+      { written: `${site}é.png`, lp: `${site}%C3%A9.png`, reading: `${site}%C3%A9.png` },
+      { written: `${site}a.png?x=1&amp;y=2`, lp: `${site}a.png?x=1&amp;y=2`, reading: `${site}a.png?x=1&y=2` },
+      { written: `${site}100%/a.png`, lp: `${site}100%/a.png`, reading: `${site}100%25/a.png` },
+      { written: `${site}a[b].png?q=1|2`, lp: `${site}a[b].png?q=1|2`, reading: `${site}a%5Bb%5D.png?q=1%7C2` },
+    ];
+    const text = images.map(({ written }) => `![](${written})\n`).join('\n');
+    const views = [['Live Preview', 'lp', 'reading'], ['Reading view', 'reading', 'lp']] as const;
+    const states = (notePath: string, view: 'lp' | 'reading') => images.map((image) => {
+      const saved = manager.getImageAlignment(notePath, image[view]);
+      return saved ? `${saved.position}${saved.wrap ? ', wrap' : ''}` : 'gone';
+    });
+    const all = (state: string) => images.map(() => state);
+    // As an older version saved it: under the address drawn, as it was
+    const saveAsOlderVersion = (notePath: string, src: string) => {
+      const asItIs = vi.spyOn(manager, 'getRelativePath').mockReturnValue(src);
+      const olderKey = manager.getImageHash(notePath, src);
+      asItIs.mockRestore();
+      (manager.cache[notePath] ??= {})[olderKey] = { position: 'right', width: '', height: '', wrap: true };
+    };
+
+    beforeEach(() => {
+      contents.set('Notes/n1.md', text);
+      delete manager.cache['Notes/n1.md'];
+    });
+
+    describe.each(views)('aligned in %s', (_name, view, otherView) => {
+      beforeEach(async () => {
+        for (const image of images) await manager.saveImageAlignmentToCache('Notes/n1.md', image[view], 'right', '', '', true);
+      });
+
+      it('have the same alignment in the other view', () => {
+        expect(states('Notes/n1.md', otherView)).toEqual(all('right, wrap'));
+      });
+
+      it('keep it when the saved alignments are checked, and through cleanup', async () => {
+        await manager.validateNoteCache('Notes/n1.md', text);
+        expect(states('Notes/n1.md', view)).toEqual(all('right, wrap'));
+        await manager.cleanCache();
+        expect(states('Notes/n1.md', view)).toEqual(all('right, wrap'));
+      });
+
+      it('keep it when the note is renamed', async () => {
+        note.path = 'Notes/renamed.md';
+        contents.set('Notes/renamed.md', text);
+        await renameHandler(note, 'Notes/n1.md');
+        expect(states('Notes/renamed.md', view)).toEqual(all('right, wrap'));
+      });
+
+      it('are counted once by the command, which unwraps them at its first run, with a default alignment', async () => {
+        const { settings } = (manager as any).plugin;
+        settings.imageAlignmentDefaultAlignment = 'left';
+        document.body.innerHTML = '<div class="workspace-leaf-content"><div class="markdown-source-view"><div class="cm-content"></div></div></div>';
+        const containerEl = document.querySelector('.workspace-leaf-content')!;
+        for (const image of images) {
+          const { embed, img } = makeEmbed(image[view]);
+          img.getClientRects = () => [{}] as unknown as DOMRectList;
+          containerEl.querySelector('.cm-content')!.append(embed);
+        }
+        app.workspace.iterateAllLeaves = vi.fn((callback: (leaf: any) => void) => callback({ view: { containerEl, file: note } }));
+
+        expect(await manager.toggleWrapForNote('Notes/n1.md')).toEqual({ wrapped: false, count: images.length });
+        expect(states('Notes/n1.md', view)).toEqual(all('right'));
+        expect(Object.keys(manager.cache['Notes/n1.md'])).toHaveLength(images.length);
+      });
+    });
+
+    it.each(views)('find what an older version saved in Live Preview, in %s, and cleanup moves it to the current key', async (_name, view) => {
+      for (const image of images) saveAsOlderVersion('Notes/n1.md', image.lp);
+      expect(states('Notes/n1.md', view)).toEqual(all('right, wrap'));
+      // So the default is not saved over it
+      expect(await manager.ensureDefaultAlignment('Notes/n1.md', images[1][view], 'left')).toBe(false);
+
+      await manager.cleanCache();
+      expect(states('Notes/n1.md', view)).toEqual(all('right, wrap'));
+      expect(Object.keys(manager.cache['Notes/n1.md']).sort()).toEqual(images.map((image) => manager.getImageHash('Notes/n1.md', image.written)).sort());
+    });
+
+    it('replaces what an older version saved, once aligned again', async () => {
+      saveAsOlderVersion('Notes/n1.md', images[1].lp);
+      await manager.saveImageAlignmentToCache('Notes/n1.md', images[1].reading, 'left', '', '', false);
+      expect(Object.values(manager.cache['Notes/n1.md'])).toMatchObject([{ position: 'left', wrap: false }]);
+    });
+
+    it('drops the alignment of one taken out of the note', async () => {
+      for (const image of images) await manager.saveImageAlignmentToCache('Notes/n1.md', image.lp, 'right', '', '', true);
+      contents.set('Notes/n1.md', `![](${images[0].written})\n`);
+      await manager.cleanCache();
+      expect(states('Notes/n1.md', 'lp')).toEqual(['right, wrap', 'gone', 'gone', 'gone']);
+    });
+  });
+
   describe('HTML <img> tags and data: URLs', () => {
     // As "Copy as Base64 encoded image" pastes an image, and a web image written as a tag
     const base64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -1526,6 +1762,25 @@ describe('ImageAlignmentManager — notes renamed or moved, #subpath links, web 
 
       expect(tagPositions('Notes/n1.md')).toEqual(['left', 'right', 'center']);
       expect(positions('Notes/n1.md')).toEqual(['right', 'center', 'left']);
+    });
+
+    // A canvas's file is JSON, which escapes the quotes of a tag and of a title: the cleanup deleted both
+    it.each([
+      ['its cards have them', (json: string) => json, 'gone'],
+      ['its file is cut short, as one only partly synced is', (json: string) => json.slice(0, -2), 'center'],
+    ])('keeps a canvas\'s web images through cleanup when %s', async (_when, file, unlinked) => {
+      const canvas = 'Notes/n1.canvas';
+      const titled = 'https://example.com/titled.png';
+      const removed = 'https://example.com/removed.png';
+      contents.set(canvas, file(JSON.stringify({ nodes: [tagOnly, `![](${titled} "A title")`].map((text) => ({ type: 'text', text })) })));
+      const { getAbstractFileByPath } = app.vault;
+      app.vault.getAbstractFileByPath = vi.fn((path: string) => (path === canvas ? fakeTFile({ path }) : getAbstractFileByPath(path)));
+      for (const src of [webTag, titled]) await manager.saveImageAlignmentToCache(canvas, src, 'right', '', '', true);
+      await manager.saveImageAlignmentToCache(canvas, removed, 'center', '', '', false);
+
+      await manager.cleanCache();
+
+      expect([webTag, titled, removed].map((src) => manager.getImageAlignment(canvas, src)?.position ?? 'gone')).toEqual(['right', 'right', unlinked]);
     });
 
     it('keeps their alignments when the saved alignments are checked', async () => {
@@ -1762,6 +2017,449 @@ describe('ImageAlignmentManager — icons other plugins and Obsidian draw in the
 
       expect(web.classList.contains('image-position-right')).toBe(true);
       expect(app.vault.cachedRead).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('imageAlignmentDefaultWrap and toggleWrapForNote', () => {
+    const note = 'notes/wrap-modes.md';
+    const newImgSrc = 'app://local/vault/assets/new-img.png';
+    const existingImgSrc = 'app://local/vault/assets/existing-img.png';
+    const secondImgSrc = 'app://local/vault/assets/second-img.png';
+    const noneImgSrc = 'app://local/vault/assets/none-img.png';
+
+    function makeImg(src: string): HTMLImageElement {
+      const viewEl = document.createElement('div');
+      viewEl.className = 'workspace-leaf-content';
+      viewEl.innerHTML = `<div class="markdown-source-view"><div class="cm-content"><div class="cm-line"><div class="internal-embed image-embed" src="${src}"><img src="${src}"></div></div></div></div>`;
+      document.body.appendChild(viewEl);
+      return viewEl.querySelector('img')!;
+    }
+
+    beforeEach(() => {
+      app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { containerEl: document.body, file: { path: note } } });
+    });
+
+    it('false (default): applies no wrap to new images and preserves existing wrap: false', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = false;
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(newImg.classList.contains('image-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(false);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('true: applies wrap to new images but preserves existing wrap: false', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = true;
+
+      const newImg = makeImg(newImgSrc);
+      await manager.alignImage(newImg, note);
+      expect(newImg.classList.contains('image-wrap')).toBe(true);
+      expect(newImg.classList.contains('image-no-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(true);
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'right', '', '', false);
+      const existingImg = makeImg(existingImgSrc);
+      manager.alignImage(existingImg, note);
+      expect(existingImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(existingImg.classList.contains('image-wrap')).toBe(false);
+    });
+
+    it('toggleWrapForNote returns count 0 when no aligned images exist in cache', async () => {
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
+
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
+    });
+
+    it('toggleWrapForNote wraps all aligned images when any are unwrapped, unwraps when all are wrapped, and leaves individual edits intact', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      plugin.settings.imageAlignmentDefaultWrap = true;
+
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      await manager.saveImageAlignmentToCache(note, secondImgSrc, 'right', '', '', true);
+      await manager.saveImageAlignmentToCache(note, noneImgSrc, 'none', '', '', false);
+
+      const firstImg = makeImg(existingImgSrc);
+      const secondImg = makeImg(secondImgSrc);
+      const noneImg = makeImg(noneImgSrc);
+
+      // Mixed state (one unwrapped, one wrapped) -> wraps all aligned images
+      const wrapResult = await manager.toggleWrapForNote(note);
+      expect(wrapResult).toEqual({ wrapped: true, count: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(true);
+      expect(manager.getImageAlignment(note, noneImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-wrap')).toBe(true);
+      expect(secondImg.classList.contains('image-wrap')).toBe(true);
+      expect(noneImg.classList.contains('image-wrap')).toBe(false);
+
+      // Unwrap a single image manually -> stays unwrapped on re-apply
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', false);
+      manager.alignImage(firstImg, note);
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(firstImg.classList.contains('image-wrap')).toBe(false);
+
+      // Wrap again so all are wrapped, then toggling unwraps all aligned images
+      await manager.toggleWrapForNote(note);
+      const unwrapResult = await manager.toggleWrapForNote(note);
+      expect(unwrapResult).toEqual({ wrapped: false, count: 2 });
+      expect(manager.getImageAlignment(note, existingImgSrc)?.wrap).toBe(false);
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(false);
+      expect(firstImg.classList.contains('image-no-wrap')).toBe(true);
+      expect(secondImg.classList.contains('image-no-wrap')).toBe(true);
+    });
+
+    describe('which images the command changes', () => {
+      const outer = 'Notes/outer.md';
+      const inner = 'Notes/inner.md';
+      const [first, second] = ['imgs/first.png', 'imgs/second.png'];
+      let contents: Record<string, string>;
+
+      const saved = (path: string, image: string) => {
+        const alignment = manager.getImageAlignment(path, image);
+        return alignment && `${alignment.position}${alignment.wrap ? ', wrap' : ''}`;
+      };
+
+      beforeEach(async () => {
+        contents = { [outer]: `![[${first}|200]]\n`, [inner]: `![[${second}]]\n` };
+        const paths = [outer, inner, first, second, 'files/manual.pdf'];
+        const files = new Map(paths.map((path) => [path, fakeTFile({ path, name: path.split('/').pop(), extension: path.split('.').pop() })]));
+        app = fakeApp({ vault: fakeVault({ files: [...files.values()] }) });
+        app.vault.cachedRead = vi.fn(async (file: { path: string }) => contents[file.path] ?? '');
+        app.metadataCache.getFirstLinkpathDest = vi.fn((link: string) => files.get(link) ?? files.get(`${link}.md`) ?? null);
+        plugin.settings.imageAlignmentDefaultAlignment = 'none';
+        manager = new ImageAlignmentManager(app as any, plugin, new SupportedImageFormats(app as any));
+        document.body.innerHTML = '';
+      });
+
+      it('leaves out an image taken out of the note, whose alignment is still saved', async () => {
+        await manager.saveImageAlignmentToCache(outer, first, 'left', '', '', true);
+        await manager.saveImageAlignmentToCache(outer, second, 'left', '', '', false);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: false, count: 1 });
+        expect(saved(outer, first)).toBe('left');
+        expect(saved(outer, second)).toBe('left');
+      });
+
+      it('leaves out centred images, which never wrap', async () => {
+        await manager.saveImageAlignmentToCache(outer, first, 'center', '', '', false);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: false, count: 0 });
+        expect(saved(outer, first)).toBe('center');
+      });
+
+      it('changes images Obsidian has not drawn yet, which get the default alignment', async () => {
+        contents[outer] = `![[${first}]]\n![[${second}]]\n![[files/manual.pdf]]\n![[imgs/missing.png]]\n`;
+        await manager.saveImageAlignmentToCache(outer, first, 'right', '', '', false);
+        plugin.settings.imageAlignmentDefaultAlignment = 'left';
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: true, count: 2 });
+        expect(saved(outer, first)).toBe('right, wrap');
+        expect(saved(outer, second)).toBe('left, wrap');
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: false, count: 2 });
+        expect(saved(outer, second)).toBe('left');
+      });
+
+      it('changes the images of a note it embeds in this note alone, and ends when notes embed each other', async () => {
+        contents[outer] += '![[Notes/inner]]\n';
+        contents[inner] += '![[Notes/outer]]\n';
+        await manager.saveImageAlignmentToCache(outer, second, 'left', '', '', false);
+        await manager.saveImageAlignmentToCache(inner, second, 'left', '', '', false);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: true, count: 1 });
+        expect(saved(outer, second)).toBe('left, wrap');
+        expect(saved(inner, second)).toBe('left');
+      });
+
+      it('reads an open note\'s text from its view, as Obsidian saves a change about two seconds later', async () => {
+        // In the file: the first image. In the view: it was just taken out, and the second added
+        const view = { file: { path: outer }, containerEl: document.createElement('div'), data: `![[${second}]]\n` };
+        app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view });
+        await manager.saveImageAlignmentToCache(outer, first, 'left', '', '', false);
+        await manager.saveImageAlignmentToCache(outer, second, 'left', '', '', true);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: false, count: 1 });
+        expect(saved(outer, second)).toBe('left');
+      });
+
+      it('changes an image drawn in the note that its text does not link to, as from a query', async () => {
+        await manager.saveImageAlignmentToCache(outer, second, 'left', '', '', false);
+        const { root, leaves } = setupWorkspaceDom([{ notePath: outer, srcs: [second] }]);
+        app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => leaves.forEach(callback);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: true, count: 1 });
+        expect(saved(outer, second)).toBe('left, wrap');
+        expect(root.querySelector('img')?.classList.contains('image-wrap')).toBe(true);
+      });
+
+      // With a default alignment, each counted as an image that is not wrapped, so the command "wrapped" a note
+      // whose images all were already
+      it.each([
+        ['a code block', `\`\`\`\n![[${second}]]\n\`\`\``],
+        ['inline code', `Text with \`![[${second}]]\``],
+        ['a %% comment', `%% ![[${second}]] %%`],
+        ['an HTML comment', `<!-- ![[${second}]] -->`],
+        ['an escaped link', `\\![[${second}]]`],
+        ['an embed of another section', '![[Notes/inner#One]]'],
+        ['an embed of a section the note does not have', '![[Notes/inner#Four]]'],
+        ['a YouTube video', '![](https://www.youtube.com/watch?v=NnTvZWp5Q7o)'],
+      ])('leaves out what the note does not show as an image: %s', async (_where, text) => {
+        contents[inner] = `# One\nText\n# Two\n![[${second}]]\n`;
+        app.metadataCache.getFileCache = vi.fn((file: { path: string }) => file.path === inner
+          ? { headings: [{ heading: 'One', level: 1, position: { start: { line: 0 } } }, { heading: 'Two', level: 1, position: { start: { line: 2 } } }] }
+          : {});
+        contents[outer] += `\n${text}\n`;
+        plugin.settings.imageAlignmentDefaultAlignment = 'left';
+        await manager.saveImageAlignmentToCache(outer, first, 'left', '', '', true);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: false, count: 1 });
+        expect(saved(outer, first)).toBe('left');
+        expect(saved(outer, second)).toBeNull();
+      });
+
+      it('changes an image in a %% comment of a note open in Live Preview, which draws it, not of one it embeds', async () => {
+        const text = `%% ![[${first}]] %%\n![[Notes/inner]]\n`;
+        contents[inner] = `%% ![[${second}]] %%\n`;
+        const view = { file: { path: outer }, containerEl: document.createElement('div'), getMode: () => 'source', editor: { cm: { state: { doc: { toString: () => text } } } } };
+        app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view });
+        plugin.settings.imageAlignmentDefaultAlignment = 'left';
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: true, count: 1 });
+        expect(saved(outer, first)).toBe('left, wrap');
+      });
+
+      it('leaves out an image in the note\'s properties', async () => {
+        contents[outer] = `---\nbanner: "![[${second}]]"\n---\n${contents[outer]}`;
+        plugin.settings.imageAlignmentDefaultAlignment = 'left';
+        await manager.saveImageAlignmentToCache(outer, first, 'left', '', '', true);
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: false, count: 1 });
+      });
+
+      it('changes the images of each section it embeds of the same note', async () => {
+        contents[inner] = `# One\n![[${first}]]\n# Part 2: more\n![[${second}]]\n`;
+        contents[outer] = '![[Notes/inner#One]]\n![more](Notes/inner.md#Part%202%3A%20more)\n';
+        app.metadataCache.getFileCache = vi.fn(() => ({
+          headings: [{ heading: 'One', level: 1, position: { start: { line: 0 } } }, { heading: 'Part 2: more', level: 1, position: { start: { line: 2 } } }],
+        }));
+        plugin.settings.imageAlignmentDefaultAlignment = 'left';
+
+        expect(await manager.toggleWrapForNote(outer)).toEqual({ wrapped: true, count: 2 });
+      });
+
+      it('changes an image of a canvas between two cards with a backtick each, which make no code', async () => {
+        const canvas = 'Notes/board.canvas';
+        contents[canvas] = JSON.stringify({ nodes: ['A ` here', `![[${first}]]`, 'And ` here'].map((text) => ({ type: 'text', text })) });
+        app.vault.getAbstractFileByPath = vi.fn((path: string) => fakeTFile({ path }));
+        await manager.saveImageAlignmentToCache(canvas, first, 'left', '', '', false);
+
+        expect(await manager.toggleWrapForNote(canvas)).toEqual({ wrapped: true, count: 1 });
+      });
+
+      describe('of a canvas', () => {
+        const canvas = 'Notes/board.canvas';
+        const web = 'https://example.com/web.png';
+        const textCard = (text: string) => ({ type: 'text', text });
+        const write = (...nodes: object[]) => {
+          contents[canvas] = JSON.stringify({ nodes, edges: [] });
+        };
+
+        beforeEach(() => {
+          const { getAbstractFileByPath } = app.vault;
+          app.vault.getAbstractFileByPath = vi.fn((path: string) => (path === canvas ? fakeTFile({ path }) : getAbstractFileByPath(path)));
+          plugin.settings.imageAlignmentDefaultAlignment = 'left';
+        });
+
+        // Each counted as an image that is not wrapped, so the command "wrapped" a canvas whose image was already
+        it.each([
+          ['a code block', `\`\`\`\n![[${second}]]\n\`\`\``],
+          ['a %% comment', `%% ![[${second}]] %%`],
+          ['an escaped link', `\\![[${second}]]`],
+        ])('leaves out what a card does not show as an image: %s', async (_where, text) => {
+          write(textCard(`![[${first}]]`), textCard(text));
+          await manager.saveImageAlignmentToCache(canvas, first, 'left', '', '', true);
+
+          expect(await manager.toggleWrapForNote(canvas)).toEqual({ wrapped: false, count: 1 });
+          expect(saved(canvas, second)).toBeNull();
+        });
+
+        it('counts a web image with a title once, under its own address', async () => {
+          write(textCard(`![x](${web} "A title")`));
+          await manager.saveImageAlignmentToCache(canvas, web, 'left', '', '', true);
+
+          expect(await manager.toggleWrapForNote(canvas)).toEqual({ wrapped: false, count: 1 });
+          expect(saved(canvas, web)).toBe('left');
+          expect(Object.keys(manager.getCache()[canvas])).toHaveLength(1);
+        });
+
+        it('changes images Obsidian has not drawn yet, in an <img> tag and in the part of a note a card shows', async () => {
+          contents[inner] = `# One\n![[${first}]]\n# Two\n![[${second}]]\n`;
+          app.metadataCache.getFileCache = vi.fn(() => ({
+            headings: [{ heading: 'One', level: 1, position: { start: { line: 0 } } }, { heading: 'Two', level: 1, position: { start: { line: 2 } } }],
+          }));
+          write(textCard(`<img src="${web}" width="200">`), { type: 'file', file: inner, subpath: '#Two' }, { type: 'file', file: 'Notes/deleted.md' }, { type: 'group', label: 'Group' });
+
+          expect(await manager.toggleWrapForNote(canvas)).toEqual({ wrapped: true, count: 2 });
+          expect(saved(canvas, web)).toBe('left, wrap');
+          expect(saved(canvas, second)).toBe('left, wrap');
+          expect(saved(canvas, first)).toBeNull();
+        });
+
+        it('reads an open canvas from its view, whose data has a change only once it is saved', async () => {
+          write();
+          const view = { file: { path: canvas }, containerEl: document.createElement('div'), data: contents[canvas], getViewData: () => JSON.stringify({ nodes: [textCard(`![[${first}]]`)] }) };
+          app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view });
+
+          expect(await manager.toggleWrapForNote(canvas)).toEqual({ wrapped: true, count: 1 });
+        });
+
+        it('finds no image in an empty canvas, and rejects with nothing changed when its file is no JSON', async () => {
+          contents[canvas] = '';
+          expect(await manager.toggleWrapForNote(canvas)).toEqual({ wrapped: false, count: 0 });
+
+          contents[canvas] = `{"nodes":[{"type":"text","text":"![[${first}]]"`;
+          await manager.saveImageAlignmentToCache(canvas, first, 'left', '', '', false);
+          await expect(manager.toggleWrapForNote(canvas)).rejects.toThrow(SyntaxError);
+          expect(saved(canvas, first)).toBe('left');
+        });
+      });
+
+      it('changes nothing when a note it embeds cannot be read', async () => {
+        contents[outer] += '![[Notes/inner]]\n';
+        await manager.saveImageAlignmentToCache(outer, first, 'left', '', '', true);
+        await manager.saveImageAlignmentToCache(outer, second, 'left', '', '', false);
+        app.vault.cachedRead = vi.fn(async (file: { path: string }) => {
+          if (file.path === inner) throw new Error('EIO');
+          return contents[file.path];
+        });
+
+        await expect(manager.toggleWrapForNote(outer)).rejects.toThrow('EIO');
+        expect(saved(outer, first)).toBe('left, wrap');
+        expect(saved(outer, second)).toBe('left');
+      });
+    });
+
+    // Obsidian draws these in the file's tab, and the command and opening the file gave them the default alignment
+    describe('images outside the note\'s text', () => {
+      const [own, other] = ['imgs/own.png', 'imgs/other.png'];
+      const lpBanner = `<div class="markdown-source-view"><div class="cm-scroller"><div class="banner"><img src="${other}"></div><div class="cm-content"><div class="cm-line"><div class="internal-embed image-embed"><img src="${own}"></div></div></div></div></div>`;
+      const readingBanner = `<div class="markdown-reading-view"><div class="markdown-preview-view markdown-rendered"><div class="banner"><img src="${other}"></div><div class="markdown-preview-sizer"><div><p><span class="internal-embed image-embed"><img src="${own}"></span></p></div></div></div></div>`;
+      const imageCard = `<div class="canvas-node-content media-embed image-embed"><img src="${other}"></div>`;
+
+      function open(path: string, html: string): HTMLImageElement {
+        const containerEl = document.createElement('div');
+        containerEl.className = 'workspace-leaf-content';
+        containerEl.innerHTML = html;
+        document.body.appendChild(containerEl);
+        app.vault.getAbstractFileByPath = vi.fn((file: string) => fakeTFile({ path: file }));
+        app.vault.cachedRead = vi.fn(async () => (path.endsWith('.canvas') ? JSON.stringify({ nodes: [{ type: 'file', file: other }, { type: 'text', text: `![[${own}]]` }] }) : `![[${own}]]\n`));
+        app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { file: { path }, containerEl } });
+        return containerEl.querySelector(`img[src="${other}"]`)!;
+      }
+
+      beforeEach(() => {
+        document.body.innerHTML = '';
+        plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      });
+
+      it.each([['Live Preview', lpBanner], ['Reading view', readingBanner]])('give a banner above the text in %s no default, and the command leaves it out', async (_view, html) => {
+        await manager.saveImageAlignmentToCache(note, own, 'left', '', '', true);
+        const banner = open(note, html);
+
+        await manager.applyAlignmentsToNote(note);
+        expect(manager.getImageAlignment(note, other)).toBeNull();
+        expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 1 });
+        expect(manager.getImageAlignment(note, own)?.wrap).toBe(false);
+        expect(manager.getImageAlignment(note, other)).toBeNull();
+        expect(alignedClasses(banner)).toEqual([]);
+        expect(banner.classList.contains('image-position-left')).toBe(false);
+      });
+
+      it.each([['Live Preview', lpBanner], ['Reading view', readingBanner]])('the command changes a banner in %s aligned from its menu', async (_view, html) => {
+        await manager.saveImageAlignmentToCache(note, own, 'left', '', '', true);
+        await manager.saveImageAlignmentToCache(note, other, 'right', '', '', false);
+        const banner = open(note, html);
+
+        expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: true, count: 2 });
+        expect(manager.getImageAlignment(note, other)).toMatchObject({ position: 'right', wrap: true });
+        expect(banner.classList.contains('image-wrap')).toBe(true);
+      });
+
+      // Neither has a menu to align it from: what is saved for one is the default an older version gave it
+      it.each([['a canvas\'s image card', 'Notes/board.canvas', imageCard, 1], ['an image in a tab of its own', other, `<div class="view-content"><img src="${other}"></div>`, 0]])('%s gets no default, nor one saved before', async (_what, path, html, count) => {
+        const img = open(path, html);
+        await manager.applyAlignmentsToNote(path);
+        expect(manager.getImageAlignment(path, other)).toBeNull();
+
+        await manager.saveImageAlignmentToCache(path, other, 'left', '', '', true);
+        img.classList.add(...ALIGNED);
+        await manager.applyAlignmentsToNote(path);
+        expect(alignedClasses(img)).toEqual([]);
+        // In the canvas, only the image in a text card, which its text links to
+        expect(await manager.toggleWrapForNote(path)).toMatchObject({ count });
+        expect(manager.getImageAlignment(path, other)?.wrap).toBe(true);
+      });
+
+      it.each([other, 'files/manual.pdf'])('the command does not read %s as a note', async (path) => {
+        open(path, '');
+        expect(await manager.toggleWrapForNote(path)).toEqual({ wrapped: false, count: 0 });
+        expect(app.vault.cachedRead).not.toHaveBeenCalled();
+      });
+    });
+
+    // As a note edited in a canvas's card, which is the active file then
+    it('leaves every image as it is for a note no tab shows', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      app.workspace.iterateAllLeaves = (callback: (leaf: any) => void) => callback({ view: { containerEl: document.body, file: { path: 'Board.canvas' } } });
+      const img = makeImg(existingImgSrc);
+
+      await manager.applyAlignmentsToNote(note);
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 0 });
+
+      expect(manager.getImageAlignment(note, existingImgSrc)).toBeNull();
+      expect(img.className).toBe('');
+    });
+
+    it('leaves out an image still in the view the note does not show, as Obsidian keeps it, hidden', async () => {
+      await manager.saveImageAlignmentToCache(note, existingImgSrc, 'left', '', '', true);
+      await manager.saveImageAlignmentToCache(note, secondImgSrc, 'left', '', '', false);
+      makeImg(existingImgSrc);
+      makeImg(secondImgSrc).getClientRects = () => [] as unknown as DOMRectList;
+
+      expect(await manager.toggleWrapForNote(note)).toEqual({ wrapped: false, count: 1 });
+      expect(manager.getImageAlignment(note, secondImgSrc)?.wrap).toBe(false);
+    });
+
+    it('saves no wrap with a default alignment of center, as centred images never wrap', async () => {
+      plugin.settings.imageAlignmentDefaultAlignment = 'center';
+      plugin.settings.imageAlignmentDefaultWrap = true;
+      expect(manager.getDefaultAlignment()).toEqual({ position: 'center', wrap: false });
+
+      const img = makeImg(newImgSrc);
+      await manager.alignImage(img, note);
+      expect(img.classList.contains('image-wrap')).toBe(false);
+      expect(manager.getImageAlignment(note, newImgSrc)?.wrap).toBe(false);
+    });
+
+    it('has no default alignment when it is none, or alignment is off', () => {
+      plugin.settings.imageAlignmentDefaultWrap = true;
+      plugin.settings.imageAlignmentDefaultAlignment = 'none';
+      expect(manager.getDefaultAlignment()).toBeNull();
+      plugin.settings.imageAlignmentDefaultAlignment = 'left';
+      expect(manager.getDefaultAlignment()).toEqual({ position: 'left', wrap: true });
+      plugin.settings.isImageAlignmentEnabled = false;
+      expect(manager.getDefaultAlignment()).toBeNull();
     });
   });
 });

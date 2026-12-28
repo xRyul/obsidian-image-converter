@@ -1,6 +1,7 @@
 import { App, TFile, View } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { decodedAddress, drawnPath, samePath, writtenImages } from "./ImageCaptionSource";
+import { inPage } from "./utils/cardEditors";
 import { remember } from "./utils/remember";
 
 /** The addresses of the images one version of a note's text writes */
@@ -20,6 +21,20 @@ interface EmbeddedNote {
 	reading: number | null;
 	waiting: Map<HTMLImageElement, string>;
 }
+
+/** A canvas's card, as its view has it: a text card's Markdown as it is now, or the file another card shows */
+interface CanvasCard {
+	id: string;
+	nodeEl?: HTMLElement;
+	text?: string;
+	file?: TFile | null;
+}
+
+/** Where a note's content is drawn: Live Preview and Source mode, and Reading view */
+const NOTE_CONTENT = ".cm-content, .markdown-preview-sizer";
+
+// The views of a note's Markdown, a canvas's text card and an embed too: where an image's menu has alignment
+const MARKDOWN_VIEW = ".markdown-source-view, .markdown-preview-view";
 
 // The blocks of rendered Markdown that hold lines of text, a callout's title too
 const TEXT_BLOCK = "p, li, td, th, h1, h2, h3, h4, h5, h6, dt, dd, .callout-title-inner";
@@ -51,13 +66,17 @@ const NOTES_KEPT = 8;
  *   a diagram a code block draws stands on its own, as an embed does. An emoji drawn as an image never
  *   stands on its own: alone in a table cell, list item or quote, as in a priority column of a Tasks or
  *   Dataview query, it is the note's only when the note's text writes it.
- * - A note another note embeds (`![[Other note]]`) is rendered Markdown inside the note that embeds
- *   it, and its bare <img> elements are its own when its own text writes them. Its text is read from
- *   the vault, which takes a moment: until then whether such an image is alignable is not known, it
- *   is left as it is, and it is checked again once the text is read. So an icon in it is never
- *   aligned for a moment, nor its default saved, and an image just aligned from the menu stays so.
+ * - A note another note embeds (`![[Other note]]`), or a canvas's card shows, is rendered Markdown
+ *   inside the note that embeds it, and its bare <img> elements are its own when its own text writes
+ *   them. Its text is read from the vault, which takes a moment: until then whether such an image is
+ *   alignable is not known, it is left as it is, and it is checked again once the text is read. So an
+ *   icon in it is never aligned for a moment, nor its default saved, and an image just aligned from the
+ *   menu stays so.
  *
- * An image outside the note's content (.cm-content, .markdown-rendered) is taken as before.
+ * An image another plugin draws in the note's view but not in its content, such as a banner above the text,
+ * can be aligned from its menu, but never gets the default (isInNoteContent()). One in no Markdown at all, a
+ * canvas's image card or an image in a tab of its own, has no such menu: opening the file gave it the default
+ * all the same, which moved the image in its tab to the left. What was saved for it then is not used.
  */
 export class AlignableImages {
 	// A view's container (.workspace-leaf-content) to its view
@@ -82,7 +101,7 @@ export class AlignableImages {
 	 */
 	isAlignable(img: HTMLImageElement): boolean | null {
 		const drawnIn = img.closest(".cm-content, .markdown-rendered");
-		if (!drawnIn) return true;
+		if (!drawnIn) return img.closest(MARKDOWN_VIEW) !== null;
 		if (img.closest(".image-embed, .cm-html-embed")) return true;
 		if (drawnIn.classList.contains("cm-content")) return false;
 		return (!inTextLine(img) && !isEmoji(img)) || this.noteWrites(img);
@@ -95,27 +114,30 @@ export class AlignableImages {
 
 	/**
 	 * Whether the text of the note the image is drawn in writes it, as a Markdown image or an <img> tag:
-	 * the note open in the view, or the note it embeds the image is in. Null while that note's text is
-	 * first read
+	 * the note open in the view, the note it embeds the image is in, or a canvas's card. Null while the text
+	 * of a note it embeds, or a card shows, is first read
 	 */
 	private noteWrites(img: HTMLImageElement): boolean | null {
 		const view = this.viewOf(img);
 		const file = (view as { file?: { path: string } | null } | null)?.file;
 		if (!view || !file) return false;
+		const card = canvasCardOf(view, img);
 		const embed = img.closest(".markdown-embed[src]");
-		if (embed) {
-			const embeddedFile = this.embeddedFile(embed, file.path);
-			if (!embeddedFile) return false;
+		if (embed || card?.file) {
+			const embeddedFile = embed ? this.embeddedFile(embed, card?.file?.path ?? file.path) : card?.file;
+			if (embeddedFile?.extension !== "md") return false;
 			const written = this.embeddedWrites(embeddedFile, img, file.path);
 			return written && writes(written, img);
 		}
-		const text = noteText(view);
+		const cardText = card?.text;
+		const text = cardText === undefined ? noteText(view) : { version: cardText, read: () => cardText };
 		if (!text) return false;
-		let written = this.written.get(file.path);
+		const key = card ? `${file.path}#${card.id}` : file.path;
+		let written = this.written.get(key);
 		if (!written || written.version !== text.version) {
 			written = { version: text.version, ...addressesOf(text.read()) };
 		}
-		remember(this.written, file.path, written, NOTES_KEPT);
+		remember(this.written, key, written, NOTES_KEPT);
 		return writes(written, img);
 	}
 
@@ -189,7 +211,7 @@ export class AlignableImages {
 	}
 
 	private viewOf(img: HTMLImageElement): View | null {
-		const viewEl = img.closest(".workspace-leaf-content");
+		const viewEl = inPage(img).closest(".workspace-leaf-content");
 		if (!viewEl) return null;
 		let view = this.views.get(viewEl);
 		if (!view) {
@@ -200,6 +222,11 @@ export class AlignableImages {
 		}
 		return view ?? null;
 	}
+}
+
+/** Whether an image is in a note's content: only one there gets the default alignment */
+export function isInNoteContent(img: HTMLImageElement): boolean {
+	return img.closest(NOTE_CONTENT) !== null;
 }
 
 /** The addresses of the images a note's text writes */
@@ -220,16 +247,23 @@ function writes(written: WrittenAddresses, img: HTMLImageElement): boolean {
 	return path !== "" && written.localPaths.some((localPath) => samePath(path, localPath));
 }
 
+/** The card of a canvas an image is drawn in, or null in a note */
+function canvasCardOf(view: View, img: HTMLImageElement): CanvasCard | null {
+	const cards = (view as View & { canvas?: { nodes?: Map<string, CanvasCard> } }).canvas?.nodes;
+	const cardEl = cards && inPage(img).closest(".canvas-node");
+	return (cardEl && [...cards.values()].find((card) => card.nodeEl === cardEl)) || null;
+}
+
 /**
  * A Markdown view's text and its version: in the editor its document, which CodeMirror replaces at
  * each change, so the text is read only for a new version; in Reading view the view's data
  */
-function noteText(view: View): { version: unknown; read: () => string } | null {
+export function noteText(view: View): { version: unknown; read: () => string; inEditor: boolean } | null {
 	const markdownView = view as View & { getMode?: () => string; data?: unknown; editor?: { cm?: EditorView } };
 	const doc = markdownView.getMode?.() === "source" ? markdownView.editor?.cm?.state.doc : undefined;
-	if (doc) return { version: doc, read: () => doc.toString() };
+	if (doc) return { version: doc, read: () => doc.toString(), inEditor: true };
 	const { data } = markdownView;
-	return typeof data === "string" ? { version: data, read: () => data } : null;
+	return typeof data === "string" ? { version: data, read: () => data, inEditor: false } : null;
 }
 
 /** Whether an <img> is an emoji drawn as an image */

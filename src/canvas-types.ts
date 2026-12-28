@@ -12,6 +12,10 @@ export interface CanvasNode {
     type?: string;
     /** Path to the file when node type is `"file"`. */
     file?: string;
+    /** The heading or block of the file it shows, starting with `#`, when node type is `"file"`. */
+    subpath?: string;
+    /** Markdown when node type is `"text"`. */
+    text?: string;
     /** Optional child nodes for hierarchical canvas structures. */
     children?: CanvasNode[];
 }
