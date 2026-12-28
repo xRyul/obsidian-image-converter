@@ -25,11 +25,19 @@
 // link to: a folder's note links four images, with brackets in a path, in <…>, relative to the note and
 // as a wikilink, and the window counts all four, as the run converts them (#565).
 //
-// options.windows runs only some of them: note, folder, vault, linked. The checks' suite is the mode.
+// And as a desktop only, what a run changes in notes and canvases (process). It converts icbw.png, in the
+// vault's root, from each window. The links to it get its new name, and nothing else that has "icbw.png" in it
+// changes: the link to old-icbw.png, to another folder's icbw.png, a web address and the note's text. A canvas
+// with a card for the image gets the new name there, and one without is not written. With automatic link
+// updates off, a run that renames several images asks about their links once.
+//
+// options.windows runs only some of them: note, folder, vault, linked, process. The checks' suite is the mode.
 // Screenshots of each window go next to the report unless options.screenshots is false.
 //
-// The test notes, folders and images are in "IC Batch Windows", which each run deletes first. Nothing is
-// processed and the plugin's settings are not changed.
+// The test notes, folders and images are in "IC Batch Windows", and icbw.png and old-icbw.png in the vault's
+// root; each run deletes them first. Only process converts images, and only those: the vault window is shown
+// the test images alone, and no run starts unless the window counts exactly those. It changes the windows'
+// settings and Obsidian's link settings, and puts them back.
 (() => {
 	const ID = "image-converter";
 	const FOLDER = "IC Batch Windows";
@@ -56,6 +64,37 @@
 		{ file: "9k= (3).png", link: "![Image|370](./img/9k=%20(3).png)" },
 		// a wikilink, which was always counted
 		{ file: "Wiki (4).png", link: "![[Wiki (4).png]]" },
+	];
+	// What process converts: PHOTO, in the vault's root, whose path is in the paths of the other two. Those are
+	// so small that converting them saves less than the 1 KB asked for, so they keep their names
+	const PROCESS = `${FOLDER}/process`;
+	const PHOTO = "icbw.png";
+	const PHOTO_CONVERTED = "icbw.webp";
+	const KEPT_ROOT = "old-icbw.png";
+	const KEPT_FOLDER = `${PROCESS}/pics/icbw.png`;
+	const PROCESS_NOTE = `${PROCESS}/Links.md`;
+	const CANVAS_WITH = `${PROCESS}/With the image.canvas`;
+	const CANVAS_WITHOUT = `${PROCESS}/Without the image.canvas`;
+	// Each line of the note, and what it is once PHOTO is converted (then: not given when it must stay as it is)
+	const NOTE_LINES = [
+		{ key: "a wikilink to the image", line: `![[${PHOTO}|200]]`, then: `![[${PHOTO_CONVERTED}|200]]` },
+		{ key: "a Markdown link to the image", line: `![A caption|200](${PHOTO})`, then: `![A caption|200](${PHOTO_CONVERTED})` },
+		{ key: "a link to an image whose name ends with its name", line: `![[${KEPT_ROOT}|100]]` },
+		{ key: "a link to another folder's image of the same name", line: `![[${KEPT_FOLDER}|100]]` },
+		{ key: "a web address that ends with its name", line: `[On the web](https://example.com/${PHOTO})` },
+		{ key: "its name in the note's text", line: `I exported ${PHOTO} yesterday.` },
+	];
+	// A canvas as Obsidian writes it: tabs, a card per line
+	const canvasText = (cards) => `{\n\t"nodes":[\n${cards.map((card, i) => `\t\t${JSON.stringify({ id: `card${i}`, x: 0, y: i * 300, width: 250, height: 250, ...card })}`).join(",\n")}\n\t],\n\t"edges":[]\n}`;
+	const CANVAS_TEXT = `Made from ${PHOTO} and ${KEPT_ROOT}`;
+	// window: the window it is processed from. answer: with "Automatically update internal links" off, Obsidian
+	// asks, and the case answers "Do not update"
+	const PROCESS_CASES = [
+		{ key: "process note", window: "note", what: '"Process all images in current note"' },
+		{ key: "process linked", window: "linked", what: '"Process all images in Folder", the images its notes link to' },
+		{ key: "process vault", window: "vault", what: '"Process all images in vault"' },
+		{ key: "process canvas", window: "canvas", what: '"Process all images in current note", in a canvas' },
+		{ key: "process note, do not update", window: "note", answer: "Do not update", what: '"Process all images in current note", with automatic link updates off, and Do not update' },
 	];
 	const H = (window.__icBatchWindowsE2E = window.__icBatchWindowsE2E || {});
 	// A run in progress keeps its own closure: loading this file again must not replace it
@@ -112,9 +151,25 @@
 		canvas.height = 0;
 		return blob.arrayBuffer();
 	}
+	// Random pixels, whose PNG is large and whose WebP is much smaller
+	async function noisePng(width, height) {
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const g = canvas.getContext("2d");
+		const pixels = g.createImageData(width, height);
+		for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : Math.floor(Math.random() * 256);
+		g.putImageData(pixels, 0, 0);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+		canvas.width = 0;
+		canvas.height = 0;
+		return blob.arrayBuffer();
+	}
 	async function deleteMade() {
-		const f = app.vault.getAbstractFileByPath(FOLDER);
-		if (f) await app.vault.delete(f, true);
+		for (const path of [FOLDER, PHOTO, PHOTO_CONVERTED, KEPT_ROOT]) {
+			const f = app.vault.getAbstractFileByPath(path);
+			if (f) await app.vault.delete(f, true);
+		}
 	}
 	async function makeFixtures() {
 		await app.vault.createFolder(FOLDER);
@@ -395,12 +450,7 @@
 		const modalEl = await waitFor(() => batchWindow(), 8000);
 		if (!modalEl) throw new Error("the window did not open");
 		const p = partsOf(modalEl);
-		const scope = p.modules.map((m) => m.querySelector("button")).find((h) => /^Which images/.test(h.textContent));
-		if (!scope) throw new Error('the window has no "Which images"');
-		scope.click();
-		const source = await waitFor(() => p.modules[0].querySelector("select"), 3000);
-		source.value = "linked";
-		source.dispatchEvent(new Event("change"));
+		await pickLinked(p);
 		const total = () => Number((/^(\d+) images? found/.exec(p.detail.textContent) || [])[1]);
 		await waitFor(() => total() === want.length, 3000);
 		// a count that is still going up
@@ -408,6 +458,181 @@
 		rec(ctx, "with the images linked from its notes, it counts each image the folder's note links to", total() === want.length, total(), `${want.length}: ${LINKED_IMAGES.map((image) => image.file).join(", ")}`);
 		await screenshot(`${OPTS.mode}-${ctx.case}`);
 		await closeModals();
+	}
+
+	// ---------- what a run changes
+
+	async function makeProcessFixtures() {
+		for (const path of [PROCESS, PHOTO, PHOTO_CONVERTED, KEPT_ROOT]) {
+			const f = app.vault.getAbstractFileByPath(path);
+			if (f) await app.vault.delete(f, true);
+		}
+		await app.vault.createFolder(PROCESS);
+		await app.vault.createFolder(`${PROCESS}/pics`);
+		const small = await drawPng(8, 8);
+		await app.vault.createBinary(PHOTO, await noisePng(200, 150));
+		await app.vault.createBinary(KEPT_ROOT, small);
+		await app.vault.createBinary(KEPT_FOLDER, small);
+		await app.vault.create(PROCESS_NOTE, NOTE_LINES.flatMap(({ line }) => [line, ""]).join("\n"));
+		await app.vault.create(CANVAS_WITH, canvasText([{ type: "file", file: PHOTO }, { type: "file", file: KEPT_ROOT }, { type: "text", text: CANVAS_TEXT }]));
+		await app.vault.create(CANVAS_WITHOUT, canvasText([{ type: "file", file: KEPT_FOLDER }, { type: "text", text: CANVAS_TEXT }]));
+		const want = [PHOTO, KEPT_ROOT, KEPT_FOLDER];
+		const linked = await waitFor(() => want.every((p) => Object.keys(app.metadataCache.resolvedLinks[PROCESS_NOTE] || {}).includes(p)), 8000);
+		if (!linked) throw new Error("Obsidian did not find the images the test note links to");
+		// Obsidian reads new canvases a moment later
+		await wait(500);
+	}
+
+	// Picks the images linked from the folder's notes in the folder window
+	async function pickLinked(p) {
+		const scope = p.modules.map((m) => m.querySelector("button")).find((h) => /^Which images/.test(h.textContent));
+		if (!scope) throw new Error('the window has no "Which images"');
+		scope.click();
+		const source = await waitFor(() => p.modules[0].querySelector("select"), 3000);
+		source.value = "linked";
+		source.dispatchEvent(new Event("change"));
+	}
+
+	// Opens a window, clicks its main button and waits until the run ends. images: the images it must be about to
+	// convert or keep, so that it never converts others. With answer, clicks it each time Obsidian asks whether to
+	// update the links, and gives how many times it asked.
+	async function runFrom({ window: name, folder, answer, images }) {
+		const batch = plugin().batchImageProcessor;
+		let running = null;
+		batch.run = (...args) => (running = Object.getPrototypeOf(batch).run.apply(batch, args));
+		// The vault window takes every image in the vault: here, the test images alone
+		if (name === "vault") app.vault.getFiles = () => images.map((p) => app.vault.getAbstractFileByPath(p));
+		try {
+			if (name === "linked") await openFolderWindow(folder);
+			else if (name === "vault") await openVaultWindow();
+			else await openNoteWindow(name === "canvas" ? CANVAS_WITH : PROCESS_NOTE);
+			const modalEl = await waitFor(() => batchWindow(), 8000);
+			if (!modalEl) throw new Error("the window did not open");
+			const p = partsOf(modalEl);
+			if (name === "linked") await pickLinked(p);
+			const found = () => Number((/^([\d.,]+) images? found/.exec(p.detail.textContent) || [])[1]?.replace(/\D/g, ""));
+			await waitFor(() => found() === images.length, 5000);
+			if (found() !== images.length) throw new Error(`the window found "${p.detail.textContent}", not the ${images.length} test images: not started`);
+			p.action.click();
+			// Boolean: waitFor would wait for the promise itself, and Obsidian's question would never be answered
+			if (!(await waitFor(() => Boolean(running), 3000))) throw new Error(`"${p.action.textContent}" started nothing`);
+			let finished = false;
+			running.finally(() => (finished = true));
+			let asked = 0;
+			await waitFor(() => {
+				const button = answer && openModals().flatMap((m) => [...m.querySelectorAll("button")]).find((b) => b.textContent.trim() === answer);
+				if (button) {
+					asked++;
+					button.click();
+				}
+				return finished;
+			}, 20000, 100);
+			if (!finished) throw new Error("the images were not converted within 20 seconds");
+			// Obsidian gives canvases the new name half a second after a rename
+			await wait(2000);
+			return asked;
+		} finally {
+			delete batch.run;
+			delete app.vault.getFiles;
+		}
+	}
+
+	// With automatic link updates off, a run that renames several images asks about their links once
+	async function checkAsksOnce(ctx) {
+		await closeModals();
+		app.vault.setConfig("alwaysUpdateLinks", false);
+		const images = LINKED_IMAGES.map((image) => `${LINKED}/img/${image.file}`);
+		const resolved = () => Object.keys(app.metadataCache.resolvedLinks[LINKED_NOTE] || {});
+		if (!(await waitFor(() => images.every((p) => resolved().includes(p)), 8000))) throw new Error("Obsidian did not find the images the test note links to");
+		startWindowsWith({ revertToOriginalIfLarger: false });
+		const asked = await runFrom({ window: "linked", folder: LINKED, answer: "Just once", images });
+		rec(ctx, "Obsidian asks about the links once", asked === 1, `${asked} times, for ${images.length} images`, "once");
+		const renamed = images.map((p) => p.replace(/png$/, "webp"));
+		const missing = renamed.filter((p) => !app.vault.getAbstractFileByPath(p));
+		rec(ctx, "every image is converted", missing.length === 0, missing.length ? `no ${missing.join(", ")}` : "all", "all");
+		await waitFor(() => renamed.every((p) => resolved().includes(p)), 5000);
+		const unlinked = renamed.filter((p) => !resolved().includes(p));
+		rec(ctx, "every link gets the new name", unlinked.length === 0, unlinked.length ? `not ${unlinked.join(", ")}` : "all", "all");
+	}
+
+	// The windows open on the preset new images get: here one that converts to WebP, with these options
+	const WINDOW_PRESET = "IC e2e";
+	function startWindowsWith(options) {
+		const { settings } = plugin();
+		const others = settings.conversionPresets.filter((preset) => preset.name !== WINDOW_PRESET);
+		const preset = { ...others[0], outputFormat: "WEBP", quality: 75, resizeMode: "None", minimumCompressionSavingsInKB: 1, skipConversionPatterns: "", ...options, name: WINDOW_PRESET };
+		const skip = { formats: "", folders: "", targetFormat: true };
+		Object.assign(settings, { conversionPresets: [...others, preset], selectedConversionPreset: WINDOW_PRESET, selectedGlobalPreset: "", lastUsedConversions: {}, batchSkipOptions: { noteOrFolder: { ...skip }, vault: { ...skip } } });
+	}
+
+	async function checkProcess(ctx, c) {
+		await closeModals();
+		app.vault.setConfig("alwaysUpdateLinks", !c.answer);
+		await makeProcessFixtures();
+		// an image that saves less than 1 KB stays as it is
+		startWindowsWith({ revertToOriginalIfLarger: true });
+		const read = (path) => app.vault.adapter.read(path);
+		const before = { with: await read(CANVAS_WITH), without: await read(CANVAS_WITHOUT) };
+		const written = [];
+		const ref = app.vault.on("modify", (file) => written.push(file.path));
+		let asked = 0;
+		try {
+			// a canvas has cards for two of the three
+			const images = c.window === "canvas" ? [PHOTO, KEPT_ROOT] : [PHOTO, KEPT_ROOT, KEPT_FOLDER];
+			asked = await runFrom({ window: c.window, folder: PROCESS, answer: c.answer, images });
+		} finally {
+			app.vault.offref(ref);
+		}
+
+		// Without these, the rest would pass for the wrong reason
+		const names = [PHOTO, PHOTO_CONVERTED, KEPT_ROOT, KEPT_FOLDER].filter((p) => app.vault.getAbstractFileByPath(p));
+		const wantNames = [PHOTO_CONVERTED, KEPT_ROOT, KEPT_FOLDER];
+		rec(ctx, "it converts the image alone", names.join() === wantNames.join(), names, wantNames);
+		if (c.answer) rec(ctx, "Obsidian asks whether to update the links", asked === 1, `${asked} times`, "once");
+
+		const lines = (await read(PROCESS_NOTE)).split("\n").filter(Boolean);
+		NOTE_LINES.forEach(({ key, line, then }, i) => {
+			const want = c.answer ? line : (then ?? line);
+			rec(ctx, `${key} ${want === line ? "stays as it is" : "gets the new name"}`, lines[i] === want, lines[i], want);
+		});
+
+		const withImage = JSON.parse(await read(CANVAS_WITH));
+		const cards = withImage.nodes.filter((n) => n.type === "file").map((n) => n.file);
+		rec(ctx, "a canvas's card for the image gets the new name", cards.join() === [PHOTO_CONVERTED, KEPT_ROOT].join(), cards, [PHOTO_CONVERTED, KEPT_ROOT]);
+		const text = withImage.nodes.find((n) => n.type === "text")?.text;
+		rec(ctx, "that canvas's text stays as it is", text === CANVAS_TEXT, text, CANVAS_TEXT);
+		const writes = written.filter((p) => p === CANVAS_WITHOUT).length;
+		rec(ctx, "a canvas without the image is not written", writes === 0, `written ${writes} times`, "not written");
+		const without = await read(CANVAS_WITHOUT);
+		rec(ctx, "a canvas without the image stays as it is", without === before.without, without === before.without ? "the same" : without, "the same");
+		REPORT.measured.push({ mode: OPTS.mode, case: ctx.case, written });
+	}
+
+	async function checkProcessCases(suite) {
+		const { settings } = plugin();
+		const dataPath = `${app.plugins.manifests[ID].dir}/data.json`;
+		const data = (await app.vault.adapter.exists(dataPath)) ? await app.vault.adapter.read(dataPath) : null;
+		const saved = structuredClone(settings);
+		const updateLinks = app.vault.getConfig("alwaysUpdateLinks");
+		const linkFormat = app.vault.getConfig("newLinkFormat");
+		// the links name an image alone, as with "Shortest path when possible"
+		app.vault.setConfig("newLinkFormat", "shortest");
+		try {
+			for (const c of PROCESS_CASES) {
+				const ctx = { suite, case: c.key, what: c.what };
+				await runCase(ctx, () => checkProcess(ctx, c));
+			}
+			const ctx = { suite, case: "asks once", what: '"Process all images in Folder", with automatic link updates off' };
+			await runCase(ctx, () => checkAsksOnce(ctx));
+		} finally {
+			await closeModals();
+			app.vault.setConfig("alwaysUpdateLinks", updateLinks);
+			app.vault.setConfig("newLinkFormat", linkFormat);
+			Object.assign(settings, saved);
+			if (data === null) {
+				if (await app.vault.adapter.exists(dataPath)) await app.vault.adapter.remove(dataPath);
+			} else await app.vault.adapter.write(dataPath, data);
+		}
 	}
 
 	async function runCase(ctx, fn) {
@@ -457,7 +682,7 @@
 			leaf = app.workspace.getLeaf("tab");
 			app.workspace.setActiveLeaf(leaf, { focus: true });
 
-			const windows = OPTS.windows || ["note", "folder", "vault", "linked"];
+			const windows = OPTS.windows || ["note", "folder", "vault", "linked", "process"];
 			if (windows.includes("note")) {
 				for (const n of NOTES) {
 					const ctx = { suite, case: `note ${n.key}`, what: `"Process all images in current note", ${n.what}` };
@@ -479,6 +704,8 @@
 				const ctx = { suite, case: "linked", what: '"Process all images in Folder", the images its notes link to, links with brackets, in <…> and relative to the note' };
 				await runCase(ctx, () => checkLinkedCount(ctx));
 			}
+			// So is what a run changes
+			if (windows.includes("process") && OPTS.mode === "desktop") await checkProcessCases(suite);
 		} catch (error) {
 			REPORT.fatal = String(error?.stack || error);
 		} finally {

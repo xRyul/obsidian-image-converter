@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
-import { fakeApp, fakeVault, fakeTFile, fakeTFolder } from '../../factories/obsidian';
+import { fakeApp, fakeRenameFile, fakeVault, fakeTFile, fakeTFolder } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
 import { runNote, runFolder, runLinkedInFolder, runVault } from '../../helpers/batch-runs';
 
@@ -144,13 +144,13 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     const files = [note, img1, img2];
     const folders = [welcome];
     const vault = fakeVault({ files, folders }) as any;
-    await (vault as any).modify(note, `![](SubSubfolder2-1757522743837.jpg)\n![](SubSubfolder2-1757527917825.jpg)`);
+    // The last line only has an image's name in it
+    const web = '![](https://example.com/SubSubfolder2-1757522743837.jpg)';
+    await (vault as any).modify(note, `![](SubSubfolder2-1757522743837.jpg)\n![](SubSubfolder2-1757527917825.jpg)\n${web}`);
 
     const metadataCache = { resolvedLinks: { [note.path]: { [img1.path]: 1, [img2.path]: 1 } } } as any;
     const app = fakeApp({ vault, metadataCache }) as any;
-    app.fileManager = {
-      renameFile: vi.fn(async (file: any, newPath: string) => { await app.vault.rename(file, newPath); })
-    };
+    app.fileManager = { renameFile: fakeRenameFile(app) };
 
     const plugin = makePluginStub();
     const imageProcessor = { processImage: vi.fn(async (_blob: Blob, format: string) => makeImageBytesOfSize(format, 4)) };
@@ -164,6 +164,12 @@ describe('BatchImageProcessor — Folder processing (recursive, skipFormats)', (
     const renameCalls = (app.fileManager.renameFile as any).mock.calls.map((args: any[]) => (args[0] as any).path);
     expect(renameCalls.some((pathStr: string) => pathStr.endsWith('SubSubfolder2-1757522743837.webp') || pathStr.endsWith('SubSubfolder2-1757522743837.jpg'))).toBe(true);
     expect(renameCalls.some((pathStr: string) => pathStr.endsWith('SubSubfolder2-1757527917825.webp') || pathStr.endsWith('SubSubfolder2-1757527917825.jpg'))).toBe(true);
+
+    // Only the links to the images get their new names
+    const contentAfter = await app.vault.read(note);
+    expect(contentAfter).toContain('SubSubfolder2-1757522743837.webp');
+    expect(contentAfter).toContain('SubSubfolder2-1757527917825.webp');
+    expect(contentAfter).toContain(web);
   });
 
   it.each([

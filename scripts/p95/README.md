@@ -15,7 +15,7 @@ npm run test:captions        # the right-click menu's caption and size fields, c
 npm run test:drop-paste      # the drop/paste commands, conversion turned off, the caption typed in the "Show window" window, a link with a size pasted into a table, the size a resize preset gives the link, and images that come in wrapped (about a minute and a half)
 npm run test:annotate        # the annotation window: Save adds the drawing and changes no other pixel, for a very long image too (about a minute)
 npm run test:crop            # the crop dialog: its size, selections, snapping to the image's edges, the resize handles, the rotation slider, the formats it saves, the window resized, the image zoomed, panned, turned and flipped under a selection, the rotation and zoom sliders, what Save keeps, and that it writes nothing with nothing changed and keeps the image's quality, saves once when double-clicked and lets go of its canvases (about two minutes)
-npm run test:batch-windows   # the windows that convert a note's, a folder's or the vault's images, on a desktop, a tablet and a phone, and the images the folder window counts (about half a minute)
+npm run test:batch-windows   # the windows that convert a note's, a folder's or the vault's images, on a desktop, a tablet and a phone, the images the folder window counts, and what a run changes in notes and canvases (under a minute)
 ```
 
 Each builds the plugin, uses the same test vault (`image-converter-e2e` in Obsidian's temp folder), opens it in Obsidian, installs the build, runs its harness inside Obsidian and prints what failed, what was skipped and why, and what changed since the previous run. They take turns: one won't start while another is running in that vault. What they share is in `lib/e2e.mjs`.
@@ -236,16 +236,17 @@ The test notes are in `IC Drop Paste`, and their images go to `IC Drop Paste Ima
 
 ## Batch windows, end to end
 
-`batch-windows/run.mjs` checks, in a real Obsidian, the windows that convert images already in the vault: **Process all images in current note** and **Process all images in vault**, run as the command palette does, and **Process all images in Folder**, from a folder's menu. It checks them on a desktop, a tablet and a phone. The windows' header once had a class of Obsidian's, which phones lay out as a row, so its parts stood side by side in narrow columns (#564). It also checks what the folder window counts when it takes the images linked from the folder's notes (#565). It takes the same options as the image alignment checks, except `--themes` and `--perf-images`, and takes about half a minute.
+`batch-windows/run.mjs` checks, in a real Obsidian, the windows that convert images already in the vault: **Process all images in current note** and **Process all images in vault**, run as the command palette does, and **Process all images in Folder**, from a folder's menu. It checks them on a desktop, a tablet and a phone. The windows' header once had a class of Obsidian's, which phones lay out as a row, so its parts stood side by side in narrow columns (#564). It also checks what the folder window counts when it takes the images linked from the folder's notes (#565), and what a run changes in notes and canvases. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`, and takes under a minute.
 
 ```bash
 npm run test:batch-windows
 npm run test:batch-windows -- --skip-build
 npm run test:batch-windows -- --modes phone --windows note --skip-build
 npm run test:batch-windows -- --modes desktop --windows linked --skip-build
+npm run test:batch-windows -- --modes desktop --windows process --skip-build
 ```
 
-The suites are the modes, which `--modes` picks from: `desktop`, the window as it is; `tablet`, 820 × 1180; and `phone`, 360 × 780, a small Android phone. Tablet and phone are Obsidian's mobile emulation, the CLI's `dev:mobile`, in a viewport of that size, set through the DevTools protocol with `dev:debug` and `dev:cdp`. Obsidian picks phone or tablet as it loads, so each mode reloads the test window. `--windows` picks some of the windows: `note`, `folder` and `vault`, and `linked`, the folder window's count. The notes are named `未命名 2`, as in the issue, a long Chinese name and a long name with no spaces; the folders are a short one and one with a long name and no spaces.
+The suites are the modes, which `--modes` picks from: `desktop`, the window as it is; `tablet`, 820 × 1180; and `phone`, 360 × 780, a small Android phone. Tablet and phone are Obsidian's mobile emulation, the CLI's `dev:mobile`, in a viewport of that size, set through the DevTools protocol with `dev:debug` and `dev:cdp`. Obsidian picks phone or tablet as it loads, so each mode reloads the test window. `--windows` picks some of the windows: `note`, `folder` and `vault`, `linked`, the folder window's count, and `process`, what a run changes. The notes are named `未命名 2`, as in the issue, a long Chinese name and a long name with no spaces; the folders are a short one and one with a long name and no spaces.
 
 For each window, in each mode, it checks that a preset is picked, every module is folded and opens, and the main button says how many images it converts. As the window opens, and again with every module open, it checks that:
 
@@ -258,11 +259,22 @@ For each window, in each mode, it checks that a preset is picked, every module i
 
 and, as a desktop only, as it is the same in every mode (`linked`), what the folder window counts. A folder's note links four images: `![](IC%20Batch%20Windows/linked/img/Paren%20(1).png)`, as Obsidian links a file named `Paren (1).png`, a path in `<…>` with brackets, the issue's `![Image|370](./img/9k=%20(3).png)`, relative to the note, and a wikilink. Obsidian finds each of them, and **Process all images in Folder**, opened from the folder's menu with **Linked from its notes and canvases** picked under **Which images**, counts all four, as the run converts them. It used to read a Markdown link's path up to its first `)`, from the vault's root and still encoded, so it counted the wikilink alone (#565).
 
+Also as a desktop only (`process`), what a run changes. From each window, and from the note window on a canvas, it converts `icbw.png`, in the vault's root, to WebP, with the window's own button. Two more images, `old-icbw.png` and `icbw.png` in a folder, are too small to save the 1 KB asked for, so they stay. It checks that:
+
+- the wikilink and the Markdown link to the image get its new name, with their caption and size
+- nothing else that has `icbw.png` in it changes: the links to the other two images, a web address that ends with it, and the note's text
+- a canvas's card for the image gets the new name, and its other card and its text stay
+- a canvas with no card for the image is not written
+- with **Automatically update internal links** off and **Do not update** clicked, the note stays as it is, as after any rename in Obsidian
+- with it off, a run that renames four images asks about their links once
+
+The plugin once replaced the image's old path in the notes' text itself, after Obsidian had updated the links: 22 of these checks failed. `![[old-icbw.png]]` became `![[old-icbw.webp]]`, which no file has, and the vault window wrote every canvas again for each image it renamed.
+
 And, in `general`, that Obsidian runs in the mode asked for, so the checks cannot pass for the wrong reason, and that nothing threw.
 
 Obsidian keeps mobile emulation in local storage, which every vault window shares: a vault opened or reloaded while it is on opens as a phone or tablet. So the run always puts the test window back to desktop at the end, also when it fails or is stopped with Ctrl+C. If it could not, it says so: run `obsidian vault=image-converter-e2e dev:mobile off`. Leave the test window alone while it runs.
 
-The test notes and folders are in `IC Batch Windows`, which each run makes and deletes. Nothing is processed and the plugin's settings are not changed. Each run writes `_pi/batch-windows/report.json` in the test vault, with all the modes' checks, and keeps the one before as `report.previous.json`; each mode's report and two screenshots of each window, folded and open, are in `_pi/batch-windows/<mode>/`. Against 1.5.13, on the phone each window's title and subtitle stand side by side, the note window's warning beside them, and a long name with no spaces makes the note window scroll sideways; in every mode each window's subtitle overlaps its title, the windows' parts have Obsidian's classes, the vault window's styles apply to Obsidian's window frame, and its title is not where the note window's is. Without the fix for #565, the folder window counts 1 of the 4 linked images.
+The test notes and folders are in `IC Batch Windows`, and `process` has `icbw.png` and `old-icbw.png` in the vault's root; each run makes and deletes them. Only `process` converts images, and only its own: it shows the vault window the test images alone, and does not start a run unless the window counts exactly those. It changes the windows' settings and Obsidian's link settings, and puts them back. Each run writes `_pi/batch-windows/report.json` in the test vault, with all the modes' checks, and keeps the one before as `report.previous.json`; each mode's report and two screenshots of each window, folded and open, are in `_pi/batch-windows/<mode>/`. Against 1.5.13, on the phone each window's title and subtitle stand side by side, the note window's warning beside them, and a long name with no spaces makes the note window scroll sideways; in every mode each window's subtitle overlaps its title, the windows' parts have Obsidian's classes, the vault window's styles apply to Obsidian's window frame, and its title is not where the note window's is. Without the fix for #565, the folder window counts 1 of the 4 linked images.
 
 ## Annotation window, end to end
 

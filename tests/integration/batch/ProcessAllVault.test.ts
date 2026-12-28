@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/await-thenable */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BatchImageProcessor } from '../../../src/BatchImageProcessor';
-import { fakeApp, fakeVault, fakeTFile } from '../../factories/obsidian';
+import { fakeApp, fakeRenameFile, fakeVault, fakeTFile } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
 import { runVault } from '../../helpers/batch-runs';
 
@@ -70,11 +70,7 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
       { id: '1', type: 'file', file: 'images/dup.png' },
       { id: '2', type: 'file', file: 'images/a.png' }
     ] }));
-    app.fileManager = {
-      renameFile: vi.fn(async (file: any, newPath: string) => {
-        await app.vault.rename(file, newPath);
-      })
-    };
+    app.fileManager = { renameFile: fakeRenameFile(app) };
 
     plugin = makePluginStub();
 
@@ -94,6 +90,24 @@ describe('BatchImageProcessor — Vault-wide orchestration', () => {
 
     const newPaths = (app.fileManager.renameFile as any).mock.calls.map((callArgs: any[]) => callArgs[1] as string);
     expect(newPaths.sort()).toEqual(['images/a.webp', 'images/b.webp', 'images/dup.webp', 'more/b.webp']);
+  });
+
+  it('Given a canvas with a card for an image and one without, When processing vault-wide, Then only the first is written', async () => {
+    const without = fakeTFile({ path: 'canvas/without.canvas', extension: 'canvas', name: 'without.canvas' });
+    const vault = fakeVault({ files: [n1, c1, without, aPng, aJpg1] }) as any;
+    app = fakeApp({ vault, metadataCache: { resolvedLinks: {} } as any }) as any;
+    app.fileManager = { renameFile: fakeRenameFile(app) };
+    await app.vault.modify(n1, '![](https://example.com/images/a.png) and images/a.png');
+    await app.vault.modify(c1, JSON.stringify({ nodes: [{ id: '1', type: 'file', file: 'images/a.png' }] }));
+    const text = JSON.stringify({ nodes: [{ id: '1', type: 'text', text: 'images/a.png' }] });
+    await app.vault.modify(without, text);
+    app.vault.modify.mockClear();
+
+    await runVault(new BatchImageProcessor(app, plugin, imageProcessor as any, folderAndFilenameManagement as any));
+
+    expect(app.vault.modify.mock.calls.map((callArgs: any[]) => callArgs[0].path)).toEqual([c1.path]);
+    expect(JSON.parse(await app.vault.read(c1)).nodes[0].file).toBe('images/a.webp');
+    expect(await app.vault.read(without)).toBe(text);
   });
 
   it('Given the metadata setting, When processing vault-wide, Then processImage receives the plugin settings', async () => {

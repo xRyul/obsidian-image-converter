@@ -528,3 +528,27 @@ export function fakeAppWithResourcePath(options: {
   const app = fakeApp({ vault, workspace }) as App;
   return { app, vault, files };
 }
+
+/**
+ * app.fileManager.renameFile() as Obsidian has it: it renames the file, then gives its new path to each wikilink and
+ * Markdown link to it, in every note, and to each canvas card that shows it. Text that only has the old path in it
+ * stays as it is.
+ */
+export function fakeRenameFile(app: App) {
+  return vi.fn(async (file: TFile, newPath: string): Promise<void> => {
+    const oldPath = file.path;
+    await app.vault.rename(file, newPath);
+    for (const note of app.vault.getFiles().filter((f) => f.path.endsWith('.md'))) {
+      const text = await app.vault.read(note);
+      const updated = text
+        .replace(/(!?\[\[)([^\]|]+)/g, (link: string, open: string, path: string) => (path === oldPath ? open + newPath : link))
+        .replace(/(\]\()([^)]+)(?=\))/g, (link: string, open: string, path: string) => (path === oldPath ? open + newPath : link));
+      if (updated !== text) await app.vault.modify(note, updated);
+    }
+    for (const canvas of app.vault.getFiles().filter((f) => f.path.endsWith('.canvas'))) {
+      const text = await app.vault.read(canvas);
+      const updated = text.replaceAll(`"file":${JSON.stringify(oldPath)}`, `"file":${JSON.stringify(newPath)}`);
+      if (updated !== text) await app.vault.modify(canvas, updated);
+    }
+  });
+}
