@@ -51,9 +51,8 @@ export interface FilenamePreset {
     conflictResolution: "reuse" | "increment";
 }
 
-// Interface for a Conversion Preset
-export interface ConversionPreset {
-    name: string;
+/** Conversion settings that can be shared by presets and other windows. */
+export interface ConversionOptions {
     outputFormat: OutputFormat;
     quality: number;
     colorDepth: number;
@@ -65,13 +64,18 @@ export interface ConversionPreset {
     allowLargerFiles: boolean;
     revertToOriginalIfLarger?: boolean;
     minimumCompressionSavingsInKB?: number;
-    skipConversionPatterns: string;
     pngquantExecutablePath?: string;
     pngquantQuality?: string;
     ffmpegExecutablePath?: string;
     ffmpegCrf?: number;
     ffmpegPreset?: string;
     detectedEncoder?: string;  // Cached detected encoder for AVIF
+}
+
+/** A named conversion preset. */
+export interface ConversionPreset extends ConversionOptions {
+    name: string;
+    skipConversionPatterns: string;
 }
 
 export interface GlobalPreset {

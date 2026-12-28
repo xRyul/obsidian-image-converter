@@ -975,6 +975,16 @@ html[data-theme="dark"] {
 	color: var(--color-green);
 }
 
+/* Restore the top border on the first row of a separately rendered group. */
+.setting-group .image-converter-row-group > .setting-item:not(.setting-item-heading):first-child::before {
+	content: "";
+}
+
+/* Keep pixel size fields compact beside the resize mode. */
+.image-converter-size-input {
+	width: 5em;
+}
+
 /* --- Shared icon button styling --- */
 .image-converter-icon-button {
 	margin-right: 8px;
