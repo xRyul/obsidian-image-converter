@@ -12,7 +12,7 @@ import { FolderPresetForm } from "./FolderPresetForm";
 import { LinkFormatPresetForm } from "./LinkFormatPresetForm";
 import { PresetSummaries } from "./PresetSummaries";
 import { ResizePresetForm } from "./ResizePresetForm";
-import { getGlobalPresetChoice, getSelectedGlobalPreset } from "./globalPresets";
+import { getGlobalPresetChoice, getSelectedGlobalPreset, renamePresetReferences } from "./globalPresets";
 import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
 import { makeDragReorderable } from "./dragReorder";
 import { addSkipPatternsSetting } from "./skipPatternsSetting";
@@ -309,7 +309,8 @@ export class PresetCategoryView {
 
         containerEl.empty(); // Clear the form container before rendering
 
-        const isDefault = isNew ? false : this.isDefaultPreset(preset, activePresetSetting);
+        const savedPreset = uiState.editingPreset ?? preset;
+        const isDefault = !isNew && this.isDefaultPreset(savedPreset, activePresetSetting);
 
         // Render form directly into the container
         const formContainer = containerEl.createDiv("image-converter-preset-form");
@@ -492,7 +493,7 @@ export class PresetCategoryView {
                 const isDuplicate = getPresets(this.plugin.settings, activePresetSetting).some(
                     presetItem => presetItem.name === preset.name && presetItem !== uiState.editingPreset
                 );
-                if (!this.isDefaultPreset(preset, activePresetSetting) && isDuplicate) {
+                if (isDuplicate) {
                     new Notice("A preset with this name already exists.");
                     return;
                 }
@@ -510,7 +511,9 @@ export class PresetCategoryView {
                         this.plugin.settings.nonDestructiveResizeSettings.resizePresets.push(preset as NonDestructiveResizePreset);
                     }
                 } else if (uiState.editingPreset) {
+                    const oldName = uiState.editingPreset.name;
                     Object.assign(uiState.editingPreset, preset);
+                    renamePresetReferences(this.plugin.settings, activePresetSetting, oldName, preset.name);
                 }
 
                 await this.plugin.saveSettings();

@@ -6,6 +6,7 @@ import { AvailableVariablesModal } from '../../../src/settings/modals/AvailableV
 import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
 import { SaveGlobalPresetModal } from '../../../src/settings/modals/SaveGlobalPresetModal';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import { getGlobalPresetChoice, saveSelectionInGlobalPreset } from '../../../src/settings/presets/globalPresets';
 import { getPresets, getSelectedPresetName, setSelectedPresetName } from '../../../src/settings/presets/presetCategories';
 import type { ConversionPreset, FilenamePreset } from '../../../src/settings/types';
 import type { LinkFormatPreset } from '../../../src/settings/LinkFormatSettings';
@@ -1586,6 +1587,7 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
       settings.conversionPresets = [...settings.conversionPresets];
       settings.linkFormatSettings = { ...settings.linkFormatSettings, linkFormatPresets: [...settings.linkFormatSettings.linkFormatPresets] };
       settings.nonDestructiveResizeSettings = { ...settings.nonDestructiveResizeSettings, resizePresets: [...settings.nonDestructiveResizeSettings.resizePresets] };
+      settings.globalPresets = settings.globalPresets.map(preset => ({ ...preset }));
     });
 
     it.each([
@@ -1657,6 +1659,76 @@ describe('Settings preset management (11.3, 11.4, 11.5)', () => {
 
       expect(preset.name).toBe('Mine');
       expect(plugin.saveSettings).not.toHaveBeenCalled();
+    });
+
+    it('rejects built-in names when editing and adding a preset', () => {
+      const preset = { ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Mine' };
+      plugin.settings.conversionPresets.push(preset);
+      const names = () => plugin.settings.conversionPresets.map(({ name }) => name);
+      const before = names();
+      const page = openPresetPage(tab, 'conversion');
+
+      edit(page, 'Mine');
+      rename(page, 'None');
+      press(page, 'Save');
+      expect(names()).toEqual(before);
+
+      press(page, 'Cancel');
+      click(page.containerEl.querySelector('.image-converter-add-new-preset'));
+      rename(page, 'None');
+      press(page, 'Add');
+      expect(names()).toEqual(before);
+    });
+
+    it('keeps the name editable after a redraw with an unsaved built-in name', () => {
+      plugin.settings.conversionPresets.push({ ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Mine' });
+      const page = openPresetPage(tab, 'conversion');
+      edit(page, 'Mine');
+      rename(page, 'None');
+
+      page.display();
+
+      expect(nameInput(page).value).toBe('None');
+      expect(nameInput(page).disabled).toBe(false);
+    });
+
+    it.each([
+      ['folder', 'selectedFolderPreset'],
+      ['filename', 'selectedFilenamePreset'],
+      ['conversion', 'selectedConversionPreset'],
+      ['linkformat', 'selectedLinkFormatPreset'],
+      ['resize', 'selectedResizePreset'],
+    ] as const)('renaming a selected %s preset updates its selection and global preset references', async (category, setting) => {
+      const presets = getPresets(plugin.settings, setting);
+      presets.push({ ...presets[0], name: 'Mine' } as any);
+      setSelectedPresetName(plugin.settings, setting, 'Mine');
+      const [other] = plugin.settings.globalPresets;
+      const using = { ...other, name: 'Uses mine' };
+      plugin.settings.globalPresets.push(using);
+      saveSelectionInGlobalPreset(plugin.settings, using);
+      const otherBefore = { ...other };
+      const page = openPresetPage(tab, category);
+
+      edit(page, 'Mine');
+      rename(page, 'Changed');
+      press(page, 'Save');
+
+      expect(getSelectedPresetName(plugin.settings, setting)).toBe('Changed');
+      expect(getGlobalPresetChoice(using, setting)).toBe('Changed');
+      expect(other).toEqual(otherBefore);
+      await vi.waitFor(() => expect(activeCardTitle(page)).toBe('Changed'));
+    });
+
+    it('renaming an unselected preset leaves the selection unchanged', () => {
+      plugin.settings.conversionPresets.push({ ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Mine' });
+      const selected = plugin.settings.selectedConversionPreset;
+      const page = openPresetPage(tab, 'conversion');
+
+      edit(page, 'Mine');
+      rename(page, 'Changed');
+      press(page, 'Save');
+
+      expect(plugin.settings.selectedConversionPreset).toBe(selected);
     });
   });
 

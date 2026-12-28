@@ -49,6 +49,17 @@ export function saveSelectionInGlobalPreset(settings: ImageConverterSettings, pr
     }
 }
 
+/** Keeps the selection and global preset references in sync after a preset rename. */
+export function renamePresetReferences(settings: ImageConverterSettings, activePresetSetting: ActivePresetSetting, oldName: string, newName: string): void {
+    if (getSelectedPresetName(settings, activePresetSetting) === oldName) {
+        setSelectedPresetName(settings, activePresetSetting, newName);
+    }
+    const field = GLOBAL_PRESET_FIELDS[activePresetSetting];
+    for (const globalPreset of settings.globalPresets) {
+        if (globalPreset[field] === oldName) globalPreset[field] = newName;
+    }
+}
+
 /** Category names as a sentence: "folder", "folder and resize", "folder, filename and resize". */
 export function listCategories(categories: readonly PresetCategory[]): string {
     const names = categories.map((category) => category.name.toLowerCase());
