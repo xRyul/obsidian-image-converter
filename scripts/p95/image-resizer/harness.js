@@ -890,7 +890,19 @@
 		{ key: "hash-markdown", what: "Markdown link with #invert, no size", file: "Hash 9.png", link: `![](${IMG}/Hash%209.png#invert)`, sized: (s) => `![|${s}](${IMG}/Hash%209.png#invert)` },
 		{ key: "hash-other", what: "wikilink with another #…, with a size", file: "Hash 10.png", link: `![[${IMG}/Hash 10.png#part|400]]`, sized: (s) => `![[${IMG}/Hash 10.png#part|${s}]]` },
 	];
-	const pathsText = () => ["Top.", "", ...PATH_CASES.flatMap((c) => [`${c.key}: ${c.link}`, ""]), "After.", ""].join("\n");
+	// Names with a "%" (#572). Obsidian decodes a Markdown link's path once and a wikilink's never, so "%2520" is
+	// "%20" in the file's name. The plugin decoded each name twice: it found no link to such a file, so no size was
+	// saved, and "Lit twelve.png" and "Lit%20twelve.png" were one image to it: a resize changed both links
+	const PERCENT_NOTE = `${DIR}/Percent.md`;
+	const PERCENT_CASES = [
+		{ key: "percent", what: "Markdown link to a name with a % and spaces", file: "Sale 50% off.png", link: `![](${IMG}/Sale%2050%25%20off.png)`, sized: (s) => `![|${s}](${IMG}/Sale%2050%25%20off.png)` },
+		{ key: "percent-escape", what: "Markdown link to a name with %25 in it", file: "Cent 100%25.png", link: `![](${IMG}/Cent%20100%2525.png)`, sized: (s) => `![|${s}](${IMG}/Cent%20100%2525.png)` },
+		{ key: "percent-twin-space", what: "wikilink to a name with a space, beside one with %20 there", file: "Lit twelve.png", link: `![[${IMG}/Lit twelve.png|400]]`, sized: (s) => `![[${IMG}/Lit twelve.png|${s}]]` },
+		{ key: "percent-twin-escape", what: "Markdown link to a name with %20 in it, beside one with a space there", file: "Lit%20twelve.png", link: `![|400](${IMG}/Lit%2520twelve.png)`, sized: (s) => `![|${s}](${IMG}/Lit%2520twelve.png)` },
+		{ key: "percent-pair-space", what: "wikilink to a name with a space, beside a wikilink to one with %20 there", file: "Duo one.png", link: `![[${IMG}/Duo one.png|400]]`, sized: (s) => `![[${IMG}/Duo one.png|${s}]]` },
+		{ key: "percent-pair-escape", what: "wikilink to a name with %20 in it, beside a wikilink to one with a space there", file: "Duo%20one.png", link: `![[${IMG}/Duo%20one.png|400]]`, sized: (s) => `![[${IMG}/Duo%20one.png|${s}]]` },
+	];
+	const pathsText = (cases) => ["Top.", "", ...cases.flatMap((c) => [`${c.key}: ${c.link}`, ""]), "After.", ""].join("\n");
 	const pathLabel = (c) => `${c.key}: `;
 	const noteLines = () => testLeaf.view.editor.getValue().split("\n");
 	// The case's link with any size: a match gives the width and height it holds
@@ -921,13 +933,13 @@
 		rec(ctx, `${want.when}: the image is still drawn`, Boolean(img), img ? "drawn" : "not drawn", "drawn");
 	}
 
-	async function pathsSuite() {
+	async function pathsSuite(suite = "paths", cases = PATH_CASES, notePath = PATHS_NOTE) {
 		await useSettings(SETTINGS);
 		await ensureFolder(IMG);
-		for (const c of PATH_CASES) await ensureBinary(`${IMG}/${c.file}`, await drawPng(1200, 900));
-		const ctxOf = (c) => ({ suite: "paths", case: c.key, what: c.what });
+		for (const c of cases) await ensureBinary(`${IMG}/${c.file}`, await drawPng(1200, 900));
+		const ctxOf = (c) => ({ suite, case: c.key, what: c.what });
 		const step = async (c, name, fn) => {
-			setStatus(`paths · ${c.key} · ${name}`);
+			setStatus(`${suite} · ${c.key} · ${name}`);
 			try {
 				await fn(ctxOf(c));
 			} catch (error) {
@@ -944,8 +956,8 @@
 		};
 
 		// Real scroll-wheel steps, which make the image smaller
-		await openTestNote(PATHS_NOTE, pathsText());
-		for (const c of PATH_CASES) {
+		await openTestNote(notePath, pathsText(cases));
+		for (const c of cases) {
 			await step(c, "scroll", async (ctx) => {
 				if (!(await ready(ctx, c, "scrolled smaller"))) return;
 				const before = noteLines();
@@ -955,8 +967,8 @@
 		}
 
 		// A real drag of the bottom-right handle
-		await openTestNote(PATHS_NOTE, pathsText());
-		for (const c of PATH_CASES) {
+		await openTestNote(notePath, pathsText(cases));
+		for (const c of cases) {
 			await step(c, "drag", async (ctx) => {
 				if (!(await ready(ctx, c, "dragged smaller"))) return;
 				const before = noteLines();
@@ -968,8 +980,8 @@
 
 		// The right-click menu's size field
 		await useSettings({ ...SETTINGS, enableContextMenu: true });
-		await openTestNote(PATHS_NOTE, pathsText());
-		for (const c of PATH_CASES) {
+		await openTestNote(notePath, pathsText(cases));
+		for (const c of cases) {
 			await step(c, "menu", async (ctx) => {
 				if (!(await ready(ctx, c, "size field"))) return;
 				const before = noteLines();
@@ -1978,7 +1990,7 @@
 				await wait(500);
 			}
 
-			const suites = { shape: shapeSuite, menu: menuSuite, paths: pathsSuite, highlight: highlightSuite, html: htmlSuite, width: widthSuite, link: linkSuite, wheel: wheelSuite };
+			const suites = { shape: shapeSuite, menu: menuSuite, paths: () => pathsSuite(), percent: () => pathsSuite("percent", PERCENT_CASES, PERCENT_NOTE), highlight: highlightSuite, html: htmlSuite, width: widthSuite, link: linkSuite, wheel: wheelSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (!wanted(suite)) continue;
 				try {

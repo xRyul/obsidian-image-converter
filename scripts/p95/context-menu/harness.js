@@ -1169,6 +1169,30 @@
 		},
 	];
 
+	PERCENT_CASES.push(
+		// Obsidian decodes a Markdown link's path once, so "%2525" is "%25" in the name, and a wikilink's never
+		{
+			key: "percent-delete-escape",
+			item: "Delete image and link",
+			what: "Delete a Markdown link to an image with %25 in its name",
+			name: (mode) => `cm esc ${mode} 100%25.png`,
+			lines: (img) => ["Above", `![|300](${encodeURI(img)})`, "Below", "", `![[${KEEP}|200]]`],
+			want: ["Above", "Below", "", `![[${KEEP}|200]]`],
+			trashed: true,
+		},
+		{
+			key: "percent-delete-space-twin",
+			item: "Delete image and link",
+			what: "Delete an image whose name has a space, in a note that links one with %20 there",
+			name: (mode) => `cm lit ${mode}.png`,
+			others: (mode) => [`cm%20lit%20${mode}.png`],
+			lines: (img) => ["Above", `![[${img}|300]]`, "Below", "", `![[${img.replace(/ /g, "%20")}|200]]`],
+			want: (mode) => ["Above", "Below", "", `![[cm%20lit%20${mode}.png|200]]`],
+			asks: false,
+			trashed: true,
+		}
+	);
+
 	async function percentSuite() {
 		// --cases: only the cases named
 		const cases = PERCENT_CASES.filter((c) => !OPTS.cases || OPTS.cases.includes(c.key));

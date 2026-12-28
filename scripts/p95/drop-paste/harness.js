@@ -35,6 +35,8 @@
 //             stretches the image, or with "Width and height", gives both numbers (#403)
 //   wrap      with a default alignment left and "Wrap text by default" on, a pasted and two dropped images come in
 //             aligned left with the text beside them, and are saved so; with it off, not wrapped (#430)
+//   percent   an image dropped with a "%" in its name gets a link Obsidian draws it from, in Live Preview and Reading
+//             view: a Markdown link writes "%25", a wikilink the name as it is (#572)
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -840,6 +842,41 @@
 		}
 	}
 
+	// ---------- a % in an image's name (#572)
+
+	// Obsidian decodes a Markdown link's path once. The plugin wrote a "%" in it as it is, so Obsidian drew no image:
+	// "50%%20off" cannot be decoded, and "my%20photo" is another name decoded
+	async function percentSuite() {
+		const suite = "percent";
+		const [MD, WIKI] = LINK_PRESETS.map((p) => p.name);
+		const encoded = (name) => name.replace(/%/g, "%25").replace(/ /g, "%20");
+		for (const [noteName, link, name] of [
+			["Percent md", MD, "sale 50% off.png"],
+			["Percent md end", MD, "half-50%.png"],
+			["Percent md space", MD, "my%20photo.png"],
+			["Percent md escape", MD, "cent-100%25.png"],
+			["Percent wiki", WIKI, "sale 50% off.png"],
+		]) {
+			const ctx = { suite, case: `${link === MD ? "a Markdown link" : "a wikilink"} to "${name}"`, what: note(noteName) };
+			await runCase(ctx, async () => {
+				await app.vault.create(ctx.what, `# ${noteName}\n\n`);
+				usePresets("E2E note and image name");
+				useLinkAndSize(link);
+				plugin().settings.enableDropPasteConversion = false;
+				const r = await drop(ctx.what, [OPTS.png], [name]);
+				const file = `${noteName}-${name}`;
+				rec(ctx, "saved to", r.created.length === 1 && r.created[0] === image(file), savedAs(r), image(file));
+				const want = link === MD ? `![|80](../${encoded(image(file))})` : `![[${file}|80]]`;
+				rec(ctx, "the link", lastLink(r.text) === want, lastLink(r.text) || "no image link", want);
+				const drawn = await waitFor(() => [...leaf.view.contentEl.querySelectorAll(".cm-content .image-embed img[src]")].find((i) => i.naturalWidth === 320), 2000);
+				rec(ctx, "Live Preview shows the image", Boolean(drawn), drawn ? "shown" : "not shown", "shown");
+				await leaf.view.save();
+				const read = await inReadingView(ctx.what, file);
+				rec(ctx, "Reading view shows the image", Boolean(read), read ? "shown" : "not shown", "shown");
+			});
+		}
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -878,7 +915,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite, percent: percentSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {

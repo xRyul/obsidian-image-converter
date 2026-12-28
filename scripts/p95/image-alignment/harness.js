@@ -1925,6 +1925,32 @@
 		await savedAlignmentsKept({ title: "Brackets in links", scenario: "brackets in links (#565)", images });
 	}
 
+	// Names with a "%" (#572). Obsidian decodes a Markdown link's path once. The plugin first looked for a file named as
+	// the link is written, so with "ps%201.png" in the vault too, it took a link to "ps 1.png" for one to that file,
+	// and deleting any other file with the note open deleted the saved alignment of the image drawn
+	async function percentNames() {
+		const images = [
+			{ key: "ps 1", twin: "ps%201", label: "Markdown link to a name with a space, one with %20 there in the vault", align: "right", wrap: true },
+			{ key: "ps-50%", twin: "ps-50%25", label: "Markdown link to a name with a %, one with %25 there in the vault", align: "left", wrap: true },
+			{ key: "ps%202", label: "Markdown link to a name with %20 in it", align: "center", wrap: false },
+			{ key: "ps 60% off", label: "Markdown link to a name with a % and spaces", align: "right", wrap: false },
+		];
+		for (const [i, p] of images.entries()) {
+			for (const key of [p.key, p.twin].filter(Boolean)) await writeBinary(`${IMG}/${key}.png`, await drawPng(600, 450, key, 20 + i * 60));
+			// By name alone, as "Shortest path when possible" links it
+			p.link = `![|200](${encodeURI(`${p.key}.png`)})`;
+		}
+		await savedAlignmentsKept({ title: "Percent names", scenario: "a % in names (#572)", images });
+	}
+	async function percentSuite() {
+		await setTheme("");
+		await ensureFolder(DIR);
+		await ensureFolder(IMG);
+		setStatus("percent · a % in names");
+		await percentNames();
+		closeTestLeaf();
+	}
+
 	// Web images whose address Obsidian draws otherwise than the note writes it, as of 1.16. Live Preview draws a
 	// Markdown link's as new URL() gives it: "é" percent-encoded, but "&amp;", a "%" on its own, "[" and "|" as
 	// they are. Reading view decodes "&amp;" and percent-encodes the rest too. An <img> tag's address is as
@@ -4542,7 +4568,7 @@
 			if (plugin().settings.enableImageCaptions) await setCaptions(false);
 			if (readableBefore !== true) app.vault.setConfig("readableLineLength", true);
 			REPORT.env.readableLineLength = true;
-			const suites = OPTS.suites || ["layout", "captions", "mouse", "resize", "persistence", "windows", "wrap", "icons", "perf"];
+			const suites = OPTS.suites || ["layout", "captions", "mouse", "resize", "persistence", "percent", "windows", "wrap", "icons", "perf"];
 			if (suites.some((s) => ["layout", "captions", "mouse"].includes(s))) await writeCaseFixtures();
 			const SUITES = {
 				layout: () => layoutSuite(usable, false),
@@ -4550,6 +4576,7 @@
 				mouse: () => mouseSuite(usable),
 				resize: () => resizeSuite(usable),
 				persistence: () => persistenceSuite(),
+				percent: () => percentSuite(),
 				windows: () => windowsSuite(),
 				wrap: () => wrapSuite(usable),
 				icons: () => iconsSuite(usable),

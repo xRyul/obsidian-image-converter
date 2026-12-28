@@ -25,7 +25,7 @@ const DIR = "_pi/drop-paste";
 // entry matches fails any more, the report says so: remove the entry then.
 const KNOWN = [];
 
-const SUITES = ["convert", "skip", "window", "caption", "off", "table", "size", "wrap"];
+const SUITES = ["convert", "skip", "window", "caption", "off", "table", "size", "wrap", "percent"];
 
 function parseArgs(argv) {
 	return parseCommonArgs(argv, {
