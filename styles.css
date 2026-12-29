@@ -3398,13 +3398,13 @@ button.image-converter-encoder-detected:hover,
 	display: none;
 }
 
-.image-converter-changes {
-	padding: 0 var(--size-4-2);
-	border-radius: var(--radius-l);
-	background-color: hsla(var(--interactive-accent-hsl), 0.25);
-	color: var(--text-normal);
-	font-size: var(--font-ui-smaller);
+.image-converter-changes.flair {
+	--flair-background: var(--tag-background);
+	--flair-color: var(--tag-color);
+	margin-inline-start: 0;
 	font-weight: var(--font-normal);
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 button.image-converter-reset {

@@ -89,7 +89,7 @@ export abstract class ImageWindow extends Modal {
         const labelRow = this.presetEl.createDiv("image-converter-window-preset-label");
         const selectId = `image-converter-preset-list-${++lastSelectId}`;
         labelRow.createEl("label", { text: "Preset", attr: { for: selectId } });
-        this.totalEl = labelRow.createSpan("image-converter-changes");
+        this.totalEl = labelRow.createSpan("image-converter-changes flair");
         this.resetAllButton = new ButtonComponent(labelRow)
             .setButtonText("Reset all")
             .setClass("image-converter-reset")
@@ -132,7 +132,7 @@ export abstract class ImageWindow extends Modal {
         const textEl = headerEl.createDiv("image-converter-module-text");
         const titleEl = textEl.createDiv("image-converter-module-title");
         titleEl.createSpan({ text: module.title });
-        const changesEl = titleEl.createSpan("image-converter-changes");
+        const changesEl = titleEl.createSpan("image-converter-changes flair");
         const summaryEl = textEl.createDiv("image-converter-module-summary");
         setIcon(headerEl.createSpan("image-converter-module-chevron"), "chevron-right");
         const bodyEl = sectionEl.createDiv("image-converter-module-body");
