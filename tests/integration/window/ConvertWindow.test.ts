@@ -45,7 +45,7 @@ async function open(env: ReturnType<typeof setup>, target: ConvertTarget) {
   const text = (selector: string) => contentEl.querySelector(selector)?.textContent ?? '';
   const button = (label: string | RegExp) => Array.from(contentEl.querySelectorAll('button')).find((el) => (typeof label === 'string' ? el.textContent === label : label.test(el.textContent ?? ''))) as HTMLButtonElement;
   const header = (title: string) => Array.from(contentEl.querySelectorAll<HTMLButtonElement>('.image-converter-module-header')).find((el) => el.querySelector('.image-converter-module-title span')?.textContent === title) as HTMLButtonElement;
-  const row = (name: string) => Array.from(contentEl.querySelectorAll('div')).find((el) => el.children.length === 3 && el.children[0].textContent === name) as HTMLElement;
+  const row = (name: string) => Array.from(contentEl.querySelectorAll('div')).find((el) => el.children.length === 3 && el.children[0].textContent?.trim() === name) as HTMLElement;
   const preset = contentEl.querySelector('select') as HTMLSelectElement;
   return {
     modal, contentEl, button, header, row, preset,

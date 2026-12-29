@@ -3,6 +3,8 @@ import { BatchSkipOptions } from "../batch/batchImages";
 import { FolderSuggest } from "../FolderSuggest";
 import { addInfoIcon } from "../utils/settingInfo";
 
+const FORMATS_INFO = "Comma-separated, without dots. Leave empty to include every format.";
+
 const FOLDERS_INFO = [
     "Comma-separated folders, with everything inside them, such as _attachments, archive/2025.",
     "images/* skips only what is directly inside, images/** also its subfolders.",
@@ -36,6 +38,7 @@ export class SkipModule {
         const { skip } = this;
         new Setting(containerEl)
             .setName("File formats")
+            .then((setting) => addInfoIcon(setting, FORMATS_INFO))
             .addText((text) => {
                 text.setPlaceholder("tif, tiff, heic")
                     .setValue(skip.formats)

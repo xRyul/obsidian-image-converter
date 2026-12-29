@@ -63,7 +63,7 @@ function openWindow(env: ReturnType<typeof setup>, { image = pngFile(), conversi
     input.dispatchEvent(new Event('change'));
   };
   const header = (title: string) => Array.from(contentEl.querySelectorAll<HTMLButtonElement>('.image-converter-module-header')).find((el) => el.textContent?.startsWith(title)) as HTMLButtonElement;
-  const row = (name: string) => Array.from(contentEl.querySelectorAll('div')).find((el) => el.children.length === 3 && el.children[0].textContent === name) as HTMLElement;
+  const row = (name: string) => Array.from(contentEl.querySelectorAll('div')).find((el) => el.children.length === 3 && el.children[0].textContent?.trim() === name) as HTMLElement;
   const preset = contentEl.querySelector('select') as HTMLSelectElement;
   const pick = (value: string) => {
     preset.value = value;

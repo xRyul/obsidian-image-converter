@@ -26,8 +26,8 @@ function draw(changes: Partial<ConversionOptions> = {}, renderTools?: (container
   module.render(containerEl);
 
   // The Obsidian mock puts the name, description and controls in each setting row.
-  const row = (name: string) => Array.from(containerEl.querySelectorAll('div')).find((el) => el.children.length === 3 && el.children[0].textContent === name);
-  const rows = () => Array.from(containerEl.querySelectorAll('div')).filter((el) => el.children.length === 3 && el.children[0].textContent).map((el) => el.children[0].textContent);
+  const row = (name: string) => Array.from(containerEl.querySelectorAll('div')).find((el) => el.children.length === 3 && el.children[0].textContent?.trim() === name);
+  const rows = () => Array.from(containerEl.querySelectorAll('div')).filter((el) => el.children.length === 3 && el.children[0].textContent).map((el) => el.children[0].textContent?.trim());
   const change = (name: string, value: string, index = 0) => {
     const control = row(name)?.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')[index];
     if (!control) throw new Error(`No control in "${name}"`);
@@ -165,7 +165,7 @@ describe('ConversionModule with a baseline', () => {
     const onChange = vi.fn();
     new ConversionModule(options, { baseline, onChange, revertDefaults: { revertToOriginalIfLarger: false, minimumCompressionSavingsInKB: 30 } }).render(containerEl);
     const row = (name: string) => {
-      const el = Array.from(containerEl.querySelectorAll('div')).find((candidate) => candidate.children.length === 3 && candidate.children[0].textContent === name);
+      const el = Array.from(containerEl.querySelectorAll('div')).find((candidate) => candidate.children.length === 3 && candidate.children[0].textContent?.trim() === name);
       if (!el) throw new Error(`No row "${name}"`);
       return el;
     };

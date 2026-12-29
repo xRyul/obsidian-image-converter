@@ -1,6 +1,7 @@
 import { Setting } from "obsidian";
 import { ConversionOptions, EnlargeReduce, OutputFormat, ResizeMode } from "../settings/types";
 import { RevertToOriginalValues } from "../utils/keepOriginal";
+import { addInfoIcon } from "../utils/settingInfo";
 import {
     ConversionRow,
     FORMAT_NAMES,
@@ -21,6 +22,34 @@ const SCALES: Record<EnlargeReduce, string> = {
 };
 
 const DEFAULT_SPEEDS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"];
+
+const FORMAT_INFO = [
+    "Same as original: keeps each image's format, but still compresses and resizes it.",
+    "No conversion: keeps the format and does not compress. Resizing still applies.",
+].join("\n");
+
+const QUALITY_INFO = "Lower quality makes smaller files. 75 is a good balance. Below 50, the loss is often easy to see.";
+
+const PNGQUANT_QUALITY_INFO = "pngquant uses as few colors as it can to reach the highest quality. 0 is the worst and 100 is the best.";
+
+const RESIZE_INFO = [
+    "Resizes the image file itself - results are permanent.",
+    "Longest or shortest edge: sets that side.",
+    "Width or height: sets that side.",
+    "Fit: as large as fits inside the width and height.",
+    "Fill: exactly the width and height, cropping what does not fit.",
+    "All except Fill keep the image's proportions.",
+].join("\n");
+
+const SCALE_INFO = [
+    "Reduce and enlarge: every image gets resized.",
+    "Only reduce: smaller images keep their size.",
+    "Only enlarge: larger images keep their size.",
+].join("\n");
+
+const REVERT_INFO = "Converting can make a file larger, for example when the image is already well compressed.";
+
+const SAVINGS_INFO = "Converting can visibly lower an image's quality with minimal savings. The original can be kept when the savings are not worth the degradation. The default is 30 KB.";
 
 function parseInteger(value: string, minimum: number): number | undefined {
     if (value.trim() === "") return undefined;
@@ -67,7 +96,7 @@ export class ConversionModule {
         rootEl.empty();
         this.rows?.clear();
 
-        this.addRow(rootEl, "format", "Output format")
+        this.addRow(rootEl, "format", "Output format", FORMAT_INFO)
             .addDropdown((dropdown) => dropdown
                 .addOptions(FORMAT_NAMES)
                 .setValue(options.outputFormat)
@@ -89,8 +118,10 @@ export class ConversionModule {
         this.rows?.update();
     }
 
-    private addRow(containerEl: HTMLElement, row: ConversionRow, name: string): Setting {
-        return this.rows?.add(containerEl, row, name) ?? new Setting(containerEl).setName(name);
+    private addRow(containerEl: HTMLElement, row: ConversionRow, name: string, info?: string): Setting {
+        const setting = this.rows?.add(containerEl, row, name) ?? new Setting(containerEl).setName(name);
+        if (info) addInfoIcon(setting, info);
+        return setting;
     }
 
     private reset(row: ConversionRow, baseline: ConversionOptions): void {
@@ -118,7 +149,7 @@ export class ConversionModule {
             case "WEBP":
             case "JPEG":
             case "ORIGINAL":
-                this.addRow(formatOptionsEl, "quality", "Quality")
+                this.addRow(formatOptionsEl, "quality", "Quality", QUALITY_INFO)
                     .addSlider((slider) => slider
                         .setLimits(0, 100, 1)
                         .setValue(options.quality)
@@ -138,7 +169,7 @@ export class ConversionModule {
                         }));
                 break;
             case "PNGQUANT":
-                this.addRow(formatOptionsEl, "pngquantQuality", "Quality range")
+                this.addRow(formatOptionsEl, "pngquantQuality", "Quality range", PNGQUANT_QUALITY_INFO)
                     .setDesc("Lowest and highest quality, 0 to 100, such as 65-80")
                     .addText((text) => {
                         text.setValue(options.pngquantQuality ?? "")
@@ -203,7 +234,7 @@ export class ConversionModule {
         const { options, resizeEl } = this;
         resizeEl.empty();
 
-        const resizeSetting = this.addRow(resizeEl, "resize", "Resize")
+        const resizeSetting = this.addRow(resizeEl, "resize", "Resize", RESIZE_INFO)
             .addDropdown((dropdown) => dropdown
                 .addOptions(RESIZE_NAMES)
                 .setValue(options.resizeMode)
@@ -228,7 +259,7 @@ export class ConversionModule {
         }
 
         if (options.resizeMode === "None") return;
-        this.addRow(resizeEl, "scale", "Scale")
+        this.addRow(resizeEl, "scale", "Scale", SCALE_INFO)
             .addDropdown((dropdown) => dropdown
                 .addOptions(SCALES)
                 .setValue(options.enlargeOrReduce)
@@ -249,7 +280,7 @@ export class ConversionModule {
         revertEl.empty();
         const isOn = options.revertToOriginalIfLarger ?? revertDefaults.revertToOriginalIfLarger;
 
-        this.addRow(revertEl, "revert", "Revert to original if larger")
+        this.addRow(revertEl, "revert", "Revert to original if larger", REVERT_INFO)
             .setDesc("Leave an image as it is when the result is larger, or smaller by less than the minimum savings.")
             .addToggle((toggle) => toggle
                 .setValue(isOn)
@@ -262,6 +293,7 @@ export class ConversionModule {
 
         new Setting(revertEl)
             .setName("Minimum compression savings (KB)")
+            .then((setting) => addInfoIcon(setting, SAVINGS_INFO))
             .setDesc("Set to 0 to keep any result that is smaller.")
             .addText((text) => {
                 text.setPlaceholder("30")
