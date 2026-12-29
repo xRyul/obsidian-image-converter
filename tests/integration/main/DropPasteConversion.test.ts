@@ -99,6 +99,15 @@ describe('Saving a dropped or pasted image without conversion', () => {
     expect(saved(app).map(({ path }) => path)).toEqual(['Images/Note-image.webp']);
   });
 
+  it.each([['pasted', paste], ['dropped', drop]] as const)('Given a preset with no conversion but a resize, When an image is %s, Then the quality left from another format is not applied', async (_how, handle) => {
+    const { plugin, imageProcessor } = await makePlugin();
+    Object.assign((plugin as any).settings.conversionPresets[0], { outputFormat: 'NONE', quality: 75, resizeMode: 'Width', desiredWidth: 100 });
+
+    await handle(plugin, [png()]);
+
+    expect((imageProcessor.processImage.mock.calls as unknown[][])[0].slice(1, 5)).toEqual(['NONE', 1, 1, 'Width']);
+  });
+
   it.each([['pasted', paste], ['dropped', drop]] as const)('Given conversion is off, When an image is %s, Then it is saved as it is, in its preset folder, under its preset name, with its link', async (_how, handle) => {
     const { app, plugin, imageProcessor, linkFormatter } = await makePlugin();
     (plugin as any).settings.enableDropPasteConversion = false;

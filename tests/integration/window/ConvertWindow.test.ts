@@ -276,16 +276,26 @@ describe('the image window', () => {
     expect(status()).toBe('Replaces the original.');
   });
 
-  it('opens on the default preset, with "Last used" in the list', async () => {
+  it('opens on the preset it ran with last, and on "Last used" once that was edited', async () => {
     const env = setup();
     const first = await open(env, { type: 'image', file: env.images[0] });
     first.pick('conversion:Small');
     first.action().click();
     await vi.waitFor(() => expect(env.settings.lastUsedConversions.image).toBeTruthy());
 
-    const { preset } = await open(env, { type: 'image', file: env.images[1] });
-    expect(preset.value).toBe('preset:WebP 75');
-    expect(preset.querySelector('option')?.textContent).toBe('Last used (Small)');
+    const second = await open(env, { type: 'image', file: env.images[1] });
+    expect(second.preset.value).toBe('conversion:Small');
+    expect(second.preset.textContent).not.toContain('Last used');
+
+    second.header('Conversion').click();
+    second.set('Quality', '20');
+    second.action().click();
+    await vi.waitFor(() => expect(env.settings.lastUsedConversions.image?.edited).toBe(true));
+
+    const third = await open(env, { type: 'image', file: env.images[2] });
+    expect(third.preset.value).toBe('last');
+    expect(third.preset.querySelector('option')?.textContent).toBe('Last used (Small, edited)');
+    expect(third.summary('Conversion')).toBe('WebP · quality 20 · original size');
   });
 
   it('makes the preview only while it is open', async () => {

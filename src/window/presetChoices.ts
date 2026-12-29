@@ -6,7 +6,7 @@ import { withToolPaths } from "../utils/convertImage";
 export type PresetChoice = "last" | PresetReference;
 
 export interface PresetChoices {
-    /** Available after the window has started a run. */
+    /** Available when the window last ran with options that no preset has. */
     last?: string;
     presets: { value: PresetReference; name: string }[];
     conversions: { value: PresetReference; name: string }[];
@@ -42,7 +42,7 @@ function getLastUsedName(settings: ImageConverterSettings, window: ConversionWin
     const last = settings.lastUsedConversions[window];
     if (!last) return undefined;
     if (!last.preset || !findConversion(settings, last.preset)) return "Last used";
-    return `Last used (${nameOf(last.preset)}${last.edited ? ", edited" : ""})`;
+    return last.edited ? `Last used (${nameOf(last.preset)}, edited)` : undefined;
 }
 
 /** The preset for new images: the selected global preset, or its conversion preset if the selections differ. */
@@ -58,9 +58,10 @@ export function getExistingPreset(settings: ImageConverterSettings, reference: P
     return findConversion(settings, reference) ? reference : `conversion:${settings.conversionPresets[0].name}`;
 }
 
-/** Batch windows open on what they did last. The image window opens on the default preset. */
+/** The preset the window ran with last, or "last" when no preset has those options. The default preset before its first run. */
 export function getStartingChoice(settings: ImageConverterSettings, window: ConversionWindowKey): PresetChoice {
-    return window !== "image" && settings.lastUsedConversions[window] ? "last" : getDefaultPreset(settings);
+    if (getLastUsedName(settings, window)) return "last";
+    return settings.lastUsedConversions[window]?.preset ?? getDefaultPreset(settings);
 }
 
 /** Gives a copy of the options a choice stands for. */

@@ -31,24 +31,22 @@ describe('"Last used"', () => {
     rememberLastUsed(settings, 'vault', 'conversion:Small', resolved, edited);
   }
 
-  it('is listed and picked in a batch window once it has run, and is each window\'s own', () => {
+  it.each(['image', 'noteOrFolder', 'vault'] as const)('is listed and picked in the %s window after an edited run, and is each window\'s own', (window) => {
     const settings = makeSettings();
-    expect(getPresetChoices(settings, 'vault').last).toBeUndefined();
-    expect(getStartingChoice(settings, 'vault')).toBe('preset:WebP 75');
+    rememberLastUsed(settings, window, 'conversion:Small', resolvePreset(settings, window, 'conversion:Small'), true);
 
-    useLast(settings, false);
-
-    expect(getPresetChoices(settings, 'vault').last).toBe('Last used (Small)');
-    expect(getStartingChoice(settings, 'vault')).toBe('last');
-    expect(getStartingChoice(settings, 'noteOrFolder')).toBe('preset:WebP 75');
+    for (const other of ['image', 'noteOrFolder', 'vault'] as const) {
+      expect(getPresetChoices(settings, other).last).toBe(other === window ? 'Last used (Small, edited)' : undefined);
+      expect(getStartingChoice(settings, other)).toBe(other === window ? 'last' : 'preset:WebP 75');
+    }
   });
 
-  it('is listed but not picked in the image window', () => {
+  it.each(['image', 'noteOrFolder', 'vault'] as const)('gives way to the preset itself in the %s window after an unedited run', (window) => {
     const settings = makeSettings();
-    rememberLastUsed(settings, 'image', 'conversion:Small', resolvePreset(settings, 'image', 'conversion:Small'), false);
+    rememberLastUsed(settings, window, 'conversion:Small', resolvePreset(settings, window, 'conversion:Small'), false);
 
-    expect(getPresetChoices(settings, 'image').last).toBe('Last used (Small)');
-    expect(getStartingChoice(settings, 'image')).toBe('preset:WebP 75');
+    expect(getPresetChoices(settings, window).last).toBeUndefined();
+    expect(getStartingChoice(settings, window)).toBe('conversion:Small');
   });
 
   it('follows later changes to a preset that was not edited', () => {
@@ -74,10 +72,11 @@ describe('"Last used"', () => {
 
     settings.conversionPresets[3].name = 'Tiny';
     renamePresetReferences(settings, 'selectedConversionPreset', 'Small', 'Tiny');
-    expect(getPresetChoices(settings, 'vault').last).toBe('Last used (Tiny)');
+    expect(getStartingChoice(settings, 'vault')).toBe('conversion:Tiny');
 
     settings.conversionPresets.pop();
     expect(getPresetChoices(settings, 'vault').last).toBe('Last used');
+    expect(getStartingChoice(settings, 'vault')).toBe('last');
     expect(resolvePreset(settings, 'vault', 'last')).toMatchObject({ options: { quality: 40 }, patterns: '*.gif' });
   });
 
