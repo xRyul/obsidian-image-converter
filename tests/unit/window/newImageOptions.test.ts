@@ -81,4 +81,12 @@ describe('NewImageState', () => {
     second.keepText();
     expect(settings.modalSessionState).toEqual({});
   });
+
+  it('ignores an empty folder override left by an older version', () => {
+    const state = new NewImageState(makeSettings({ modalSessionState: { customFolderOverride: '' } }), 'preset:Blog');
+
+    state.useKeptText();
+
+    expect(state.options.folder).toBe('assets/{YYYY}');
+  });
 });

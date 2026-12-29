@@ -249,6 +249,9 @@ export class AddImageWindow extends ImageWindow {
         const { selectedFilenamePreset, selectedFolderPreset } = this.state.getPresets();
         const [problem] = this.plugin.folderAndFilenameManagement.findTemplateErrors(this.image, this.getActiveFile(), selectedFilenamePreset, selectedFolderPreset);
         if (problem) return { status: problem.errors.join(" "), isWarning: true, action, disabled: true };
+        if (selectedFolderPreset.type === "CUSTOM" && !selectedFolderPreset.customTemplate?.trim()) {
+            return { status: "Enter a folder path under Save to, or pick another folder.", isWarning: true, action, disabled: true };
+        }
         const missingTool = this.getMissingTool();
         if (missingTool) return { status: `Set the path to ${missingTool} under Conversion.`, action, disabled: true };
         return { status: "", action };

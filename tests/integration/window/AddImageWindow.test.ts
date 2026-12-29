@@ -256,6 +256,28 @@ describe('a template saving would refuse', () => {
 
     expect(status()).not.toBe('');
   });
+
+  it('disables Add image when a custom folder path is empty', () => {
+    const { pick, header, row, type, status, button } = openWindow(setup());
+    pick('preset:Blog');
+    header('Save to').click();
+    const folderPath = () => row('Folder path').querySelector('input')!;
+
+    type(folderPath(), '');
+    expect(status()).toBe('Enter a folder path under Save to, or pick another folder.');
+    expect(button('Add image').disabled).toBe(true);
+
+    type(folderPath(), 'zoo');
+    expect(status()).toBe('');
+    expect(button('Add image').disabled).toBe(false);
+
+    type(folderPath(), '');
+    const folder = row('Folder').querySelector('select')!;
+    folder.value = 'Root folder';
+    folder.dispatchEvent(new Event('change'));
+    expect(status()).toBe('');
+    expect(button('Add image').disabled).toBe(false);
+  });
 });
 
 describe('an image that is not converted', () => {

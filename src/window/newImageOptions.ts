@@ -113,7 +113,8 @@ export class NewImageState {
     useKeptText(): void {
         const { customFilenameOverride, customFolderOverride } = this.settings.modalSessionState ?? {};
         if (customFilenameOverride !== undefined) this.options.filename = customFilenameOverride;
-        if (customFolderOverride !== undefined) this.options.folder = customFolderOverride;
+        // Ignore empty folder overrides saved by older versions.
+        if (customFolderOverride) this.options.folder = customFolderOverride;
     }
 
     /** Keeps changed filename and folder text for the next image. */
