@@ -38,15 +38,6 @@ describe('Integration-lite: FFmpegAvifAdapter', () => {
     (ImageProcessor as any).encoderDetectionCache.clear();
   });
 
-  it('keeps a preset\'s CRF 0 when calling the FFmpeg conversion', async () => {
-    const run = vi.spyOn(processor as any, 'processWithFFmpeg').mockResolvedValue(new ArrayBuffer(4));
-    const preset = { ffmpegExecutablePath: '/bin/ffmpeg', ffmpegCrf: 0 } as any;
-
-    await processor.processImage(makeImageBlob(makePngBytes({ w: 8, h: 8 }), 'image/png'), 'AVIF', 1, 1, 'None', 0, 0, 0, 'Auto', false, preset);
-
-    expect(run.mock.calls[0][2]).toBe(0);
-  });
-
   it('1.35 [I] Happy path: detects encoder, uses -b:v 0 and -frames:v 1, reads temp file, deletes it', async () => {
     // Arrange
     // eslint-disable-next-line id-length

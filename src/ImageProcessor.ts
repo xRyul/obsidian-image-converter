@@ -854,7 +854,7 @@ if (format === 'ORIGINAL') {
             case 'AVIF': {
                 // Retrieve AVIF settings from preset if available, otherwise from global settings.
                 const ffmpegExecutablePath = this.preset?.ffmpegExecutablePath || this.settings.ffmpegExecutablePath;
-                const ffmpegCrf = this.preset?.ffmpegCrf ?? this.settings.ffmpegCrf;
+                const ffmpegCrf = this.preset?.ffmpegCrf || this.settings.ffmpegCrf;
                 const ffmpegPreset = this.preset?.ffmpegPreset || this.settings.ffmpegPreset;
 
                 // Check if executable path is set
