@@ -478,8 +478,8 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
 
     await runNote(bip, note1);
 
-    // The first image is renamed back; the second succeeds.
-    expect(app.vault.modifyBinary.mock.calls.length).toBe(2);
+    // The first image gets its content and name back; the second succeeds.
+    expect(app.vault.modifyBinary.mock.calls.length).toBe(3);
     expect(app.vault.getAbstractFileByPath('images/a.png')).toBeTruthy();
     expect(app.vault.getAbstractFileByPath('images/a.webp')).toBeNull();
     expect(app.vault.getAbstractFileByPath('images/b.webp')).toBeTruthy();
