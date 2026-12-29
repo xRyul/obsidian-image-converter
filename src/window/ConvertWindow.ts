@@ -63,7 +63,6 @@ export class ConvertWindow extends ImageWindow {
 
     onOpen(): void {
         super.onOpen();
-        this.showMissingTool();
         void this.findImages();
     }
 
@@ -79,7 +78,6 @@ export class ConvertWindow extends ImageWindow {
     protected pickPreset(choice: PresetChoice): void {
         this.choice = choice;
         this.conversion.usePreset(resolvePreset(this.plugin.settings, this.windowKey, choice));
-        this.showMissingTool();
         this.preview?.refresh();
     }
 
@@ -92,11 +90,6 @@ export class ConvertWindow extends ImageWindow {
         const { settings } = this.plugin;
         if (!this.isChoiceListed()) this.choice = getStartingChoice(settings, this.windowKey);
         this.conversion.updatePreset(resolvePreset(settings, this.windowKey, this.choice));
-        this.showMissingTool();
-    }
-
-    private showMissingTool(): void {
-        if (this.conversion.getMissingTool()) this.openModule(this.conversion);
     }
 
     protected renderSubject(containerEl: HTMLElement): void {
@@ -180,8 +173,8 @@ export class ConvertWindow extends ImageWindow {
             : `Convert ${count.toLocaleString()} ${count === 1 ? "image" : "images"}`;
 
         if (this.isConverting) return { status: "Converting…", action, disabled: true };
-        const missingTool = this.conversion.getMissingTool();
-        if (missingTool) return { status: `Set the path to ${missingTool} under Conversion.`, action, disabled: true };
+        const missingToolFooter = this.getMissingToolFooter(action);
+        if (missingToolFooter) return missingToolFooter;
         if (count > 0) {
             const status = target.type === "image" ? "Replaces the original." : "Replaces the originals. Back up first.";
             return { status, isWarning: true, action };

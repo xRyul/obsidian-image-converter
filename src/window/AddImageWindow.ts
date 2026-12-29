@@ -59,6 +59,7 @@ export class AddImageWindow extends ImageWindow {
                 changes: () => (this.conversionOff ? 0 : this.conversion.changes()),
                 render: this.conversion.render,
                 isLocked: this.conversionOff,
+                getMissingTool: () => (this.conversionOff || this.isSkippedByPreset() ? null : this.conversion.getMissingTool()),
             },
             new NewImageModule("Save to", () => this.path, this.state, [
                 { row: "filenamePreset", name: "Name pattern" },
@@ -92,7 +93,6 @@ export class AddImageWindow extends ImageWindow {
 
     onOpen(): void {
         super.onOpen();
-        this.showMissingTool();
         this.scope.register([], "Enter", (event: KeyboardEvent) => {
             // Don't submit while an IME composition is in progress.
             if (event.isComposing) return;
@@ -121,7 +121,6 @@ export class AddImageWindow extends ImageWindow {
         this.choice = choice;
         if (choice.startsWith("preset:")) this.state.usePreset(choice);
         this.conversion.usePreset(resolvePreset(this.plugin.settings, "image", choice));
-        this.showMissingTool();
     }
 
     protected resetToPreset(): void {
@@ -138,15 +137,6 @@ export class AddImageWindow extends ImageWindow {
             this.state.updatePreset(this.choice);
         }
         this.conversion.updatePreset(resolvePreset(settings, "image", this.choice));
-        this.showMissingTool();
-    }
-
-    private showMissingTool(): void {
-        if (this.getMissingTool()) this.openModule(this.modules[0]);
-    }
-
-    private getMissingTool(): string | null {
-        return this.conversionOff || this.isSkippedByPreset() ? null : this.conversion.getMissingTool();
     }
 
     private isSkippedByPreset(): boolean {
@@ -277,9 +267,7 @@ export class AddImageWindow extends ImageWindow {
         if (selectedFolderPreset.type === "CUSTOM" && !selectedFolderPreset.customTemplate?.trim()) {
             return { status: "Enter a folder path under Save to, or pick another folder.", isWarning: true, action, disabled: true };
         }
-        const missingTool = this.getMissingTool();
-        if (missingTool) return { status: `Set the path to ${missingTool} under Conversion.`, action, disabled: true };
-        return { status: "", action };
+        return this.getMissingToolFooter(action) ?? { status: "", action };
     }
 
     protected submit(): void {

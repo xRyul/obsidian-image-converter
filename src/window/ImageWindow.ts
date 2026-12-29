@@ -12,6 +12,7 @@ export interface WindowModule {
     unload?: () => void;
     /** Disables the section and keeps its body closed. */
     isLocked?: boolean;
+    getMissingTool?: () => string | null;
 }
 
 export interface WindowFooter {
@@ -88,6 +89,7 @@ export abstract class ImageWindow extends Modal {
         this.renderFooter(contentEl.createDiv("image-converter-window-footer"));
         openWindows.add(this);
         this.refresh();
+        this.showMissingTool();
     }
 
     onClose(): void {
@@ -116,6 +118,7 @@ export abstract class ImageWindow extends Modal {
         this.fillPresetList();
         select.addEventListener("change", () => {
             this.pickPreset(select.value as PresetChoice);
+            this.showMissingTool();
             this.redrawModules();
         });
 
@@ -141,6 +144,7 @@ export abstract class ImageWindow extends Modal {
 
     refreshPresets(): void {
         this.updatePreset();
+        this.showMissingTool();
         this.fillPresetList();
         this.redrawModules();
     }
@@ -184,9 +188,20 @@ export abstract class ImageWindow extends Modal {
         if (isOpen) module.render(bodyEl);
     }
 
-    protected openModule(module: WindowModule): void {
-        const drawn = this.drawnModules.find((candidate) => candidate.module === module);
-        if (drawn && !module.isLocked && !this.isModuleOpen(drawn)) this.setModuleOpen(drawn, true);
+    /** Opens the section that needs a tool path, so the path can be set there. */
+    private showMissingTool(): void {
+        for (const drawn of this.drawnModules) {
+            if (drawn.module.getMissingTool?.() && !this.isModuleOpen(drawn)) this.setModuleOpen(drawn, true);
+        }
+    }
+
+    /** The footer while a section needs a tool path, or null when none does. */
+    protected getMissingToolFooter(action: string): WindowFooter | null {
+        for (const module of this.modules) {
+            const tool = module.getMissingTool?.();
+            if (tool) return { status: `Set the path to ${tool} under ${module.title}.`, action, disabled: true };
+        }
+        return null;
     }
 
     /** Draws the open modules again after their options were replaced. */
