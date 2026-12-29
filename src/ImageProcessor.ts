@@ -67,11 +67,7 @@ export const ENCODER_CONFIGS: Record<AvifEncoder, EncoderConfig> = {
 export class ImageProcessor {
 
     supportedImageFormats: SupportedImageFormats
-    private preset: ConversionOptions | undefined;
-    private settings: ImageConverterSettings = DEFAULT_SETTINGS;
-    private detectedEncoder: AvifEncoder | null = null;
     private static encoderDetectionCache: Map<string, AvifEncoder | null> = new Map(); // Static cache shared across instances
-    private encoderFallbackAttempted: boolean = false;
 
     constructor(supportedImageFormats: SupportedImageFormats) {
         this.supportedImageFormats = supportedImageFormats;
@@ -559,11 +555,8 @@ export class ImageProcessor {
         enlargeOrReduce: EnlargeReduce,
         allowLargerFiles: boolean,
         preset?: ConversionOptions,
-        settings?: ImageConverterSettings
+        settings: ImageConverterSettings = DEFAULT_SETTINGS
     ): Promise<ArrayBuffer> {
-        this.preset = preset;
-        this.settings = settings ?? DEFAULT_SETTINGS;
-
         try {
             // --- Handle NONE format ---
 if (format === 'NONE' && resizeMode !== 'None') {
@@ -626,7 +619,9 @@ if (format === 'ORIGINAL') {
                             desiredHeight,
                             desiredLongestEdge,
                             enlargeOrReduce,
-                            allowLargerFiles
+                            allowLargerFiles,
+                            preset,
+                            settings
                         );
                     } catch {
                         // Fallback to original on failure
@@ -651,7 +646,9 @@ if (format === 'ORIGINAL') {
                             desiredHeight,
                             desiredLongestEdge,
                             enlargeOrReduce,
-                            allowLargerFiles
+                            allowLargerFiles,
+                            preset,
+                            settings
                         );
                     } catch {
                         // Fallback to original on failure
@@ -671,7 +668,9 @@ if (format === 'ORIGINAL') {
                             desiredHeight,
                             desiredLongestEdge,
                             enlargeOrReduce,
-                            allowLargerFiles
+                            allowLargerFiles,
+                            preset,
+                            settings
                         );
                     } catch {
                         // Any unexpected error in pipeline -> return original, do not throw (1.31)
@@ -781,6 +780,8 @@ if (format === 'ORIGINAL') {
      * @param desiredLongestEdge - The desired longest edge for resizing.
      * @param enlargeOrReduce - Whether to enlarge or reduce the image during resizing.
      * @param allowLargerFiles - Whether to allow output files larger than the original.
+     * @param preset - The options of this conversion. They come before the settings.
+     * @param settings - Plugin settings, for the options that the preset does not have.
      * @returns A Promise that resolves to the processed image as an ArrayBuffer.
      */
     private async convertAndCompress(
@@ -793,7 +794,9 @@ if (format === 'ORIGINAL') {
         desiredHeight: number,
         desiredLongestEdge: number,
         enlargeOrReduce: EnlargeReduce,
-        allowLargerFiles: boolean
+        allowLargerFiles: boolean,
+        preset: ConversionOptions | undefined,
+        settings: ImageConverterSettings
     ): Promise<ArrayBuffer> {
         switch (format) {
             case 'WEBP':
@@ -831,9 +834,9 @@ if (format === 'ORIGINAL') {
                 );
             case 'PNGQUANT': {// Add case for PNGQUANT
                 // Retrieve PNGQUANT settings from preset if available, otherwise from global settings.
-                const pngquantExecutablePath = this.preset?.pngquantExecutablePath
-                    || this.settings.pngquantExecutablePath;
-                const pngquantQuality = this.preset?.pngquantQuality || this.settings.pngquantQuality;
+                const pngquantExecutablePath = preset?.pngquantExecutablePath
+                    || settings.pngquantExecutablePath;
+                const pngquantQuality = preset?.pngquantQuality || settings.pngquantQuality;
                 // Check if executable path is set
                 if (!pngquantExecutablePath) {
                     new Notice("The pngquant executable path is not set. Please configure it in the plugin settings.");
@@ -853,9 +856,9 @@ if (format === 'ORIGINAL') {
             }
             case 'AVIF': {
                 // Retrieve AVIF settings from preset if available, otherwise from global settings.
-                const ffmpegExecutablePath = this.preset?.ffmpegExecutablePath || this.settings.ffmpegExecutablePath;
-                const ffmpegCrf = this.preset?.ffmpegCrf || this.settings.ffmpegCrf;
-                const ffmpegPreset = this.preset?.ffmpegPreset || this.settings.ffmpegPreset;
+                const ffmpegExecutablePath = preset?.ffmpegExecutablePath || settings.ffmpegExecutablePath;
+                const ffmpegCrf = preset?.ffmpegCrf || settings.ffmpegCrf;
+                const ffmpegPreset = preset?.ffmpegPreset || settings.ffmpegPreset;
 
                 // Check if executable path is set
                 if (!ffmpegExecutablePath) {
@@ -875,7 +878,8 @@ if (format === 'ORIGINAL') {
                     desiredWidth,
                     desiredHeight,
                     desiredLongestEdge,
-                    enlargeOrReduce
+                    enlargeOrReduce,
+                    preset?.detectedEncoder
                 );
             }
             default:
@@ -894,6 +898,7 @@ if (format === 'ORIGINAL') {
      * @param desiredHeight Desired height for resizing.
      * @param desiredLongestEdge Desired longest edge for resizing.
      * @param enlargeOrReduce Whether to enlarge or reduce the image during resizing.
+     * @param cachedEncoder The encoder to use, if one was found before. If not given, it is detected.
      * @returns A Promise that resolves to the processed image as an ArrayBuffer.
      */
     private async processWithFFmpeg(
@@ -905,16 +910,13 @@ if (format === 'ORIGINAL') {
         desiredWidth: number,
         desiredHeight: number,
         desiredLongestEdge: number,
-        enlargeOrReduce: EnlargeReduce
+        enlargeOrReduce: EnlargeReduce,
+        cachedEncoder?: string
     ): Promise<ArrayBuffer> {
         await loadOsAndPath();
         const normalizedExecutablePath = normalizeExecutablePath(executablePath);
 
-        // Reset fallback flag at the start of each conversion
-        this.encoderFallbackAttempted = false;
-        
-        // Detect available encoder with fallback (use cached encoder from preset if available)
-        const cachedEncoder = this.preset?.detectedEncoder;
+        // Detect available encoder (use the cached encoder if available)
         const encoder = await this.detectAvifEncoder(normalizedExecutablePath, cachedEncoder);
         
         if (!encoder) {
@@ -924,9 +926,6 @@ if (format === 'ORIGINAL') {
             throw new Error(errorMsg);
         }
         
-        // Store the initially detected encoder for potential fallback
-        this.detectedEncoder = encoder;
-
         const encoderConfig = ENCODER_CONFIGS[encoder];
         const validatedCrf = this.validateCrf(crf, encoder);
 
@@ -1061,7 +1060,8 @@ if (format === 'ORIGINAL') {
                         // Clean up temp file on error
                         try { await fs.unlink(tempFilePath); } catch { /* ignore errors during cleanup */ }
                         
-                        // Check if this is a hardware encoder failure and we haven't tried fallback yet
+                        // Check if this is a hardware encoder failure. The retry uses a
+                        // software encoder, so there is no second fallback.
                         const isHardwareEncoder = encoderConfig.platformHint !== 'software';
                         const isHardwareError = errorData.includes('Cannot load') || 
                                                errorData.includes('could not open') || 
@@ -1069,9 +1069,8 @@ if (format === 'ORIGINAL') {
                                                errorData.includes('nvcuda.dll') ||
                                                errorData.includes('No NVENC capable devices');
                         
-                        if (isHardwareEncoder && isHardwareError && !this.encoderFallbackAttempted) {
+                        if (isHardwareEncoder && isHardwareError) {
                             console.warn(`Hardware encoder ${encoder} failed. Attempting fallback to software encoder...`);
-                            this.encoderFallbackAttempted = true;
                             
                             // Try to find a software fallback
                             const softwareFallback = await this.detectSoftwareEncoder(normalizedExecutablePath);
@@ -1085,7 +1084,8 @@ if (format === 'ORIGINAL') {
                                 try {
                                     const result = await this.processWithFFmpeg(
                                         file, normalizedExecutablePath, crf, preset, resizeMode,
-                                        desiredWidth, desiredHeight, desiredLongestEdge, enlargeOrReduce
+                                        desiredWidth, desiredHeight, desiredLongestEdge, enlargeOrReduce,
+                                        softwareFallback
                                     );
                                     resolve(result);
                                     return;
