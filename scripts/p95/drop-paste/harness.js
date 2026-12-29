@@ -37,6 +37,10 @@
 //             aligned left with the text beside them, and are saved so; with it off, not wrapped (#430)
 //   percent   an image dropped with a "%" in its name gets a link Obsidian draws it from, in Live Preview and Reading
 //             view: a Markdown link writes "%25", a wikilink the name as it is (#572)
+//   several   four images dropped or pasted together, the first saved last: each is linked once, in the order of
+//             the images, when all have the same name too, and all in an open Live Preview table cell. With
+//             another note shown in another tab, or in the same one, before they are saved, the links go in the
+//             note pasted into, with paths from it (#575)
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -877,6 +881,171 @@
 		}
 	}
 
+	// ---------- several images dropped or pasted together (#575)
+
+	// Told apart by their heights once converted to 100 px wide: 60, 50, 40 and 30. The first is big, so it is
+	// saved last
+	const PICTURES = [[5000, 3000], [320, 160], [320, 128], [320, 96]];
+	const HEIGHTS = PICTURES.map(([width, height]) => Math.round((height * 100) / width));
+	const OTHER = `${NOTES}/Several/Other note.md`;
+	const OTHER_TEXT = "# Another note\n\nNothing goes in here.\n";
+
+	// The editor's paste event with several files, as copying them in the file manager gives. Electron's clipboard
+	// holds one image, and has no way to put files on it on every system
+	function pasteFiles(pngs, names) {
+		const data = new DataTransfer();
+		pngs.forEach((png, i) => data.items.add(new File([png], names[i], { type: "image/png" })));
+		document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+	}
+	// Each image linked in a text, by its height, in the order of the links
+	async function linkedHeights(text, notePath) {
+		const heights = [];
+		for (const [, wiki, md] of text.matchAll(/!\[\[([^\]|\\]*)[^\]]*\]\]|!\[[^\]]*\]\(([^)]*)\)/g)) {
+			const file = app.metadataCache.getFirstLinkpathDest(decodeURIComponent(wiki ?? md), notePath);
+			heights.push(file ? (await imageInfo(file.path)).height : `no file for ${wiki ?? md}`);
+		}
+		return heights;
+	}
+	const readNote = (notePath) => app.vault.adapter.read(notePath);
+
+	// Puts the images in a note with `text`, at `at`, or in Live Preview in the table's last cell when there is no
+	// `at`. meanwhile: what happens before the first image is saved. The heights are read from the files, so a link
+	// in a note that is not shown any more counts, and one only an editor has does not
+	async function severalCase(ctx, { text, at, how = "paste", names, link = LINK_PRESETS[0].name, meanwhile, check }) {
+		await runCase(ctx, async () => {
+			usePresets(names ? "E2E note and image name" : "E2E note name");
+			useLinkAndSize(link, check ? {} : { resizeDimension: "none" });
+			await app.vault.create(ctx.what, text);
+			// A case that fails can leave links in it
+			await app.vault.modify(app.vault.getAbstractFileByPath(OTHER), OTHER_TEXT);
+			// A tab of its own, made before the last case's is closed: with none left Obsidian opens an empty one, late
+			const last = leaf;
+			leaf = app.workspace.getLeaf("tab");
+			last?.detach();
+			await openNote(ctx.what);
+			const { editor } = leaf.view;
+			editor.focus();
+			editor.setCursor(at ?? { line: editor.lastLine(), ch: 0 });
+			await wait(200);
+			if (!at) {
+				const cell = leaf.view.containerEl.querySelectorAll(".cm-table-widget table tr")[2]?.querySelectorAll("td")[1];
+				if (!cell) throw new Error("No table cell to click in Live Preview");
+				await click(...centreOf(cell));
+				await wait(400);
+			}
+			const files = names ?? PICTURES.map(() => "image.png");
+			let created;
+			if (how === "drop") {
+				({ created } = await drop(ctx.what, OPTS.pictures, files));
+			} else {
+				const saves = watchSaves();
+				pasteFiles(OPTS.pictures, files);
+				if (meanwhile) {
+					await meanwhile();
+					rec(ctx, "the images are not all saved yet then", saves.created.length < PICTURES.length, `${saves.created.length} saved`, `fewer than ${PICTURES.length}`);
+				}
+				await waitFor(() => saves.created.length >= PICTURES.length, 20000);
+				// the links go in after the last file is written
+				await wait(1200);
+				saves.stop();
+				({ created } = saves);
+			}
+			rec(ctx, "each image is saved to a file of its own", new Set(created).size === PICTURES.length, created.join(", "), `${PICTURES.length} files`);
+			if (!at) {
+				await clickBelowTable();
+				await wait(500);
+			}
+			for (const { view } of app.workspace.getLeavesOfType("markdown")) await view.save?.();
+			await wait(200);
+			const written = await readNote(ctx.what);
+			const heights = await linkedHeights(written, ctx.what);
+			rec(ctx, "each image is linked once, in the order of the images", JSON.stringify(heights) === JSON.stringify(HEIGHTS), heights.join(", ") || "no links", HEIGHTS.join(", "));
+			await check?.(written);
+			if (at) {
+				const unlinked = written.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+				rec(ctx, "the rest of the note is as it was", unlinked === text, unlinked, text);
+				const line = written.split("\n")[at.line];
+				const before = text.split("\n")[at.line].slice(0, at.ch);
+				rec(ctx, "the links are where the images were pasted", line.startsWith(`${before}![`), line, `${before}![…`);
+			}
+			if (meanwhile) {
+				const other = await readNote(OTHER);
+				rec(ctx, "the other note is as it was", other === OTHER_TEXT, other, OTHER_TEXT);
+				const wrong = [...written.matchAll(/\]\(([^)]*)\)/g)].map(([, path]) => path).filter((path) => !path.startsWith(`../${encodeURI(IMAGES)}/`));
+				rec(ctx, "the relative links are from the note pasted into", heights.length > 0 && !wrong.length, wrong.join(", ") || `${heights.length} links`, `../${encodeURI(IMAGES)}/…`);
+			}
+		});
+	}
+
+	async function severalSuite() {
+		const suite = "several";
+		OPTS.pictures = [];
+		for (const [i, [width, height]] of PICTURES.entries()) OPTS.pictures.push(await drawPng(width, height, i * 80));
+		// A folder deeper than the notes pasted into, so that a relative link from it is another one
+		if (!app.vault.getAbstractFileByPath(OTHER)) {
+			await app.vault.createFolder(`${NOTES}/Several`);
+			await app.vault.create(OTHER, OTHER_TEXT);
+		}
+		const paragraph = { text: "Before the images. After them.\n\nThe end.\n", at: { line: 0, ch: 19 } };
+		const names = ["one.png", "two.png", "three.png", "four.png"];
+		await severalCase({ suite, case: "dropped, the first saved last: in order", what: note("Several drop") }, { text: "The end. ", at: { line: 0, ch: 9 }, how: "drop", names });
+		await severalCase({ suite, case: "pasted, the first saved last: in order", what: note("Several paste") }, { ...paragraph, names });
+		await severalCase({ suite, case: "pasted, all with the same name: in order, a file each", what: note("Several same") }, paragraph);
+
+		for (const [name, link] of [["a wikilink", LINK_PRESETS[1].name], ["a Markdown link", LINK_PRESETS[0].name]]) {
+			const ctx = { suite, case: `pasted into an open Live Preview table cell, ${name} with a size`, what: note(`Several cell ${name}`) };
+			await severalCase(ctx, {
+				text: TABLE,
+				link,
+				check: async (written) => {
+					const lines = written.split("\n");
+					const cells = cellsOf(lines[3]);
+					rec(ctx, "all the links are in the cell, and the row keeps its 2 cells", cells.length === 2 && (await linkedHeights(cells[1], ctx.what)).length === PICTURES.length, JSON.stringify(cells), `2 cells, ${PICTURES.length} links in the second`);
+					rec(ctx, 'each size\'s "|" is escaped, once', (lines[3].match(/[^\\]\\\|80(?=\]\]|\]\()/g) || []).length === PICTURES.length, lines[3], `${PICTURES.length} times "\\|80"`);
+					// Live Preview pads the cells to the width of their column
+					const restOf = (all) => all.filter((_, i) => i !== 3).map((l) => (l.startsWith("|") ? cellsOf(l).map((c) => c.replace(/^-+$/, "---")).join("|") : l)).join("\n");
+					const rest = restOf(lines);
+					const want = restOf(TABLE.split("\n"));
+					rec(ctx, "the rest of the note is as it was", rest === want, rest, want);
+				},
+			});
+		}
+
+		const showOther = async (target) => {
+			await target.setViewState({ type: "markdown", state: { file: OTHER, mode: "source", source: false }, active: true });
+			app.workspace.setActiveLeaf(target, { focus: true });
+			await waitFor(() => app.workspace.getActiveFile()?.path === OTHER, 4000);
+		};
+		let tab = null;
+		await severalCase({ suite, case: "another note shown in another tab meanwhile", what: note("Several other tab") }, {
+			...paragraph,
+			meanwhile: () => showOther((tab = app.workspace.getLeaf("tab"))),
+		});
+		tab?.detach();
+		await severalCase({ suite, case: "another note shown in the same tab meanwhile", what: note("Several same tab") }, { ...paragraph, meanwhile: () => showOther(leaf) });
+		await severalCase({ suite, case: "another note shown in the same tab, the note pasted into in a second one", what: note("Several two tabs") }, {
+			...paragraph,
+			meanwhile: async () => {
+				tab = app.workspace.getLeaf("tab");
+				await tab.setViewState({ type: "markdown", state: { file: note("Several two tabs"), mode: "source", source: false }, active: false });
+				await showOther(leaf);
+			},
+		});
+		tab?.detach();
+		await severalCase({ suite, case: "the note shown in Reading view meanwhile", what: note("Several reading") }, {
+			...paragraph,
+			meanwhile: () => leaf.setViewState({ type: "markdown", state: { file: note("Several reading"), mode: "preview" }, active: true }),
+		});
+		await severalCase({ suite, case: "the tab closed meanwhile", what: note("Several closed") }, {
+			...paragraph,
+			meanwhile: async () => {
+				const closed = leaf;
+				await showOther((leaf = app.workspace.getLeaf("tab")));
+				closed.detach();
+			},
+		});
+	}
+
 	// ---------- run
 
 	async function run(opts) {
@@ -915,7 +1084,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite, percent: percentSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite, percent: percentSuite, several: severalSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {
@@ -962,6 +1131,7 @@
 			REPORT.durationMs = Date.now() - t0;
 			delete REPORT.options.png;
 			delete REPORT.options.bigPng;
+			delete REPORT.options.pictures;
 			await adapter.write(`${DIR}/report.json`, JSON.stringify(REPORT, null, 1));
 			// only now: the runner reads the report as soon as it sees this
 			H.status = REPORT.fatal ? `error ${REPORT.fatal.split("\n")[0]}` : "done";

@@ -68,6 +68,15 @@ interface ImageLink {
     caption?: string;
 }
 
+/** Where the links of dropped or pasted images go. */
+interface LinkTarget {
+    editor: Editor;
+    cursor: EditorPosition;
+    note: TFile;
+    /** Whether the editor is that of the note's tab, and not of a canvas card, say. */
+    inTab: boolean;
+}
+
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
 
@@ -920,6 +929,8 @@ export default class ImageConverterPlugin extends Plugin {
             return;
         }
 
+        // Where the links go, also when another note is shown before all images are saved
+        const target: LinkTarget = { editor, cursor, note: activeFile, inTab: this.editorShowing(activeFile, editor) === editor };
         // The link of each image that got one, at the image's own place, whichever is saved first
         const links: ImageLink[] = [];
         // The paths these images are saved to, so that no two of them take the same one
@@ -1169,7 +1180,7 @@ export default class ImageConverterPlugin extends Plugin {
 
         // Step 5: Insert the Links
         // - Only now, so that they are in the order of the images, however long each one took.
-        await this.insertLinksAtCursorPosition(editor, links.filter(Boolean), cursor);
+        await this.insertLinks(links.filter(Boolean), target);
 
         if (this.settings.enableImageCaptions) {
             this.captionManager?.refresh();
@@ -1197,6 +1208,8 @@ export default class ImageConverterPlugin extends Plugin {
             return;
         }
 
+        // Where the links go, also when another note is shown before all images are saved
+        const target: LinkTarget = { editor, cursor, note: activeFile, inTab: this.editorShowing(activeFile, editor) === editor };
         // The link of each image that got one, at the image's own place, whichever is saved first
         const links: ImageLink[] = [];
         // The paths these images are saved to, so that no two of them take the same one
@@ -1444,42 +1457,70 @@ export default class ImageConverterPlugin extends Plugin {
 
         // Step 5: Insert the Links
         // - Only now, so that they are in the order of the images, however long each one took.
-        await this.insertLinksAtCursorPosition(editor, links.filter(Boolean), cursor);
+        await this.insertLinks(links.filter(Boolean), target);
 
         if (this.settings.enableImageCaptions) {
             this.captionManager?.refresh();
         }
     }
 
-    /** Inserts the links one after the other, in their order, at the specified cursor position. */
-    private async insertLinksAtCursorPosition(editor: Editor, links: ImageLink[], cursor: EditorPosition) {
-        const activeFile = this.app.workspace.getActiveFile();
-        // All links are ready before the first goes in, so that nothing typed meanwhile gets between them
-        const formattedLinks = await Promise.all(links.map((link) => this.formatImageLink(link, editor, cursor, activeFile)));
-        const inserted: string[] = [];
-        let { ch } = cursor;
-        for (const [index, formattedLink] of formattedLinks.entries()) {
-            if (formattedLink === null) continue;
-            try {
-                // ----- FRONT or BACK ---------
-                // Insert the link at the saved cursor position
-                // - FRONT:Keeps the cursor at the front by default (by doing nothing) when cursorLocation is "front"
-                editor.replaceRange(formattedLink, { line: cursor.line, ch });
-                ch += formattedLink.length;
+    /** The editor of a tab that shows the note for editing: `preferred` if it does, or else another's, or null. */
+    private editorShowing(note: TFile, preferred: Editor): Editor | null {
+        const editors = this.app.workspace.getLeavesOfType("markdown")
+            .map(({ view }) => view)
+            .filter((view) => view instanceof MarkdownView && view.file === note && view.getMode() === "source")
+            .map((view) => (view as MarkdownView).editor);
+        return editors.includes(preferred) ? preferred : editors[0] ?? null;
+    }
 
-                // Use positive check for "back"
-                // - We have to be carefull not to place it to the back 2 times.
-                if (this.settings.dropPasteCursorLocation === "back") {
-                    editor.setCursor({ line: cursor.line, ch });
+    /**
+     * Inserts the links one after the other, in their order, where the images were dropped or pasted, in one change:
+     * the cell of an open Live Preview table is drawn anew after each, and takes no other.
+     */
+    private async insertLinks(links: ImageLink[], { editor, cursor, note, inTab }: LinkTarget) {
+        // All links are ready before they go in, so that nothing typed meanwhile gets between them
+        const formattedLinks = await Promise.all(links.map((link) => this.formatImageLink(link, note)));
+        const inserted = links.filter((_, index) => formattedLinks[index] !== null);
+        if (!inserted.length) return;
+
+        // In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads
+        // "\|" there. Live Preview's table editor escapes what goes in while its cell is open, but the links
+        // go in once the images are saved, and the cell may have closed by then.
+        const textFor = (lines: Pick<Editor, "getLine" | "lineCount">) => {
+            const text = formattedLinks.join("");
+            return text.includes("|") && isInMarkdownTable((line) => lines.getLine(line), lines.lineCount(), cursor.line)
+                ? escapeUnescapedPipes(text)
+                : text;
+        };
+
+        try {
+            // The tab may show another note by now, and its editor would put the links in that one
+            const shownIn = inTab ? this.editorShowing(note, editor) : editor;
+            if (shownIn) {
+                const text = textFor(shownIn);
+                // The cursor stays in front of the links, unless it goes to the back
+                shownIn.replaceRange(text, cursor);
+                if (this.settings.dropPasteCursorLocation === "back" && shownIn === editor) {
+                    editor.setCursor({ line: cursor.line, ch: cursor.ch + text.length });
                 }
-                inserted.push(links[index].path);
-            } catch (error) {
-                this.reportLinkFailure(error);
+            } else {
+                await this.app.vault.process(note, (content) => {
+                    const lines = content.split("\n");
+                    const text = textFor({ getLine: (line) => lines[line], lineCount: () => lines.length });
+                    // At the end of a line or a note that got shorter meanwhile, and before a Windows line ending
+                    const line = Math.min(cursor.line, lines.length - 1);
+                    const ch = Math.min(line === cursor.line ? cursor.ch : Infinity, lines[line].replace(/\r$/, "").length);
+                    lines[line] = lines[line].slice(0, ch) + text + lines[line].slice(ch);
+                    return lines.join("\n");
+                });
             }
+        } catch (error) {
+            this.reportLinkFailure(error);
+            return;
         }
 
-        for (const linkPath of inserted) {
-            await this.applyDefaultAlignment(linkPath, activeFile);
+        for (const { path } of inserted) {
+            await this.applyDefaultAlignment(path, note);
         }
     }
 
@@ -1490,7 +1531,7 @@ export default class ImageConverterPlugin extends Plugin {
     }
 
     /** The link as it goes into the note, or null, with a notice, when it can't be made. */
-    private async formatImageLink(link: ImageLink, editor: Editor, cursor: EditorPosition, activeFile: TFile | null): Promise<string | null> {
+    private async formatImageLink(link: ImageLink, note: TFile): Promise<string | null> {
         // Use the passed presets or fall back to the plugin settings
         const linkFormatPresetToUse = link.linkFormatPreset || this.settings.linkFormatSettings.linkFormatPresets.find(
             (preset) => preset.name === this.settings.linkFormatSettings.selectedLinkFormatPreset
@@ -1502,35 +1543,27 @@ export default class ImageConverterPlugin extends Plugin {
 
         try {
             // Await the result of formatLink
-            let formattedLink = await this.linkFormatter.formatLink(
+            return await this.linkFormatter.formatLink(
                 link.path, // Pass the original linkPath
                 linkFormatPresetToUse?.linkFormat || "wikilink",
                 linkFormatPresetToUse?.pathFormat || "shortest",
-                activeFile,
+                note,
                 resizePresetToUse, // Now using the selected resize preset
                 link.caption
             );
-
-            // In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads
-            // "\|" there. Live Preview's table editor escapes what goes in while its cell is open, but the link
-            // goes in once the image is saved, and the cell may have closed by then.
-            if (formattedLink.includes("|") && isInMarkdownTable((line) => editor.getLine(line), editor.lineCount(), cursor.line)) {
-                formattedLink = escapeUnescapedPipes(formattedLink);
-            }
-            return formattedLink;
         } catch (error) {
             this.reportLinkFailure(error);
             return null;
         }
     }
 
-    private async applyDefaultAlignment(linkPath: string, activeFile: TFile | null) {
+    private async applyDefaultAlignment(linkPath: string, note: TFile) {
         // Apply default alignment if enabled
         const defaultAlignment = this.ImageAlignmentManager?.getDefaultAlignment();
-        if (defaultAlignment && activeFile && this.ImageAlignmentManager) {
+        if (defaultAlignment && this.ImageAlignmentManager) {
             try {
                 const alignmentAdded = await this.ImageAlignmentManager.ensureDefaultAlignment(
-                    activeFile.path,
+                    note.path,
                     linkPath,
                     defaultAlignment.position,
                     defaultAlignment.wrap
@@ -1540,8 +1573,8 @@ export default class ImageConverterPlugin extends Plugin {
                 if (alignmentAdded) {
                     window.setTimeout(() => {
                         const currentFile = this.app.workspace.getActiveFile();
-                        if (currentFile?.path === activeFile.path) {
-                            this.ImageAlignmentManager?.applyAlignmentsToNote(activeFile.path)
+                        if (currentFile?.path === note.path) {
+                            this.ImageAlignmentManager?.applyAlignmentsToNote(note.path)
                                 .catch((err) => {
                                     const errorMessage = err instanceof Error ? err.message : String(err);
                                     console.error('Failed to apply alignments:', errorMessage);

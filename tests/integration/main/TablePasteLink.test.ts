@@ -21,7 +21,7 @@ async function insertInto(markdown: string, cursor: { line: number; ch: number }
     replaceRange: vi.fn(),
     setCursor: vi.fn(),
   } as any;
-  await (plugin as any).insertLinksAtCursorPosition(editor, [{ path: 'assets/image.webp' }], cursor);
+  await (plugin as any).insertLinks([{ path: 'assets/image.webp' }], { editor, cursor, note, inTab: false });
   return editor;
 }
 
