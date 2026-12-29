@@ -1,4 +1,4 @@
-import { App, ButtonComponent, setIcon } from "obsidian";
+import { App, ButtonComponent, Platform, setIcon } from "obsidian";
 import type ImageConverterPlugin from "../main";
 import { NewImageModule } from "../modules/NewImageModule";
 import { AvailableVariablesModal } from "../settings/modals/AvailableVariablesModal";
@@ -9,6 +9,7 @@ import { ChosenPresets, NewImageState, getNewImagePreset } from "./newImageOptio
 import { PresetChoice, PresetChoices, getPresetChoices, resolvePreset } from "./presetChoices";
 
 const PATH_DELAY_MS = 150;
+const RESELECT_DELAY_MS = 300;
 
 // Several images can have a window open at once, so field ids must be unique.
 let lastFieldId = 0;
@@ -26,6 +27,7 @@ export class AddImageWindow extends ImageWindow {
 
     private imageUrl: string | null = null;
     private filenameEl!: HTMLInputElement;
+    private openedFilename = "";
     private filenameFieldEl!: HTMLElement;
     private filenameResetEl!: HTMLElement;
 
@@ -73,8 +75,19 @@ export class AddImageWindow extends ImageWindow {
     /** Focus and select the filename after Obsidian opens the window. A timer can let a window behind this one steal the focus. */
     open(): void {
         super.open();
+        this.openedFilename = this.filenameEl.value;
         this.filenameEl.focus();
         this.filenameEl.select();
+        if (Platform.isMobile) window.setTimeout(() => this.reselectFilename(), RESELECT_DELAY_MS);
+    }
+
+    /** Android drops the selection as its keyboard opens. Leaves the field alone once it is used or loses the focus. */
+    private reselectFilename(): void {
+        const { filenameEl } = this;
+        const { value, selectionStart } = filenameEl;
+        if (filenameEl.ownerDocument.activeElement === filenameEl && value === this.openedFilename && selectionStart === value.length) {
+            filenameEl.select();
+        }
     }
 
     onOpen(): void {

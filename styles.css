@@ -3386,6 +3386,14 @@ button.image-converter-encoder-detected:hover,
 
 /* THE SHARED IMAGE WINDOW */
 
+/* Keep the window clear of the phone's keyboard, status bar and navigation bar. */
+.is-phone .image-converter-window-container {
+	--dialog-max-height: 100%;
+	box-sizing: border-box;
+	padding-top: var(--safe-area-inset-top);
+	padding-bottom: max(var(--safe-area-inset-bottom), var(--keyboard-height, 0px));
+}
+
 .image-converter-hidden {
 	display: none;
 }

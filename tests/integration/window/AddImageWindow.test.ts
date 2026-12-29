@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Platform } from 'obsidian';
 import { FolderAndFilenameManagement } from '../../../src/FolderAndFilenameManagement';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
 import type { ImageConverterSettings } from '../../../src/settings/types';
@@ -90,6 +91,7 @@ afterEach(() => {
   });
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  Platform.isMobile = false;
 });
 
 describe('the add image window', () => {
@@ -369,5 +371,35 @@ describe('the caption and the picture (#516)', () => {
     modal.close();
 
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:picture');
+  });
+});
+
+describe('the filename on a phone, whose keyboard drops the selection', () => {
+  function openOnPhone() {
+    vi.useFakeTimers();
+    Platform.isMobile = true;
+    const view = openWindow(setup());
+    view.modal.open();
+    const filename = view.field('Filename')!;
+    filename.setSelectionRange(filename.value.length, filename.value.length);
+    return { ...view, filename };
+  }
+
+  it('is selected again, so typing replaces it', () => {
+    const { filename } = openOnPhone();
+
+    vi.advanceTimersByTime(1000);
+
+    expect([filename.selectionStart, filename.selectionEnd]).toEqual([0, filename.value.length]);
+  });
+
+  it('is left alone once something is typed', () => {
+    const { filename, type } = openOnPhone();
+    type(filename, 'beach');
+    filename.setSelectionRange(5, 5);
+
+    vi.advanceTimersByTime(1000);
+
+    expect(filename.selectionStart).toBe(5);
   });
 });

@@ -68,6 +68,7 @@ export abstract class ImageWindow extends Modal {
         this.titleEl.setText(this.heading);
         contentEl.empty();
         contentEl.addClass("image-converter-window");
+        this.containerEl.addClass("image-converter-window-container");
 
         this.presetEl = contentEl.createDiv("image-converter-window-preset");
         this.renderPreset();
