@@ -88,6 +88,13 @@ export class ConvertWindow extends ImageWindow {
         this.preview?.refresh();
     }
 
+    protected updatePreset(): void {
+        const { settings } = this.plugin;
+        if (!this.isChoiceListed()) this.choice = getStartingChoice(settings, this.windowKey);
+        this.conversion.updatePreset(resolvePreset(settings, this.windowKey, this.choice));
+        this.showMissingTool();
+    }
+
     private showMissingTool(): void {
         if (this.conversion.getMissingTool()) this.openModule(this.conversion);
     }

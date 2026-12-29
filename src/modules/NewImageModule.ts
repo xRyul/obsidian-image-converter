@@ -5,8 +5,6 @@ export interface NewImageField {
     row: NewImageRow;
     name: string;
     desc?: string;
-    /** Preset choices; omit for a text field. */
-    presets?: { name: string }[];
     placeholder?: () => string;
 }
 
@@ -50,9 +48,10 @@ export class NewImageModule {
         containerEl.empty();
         rows.clear();
 
-        for (const { row, name, desc, presets, placeholder } of this.fields) {
+        for (const { row, name, desc, placeholder } of this.fields) {
             const setting = rows.add(containerEl, row, name);
             if (desc) setting.setDesc(desc);
+            const presets = state.getRowPresets(row);
             if (presets) {
                 setting.addDropdown((dropdown) => {
                     for (const preset of presets) dropdown.addOption(preset.name, preset.name);

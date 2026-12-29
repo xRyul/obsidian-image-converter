@@ -61,13 +61,13 @@ export class AddImageWindow extends ImageWindow {
                 isLocked: this.conversionOff,
             },
             new NewImageModule("Save to", () => this.path, this.state, [
-                { row: "filenamePreset", name: "Name pattern", presets: settings.filenamePresets },
-                { row: "folderPreset", name: "Folder", presets: settings.folderPresets },
+                { row: "filenamePreset", name: "Name pattern" },
+                { row: "folderPreset", name: "Folder" },
                 { row: "folder", name: "Folder path", placeholder: () => "e.g. assets/{YYYY}/{MM}" },
             ], refresh),
             new NewImageModule("In the note", () => this.getLinkSummary(), this.state, [
-                { row: "linkPreset", name: "Link format", presets: settings.linkFormatSettings.linkFormatPresets },
-                { row: "sizePreset", name: "Display size", desc: "The file is not changed.", presets: settings.nonDestructiveResizeSettings.resizePresets },
+                { row: "linkPreset", name: "Link format" },
+                { row: "sizePreset", name: "Display size", desc: "The file is not changed." },
             ], refresh),
         ];
     }
@@ -127,6 +127,18 @@ export class AddImageWindow extends ImageWindow {
     protected resetToPreset(): void {
         this.state.resetAll();
         this.conversion.reset();
+    }
+
+    protected updatePreset(): void {
+        const { settings } = this.plugin;
+        if (this.isChoiceListed()) {
+            this.state.updatePreset();
+        } else {
+            this.choice = getNewImagePreset(settings);
+            this.state.updatePreset(this.choice);
+        }
+        this.conversion.updatePreset(resolvePreset(settings, "image", this.choice));
+        this.showMissingTool();
     }
 
     private showMissingTool(): void {

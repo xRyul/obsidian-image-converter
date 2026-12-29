@@ -8,6 +8,8 @@ import { getMissingTool } from "../utils/convertImage";
 import type { WindowModule } from "./ImageWindow";
 import type { ResolvedPreset } from "./presetChoices";
 
+const TOOL_KEYS = ["pngquantExecutablePath", "ffmpegExecutablePath", "detectedEncoder"];
+
 /** Conversion options being edited and the preset they started from. */
 export class ConversionSection implements WindowModule {
     readonly title = "Conversion";
@@ -30,6 +32,16 @@ export class ConversionSection implements WindowModule {
         this.baseline = options;
         this.options = { ...options };
         this.patterns = patterns;
+    }
+
+    /** Uses the preset as it is now, keeping the options changed here. Tool paths always come from the settings. */
+    updatePreset(preset: ResolvedPreset): void {
+        const { baseline } = this;
+        const changed = Object.entries(this.options).filter(([key, value]) =>
+            !TOOL_KEYS.includes(key) && value !== baseline[key as keyof ConversionOptions]);
+        this.usePreset(preset);
+        Object.assign(this.options, Object.fromEntries(changed));
+        useSupportedSpeed(this.options);
     }
 
     reset(): void {

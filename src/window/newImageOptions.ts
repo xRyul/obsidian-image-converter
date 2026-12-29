@@ -46,14 +46,17 @@ export function getNewImagePreset(settings: ImageConverterSettings): PresetRefer
 export class NewImageState {
     options!: NewImageOptions;
     private baseline!: NewImageOptions;
+    /** The templates the picked filename and folder presets had when they were picked. */
+    private templates!: Pick<NewImageOptions, "filename" | "folder">;
 
-    constructor(private readonly settings: ImageConverterSettings, preset: PresetReference) {
+    constructor(private readonly settings: ImageConverterSettings, private preset: PresetReference) {
         this.usePreset(preset);
     }
 
     /** A conversion preset leaves the folder, filename, link and size as selected in the settings. */
     usePreset(preset: PresetReference): void {
         const { settings } = this;
+        this.preset = preset;
         const globalPreset = preset.startsWith("preset:")
             ? settings.globalPresets.find(({ name }) => `preset:${name}` === preset)
             : undefined;
@@ -74,27 +77,47 @@ export class NewImageState {
     }
 
     resetAll(): void {
+        const { filename, folder } = this.baseline;
         this.options = { ...this.baseline };
+        this.templates = { filename, folder };
     }
 
-    private getFilenameTemplate(): string {
-        return byName(this.settings.filenamePresets, this.options.filenamePreset).customTemplate ?? "";
+    /** Uses the presets as they are now, keeping the rows changed for this image. A deleted preset is no longer kept. */
+    updatePreset(preset = this.preset): void {
+        const { options } = this;
+        const changed = this.getChanged();
+        this.usePreset(preset);
+        // Picking a preset brings its template, so the typed text goes last.
+        for (const row of changed) {
+            if (this.getRowPresets(row)?.some(({ name }) => name === options[row])) this.set(row, options[row]);
+        }
+        for (const row of ["filename", "folder"] as const) {
+            if (changed.includes(row)) this.set(row, options[row]);
+        }
     }
 
-    private getFolderTemplate(): string {
-        return byName(this.settings.folderPresets, this.options.folderPreset).customTemplate ?? "";
+    /** The presets a row picks from, or undefined for a row of text. */
+    getRowPresets(row: NewImageRow): { name: string }[] | undefined {
+        const { settings } = this;
+        switch (row) {
+            case "filenamePreset": return settings.filenamePresets;
+            case "folderPreset": return settings.folderPresets;
+            case "linkPreset": return settings.linkFormatSettings.linkFormatPresets;
+            case "sizePreset": return settings.nonDestructiveResizeSettings.resizePresets;
+            default: return undefined;
+        }
     }
 
     /** Sets a row. Picking a filename or folder preset brings its template. */
     set(row: NewImageRow, value: string): void {
         this.options[row] = value;
-        if (row === "filenamePreset") this.options.filename = this.getFilenameTemplate();
-        else if (row === "folderPreset") this.options.folder = this.getFolderTemplate();
+        const { settings, options, templates } = this;
+        if (row === "filenamePreset") options.filename = templates.filename = byName(settings.filenamePresets, value).customTemplate ?? "";
+        else if (row === "folderPreset") options.folder = templates.folder = byName(settings.folderPresets, value).customTemplate ?? "";
     }
 
     reset(row: NewImageRow): void {
-        if (row === "filename") this.options.filename = this.getFilenameTemplate();
-        else if (row === "folder") this.options.folder = this.getFolderTemplate();
+        if (row === "filename" || row === "folder") this.options[row] = this.templates[row];
         else this.set(row, this.baseline[row]);
     }
 
@@ -102,10 +125,9 @@ export class NewImageState {
      * The rows that differ from the preset. Typed text is compared with the template of its own preset.
      */
     readonly getChanged = (): NewImageRow[] => {
-        const { options, baseline } = this;
+        const { options, baseline, templates } = this;
         return (Object.keys(options) as NewImageRow[]).filter((row) => {
-            if (row === "filename") return options.filename !== this.getFilenameTemplate();
-            if (row === "folder") return options.folder !== this.getFolderTemplate();
+            if (row === "filename" || row === "folder") return options[row] !== templates[row];
             return options[row] !== baseline[row];
         });
     };

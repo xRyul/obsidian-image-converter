@@ -32,6 +32,13 @@ interface DrawnModule {
 // Several image windows can be open at once, so preset list ids must be unique.
 let lastSelectId = 0;
 
+const openWindows = new Set<ImageWindow>();
+
+/** Shows the presets as they are now in the image windows left open behind the settings. */
+export function refreshImageWindows(): void {
+    for (const imageWindow of openWindows) imageWindow.refreshPresets();
+}
+
 const countChanges = (count: number) => `${count} ${count === 1 ? "change" : "changes"}`;
 
 /**
@@ -40,6 +47,7 @@ const countChanges = (count: number) => `${count} ${count === 1 ? "change" : "ch
  */
 export abstract class ImageWindow extends Modal {
     private presetEl!: HTMLElement;
+    private presetSelectEl!: HTMLSelectElement;
     private drawnModules: DrawnModule[] = [];
     private statusEl!: HTMLElement;
     private actionButton!: ButtonComponent;
@@ -57,6 +65,8 @@ export abstract class ImageWindow extends Modal {
     protected abstract getChoices(): PresetChoices;
     protected abstract pickPreset(choice: PresetChoice): void;
     protected abstract resetToPreset(): void;
+    /** Reads the picked preset again after the presets were edited, keeping what was changed in this window. */
+    protected abstract updatePreset(): void;
     protected abstract renderSubject(containerEl: HTMLElement): void;
     protected renderFields?(containerEl: HTMLElement): void;
     protected countFieldChanges?(): number;
@@ -76,10 +86,12 @@ export abstract class ImageWindow extends Modal {
         this.renderFields?.(contentEl);
         this.drawnModules = this.modules.map((module) => this.drawModule(contentEl, module));
         this.renderFooter(contentEl.createDiv("image-converter-window-footer"));
+        openWindows.add(this);
         this.refresh();
     }
 
     onClose(): void {
+        openWindows.delete(this);
         for (const { module } of this.drawnModules) module.unload?.();
         this.drawnModules = [];
         this.contentEl.empty();
@@ -100,14 +112,8 @@ export abstract class ImageWindow extends Modal {
 
         const pickerRow = this.presetEl.createDiv("image-converter-window-preset-picker");
         const select = pickerRow.createEl("select", { cls: "dropdown", attr: { id: selectId } });
-        const { last, presets, conversions } = this.getChoices();
-        if (last) select.createEl("option", { value: "last", text: last });
-        for (const [label, choices] of [["Presets", presets], ["Conversion only", conversions]] as const) {
-            if (choices.length === 0) continue;
-            const group = select.createEl("optgroup", { attr: { label } });
-            for (const { value, name } of choices) group.createEl("option", { value, text: name });
-        }
-        select.value = this.choice;
+        this.presetSelectEl = select;
+        this.fillPresetList();
         select.addEventListener("change", () => {
             this.pickPreset(select.value as PresetChoice);
             this.redrawModules();
@@ -116,10 +122,34 @@ export abstract class ImageWindow extends Modal {
         new ExtraButtonComponent(pickerRow)
             .setIcon("sliders-horizontal")
             .setTooltip("Edit presets")
-            .onClick(() => {
-                this.close();
-                void this.plugin.commandOpenSettingsTab();
-            });
+            // The window stays open behind the settings, which refresh it when they close.
+            .onClick(() => void this.plugin.commandOpenSettingsTab());
+    }
+
+    private fillPresetList(): void {
+        const select = this.presetSelectEl;
+        select.empty();
+        const { last, presets, conversions } = this.getChoices();
+        if (last) select.createEl("option", { value: "last", text: last });
+        for (const [label, choices] of [["Presets", presets], ["Conversion only", conversions]] as const) {
+            if (choices.length === 0) continue;
+            const group = select.createEl("optgroup", { attr: { label } });
+            for (const { value, name } of choices) group.createEl("option", { value, text: name });
+        }
+        select.value = this.choice;
+    }
+
+    refreshPresets(): void {
+        this.updatePreset();
+        this.fillPresetList();
+        this.redrawModules();
+    }
+
+    /** Whether the picked preset is still in the list. It can be renamed or deleted in the settings. */
+    protected isChoiceListed(): boolean {
+        const { last, presets, conversions } = this.getChoices();
+        if (this.choice === "last") return last !== undefined;
+        return [...presets, ...conversions].some(({ value }) => value === this.choice);
     }
 
     private drawModule(containerEl: HTMLElement, module: WindowModule): DrawnModule {

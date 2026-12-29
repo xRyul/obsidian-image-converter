@@ -16,6 +16,7 @@ import { ImageAlignmentSection } from "./sections/ImageAlignmentSection";
 import { ImageCaptionSection } from "./sections/ImageCaptionSection";
 import { ImageDragResizeSection } from "./sections/ImageDragResizeSection";
 import { SettingKey, SettingsSection } from "./settingsSection";
+import { refreshImageWindows } from "../window/ImageWindow";
 
 type ChangeHandler = (value: unknown) => void | Promise<void>;
 
@@ -60,6 +61,12 @@ export class ImageConverterSettingTab extends PluginSettingTab {
         this.changeHandlers = new Map(this.sections.flatMap(
             (section) => Object.entries(section.onChange ?? {}) as [string, ChangeHandler][]
         ));
+    }
+
+    /** Obsidian calls this when the settings close or another tab opens. */
+    hide(): void {
+        super.hide();
+        refreshImageWindows();
     }
 
     getSettingDefinitions(): SettingDefinitionItem<SettingKey>[] {
