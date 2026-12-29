@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 import { describe, it, expect, vi } from 'vitest';
-import { replaceRangeWithoutScrolling, setLineWithoutScrolling, transactionWithoutScrolling } from '../../../src/utils/editorWithoutScrolling';
+import { insertBeforeCursor, isInView, replaceRangeWithoutScrolling, setLineWithoutScrolling, transactionWithoutScrolling } from '../../../src/utils/editorWithoutScrolling';
 
 /**
  * A note in an editor with a CodeMirror view. posToOffset works as Obsidian's does: a line past the end
@@ -89,5 +89,37 @@ describe('Changing the note without scrolling it', () => {
     expect(editor.transaction).toHaveBeenCalledWith({ changes });
     expect(editor.setLine).toHaveBeenCalledWith(0, 'new');
     expect(editor.replaceRange).toHaveBeenCalledWith('', { line: 0, ch: 0 }, { line: 0, ch: 2 });
+  });
+
+  it.each([true, false])('insertBeforeCursor puts the cursor after the text in the same change, scrolling to it: %s', (scroll) => {
+    const { editor, dispatch } = makeEditor('one\ntwo');
+    editor.cm.dispatch = vi.fn();
+
+    insertBeforeCursor(editor, 'XY', { line: 1, ch: 1 }, scroll);
+
+    expect(editor.cm.dispatch).toHaveBeenCalledExactlyOnceWith({ changes: { from: 5, insert: 'XY' }, selection: { anchor: 7 }, scrollIntoView: scroll });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('insertBeforeCursor falls back to Obsidian\'s own methods without a CodeMirror view', () => {
+    const { editor } = makeEditor('one', false);
+    editor.setCursor = vi.fn();
+
+    insertBeforeCursor(editor, 'XY', { line: 0, ch: 1 }, true);
+
+    expect(editor.replaceRange).toHaveBeenCalledWith('XY', { line: 0, ch: 1 });
+    expect(editor.setCursor).toHaveBeenCalledWith({ line: 0, ch: 3 });
+  });
+
+  it.each([
+    ['on screen', { top: 50, bottom: 60 }, true],
+    ['above it', { top: -30, bottom: -10 }, false],
+    ['below it', { top: 120, bottom: 140 }, false],
+    ['not drawn', null, false],
+  ])('isInView, given a position %s', (_name, coords, want) => {
+    const { editor } = makeEditor('one');
+    editor.cm.coordsAtPos = () => coords;
+    editor.cm.scrollDOM = { getBoundingClientRect: () => ({ top: 0, bottom: 100 }) };
+    expect(isInView(editor, { line: 0, ch: 0 })).toBe(want);
   });
 });

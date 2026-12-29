@@ -12,7 +12,8 @@ import type { EditorView } from "@codemirror/view";
  * Without a CodeMirror view they fall back to Obsidian's method.
  */
 
-const viewOf = (editor: Editor): EditorView | null => {
+/** The editor's CodeMirror view, which is not in Obsidian's API, or null */
+export const viewOf = (editor: Editor): EditorView | null => {
     const view = (editor as unknown as { cm?: EditorView }).cm;
     return view && typeof view.dispatch === "function" ? view : null;
 };
@@ -63,4 +64,30 @@ export function replaceRangeWithoutScrolling(editor: Editor, text: string, from:
             insert: text,
         },
     });
+}
+
+/**
+ * Like editor.replaceRange(text, at), with the text cursor after the text. In one change, as a second one would
+ * make the note jump when the text goes in above what is on screen.
+ *
+ * @param scroll - Whether to scroll the cursor into view.
+ */
+export function insertBeforeCursor(editor: Editor, text: string, at: EditorPosition, scroll: boolean): void {
+    const view = viewOf(editor);
+    if (!view) {
+        editor.replaceRange(text, at);
+        editor.setCursor({ line: at.line, ch: at.ch + text.length });
+        return;
+    }
+    const from = editor.posToOffset(at);
+    view.dispatch({ changes: { from, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: scroll });
+}
+
+/** Whether a position is in the part of the note on screen. True without a CodeMirror view, which can't tell. */
+export function isInView(editor: Editor, position: EditorPosition): boolean {
+    const view = viewOf(editor);
+    if (!view) return true;
+    const coords = view.coordsAtPos(editor.posToOffset(position));
+    const { top, bottom } = view.scrollDOM.getBoundingClientRect();
+    return coords !== null && coords.bottom > top && coords.top < bottom;
 }

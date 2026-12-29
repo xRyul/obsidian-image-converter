@@ -128,6 +128,12 @@ export class FolderAndFilenameManagement {
      */
     private readonly pendingCounterNames = new Set<string>();
 
+    /**
+     * The paths, in lower case, that dropped and pasted images are being saved to. Images of one paste, or of two
+     * pastes close together, are saved at the same time, and a path is free in the vault until its image is there.
+     */
+    private readonly pendingPaths = new Set<string>();
+
     constructor(
         private app: App,
         private settings: ImageConverterSettings,
@@ -711,11 +717,19 @@ export class FolderAndFilenameManagement {
         return normalizePath(attachmentPath);
     }
 
-    // Handle filename conflicts by adding a number suffix
+    /**
+     * The name a file gets in a folder. With "increment", a name that is taken gets a number: -1, -2 and so on.
+     * With "reuse" it is kept, as the file there is linked instead.
+     *
+     * @param ownPaths - For an image being dropped or pasted: the paths its drop or paste has taken, which the
+     * path of a free name is added to, until {@link releasePaths}. An image being saved at the same time is not
+     * the file "reuse" asks for but another image, so its name gets a number too.
+     */
     async handleNameConflicts(
         destinationDir: string,
         baseFilename: string,
-        conflictMode: "reuse" | "increment" = "reuse"
+        conflictMode: "reuse" | "increment" = "reuse",
+        ownPaths?: Set<string>
     ): Promise<string> {
         const normalizedDestination = normalizePath(destinationDir);
         const lastDotIndex = baseFilename.lastIndexOf('.');
@@ -726,23 +740,31 @@ export class FolderAndFilenameManagement {
             ? baseFilename.substring(lastDotIndex)
             : '';
 
-        let finalFilename = baseFilename;
+        // Without images being saved at the same time, "reuse" keeps the name, taken or not
+        if (conflictMode === "reuse" && !ownPaths) return baseFilename;
 
-        // If reuse mode, just return the original filename
-        if (conflictMode === "reuse") {
-            return finalFilename;
-        }
-
-        // Increment mode logic
-        if (await this.app.vault.adapter.exists(`${normalizedDestination}/${finalFilename}`)) {
-            let conflictCounter = 1;
-            while (await this.app.vault.adapter.exists(`${normalizedDestination}/${nameWithoutExt}-${conflictCounter}${extension}`)) {
-                conflictCounter++;
+        for (let counter = 0; ; counter++) {
+            const filename = counter ? `${nameWithoutExt}-${counter}${extension}` : baseFilename;
+            const path = `${normalizedDestination}/${filename}`;
+            const exists = await this.app.vault.adapter.exists(path);
+            // No await from here on, so that no other image can take the path between the check and the add
+            const key = path.toLowerCase();
+            if (this.pendingPaths.has(key)) continue;
+            if (exists) {
+                if (conflictMode === "reuse" && counter === 0) return filename;
+                continue;
             }
-            finalFilename = `${nameWithoutExt}-${conflictCounter}${extension}`;
+            if (ownPaths) {
+                this.pendingPaths.add(key);
+                ownPaths.add(key);
+            }
+            return filename;
         }
+    }
 
-        return finalFilename;
+    /** Frees the paths a drop or paste took in {@link handleNameConflicts}, once all its images are saved or have failed. */
+    releasePaths(ownPaths: Set<string>): void {
+        for (const path of ownPaths) this.pendingPaths.delete(path);
     }
 
     /**
