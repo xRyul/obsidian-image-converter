@@ -41,6 +41,13 @@
 //             the images, when all have the same name too, and all in an open Live Preview table cell. With
 //             another note shown in another tab, or in the same one, before they are saved, the links go in the
 //             note pasted into, with paths from it (#575)
+//   names     four images with the same name pasted twice, 0 and 15 ms apart, and with a "reuse" preset: each has a
+//             file of its own and is linked once, in order. A file there before is what "reuse" links
+//   waiting   what is done while the images are saved: text added above or beside, a sync, a formatter, the text
+//             cursor put elsewhere, typing on, scrolling. The links go where the images were pasted, and neither
+//             the cursor nor the note moves back to them
+//   places    an open Live Preview table cell at the end of the note, pasted into twice, and typed in after; a table
+//             with Windows line endings; images dropped on a pane that is not active, which then shows another note
 //   general   settings put back, no uncaught errors
 //
 // The test notes are in "IC Drop Paste", and their images go to "IC Drop Paste Images". Each run
@@ -58,7 +65,8 @@
 	const FILENAME_PRESETS = [
 		{ name: "E2E note name", customTemplate: "{notename}" },
 		{ name: "E2E note and image name", customTemplate: "{notename}-{imagename}" },
-	].map((p) => ({ ...p, skipRenamePatterns: "", conflictResolution: "increment" }));
+		{ name: "E2E note name, reuse", customTemplate: "{notename}", conflictResolution: "reuse" },
+	].map((p) => ({ skipRenamePatterns: "", conflictResolution: "increment", ...p }));
 	const CONVERSION_PRESET = {
 		name: "E2E webp 100",
 		outputFormat: "WEBP",
@@ -241,6 +249,11 @@
 	// reads a dropped file only once it saves it.
 	async function drop(notePath, pngs, names) {
 		await openNote(notePath);
+		const { created, notices } = await dropOn(leaf, pngs, names);
+		return { created, notices, text: leaf.view.editor.getValue() };
+	}
+	// Drops them on the end of the note a tab shows, active or not. meanwhile: what happens straight after
+	async function dropOn(target, pngs, names, meanwhile) {
 		const fs = require("fs");
 		const os = require("os");
 		const path = require("path");
@@ -250,7 +263,7 @@
 			fs.writeFileSync(file, Buffer.from(png));
 			return file;
 		});
-		const { cm } = leaf.view.editor;
+		const { cm } = target.view.editor;
 		const coords = cm.coordsAtPos(cm.state.doc.length);
 		const x = Math.round(coords.left + 2);
 		const y = Math.round((coords.top + coords.bottom) / 2);
@@ -258,13 +271,14 @@
 		try {
 			const data = { items: [], files, dragOperationsMask: 1 };
 			for (const type of ["dragEnter", "dragOver", "drop"]) await cdp(mainWc, "Input.dispatchDragEvent", { type, x, y, data });
+			await meanwhile?.(saves);
 			await waitFor(() => saves.created.length >= pngs.length || saves.notices().length, 8000);
 			await wait(900);
 		} finally {
 			saves.stop();
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
-		return { created: saves.created, notices: saves.notices(), text: leaf.view.editor.getValue() };
+		return { created: saves.created, notices: saves.notices() };
 	}
 
 	const linked = (text, savedPath) => {
@@ -888,6 +902,7 @@
 	const PICTURES = [[5000, 3000], [320, 160], [320, 128], [320, 96]];
 	const HEIGHTS = PICTURES.map(([width, height]) => Math.round((height * 100) / width));
 	const OTHER = `${NOTES}/Several/Other note.md`;
+	const THIRD = `${NOTES}/Several/Third note.md`;
 	const OTHER_TEXT = "# Another note\n\nNothing goes in here.\n";
 
 	// The editor's paste event with several files, as copying them in the file manager gives. Electron's clipboard
@@ -907,6 +922,11 @@
 		return heights;
 	}
 	const readNote = (notePath) => app.vault.adapter.read(notePath);
+	// The links can go in and a notice still say they did not
+	function checkNoFailure(ctx, notices) {
+		const failures = notices.filter((text) => /fail|error/i.test(text));
+		rec(ctx, "no notice says that something failed", !failures.length, failures.join(" | ") || "none", "none");
+	}
 
 	// Puts the images in a note with `text`, at `at`, or in Live Preview in the table's last cell when there is no
 	// `at`. meanwhile: what happens before the first image is saved. The heights are read from the files, so a link
@@ -935,8 +955,9 @@
 			}
 			const files = names ?? PICTURES.map(() => "image.png");
 			let created;
+			let notices;
 			if (how === "drop") {
-				({ created } = await drop(ctx.what, OPTS.pictures, files));
+				({ created, notices } = await drop(ctx.what, OPTS.pictures, files));
 			} else {
 				const saves = watchSaves();
 				pasteFiles(OPTS.pictures, files);
@@ -949,7 +970,9 @@
 				await wait(1200);
 				saves.stop();
 				({ created } = saves);
+				notices = saves.notices();
 			}
+			checkNoFailure(ctx, notices);
 			rec(ctx, "each image is saved to a file of its own", new Set(created).size === PICTURES.length, created.join(", "), `${PICTURES.length} files`);
 			if (!at) {
 				await clickBelowTable();
@@ -977,15 +1000,24 @@
 		});
 	}
 
-	async function severalSuite() {
-		const suite = "several";
+	async function makeSeveral() {
+		if (OPTS.pictures) return;
 		OPTS.pictures = [];
 		for (const [i, [width, height]] of PICTURES.entries()) OPTS.pictures.push(await drawPng(width, height, i * 80));
 		// A folder deeper than the notes pasted into, so that a relative link from it is another one
-		if (!app.vault.getAbstractFileByPath(OTHER)) {
-			await app.vault.createFolder(`${NOTES}/Several`);
-			await app.vault.create(OTHER, OTHER_TEXT);
-		}
+		await app.vault.createFolder(`${NOTES}/Several`);
+		await app.vault.create(OTHER, OTHER_TEXT);
+		await app.vault.create(THIRD, OTHER_TEXT);
+	}
+	async function showOther(target) {
+		await target.setViewState({ type: "markdown", state: { file: OTHER, mode: "source", source: false }, active: true });
+		app.workspace.setActiveLeaf(target, { focus: true });
+		await waitFor(() => app.workspace.getActiveFile()?.path === OTHER, 4000);
+	}
+
+	async function severalSuite() {
+		const suite = "several";
+		await makeSeveral();
 		const paragraph = { text: "Before the images. After them.\n\nThe end.\n", at: { line: 0, ch: 19 } };
 		const names = ["one.png", "two.png", "three.png", "four.png"];
 		await severalCase({ suite, case: "dropped, the first saved last: in order", what: note("Several drop") }, { text: "The end. ", at: { line: 0, ch: 9 }, how: "drop", names });
@@ -1011,11 +1043,6 @@
 			});
 		}
 
-		const showOther = async (target) => {
-			await target.setViewState({ type: "markdown", state: { file: OTHER, mode: "source", source: false }, active: true });
-			app.workspace.setActiveLeaf(target, { focus: true });
-			await waitFor(() => app.workspace.getActiveFile()?.path === OTHER, 4000);
-		};
 		let tab = null;
 		await severalCase({ suite, case: "another note shown in another tab meanwhile", what: note("Several other tab") }, {
 			...paragraph,
@@ -1044,6 +1071,315 @@
 				closed.detach();
 			},
 		});
+	}
+
+	// ---------- what is done while the images are saved, and images that get the same name then
+
+	// A note's text with the links one after the other as "▮", and the text cursor as "‸"
+	const short = (text) => text.replace(/(?:!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\))+/g, "▮");
+	function withCursor(editor) {
+		const head = editor.getCursor();
+		const last = editor.lastLine();
+		return `${short(editor.getRange({ line: 0, ch: 0 }, head))}‸${short(editor.getRange(head, { line: last, ch: editor.getLine(last).length }))}`;
+	}
+	async function clickLine(text) {
+		const line = [...leaf.view.containerEl.querySelectorAll(".cm-line")].find((l) => l.textContent.includes(text));
+		if (!line) throw new Error(`No line "${text}" to click`);
+		const r = line.getBoundingClientRect();
+		await click(Math.round(r.left + 40), Math.round(r.top + r.height / 2));
+	}
+	const alignmentOf = (notePath, imagePath) => plugin().ImageAlignmentManager.getImageAlignment(notePath, app.vault.getResourcePath(app.vault.getAbstractFileByPath(imagePath)))?.position ?? "none";
+
+	// Pastes the four images, all named image.png, at `at` in a note with `text`, in a tab of its own.
+	// act: pastes again, or does something else, before the first image is saved
+	// images: the heights of the images linked, in their order. saved: how many files there are for them
+	// want: the note at the end, as short() has it. row: the number of the table's row all the links are in. cursor: the same with the text cursor, as withCursor() has it
+	async function waitingCase(ctx, { text, at, preset = "E2E note name", settings = {}, resize = { resizeDimension: "none" }, source = false, before, act, images = HEIGHTS, saved = images.length, want, row, cursor, check }) {
+		await runCase(ctx, async () => {
+			usePresets(preset);
+			useLinkAndSize(LINK_PRESETS[0].name, resize);
+			const s = plugin().settings;
+			const settingsBefore = Object.fromEntries(Object.keys(settings).map((key) => [key, s[key]]));
+			Object.assign(s, settings);
+			try {
+				await app.vault.create(ctx.what, text);
+				await app.vault.modify(app.vault.getAbstractFileByPath(OTHER), OTHER_TEXT);
+				await before?.();
+				const last = leaf;
+				leaf = app.workspace.getLeaf("tab");
+				last?.detach();
+				await openNote(ctx.what, source);
+				const { editor } = leaf.view;
+				editor.focus();
+				if (at) editor.setCursor(at);
+				else await openLastCell();
+				await wait(200);
+				const saves = watchSaves();
+				pasteFiles(OPTS.pictures, PICTURES.map(() => "image.png"));
+				if (act) {
+					await act(editor);
+					rec(ctx, "the images are not all saved yet then", saves.created.length < images.length, `${saves.created.length} saved`, `fewer than ${images.length}`);
+				}
+				// every image is saved, or a notice says why not
+				await waitFor(() => saves.created.length + saves.notices().length >= saved, 10000);
+				// the links go in after the last file is written
+				await wait(1200);
+				saves.stop();
+				checkNoFailure(ctx, saves.notices());
+				rec(ctx, "each image is saved to a file of its own", new Set(saves.created).size === saved, saves.created.join(", ") || "nothing saved", `${saved} files`);
+				if (cursor !== undefined) rec(ctx, "where the text cursor is", withCursor(editor) === cursor, withCursor(editor), cursor);
+				await check?.({ editor, saves });
+				for (const { view } of app.workspace.getLeavesOfType("markdown")) await view.save?.();
+				await wait(200);
+				const written = await readNote(ctx.what);
+				const heights = await linkedHeights(written, ctx.what);
+				rec(ctx, "each image is linked once, in the order they were pasted", JSON.stringify(heights) === JSON.stringify(images), heights.join(", ") || "no links", images.join(", "));
+				if (row !== undefined) await checkRow(ctx, written, row, images);
+				if (want !== undefined) rec(ctx, "the links are where the images were pasted, and the rest as it was", short(written) === want, short(written), want);
+				const other = await readNote(OTHER);
+				rec(ctx, "the other note is as it was", other === OTHER_TEXT, other, OTHER_TEXT);
+			} finally {
+				Object.assign(s, settingsBefore);
+			}
+		});
+	}
+	async function checkRow(ctx, written, row, images) {
+		const cells = cellsOf(written.split("\n")[row] ?? "");
+		const heights = await linkedHeights(cells[1] ?? "", ctx.what);
+		rec(ctx, "all the links are in the row's second cell, and it keeps its 2 cells", cells.length === 2 && JSON.stringify(heights) === JSON.stringify(images), `${cells.length} cells, ${heights.join(", ") || "no links"} in the second`, `2 cells, ${images.join(", ")}`);
+	}
+	// Live Preview: clicks the last row's second cell of the note's table
+	async function openLastCell() {
+		await wait(200);
+		const cell = leaf.view.containerEl.querySelectorAll(".cm-table-widget table tr")[2]?.querySelectorAll("td")[1];
+		if (!cell) throw new Error("No table cell to click in Live Preview");
+		await click(...centreOf(cell));
+		await wait(400);
+	}
+
+	// Two notes side by side, and the images dropped on the one that is not active. With switches, its pane shows a
+	// third note before they are saved
+	async function inactivePaneCase(ctx, switches) {
+		await runCase(ctx, async () => {
+			const s = plugin().settings;
+			const alignmentBefore = s.imageAlignmentDefaultAlignment;
+			s.imageAlignmentDefaultAlignment = "left";
+			let side = null;
+			try {
+				usePresets("E2E note and image name");
+				useLinkAndSize(LINK_PRESETS[0].name, { resizeDimension: "none" });
+				await app.vault.create(ctx.what, "The end. ");
+				for (const other of [OTHER, THIRD]) await app.vault.modify(app.vault.getAbstractFileByPath(other), OTHER_TEXT);
+				const last = leaf;
+				leaf = app.workspace.getLeaf("tab");
+				last?.detach();
+				await openNote(ctx.what);
+				side = app.workspace.createLeafBySplit(leaf, "vertical");
+				await showOther(side);
+				await wait(400);
+				rec(ctx, "the other note is the active one before the drop", app.workspace.getActiveFile()?.path === OTHER, app.workspace.getActiveFile()?.path, OTHER);
+				const r = await dropOn(leaf, OPTS.pictures, ["one.png", "two.png", "three.png", "four.png"], async (saves) => {
+					if (!switches) return;
+					await leaf.setViewState({ type: "markdown", state: { file: THIRD, mode: "source", source: false }, active: false });
+					rec(ctx, "the images are not all saved yet when the pane shows a third note", saves.created.length < PICTURES.length, `${saves.created.length} saved`, `fewer than ${PICTURES.length}`);
+				});
+				checkNoFailure(ctx, r.notices);
+				const prefix = image(`${ctx.what.split("/").pop().replace(/\.md$/, "")}-`);
+				rec(ctx, "the images are named after the note dropped on", r.created.length === PICTURES.length && r.created.every((p) => p.startsWith(prefix)), r.created.join(", ") || "nothing saved", `${PICTURES.length} times ${prefix}…`);
+				for (const { view } of app.workspace.getLeavesOfType("markdown")) await view.save?.();
+				await wait(200);
+				const written = await readNote(ctx.what);
+				const heights = await linkedHeights(written, ctx.what);
+				rec(ctx, "the links are in the note dropped on, in order", short(written) === "The end. ▮" && JSON.stringify(heights) === JSON.stringify(HEIGHTS), `${short(written)} ${heights.join(", ")}`, `The end. ▮ ${HEIGHTS.join(", ")}`);
+				const paths = [...written.matchAll(/\]\(([^)]*)\)/g)].map(([, path]) => path);
+				rec(ctx, "the relative links are from the note dropped on", paths.length > 0 && paths.every((path) => path.startsWith(`../${encodeURI(IMAGES)}/`)), paths.join(", ") || "no links", `../${encodeURI(IMAGES)}/…`);
+				for (const [name, other] of [["the active note", OTHER], ["the third note", THIRD]]) {
+					const now = await readNote(other);
+					rec(ctx, `${name} is as it was`, now === OTHER_TEXT, short(now), OTHER_TEXT);
+				}
+				const alignments = r.created.map((p) => `${alignmentOf(ctx.what, p)}, ${alignmentOf(OTHER, p)}`);
+				rec(ctx, "the default alignment is saved for the note dropped on, and not for the active one", alignments.length > 0 && alignments.every((a) => a === "left, none"), alignments.join(" | ") || "no images", "left, none");
+			} finally {
+				s.imageAlignmentDefaultAlignment = alignmentBefore;
+				side?.detach();
+			}
+		});
+	}
+
+	// The note most of the cases paste into, where, and what it is with the links
+	const PARAGRAPH = { text: "Before the images. After them.\n\nThe end.\n", at: { line: 0, ch: 19 }, want: "Before the images. ▮After them.\n\nThe end.\n" };
+
+	async function namesSuite() {
+		const suite = "names";
+		await makeSeveral();
+		const { text, at, want } = PARAGRAPH;
+		const pasteAgain = (ms) => async () => {
+			if (ms) await wait(ms);
+			pasteFiles(OPTS.pictures, PICTURES.map(() => "image.png"));
+		};
+		const twice = [...HEIGHTS, ...HEIGHTS];
+
+		for (const ms of [0, 15]) await waitingCase({ suite, case: `pasted twice, ${ms} ms apart, all with the same name`, what: note(`Waiting twice ${ms}`) }, { text, at, act: pasteAgain(ms), images: twice, want });
+		const reuse = "E2E note name, reuse";
+		await waitingCase({ suite, case: 'a "reuse" preset, all with the same name: a file each', what: note("Waiting reuse") }, { text, at, preset: reuse, want });
+		await waitingCase({ suite, case: 'a "reuse" preset, pasted twice', what: note("Waiting reuse twice") }, { text, at, preset: reuse, act: pasteAgain(0), images: twice, want });
+		await waitingCase({ suite, case: 'a "reuse" preset, with a file of that name there before: linked, as the preset says', what: note("Waiting reuse there") }, {
+			text,
+			at,
+			preset: reuse,
+			before: async () => {
+				if (!app.vault.getAbstractFileByPath(IMAGES)) await app.vault.createFolder(IMAGES);
+				await app.vault.createBinary(image("Waiting reuse there.webp"), await drawPng(100, 25));
+			},
+			images: PICTURES.map(() => 25),
+			saved: 0,
+			want,
+		});
+
+	}
+
+	async function waitingSuite() {
+		const suite = "waiting";
+		await makeSeveral();
+		const { text, at, want } = PARAGRAPH;
+
+		// The note changed, by typing or from outside
+		await waitingCase({ suite, case: "a line added above", what: note("Waiting line above") }, { text, at, act: (editor) => editor.replaceRange("A new line.\n", { line: 0, ch: 0 }), want: `A new line.\n${want}` });
+		await waitingCase({ suite, case: "a line added above, then another note shown in the tab", what: note("Waiting line and note") }, {
+			text,
+			at,
+			act: async (editor) => {
+				editor.replaceRange("A new line.\n", { line: 0, ch: 0 });
+				await showOther(leaf);
+			},
+			want: `A new line.\n${want}`,
+		});
+		await waitingCase({ suite, case: "words typed earlier and later in the line", what: note("Waiting same line") }, {
+			text,
+			at,
+			act: (editor) => {
+				editor.replaceRange("Well after them", { line: 0, ch: 19 }, { line: 0, ch: 29 });
+				editor.replaceRange("Long before", { line: 0, ch: 0 }, { line: 0, ch: 6 });
+			},
+			want: "Long before the images. ▮Well after them.\n\nThe end.\n",
+		});
+		await waitingCase({ suite, case: "the file changed from outside, as a sync does", what: note("Waiting sync") }, { text, at, act: () => app.vault.adapter.write(note("Waiting sync"), `A synced line.\n${text}`), want: `A synced line.\n${want}` });
+		await waitingCase({ suite, case: "the whole note written anew, as a formatter does", what: note("Waiting formatter") }, { text, at, act: (editor) => editor.setValue(text), want });
+
+		// The text cursor and the scroll position
+		await waitingCase({ suite, case: "nothing done: the cursor goes after the links", what: note("Waiting cursor back") }, { text, at, want, cursor: "Before the images. ▮‸After them.\n\nThe end.\n" });
+		await waitingCase({ suite, case: "nothing done, with the cursor at the front: it stays there", what: note("Waiting cursor front") }, { text, at, settings: { dropPasteCursorLocation: "front" }, want, cursor: "Before the images. ‸▮After them.\n\nThe end.\n" });
+		await waitingCase({ suite, case: "the cursor put elsewhere: it stays there", what: note("Waiting cursor moved") }, { text, at, act: (editor) => editor.setCursor({ line: 2, ch: 3 }), want, cursor: "Before the images. ▮After them.\n\nThe‸ end.\n" });
+		await waitingCase({ suite, case: "typed on after the paste: the cursor stays after what is typed", what: note("Waiting cursor typed") }, {
+			text,
+			at,
+			act: (editor) => editor.cm.dispatch(editor.cm.state.replaceSelection("And typed. ")),
+			want: "Before the images. ▮And typed. After them.\n\nThe end.\n",
+			cursor: "Before the images. ▮And typed. ‸After them.\n\nThe end.\n",
+		});
+		const long = Array.from({ length: 300 }, (_, i) => `Line ${i + 1}.`).join("\n");
+		const topLine = ({ cm }) => {
+			const { top } = cm.scrollDOM.getBoundingClientRect();
+			return [...cm.contentDOM.querySelectorAll(".cm-line")].find((line) => line.getBoundingClientRect().bottom > top)?.textContent ?? "none";
+		};
+		const drawn = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		for (const place of ["back", "front"]) {
+			let top;
+			await waitingCase({ suite, case: `scrolled down, the cursor at the ${place}: the note stays where it is`, what: note(`Waiting scrolled ${place}`) }, {
+				text: long,
+				at: { line: 1, ch: 7 },
+				source: true,
+				settings: { dropPasteCursorLocation: place },
+				act: async (editor) => {
+					editor.cm.scrollDOM.scrollTop = 4000;
+					await drawn();
+					top = topLine(editor);
+				},
+				want: long.replace("Line 2.", "Line 2.▮"),
+				check: ({ editor }) => {
+					const now = topLine(editor);
+					rec({ suite, case: `scrolled down, the cursor at the ${place}: the note stays where it is`, what: note(`Waiting scrolled ${place}`) }, "the first line in view", now === top && Number(/\d+/.exec(top)?.[0]) > 20, now, top);
+				},
+			});
+		}
+		const endCtx = { suite, case: "pasted at the end of a long note: the cursor stays in view", what: note("Waiting end") };
+		await waitingCase(endCtx, {
+			text: long,
+			at: { line: 299, ch: 9 },
+			source: true,
+			want: `${long}▮`,
+			check: ({ editor }) => {
+				const { cm } = editor;
+				const at = cm.coordsAtPos(cm.state.selection.main.head);
+				const box = cm.scrollDOM.getBoundingClientRect();
+				rec(endCtx, "the cursor is in view", Boolean(at) && at.top >= box.top - 1 && at.bottom <= box.bottom + 1, at ? `${Math.round(at.top)} to ${Math.round(at.bottom)}` : "not drawn", `within ${Math.round(box.top)} to ${Math.round(box.bottom)}`);
+			},
+		});
+
+	}
+
+	async function placesSuite() {
+		const suite = "places";
+		await makeSeveral();
+
+		// Tables
+		const TABLE_LAST = "Above the table.\n\n| 1 | 2 |\n| --- | --- |\n|  |  |\n|  |  |";
+		const leaveCell = async () => {
+			await clickLine("Above the table");
+			await wait(500);
+		};
+		const cellCtx = { suite, case: "an open Live Preview table cell at the end of the note", what: note("Waiting last cell") };
+		await waitingCase(cellCtx, {
+			text: TABLE_LAST,
+			settings: { imageAlignmentDefaultAlignment: "left" },
+			row: 5,
+			check: async ({ editor, saves }) => {
+				// before the cell closes: once the images are drawn they get the default alignment anyway
+				const alignments = saves.created.map((p) => alignmentOf(cellCtx.what, p));
+				rec(cellCtx, "the images have the default alignment", alignments.length > 0 && alignments.every((a) => a === "left"), alignments.join(", ") || "no images", "left");
+				const before = editor.getRange({ line: 0, ch: 0 }, editor.getCursor());
+				rec(cellCtx, "the cursor is after the links, in the cell", /▮$/.test(short(before)), withCursor(editor), "…▮‸…");
+				await leaveCell();
+			},
+		});
+		await waitingCase({ suite, case: "pasted twice into an open Live Preview table cell", what: note("Waiting cell twice") }, {
+			text: TABLE_LAST,
+			act: () => pasteFiles(OPTS.pictures, PICTURES.map(() => "image.png")),
+			images: [...HEIGHTS, ...HEIGHTS],
+			row: 5,
+			check: leaveCell,
+		});
+		await waitingCase({ suite, case: "typed on in the open table cell after the paste", what: note("Waiting cell typed") }, {
+			text: TABLE_LAST,
+			resize: {},
+			act: () => cdp(mainWc, "Input.insertText", { text: "typed" }),
+			row: 5,
+			check: leaveCell,
+		});
+		const crlf = "| 1 | 2 |\r\n| --- | --- |\r\n|  |  |\r\n|  |  |\r\n\r\nBelow the table.\r\n";
+		const crlfCtx = { suite, case: "a table in a note no longer shown, which a sync writes with Windows line endings", what: note("Waiting CRLF") };
+		await waitingCase(crlfCtx, {
+			text: crlf,
+			at: { line: 3, ch: 5 },
+			source: true,
+			resize: {},
+			// Obsidian writes a note it had open with its own line endings, so a sync brings the Windows ones back
+			act: async () => {
+				await showOther(leaf);
+				await app.vault.adapter.write(crlfCtx.what, crlf);
+			},
+		});
+		await runCase({ ...crlfCtx, case: `${crlfCtx.case}: the row` }, async () => {
+			const written = await readNote(crlfCtx.what);
+			const row = written.split("\r\n")[3] ?? "";
+			rec(crlfCtx, "the row keeps its 2 cells", cellsOf(row).length === 2, JSON.stringify(cellsOf(row)), "2 cells");
+			rec(crlfCtx, 'each size\'s "|" is escaped, once', (row.match(/[^\\]\\\|80(?=\]\()/g) || []).length === PICTURES.length, row || "no row", `${PICTURES.length} times "\\|80"`);
+			rec(crlfCtx, "the line endings are as they were", !/[^\r]\n/.test(written), JSON.stringify(short(written)), "\\r\\n");
+		});
+
+		// A pane that is not the active one
+		await inactivePaneCase({ suite, case: "dropped on a pane that is not active", what: note("Waiting pane") }, false);
+		await inactivePaneCase({ suite, case: "dropped on a pane that is not active, which shows a third note meanwhile", what: note("Waiting pane switched") }, true);
 	}
 
 	// ---------- run
@@ -1084,7 +1420,7 @@
 			// Drop and paste on, no dialog, no size notice
 			await useSettings({ enableDropPaste: true, enableDropPasteConversion: true, modalBehavior: "never", selectedGlobalPreset: "", showSpaceSavedNotification: false });
 
-			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite, percent: percentSuite, several: severalSuite };
+			const suites = { convert: convertSuite, skip: skipSuite, window: windowSuite, caption: captionSuite, off: offSuite, table: tableSuite, size: sizeSuite, wrap: wrapSuite, percent: percentSuite, several: severalSuite, names: namesSuite, waiting: waitingSuite, places: placesSuite };
 			for (const [suite, runSuite] of Object.entries(suites)) {
 				if (OPTS.suites && !OPTS.suites.includes(suite)) continue;
 				try {

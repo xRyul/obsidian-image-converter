@@ -47,6 +47,7 @@ describe('Concurrent drop/paste handling (Phase 9: 26.9, 26.10 subset)', () => {
 
     const editor = {
       posAtMouse: () => ({ line: 0, ch: 0 }),
+      getCursor: () => ({ line: 0, ch: 0 }),
       replaceRange: vi.fn(),
       setCursor: vi.fn()
     } as any;
@@ -143,6 +144,7 @@ describe('The links of several images dropped or pasted together (#575)', () => 
 
     let text = '[]';
     const editor = {
+      getCursor: () => cursor,
       replaceRange: (inserted: string, { ch }: { ch: number }) => { text = text.slice(0, ch) + inserted + text.slice(ch); },
       setCursor: vi.fn(),
     } as any;
@@ -261,6 +263,38 @@ describe('The links of images pasted into a note that is not shown any more', ()
   it('Given the note is in a table, When the links go in its file, Then each "|" is escaped', async () => {
     const { saved } = await pasteAnd((tabs) => { tabs.length = 0; }, { content: '\n| a | b |\n| --- | --- |', link: '![[i.webp|80]]' });
     expect(saved).toContain('![[i.webp\\|80]]![[i.webp\\|80]]');
+  });
+
+  it('Given a table in a note with Windows line endings, When the links go in its file, Then each "|" is escaped and the line endings stay', async () => {
+    const { saved } = await pasteAnd((tabs) => { tabs.length = 0; }, { content: '\r\n| a | b |\r\n| --- | --- |\r\n', link: '![[i.webp|80]]' });
+    expect(saved).toBe('\r\n| a ![[i.webp\\|80]]![[i.webp\\|80]]| b |\r\n| --- | --- |\r\n');
+  });
+
+  it('Given the cursor was put elsewhere meanwhile, When the links go in, Then it stays there', async () => {
+    const { tab } = await pasteAnd(([view]) => { view.editor.getCursor = () => ({ line: 0, ch: 0 }); });
+    expect(tab.editor.replaceRange).toHaveBeenCalledOnce();
+    expect(tab.editor.setCursor).not.toHaveBeenCalled();
+  });
+
+  it('Given a drop on a pane that is not active, When Obsidian gives its note, Then the image is named, linked and aligned for that note', async () => {
+    const { app, plugin } = makePluginWithNote();
+    await plugin.loadSettings();
+    await plugin.onload();
+    (plugin as any).settings.modalBehavior = 'never';
+    const pane = makeTab(OTHER);
+    app.workspace.getLeavesOfType = vi.fn(() => [{ view: pane }]);
+    const formatLink = vi.fn(async (..._args: any[]) => '![[i.webp]]');
+    (plugin as any).linkFormatter = { formatLink };
+    (plugin as any).showSizeComparisonNotification = vi.fn();
+    (plugin as any).imageProcessor = { processImage: vi.fn(async () => makeImageBytesOfSize('WEBP', 16)) };
+    const align = vi.spyOn(plugin as any, 'applyDefaultAlignment');
+    const destination = vi.spyOn((plugin as any).folderAndFilenameManagement, 'determineDestination');
+    const files = [{ name: 'a.png', type: 'image/png', file: makeFile('a.png', 'image/png') }];
+    await (plugin as any).handleDrop(files, pane.editor, new Event('drop'), { line: 0, ch: 0 }, false, OTHER);
+    expect(destination.mock.calls[0][1]).toBe(OTHER);
+    expect(formatLink.mock.calls[0][3]).toBe(OTHER);
+    expect(align.mock.calls[0][1]).toBe(OTHER);
+    expect(pane.editor.replaceRange).toHaveBeenCalledOnce();
   });
 
   it('Given an editor that is not a tab\'s, such as a canvas card\'s, When the images are saved, Then the links go in that editor', async () => {

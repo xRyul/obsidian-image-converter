@@ -18,10 +18,11 @@ async function insertInto(markdown: string, cursor: { line: number; ch: number }
   const editor = {
     getLine: vi.fn((index: number) => lines[index] ?? ''),
     lineCount: () => lines.length,
+    getCursor: () => cursor,
     replaceRange: vi.fn(),
     setCursor: vi.fn(),
   } as any;
-  await (plugin as any).insertLinks([{ path: 'assets/image.webp' }], { editor, cursor, note, inTab: false });
+  await (plugin as any).insertLinks([{ path: 'assets/image.webp' }], (plugin as any).linkTarget(editor, cursor, note));
   return editor;
 }
 

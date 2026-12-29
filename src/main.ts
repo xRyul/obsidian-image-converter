@@ -6,6 +6,7 @@ import {
     TFile,
     TFolder,
     EditorPosition,
+    MarkdownFileInfo,
     MarkdownView
 } from "obsidian";
 import { SupportedImageFormats } from "./SupportedImageFormats";
@@ -33,6 +34,7 @@ import { loadOsAndPath } from "./utils/nodeModules";
 import { isInMarkdownTable } from "./utils/markdownTables";
 import { escapeUnescapedPipes } from "./utils/markdownPipes";
 import { forgetSavedImageAddresses } from "./utils/refreshImageInView";
+import { insertBeforeCursor, isInView, replaceRangeWithoutScrolling, viewOf } from "./utils/editorWithoutScrolling";
 
 // Settings tab and all DEFAULTS
 import {
@@ -47,6 +49,7 @@ import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
 import { PresetSelectionModal } from "./PresetSelectionModal";
 import { ConversionSkip } from "./ConversionSkip";
+import { PastePlace, PastePlaces } from "./PastePlaces";
 import { toggleBodyClass } from './utils/windowBodies';
 
 /** The presets a dropped or pasted image is saved with, and its caption. */
@@ -70,15 +73,16 @@ interface ImageLink {
 
 /** Where the links of dropped or pasted images go. */
 interface LinkTarget {
-    editor: Editor;
-    cursor: EditorPosition;
-    note: TFile;
+    place: PastePlace;
     /** Whether the editor is that of the note's tab, and not of a canvas card, say. */
     inTab: boolean;
 }
 
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
+    private readonly pastePlaces = new PastePlaces();
+    /** The last links being put in a note. The next ones wait for them. */
+    private linksInserted: Promise<void> = Promise.resolve();
 
     // Check supported image formats
     supportedImageFormats!: SupportedImageFormats;
@@ -588,14 +592,14 @@ export default class ImageConverterPlugin extends Plugin {
      * the extension of the original, so that its name matches its content.
      *
      * @param convertedFilename - The name that the converted image would get.
-     * @param takenPaths - The paths the images of the same drop or paste are saved to.
+     * @param ownPaths - The paths the images of the same drop or paste are saved to.
      * @returns The vault path to link to, or null when the path is not safe to write.
      */
     private async saveOriginalImage(
         file: File,
         destinationPath: string,
         convertedFilename: string,
-        takenPaths: Set<string>,
+        ownPaths: Set<string>,
         selectedFilenamePreset?: FilenamePreset
     ): Promise<string | null> {
         let filename = this.folderAndFilenameManagement.getFilenameForOriginal(convertedFilename, file);
@@ -603,8 +607,8 @@ export default class ImageConverterPlugin extends Plugin {
         // The conflict rule was applied to the converted name. A name with
         // another extension is a new name, so apply the rule to it too.
         const isNewName = filename !== convertedFilename;
-        if (isNewName && selectedFilenamePreset?.conflictResolution === "increment") {
-            filename = await this.folderAndFilenameManagement.handleNameConflicts(destinationPath, filename, "increment", takenPaths);
+        if (isNewName && selectedFilenamePreset) {
+            filename = await this.folderAndFilenameManagement.handleNameConflicts(destinationPath, filename, selectedFilenamePreset.conflictResolution, ownPaths);
         }
 
         const fullPath = this.folderAndFilenameManagement.combinePath(destinationPath, filename);
@@ -720,9 +724,11 @@ export default class ImageConverterPlugin extends Plugin {
         // On mobile DROP events are not supported, but lets still check as a precaution
         if (Platform.isMobile) return;
 
+        this.registerEditorExtension(this.pastePlaces.extension);
+
         // Drop event (Obsidian editor - primary handlers)
         this.registerEvent(
-            this.app.workspace.on("editor-drop", async (evt: DragEvent, editor: Editor) => {
+            this.app.workspace.on("editor-drop", async (evt: DragEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
                 // Read on each drop, so turning drop/paste off or on needs no reload
                 if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
@@ -753,14 +759,14 @@ export default class ImageConverterPlugin extends Plugin {
 
                     // We don't need setTimeout anymore since we're using the drop position
                     const skipConversion = this.takeConversionSkip(fileData);
-                    await this.handleDrop(fileData, editor, evt, pos, skipConversion);
+                    await this.handleDrop(fileData, editor, evt, pos, skipConversion, info?.file);
                 }
             })
         );
 
         // --- Paste event handler ---
         this.registerEvent(
-            this.app.workspace.on("editor-paste", async (evt: ClipboardEvent, editor: Editor) => {
+            this.app.workspace.on("editor-paste", async (evt: ClipboardEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
                 if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
                 if (!evt.clipboardData) {
@@ -798,7 +804,7 @@ export default class ImageConverterPlugin extends Plugin {
                         const skipConversion = this.takeConversionSkip(
                             itemData.flatMap(({ kind, type, file }) => (kind === "file" && file ? [{ type, file }] : []))
                         );
-                        await this.handlePaste(itemData, editor, cursor, skipConversion);
+                        await this.handlePaste(itemData, editor, cursor, skipConversion, info?.file);
                     }
                 }
             })
@@ -906,8 +912,11 @@ export default class ImageConverterPlugin extends Plugin {
         };
     }
 
-    /** @param skipConversion - Whether "Skip conversion for next drop/paste" skips this drop. */
-    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition, skipConversion = false) {
+    /**
+     * @param skipConversion - Whether "Skip conversion for next drop/paste" skips this drop.
+     * @param note - The note the editor shows. A drop can be on a pane that is not the active one.
+     */
+    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition, skipConversion = false, note?: TFile | null) {
 
         // Step 1: Filter Supported Files
         // - Filter the incoming `fileData` to keep only the files that are supported by the plugin (using `isSupported`).
@@ -923,18 +932,18 @@ export default class ImageConverterPlugin extends Plugin {
         // - Return early if no supported files are found or if there's no active file in the Obsidian workspace.
         if (supportedFiles.length === 0) return;
 
-        const activeFile = this.app.workspace.getActiveFile();
+        const activeFile = note ?? this.app.workspace.getActiveFile();
         if (!activeFile) {
             new Notice('No active file detected');
             return;
         }
 
         // Where the links go, also when another note is shown before all images are saved
-        const target: LinkTarget = { editor, cursor, note: activeFile, inTab: this.editorShowing(activeFile, editor) === editor };
+        const target = this.linkTarget(editor, cursor, activeFile);
         // The link of each image that got one, at the image's own place, whichever is saved first
         const links: ImageLink[] = [];
-        // The paths these images are saved to, so that no two of them take the same one
-        const takenPaths = new Set<string>();
+        // The paths these images are saved to, so that no two images take the same one
+        const ownPaths = new Set<string>();
 
         // Step 3: Map Files to Processing Promises
         // - Create an array of promises, each responsible for processing one file.
@@ -991,13 +1000,13 @@ export default class ImageConverterPlugin extends Plugin {
                         `Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`
                     );
                     skipFurtherProcessing = true;
-                } else if (selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "increment") {
+                } else if (selectedFilenamePreset) {
                     try {
                         newFilename = await this.folderAndFilenameManagement.handleNameConflicts(
                             destinationPath,
                             newFilename,
-                            "increment",
-                            takenPaths
+                            selectedFilenamePreset.conflictResolution,
+                            ownPaths
                         );
                         existingFile = this.app.vault.getAbstractFileByPath(
                             `${destinationPath}/${newFilename}`
@@ -1120,7 +1129,7 @@ export default class ImageConverterPlugin extends Plugin {
                                 }
 
                                 // The original is saved with its own extension, not that of the converted image.
-                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, takenPaths, selectedFilenamePreset);
+                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, ownPaths, selectedFilenamePreset);
                                 if (originalPath === null) {
                                     return; // Resolve this promise
                                 }
@@ -1176,7 +1185,11 @@ export default class ImageConverterPlugin extends Plugin {
 
         // Step 4: Wait for All Promises to Complete
         // - Use `Promise.all` to wait for all the file processing promises to settle (either fulfilled or rejected).
-        await Promise.all(filePromises);
+        try {
+            await Promise.all(filePromises);
+        } finally {
+            this.folderAndFilenameManagement.releasePaths(ownPaths);
+        }
 
         // Step 5: Insert the Links
         // - Only now, so that they are in the order of the images, however long each one took.
@@ -1188,7 +1201,7 @@ export default class ImageConverterPlugin extends Plugin {
     }
 
     /** @param skipConversion - Whether "Skip conversion for next drop/paste" skips this paste. */
-    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false) {
+    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false, note?: TFile | null) {
         // Step 1: Filter Supported Image Files
         // - Filter the pasted `itemData` to keep only supported image files.
         const supportedFiles = itemData
@@ -1202,18 +1215,18 @@ export default class ImageConverterPlugin extends Plugin {
         // - Return early if no supported files are found or if there's no active file.
         if (supportedFiles.length === 0) return;
 
-        const activeFile = this.app.workspace.getActiveFile();
+        const activeFile = note ?? this.app.workspace.getActiveFile();
         if (!activeFile) {
             new Notice('No active file detected');
             return;
         }
 
         // Where the links go, also when another note is shown before all images are saved
-        const target: LinkTarget = { editor, cursor, note: activeFile, inTab: this.editorShowing(activeFile, editor) === editor };
+        const target = this.linkTarget(editor, cursor, activeFile);
         // The link of each image that got one, at the image's own place, whichever is saved first
         const links: ImageLink[] = [];
-        // The paths these images are saved to, so that no two of them take the same one
-        const takenPaths = new Set<string>();
+        // The paths these images are saved to, so that no two images take the same one
+        const ownPaths = new Set<string>();
 
         // Step 3: Map Files to Processing Promises
         // - Create an array of promises, each responsible for processing one pasted file.
@@ -1273,16 +1286,13 @@ export default class ImageConverterPlugin extends Plugin {
                         `Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`
                     );
                     skipFurtherProcessing = true;
-                } else if (
-                    selectedFilenamePreset &&
-                    selectedFilenamePreset.conflictResolution === "increment"
-                ) {
+                } else if (selectedFilenamePreset) {
                     try {
                         newFilename = await this.folderAndFilenameManagement.handleNameConflicts(
                             destinationPath,
                             newFilename,
-                            "increment",
-                            takenPaths
+                            selectedFilenamePreset.conflictResolution,
+                            ownPaths
                         );
                         existingFile = this.app.vault.getAbstractFileByPath(
                             `${destinationPath}/${newFilename}`
@@ -1399,7 +1409,7 @@ export default class ImageConverterPlugin extends Plugin {
                                 }
 
                                 // The original is saved with its own extension, not that of the converted image.
-                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, takenPaths, selectedFilenamePreset);
+                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, ownPaths, selectedFilenamePreset);
                                 if (originalPath === null) {
                                     return; // Resolve this promise
                                 }
@@ -1453,7 +1463,11 @@ export default class ImageConverterPlugin extends Plugin {
 
         // Step 4: Wait for All Promises to Complete
         // - Wait for all file processing promises to settle.
-        await Promise.all(filePromises);
+        try {
+            await Promise.all(filePromises);
+        } finally {
+            this.folderAndFilenameManagement.releasePaths(ownPaths);
+        }
 
         // Step 5: Insert the Links
         // - Only now, so that they are in the order of the images, however long each one took.
@@ -1473,44 +1487,51 @@ export default class ImageConverterPlugin extends Plugin {
         return editors.includes(preferred) ? preferred : editors[0] ?? null;
     }
 
+    private linkTarget(editor: Editor, cursor: EditorPosition, note: TFile): LinkTarget {
+        const inTab = this.editorShowing(note, editor) === editor;
+        const place = this.pastePlaces.add(editor, note, cursor, () => !inTab || this.editorShowing(note, editor) === editor);
+        return { place, inTab };
+    }
+
+    /** Inserts the links of a drop or paste, after those of any other that are going in. */
+    private insertLinks(links: ImageLink[], target: LinkTarget): Promise<void> {
+        const inserted = this.linksInserted
+            .then(() => this.insertLinksNow(links, target))
+            .finally(() => this.pastePlaces.delete(target.place));
+        this.linksInserted = inserted.catch(() => undefined);
+        return inserted;
+    }
+
     /**
      * Inserts the links one after the other, in their order, where the images were dropped or pasted, in one change:
      * the cell of an open Live Preview table is drawn anew after each, and takes no other.
      */
-    private async insertLinks(links: ImageLink[], { editor, cursor, note, inTab }: LinkTarget) {
+    private async insertLinksNow(links: ImageLink[], { place, inTab }: LinkTarget) {
+        const { editor, note } = place;
         // All links are ready before they go in, so that nothing typed meanwhile gets between them
         const formattedLinks = await Promise.all(links.map((link) => this.formatImageLink(link, note)));
         const inserted = links.filter((_, index) => formattedLinks[index] !== null);
         if (!inserted.length) return;
-
-        // In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads
-        // "\|" there. Live Preview's table editor escapes what goes in while its cell is open, but the links
-        // go in once the images are saved, and the cell may have closed by then.
-        const textFor = (lines: Pick<Editor, "getLine" | "lineCount">) => {
-            const text = formattedLinks.join("");
-            return text.includes("|") && isInMarkdownTable((line) => lines.getLine(line), lines.lineCount(), cursor.line)
-                ? escapeUnescapedPipes(text)
-                : text;
-        };
+        const text = formattedLinks.join("");
 
         try {
             // The tab may show another note by now, and its editor would put the links in that one
             const shownIn = inTab ? this.editorShowing(note, editor) : editor;
+            const together = this.pastePlaces.togetherWith(place);
             if (shownIn) {
-                const text = textFor(shownIn);
-                // The cursor stays in front of the links, unless it goes to the back
-                shownIn.replaceRange(text, cursor);
-                if (this.settings.dropPasteCursorLocation === "back" && shownIn === editor) {
-                    editor.setCursor({ line: cursor.line, ch: cursor.ch + text.length });
-                }
+                const written = await this.insertInEditor(shownIn, text, place);
+                this.pastePlaces.keepOrder(place, together, written, (line) => shownIn.getLine(line));
             } else {
                 await this.app.vault.process(note, (content) => {
                     const lines = content.split("\n");
-                    const text = textFor({ getLine: (line) => lines[line], lineCount: () => lines.length });
-                    // At the end of a line or a note that got shorter meanwhile, and before a Windows line ending
-                    const line = Math.min(cursor.line, lines.length - 1);
-                    const ch = Math.min(line === cursor.line ? cursor.ch : Infinity, lines[line].replace(/\r$/, "").length);
-                    lines[line] = lines[line].slice(0, ch) + text + lines[line].slice(ch);
+                    // Without the end of a Windows line ending
+                    const getLine = (line: number) => (lines[line] ?? "").replace(/\r$/, "");
+                    // At the end of a line or a note that got shorter meanwhile
+                    const line = Math.min(place.at.line, lines.length - 1);
+                    const ch = Math.min(line === place.at.line ? place.at.ch : Infinity, getLine(line).length);
+                    const written = this.escapedForTable(text, { getLine, lineCount: () => lines.length }, line);
+                    lines[line] = lines[line].slice(0, ch) + written + lines[line].slice(ch);
+                    this.pastePlaces.keepOrder(place, together, written, getLine);
                     return lines.join("\n");
                 });
             }
@@ -1522,6 +1543,41 @@ export default class ImageConverterPlugin extends Plugin {
         for (const { path } of inserted) {
             await this.applyDefaultAlignment(path, note);
         }
+    }
+
+    /** In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads "\|" there. */
+    private escapedForTable(text: string, note: Pick<Editor, "getLine" | "lineCount">, line: number): string {
+        return text.includes("|") && isInMarkdownTable((at) => note.getLine(at), note.lineCount(), line) ? escapeUnescapedPipes(text) : text;
+    }
+
+    /**
+     * Puts the links in the note an editor shows, and gives them as the note has them. The text cursor goes after
+     * them if it is set to, unless it was moved meanwhile, and the note is not scrolled if it was scrolled away.
+     */
+    private async insertInEditor(editor: Editor, text: string, place: PastePlace): Promise<string> {
+        const { at } = place;
+        const written = this.escapedForTable(text, editor, at.line);
+        const moveCursor = this.settings.dropPasteCursorLocation === "back" && editor === place.editor && place.hasCursorStayed();
+        // Not in Obsidian's API: whether a cell of a Live Preview table is open, which has an editor of its own
+        const isCellOpen = Boolean((editor as unknown as { inTableCell?: boolean }).inTableCell);
+        const view = viewOf(editor);
+        const before = view?.state.doc;
+
+        if (isCellOpen && moveCursor && place.isAtCursor()) {
+            // Into the cell's own editor, which moves the cursor and escapes each "|" itself
+            editor.replaceSelection(text);
+        } else if (moveCursor && !isCellOpen) {
+            insertBeforeCursor(editor, written, at, isInView(editor, at));
+        } else {
+            replaceRangeWithoutScrolling(editor, written, at);
+        }
+
+        if (isCellOpen) {
+            // The note has what goes in an open cell only a moment later, and the next links have to wait for it
+            for (let i = 0; i < 100 && view && view.state.doc === before; i++) await sleep(10);
+            if (view && view.state.doc === before) throw new Error("The table cell did not take the links.");
+        }
+        return written;
     }
 
     private reportLinkFailure(error: unknown) {
