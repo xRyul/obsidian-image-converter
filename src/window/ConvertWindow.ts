@@ -145,12 +145,11 @@ export class ConvertWindow extends ImageWindow {
     private getSelected(): TFile[] {
         if (!this.found) return [];
         const { options, patterns } = this.conversion;
+        const { metadataMode } = this.plugin.settings;
         if (this.target.type === "image") {
-            // Metadata removal is a change even when conversion would otherwise be a no-op.
-            const removesMetadata = options.outputFormat !== "NONE" && this.plugin.settings.metadataMode !== "keep-all";
-            return this.found.filter((image) => removesMetadata || !conversionWouldChangeNothing(image, options));
+            return this.found.filter((image) => !conversionWouldChangeNothing(image, options, metadataMode));
         }
-        return selectBatchImages(this.found, options, { ...this.skip, patterns }, this.plugin.folderAndFilenameManagement);
+        return selectBatchImages(this.found, options, { ...this.skip, patterns }, this.plugin.folderAndFilenameManagement, metadataMode);
     }
 
     protected refresh(): void {
@@ -186,7 +185,7 @@ export class ConvertWindow extends ImageWindow {
     private getNothingToDo(found: TFile[] | null): string {
         if (!found) return "";
         if (found.length === 0) return "No images found.";
-        return found.every((image) => conversionWouldChangeNothing(image, this.conversion.options))
+        return found.every((image) => conversionWouldChangeNothing(image, this.conversion.options, this.plugin.settings.metadataMode))
             ? "This preset changes nothing here. Pick another."
             : "Every image is skipped.";
     }

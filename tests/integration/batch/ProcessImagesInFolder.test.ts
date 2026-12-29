@@ -8,6 +8,7 @@ import { runNote, runFolder, runLinkedInFolder, runVault } from '../../helpers/b
 function makePluginStub(overrides: any = {}) {
   return {
     settings: {
+      metadataMode: 'keep-all',
       ProcessCurrentNoteconvertTo: 'webp',
       ProcessCurrentNotequality: 0.8,
       ProcessCurrentNoteResizeModalresizeMode: 'None',

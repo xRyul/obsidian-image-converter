@@ -8,6 +8,7 @@ import { runNote } from '../../helpers/batch-runs';
 function makePluginStub(overrides: any = {}) {
   return {
     settings: {
+      metadataMode: 'keep-all',
       // Current Note defaults
       ProcessCurrentNoteconvertTo: 'webp',
       ProcessCurrentNotequality: 0.8,

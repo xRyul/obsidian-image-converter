@@ -14,6 +14,7 @@ function makePluginStub(options: { window?: any; preset?: any; settings?: any } 
   const window = { revert: false, minimumSavingsKB: 0, ...options.window };
   return {
     settings: {
+      metadataMode: 'keep-all',
       // Current note and folder
       ProcessCurrentNoteconvertTo: 'webp',
       ProcessCurrentNotequality: 0.8,

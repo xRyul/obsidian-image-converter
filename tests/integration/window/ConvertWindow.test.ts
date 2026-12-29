@@ -366,4 +366,22 @@ describe('when conversion would otherwise leave an image unchanged', () => {
 
     expect(action().disabled).toBe(disabled);
   });
+
+  it.each([['keep-all', 0], ['strip-location', 1], ['strip-all', 1]])('with metadata set to %s, is converted by a batch run %s times, as the window counts', async (mode, count) => {
+    const env = setup({ ...changes(mode), batchSkipOptions: { noteOrFolder: { formats: 'png,gif', folders: '', targetFormat: false }, vault: { formats: '', folders: '', targetFormat: false } } });
+
+    const { action } = await open(env, FOLDER);
+    expect(action().textContent).toBe(`Convert ${count} ${count === 1 ? 'image' : 'images'}`);
+
+    await env.plugin.batchImageProcessor.run(FOLDER, env.settings.conversionPresets[0], env.settings.batchSkipOptions.noteOrFolder);
+    expect(env.imageProcessor.processImage).toHaveBeenCalledTimes(count);
+  });
+
+  it('stays unchanged without a conversion, whatever the metadata setting', async () => {
+    const env = setup({ ...changes('strip-all'), conversionPresets: [{ ...DEFAULT_SETTINGS.conversionPresets[0], name: 'Full' }] });
+
+    const { action } = await open(env, { type: 'vault' });
+
+    expect(action().disabled).toBe(true);
+  });
 });

@@ -8,6 +8,7 @@ import { runVault } from '../../helpers/batch-runs';
 function makePluginStub(overrides: any = {}) {
   return {
     settings: {
+      metadataMode: 'keep-all',
       ProcessAllVaultconvertTo: 'webp',
       ProcessAllVaultquality: 0.8,
       ProcessAllVaultResizeModalresizeMode: 'None',

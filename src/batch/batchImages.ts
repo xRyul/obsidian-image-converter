@@ -1,6 +1,7 @@
 import { App, TFile, TFolder } from "obsidian";
 import { CanvasData, CanvasNode } from "../canvas-types";
 import type { FolderAndFilenameManagement } from "../FolderAndFilenameManagement";
+import type { MetadataMode } from "../metadata/types";
 import { ConversionOptions } from "../settings/types";
 import { SupportedImageFormats } from "../SupportedImageFormats";
 import { extensionMatchesFormat } from "../utils/imageExtension";
@@ -46,7 +47,8 @@ export function selectBatchImages(
     images: TFile[],
     options: ConversionOptions,
     skip: BatchSkipOptions,
-    management: Pick<FolderAndFilenameManagement, "matchesPathPatterns" | "matchesPatterns">
+    management: Pick<FolderAndFilenameManagement, "matchesPathPatterns" | "matchesPatterns">,
+    metadataMode: MetadataMode
 ): TFile[] {
     const skippedFormats = skip.formats.toLowerCase().split(",").map((format) => format.trim());
     return images.filter((image) =>
@@ -54,7 +56,7 @@ export function selectBatchImages(
         && !(skip.targetFormat && keepsFormat(image, options))
         && !(skip.folders.trim() && management.matchesPathPatterns(image.path, skip.folders))
         && !(skip.patterns?.trim() && management.matchesPatterns(image.name, skip.patterns))
-        && !conversionWouldChangeNothing(image, options));
+        && !conversionWouldChangeNothing(image, options, metadataMode));
 }
 
 function keepsFormat(image: TFile, { outputFormat }: ConversionOptions): boolean {
@@ -62,7 +64,7 @@ function keepsFormat(image: TFile, { outputFormat }: ConversionOptions): boolean
 }
 
 /** Whether this conversion would leave the image unchanged. */
-export function conversionWouldChangeNothing(image: TFile, options: ConversionOptions): boolean {
+export function conversionWouldChangeNothing(image: TFile, options: ConversionOptions, metadataMode: MetadataMode): boolean {
     if (options.resizeMode !== "None") return false;
     switch (options.outputFormat) {
         case "NONE":
@@ -71,7 +73,8 @@ export function conversionWouldChangeNothing(image: TFile, options: ConversionOp
         case "AVIF":
             return false;
         default:
-            return options.quality === 100 && options.colorDepth === 1 && keepsFormat(image, options);
+            // Saving an image again can still remove its metadata.
+            return metadataMode === "keep-all" && options.quality === 100 && options.colorDepth === 1 && keepsFormat(image, options);
     }
 }
 

@@ -118,7 +118,7 @@ describe('image selection', () => {
     });
     const { options, skip } = readLegacyBatchSettings(env.plugin.settings, name === 'vault' ? 'vault' : 'noteOrFolder');
     const found = await findBatchImages(env.app, env.plugin.supportedImageFormats, scopes[name](env));
-    const counted = selectBatchImages(found, options, skip, env.management).length;
+    const counted = selectBatchImages(found, options, skip, env.management, 'keep-all').length;
 
     await runs[name](env);
 
@@ -138,7 +138,7 @@ describe('image selection', () => {
     const found = await findBatchImages(env.app, env.plugin.supportedImageFormats, scopes[name](env));
 
     expect(found).toHaveLength(4);
-    expect(selectBatchImages(found, options, skip, env.management)).toHaveLength(0);
+    expect(selectBatchImages(found, options, skip, env.management, 'keep-all')).toHaveLength(0);
 
     await runs[name](env);
     expect(env.imageProcessor.processImage).not.toHaveBeenCalled();

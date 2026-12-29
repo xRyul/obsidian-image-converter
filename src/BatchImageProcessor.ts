@@ -45,7 +45,7 @@ export class BatchImageProcessor {
                 new Notice(`No images found in the ${scope.type === "note" && scope.file.extension === "canvas" ? "canvas" : scope.type}.`);
                 return;
             }
-            const images = selectBatchImages(found, options, skip, this.folderAndFilenameManagement);
+            const images = selectBatchImages(found, options, skip, this.folderAndFilenameManagement, this.plugin.settings.metadataMode);
             if (images.length === 0) {
                 new Notice("No images found that need processing.");
                 return;
