@@ -92,14 +92,6 @@ export class BatchImageProcessor {
             const newName = processedImageName(file.name, file.extension, options.outputFormat);
             const isAlreadyConverted = newName !== file.name
                 && isInOutputFormat(original, options.outputFormat);
-            const canSkipConversion = options.resizeMode === "None"
-                && options.outputFormat !== "PNGQUANT"
-                && this.plugin.settings.metadataMode === "keep-all";
-            if (isAlreadyConverted && canSkipConversion) {
-                result.convertedSize = original.byteLength;
-                result.outcome = "converted";
-                return result;
-            }
 
             const image = new File([original], file.name, { type: `image/${file.extension}` });
             const converted = await convertImage(this.imageProcessor, image, options, this.plugin.settings);
@@ -107,6 +99,7 @@ export class BatchImageProcessor {
 
             const keepReason = reasonToKeepOriginal(original.byteLength, converted, options.outputFormat, this.getRevertPolicy(options));
             if (keepReason === "smallSaving" && isAlreadyConverted) {
+                // Keep the bytes, but give the image the name that matches them.
                 result.convertedSize = original.byteLength;
                 result.outcome = "converted";
             } else if (keepReason) {

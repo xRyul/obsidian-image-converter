@@ -304,47 +304,36 @@ describe('the image window', () => {
 describe('when an image already has the output format but needs a new name', () => {
   const webp = DEFAULT_SETTINGS.conversionPresets[1];
 
-  async function setupUnrenamed(changes: Partial<ImageConverterSettings> = {}) {
-    const env = setup(changes);
+  async function setupUnrenamed() {
+    const env = setup();
     await env.vault.modifyBinary(env.images[0], makeImageBytesOfSize('WEBP', 20));
     env.vault.modifyBinary.mockClear();
     return env;
   }
 
-  it('renames the image without converting it again', async () => {
+  it('converts the image with the chosen quality, and renames it', async () => {
     const env = await setupUnrenamed();
 
-    await env.plugin.batchImageProcessor.convert([env.images[0]], webp);
+    await env.plugin.batchImageProcessor.convert([env.images[0]], { ...webp, quality: 40 });
 
+    expect(env.imageProcessor.processImage.mock.calls[0].slice(1, 3)).toEqual(['WEBP', 0.4]);
+    expect(env.vault.modifyBinary).toHaveBeenCalledOnce();
     expect(env.images[0].path).toBe('images/a.webp');
-    expect(env.imageProcessor.processImage).not.toHaveBeenCalled();
-    expect(env.vault.modifyBinary).not.toHaveBeenCalled();
   });
 
-  it('renames the image when the resized result is larger', async () => {
+  it('keeps the bytes but renames the image when the result is larger', async () => {
     const env = await setupUnrenamed();
     env.imageProcessor.processImage.mockResolvedValue(makeImageBytesOfSize('WEBP', 30));
 
     await env.plugin.batchImageProcessor.convert([env.images[0]], {
       ...webp,
-      resizeMode: 'LongestEdge',
       revertToOriginalIfLarger: true,
       minimumCompressionSavingsInKB: 0,
-      desiredLongestEdge: 10,
     });
 
     expect(env.images[0].path).toBe('images/a.webp');
     expect(env.imageProcessor.processImage).toHaveBeenCalledOnce();
     expect(env.vault.modifyBinary).not.toHaveBeenCalled();
-  });
-
-  it('converts the image when metadata must be removed', async () => {
-    const env = await setupUnrenamed({ metadataMode: 'strip-location' });
-
-    await env.plugin.batchImageProcessor.convert([env.images[0]], webp);
-
-    expect(env.imageProcessor.processImage).toHaveBeenCalledOnce();
-    expect(env.images[0].path).toBe('images/a.webp');
   });
 });
 
