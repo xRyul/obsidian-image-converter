@@ -1,6 +1,7 @@
 import { App, ButtonComponent, Platform } from "obsidian";
 import type ImageConverterPlugin from "../main";
 import { NewImageModule } from "../modules/NewImageModule";
+import { PreviewModule } from "../modules/PreviewModule";
 import { AvailableVariablesModal } from "../settings/modals/AvailableVariablesModal";
 import type { ConversionPreset, PresetReference } from "../settings/types";
 import { ConversionSection } from "./ConversionSection";
@@ -51,9 +52,16 @@ export class AddImageWindow extends ImageWindow {
         this.state = new NewImageState(settings, this.choice);
         this.state.useKeptText();
         const refresh = () => this.refresh();
-        this.conversion = new ConversionSection(app, plugin, resolvePreset(settings, "image", this.choice), refresh);
+        const preview = conversionOff
+            ? null
+            : new PreviewModule(plugin, () => this.image, () => this.conversion.options, () => this.isSkippedByPreset());
+        this.conversion = new ConversionSection(app, plugin, resolvePreset(settings, "image", this.choice), () => {
+            preview?.refresh();
+            refresh();
+        });
 
         this.modules = [
+            ...(preview ? [preview] : []),
             {
                 title: this.conversion.title,
                 summary: () => this.getConversionSummary(),

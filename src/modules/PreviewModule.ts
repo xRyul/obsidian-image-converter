@@ -1,32 +1,34 @@
-import { App, TFile } from "obsidian";
 import ImageConverterPlugin from "../main";
 import { ConversionOptions } from "../settings/types";
 import { convertImage } from "../utils/convertImage";
-import { isInOutputFormat } from "../utils/keepOriginal";
+import { describeSmallSaving, getRevertPolicy, reasonToKeepOriginal } from "../utils/keepOriginal";
 
 const REFRESH_DELAY_MS = 250;
 
-/** Shows the converted image while the preview module is open. */
+/** Shows the converted image and its size while the preview module is open. */
 export class PreviewModule {
     readonly title = "Preview";
     private containerEl: HTMLElement | null = null;
+    private sizeEl: HTMLElement | null = null;
     private imageUrl: string | null = null;
     private timer: number | null = null;
     private latest = 0;
 
     constructor(
-        private readonly app: App,
         private readonly plugin: ImageConverterPlugin,
-        private readonly file: TFile,
-        private readonly getOptions: () => ConversionOptions
+        private readonly getImage: () => File | Promise<File>,
+        private readonly getOptions: () => ConversionOptions,
+        /** Whether the preset leaves the image as it is */
+        private readonly isSkipped: () => boolean = () => false
     ) {}
 
     summary(): string {
-        return "See the result before you convert";
+        return "See the converted image and its size";
     }
 
     render(containerEl: HTMLElement): void {
         this.containerEl = containerEl.createDiv("image-converter-window-preview");
+        this.sizeEl = containerEl.createDiv("image-converter-window-preview-size");
         void this.draw();
     }
 
@@ -45,6 +47,7 @@ export class PreviewModule {
         if (this.timer !== null) window.clearTimeout(this.timer);
         this.timer = null;
         this.containerEl = null;
+        this.sizeEl = null;
         this.releaseImage();
     }
 
@@ -54,6 +57,10 @@ export class PreviewModule {
         const current = ++this.latest;
         if (!containerEl) return;
 
+        if (this.isSkipped()) {
+            this.showText("The preset leaves this image as it is");
+            return;
+        }
         const { outputFormat } = options;
         if (outputFormat === "AVIF" || outputFormat === "PNGQUANT") {
             this.showText("Preview not available for this format");
@@ -62,12 +69,13 @@ export class PreviewModule {
         if (!this.imageUrl) this.showText("Generating preview…");
 
         try {
-            const original = await this.app.vault.readBinary(this.file);
-            const image = new File([original], this.file.name, { type: `image/${this.file.extension}` });
+            const image = await this.getImage();
             const converted = await convertImage(this.plugin.imageProcessor, image, options, this.plugin.settings);
             // The options changed, or the preview was folded, while this one was made.
             if (current !== this.latest) return;
-            if (!isInOutputFormat(converted, outputFormat)) {
+            const policy = getRevertPolicy(this.plugin.settings, options);
+            const keepReason = reasonToKeepOriginal(image.size, converted, outputFormat, policy);
+            if (keepReason === "notConverted") {
                 this.showText("This image could not be converted");
                 return;
             }
@@ -75,7 +83,12 @@ export class PreviewModule {
             this.imageUrl = URL.createObjectURL(new Blob([converted]));
             containerEl.empty();
             const imageEl = containerEl.createEl("img", { attr: { src: this.imageUrl, alt: "Preview of the converted image" } });
-            imageEl.onerror = () => this.showText("Obsidian cannot show this image");
+            imageEl.onerror = () => {
+                containerEl.empty();
+                containerEl.createSpan({ text: "Obsidian cannot show this image" });
+            };
+            const sizes = `${this.plugin.formatFileSize(image.size)} → ${this.plugin.formatFileSize(converted.byteLength)}`;
+            this.sizeEl?.setText(keepReason ? `${sizes}. The original will be kept: ${describeSmallSaving(policy)}.` : sizes);
         } catch (error) {
             if (current !== this.latest) return;
             console.error("Preview generation failed:", error);
@@ -87,6 +100,7 @@ export class PreviewModule {
         this.releaseImage();
         this.containerEl?.empty();
         this.containerEl?.createSpan({ text });
+        this.sizeEl?.empty();
     }
 
     private releaseImage(): void {

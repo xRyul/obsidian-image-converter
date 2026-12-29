@@ -76,7 +76,7 @@ export function getSelectedConversionPreset(
  */
 export function getRevertPolicy(
     settings: RevertToOriginalValues,
-    preset?: ConversionPreset
+    preset?: Partial<RevertToOriginalValues>
 ): RevertPolicy {
     const minSavingsKB = preset?.minimumCompressionSavingsInKB ?? settings.minimumCompressionSavingsInKB;
 

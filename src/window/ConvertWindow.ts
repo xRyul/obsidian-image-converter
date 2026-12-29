@@ -46,7 +46,7 @@ export class ConvertWindow extends ImageWindow {
 
         const { settings } = plugin;
         this.skip = { ...settings.batchSkipOptions[this.windowKey === "vault" ? "vault" : "noteOrFolder"] };
-        this.preview = target.type === "image" ? new PreviewModule(app, plugin, target.file, () => this.conversion.options) : null;
+        this.preview = target.type === "image" ? new PreviewModule(plugin, () => this.readImage(target.file), () => this.conversion.options) : null;
         this.choice = getStartingChoice(settings, this.windowKey);
         this.conversion = new ConversionSection(app, plugin, resolvePreset(settings, this.windowKey, this.choice), () => {
             this.preview?.refresh();
@@ -77,18 +77,20 @@ export class ConvertWindow extends ImageWindow {
     protected pickPreset(choice: PresetChoice): void {
         this.choice = choice;
         this.conversion.usePreset(resolvePreset(this.plugin.settings, this.windowKey, choice));
-        this.preview?.refresh();
     }
 
     protected resetToPreset(): void {
         this.conversion.reset();
-        this.preview?.refresh();
     }
 
     protected updatePreset(): void {
         const { settings } = this.plugin;
         if (!this.isChoiceListed()) this.choice = getStartingChoice(settings, this.windowKey);
         this.conversion.updatePreset(resolvePreset(settings, this.windowKey, this.choice));
+    }
+
+    private async readImage(file: TFile): Promise<File> {
+        return new File([await this.app.vault.readBinary(file)], file.name, { type: `image/${file.extension}` });
     }
 
     protected getSubject(): WindowSubject {

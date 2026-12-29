@@ -3600,6 +3600,17 @@ button.image-converter-module-header:hover .image-converter-module-title {
 	max-height: 320px;
 }
 
+.image-converter-window-preview-size {
+	padding-top: var(--size-4-2);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	text-align: center;
+}
+
+.image-converter-window-preview-size:empty {
+	display: none;
+}
+
 .image-converter-window-footer {
 	position: sticky;
 	bottom: 0;
