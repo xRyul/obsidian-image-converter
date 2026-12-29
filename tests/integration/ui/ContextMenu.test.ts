@@ -430,9 +430,9 @@ expect(modalSpy).toHaveBeenCalled();
       plugin.imageProcessor = { processImage };
 
       const { opened } = await rightClick('imgs/pic.avif', {
-        ffmpegExecutablePath: '',
-        ffmpegCrf: 23,
-        singleImageModalSettings: { ffmpegExecutablePath: '/usr/bin/ffmpeg', ffmpegCrf: 30, ffmpegPreset: 'slow' },
+        ffmpegExecutablePath: '/usr/bin/ffmpeg',
+        ffmpegCrf: 30,
+        ffmpegPreset: 'slow',
       });
       expect(opened).toHaveLength(1);
       const png = new Blob([new Uint8Array([1])], { type: 'image/png' });

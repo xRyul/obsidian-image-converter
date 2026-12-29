@@ -22,7 +22,7 @@ describe('image alignment and caption styles', () => {
   // press-to-zoom and a user's own snippets
   it.each([
     ['image alignment', 'IMAGE ALIGNMENT ----', 'THE SHARED IMAGE WINDOW'],
-    ['image captions', 'IMAGE CAPTION STYLING', 'MODAL WINDOW - each drop'],
+    ['image captions', 'IMAGE CAPTION STYLING', 'Preview components'],
   ])('%s use no !important', (_name, heading, nextHeading) => {
     const rules = withoutComments(section(heading, nextHeading));
     expect(rules).toContain('{');

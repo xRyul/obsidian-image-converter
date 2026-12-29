@@ -753,18 +753,7 @@
 	const menuItem = (menu, title) => [...menu.querySelectorAll(".menu-item")].find((i) => i.querySelector(".menu-item-title")?.textContent === title) || null;
 	const linkLine = (key) => testLeaf.view.editor.getValue().split("\n").find((l) => l.includes(`/${key}.png`)) ?? null;
 
-	// Cut puts the link on the clipboard: what was there before is put back afterwards
-	const { clipboard } = electron.clipboard ? electron : remote;
-	const saveClipboard = () => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() });
-	const restoreClipboard = (saved) => {
-		const data = {};
-		if (saved.text) data.text = saved.text;
-		if (saved.html) data.html = saved.html;
-		if (saved.rtf) data.rtf = saved.rtf;
-		if (saved.image && !saved.image.isEmpty()) data.image = saved.image;
-		if (Object.keys(data).length) clipboard.write(data);
-		else clipboard.clear();
-	};
+	const clipboard = window.__icClipboard;
 
 	const MENU_CASES = [
 		{
@@ -817,7 +806,7 @@
 		// Delete moves the image to the vault's own .trash folder, not the system's trash
 		const trashOption = app.vault.getConfig("trashOption");
 		app.vault.setConfig("trashOption", "local");
-		const savedClipboard = saveClipboard();
+		const savedClipboard = await clipboard.save();
 		try {
 			for (const c of MENU_CASES) {
 				const ctx = { suite: "menu", case: c.key, what: c.what };
@@ -862,7 +851,7 @@
 				}
 			}
 		} finally {
-			restoreClipboard(savedClipboard);
+			await clipboard.restore(savedClipboard);
 			app.vault.setConfig("trashOption", trashOption);
 		}
 	}

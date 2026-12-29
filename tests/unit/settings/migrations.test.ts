@@ -102,8 +102,9 @@ describe('migrateConversionWindows', () => {
     expect(settings.lastUsedConversions.noteOrFolder).toMatchObject({ edited: true, options: { outputFormat: 'JPEG', quality: 60, allowLargerFiles: true } });
     expect(settings.lastUsedConversions.vault).toMatchObject({ edited: true, options: { outputFormat: 'ORIGINAL', quality: 75, allowLargerFiles: true } });
     expect(settings.lastUsedConversions.image?.options).toMatchObject({ outputFormat: 'AVIF', ffmpegCrf: 31, resizeMode: 'None', allowLargerFiles: true });
-    // The path belongs to the computer, and stays the plugin's
+    // Tool paths are plugin-wide, not window-specific.
     expect(settings.lastUsedConversions.image?.options.ffmpegExecutablePath).toBeUndefined();
+    expect(settings.ffmpegExecutablePath).toBe('/bin/ffmpeg');
     expect(settings.batchSkipOptions).toEqual({
       noteOrFolder: { formats: 'tif,tiff,heic', folders: 'old', targetFormat: false },
       vault: { formats: '', folders: '', targetFormat: true },

@@ -6,7 +6,7 @@ import ImageConverterPlugin from "./main";
 import { ConversionOptions } from "./settings/types";
 import { convertImage, getMissingTool } from "./utils/convertImage";
 import { processedImageName } from "./utils/imageExtension";
-import { KeepOriginalReason, RevertPolicy, getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { KeepOriginalReason, RevertPolicy, describeSmallSaving, getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { refreshImageInView } from "./utils/refreshImageInView";
 import { renameTogether } from "./utils/renameTogether";
 
@@ -156,11 +156,7 @@ export class BatchImageProcessor {
         }
         const smallSaving = count("smallSaving");
         if (smallSaving > 0) {
-            const { minSavingsKB } = this.getRevertPolicy(options);
-            const reason = minSavingsKB > 0
-                ? `the conversion saved less than ${minSavingsKB} KB`
-                : "the converted file was larger";
-            new Notice(`${leftUnchanged(smallSaving)}: ${reason}.`);
+            new Notice(`${leftUnchanged(smallSaving)}: ${describeSmallSaving(this.getRevertPolicy(options))}.`);
         }
     }
 

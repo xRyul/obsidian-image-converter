@@ -807,20 +807,15 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(activePreset.ffmpegExecutablePath).not.toBe('');
     expect(activePreset.ffmpegExecutablePath).toMatch(ffmpegPathPattern);
     expect(plugin.settings.ffmpegExecutablePath).toMatch(ffmpegPathPattern);
-
-    if (plugin.settings.singleImageModalSettings) {
-      expect(plugin.settings.singleImageModalSettings.ffmpegExecutablePath).toMatch(ffmpegPathPattern);
-    }
   });
 
-  it('Given a pngquant path typed in a preset, Then the plugin and the "Process image" window get it too', async () => {
+  it('Given a pngquant path typed in a preset, Then the plugin gets it too', async () => {
     plugin.settings.conversionPresets.push({
       ...DEFAULT_SETTINGS.conversionPresets[0],
       name: 'pngquant preset',
       outputFormat: 'PNGQUANT',
       pngquantExecutablePath: '',
     } as ConversionPreset);
-    plugin.settings.singleImageModalSettings = { pngquantExecutablePath: '' } as any;
     vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
 
     tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'pngquant preset') ?? null;
@@ -831,7 +826,6 @@ describe('Settings defaults, global preset application, and field constraints (1
 
     expect(plugin.settings.conversionPresets.find(preset => preset.name === 'pngquant preset')?.pngquantExecutablePath).toBe('C:/tools/pngquant.exe');
     expect(plugin.settings.pngquantExecutablePath).toBe('C:/tools/pngquant.exe');
-    expect(plugin.settings.singleImageModalSettings?.pngquantExecutablePath).toBe('C:/tools/pngquant.exe');
   });
 
   it('11.12 Auto-detect FFmpeg expands env vars and tilde in candidate paths', async () => {
@@ -1870,7 +1864,7 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     expect(crfSetting.classList.contains('image-converter-encoder-detected')).toBe(true);
   });
 
-  it('Given the plugin and the "Process image" window use the FFmpeg of a preset, When its encoder is detected there, Then they get the encoder too', async () => {
+  it('Given the plugin uses the FFmpeg of a preset, When its encoder is detected there, Then the plugin gets the encoder too', async () => {
     const { ImageProcessor } = await import('../../../src/ImageProcessor');
     const detect = vi.spyOn(ImageProcessor.prototype, 'detectAvifEncoder').mockResolvedValue('libsvtav1' as any);
     vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
@@ -1878,7 +1872,6 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
       ...DEFAULT_SETTINGS.conversionPresets[0], name: 'AVIF detect', outputFormat: 'AVIF', ffmpegExecutablePath: '/usr/bin/ffmpeg',
     } as ConversionPreset);
     plugin.settings.ffmpegExecutablePath = '/usr/bin/ffmpeg';
-    plugin.settings.singleImageModalSettings = { ffmpegExecutablePath: '/usr/bin/ffmpeg' };
 
     tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF detect') ?? null;
     const page = openPresetPage(tab, 'conversion');
@@ -1887,7 +1880,6 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     button.click();
 
     await vi.waitFor(() => expect(plugin.settings.detectedEncoder).toBe('libsvtav1'));
-    expect(plugin.settings.singleImageModalSettings?.detectedEncoder).toBe('libsvtav1');
     expect(plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF detect')?.detectedEncoder).toBe('libsvtav1');
     detect.mockRestore();
   });
@@ -1946,24 +1938,6 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
     } as ConversionPreset);
 
     plugin.settings.detectedEncoder = 'libaom-av1';
-    plugin.settings.singleImageModalSettings = {
-      conversionPresetName: 'AVIF change',
-      outputFormat: 'AVIF',
-      quality: 80,
-      colorDepth: 1,
-      resizeMode: 'None',
-      desiredWidth: 0,
-      desiredHeight: 0,
-      desiredLongestEdge: 0,
-      enlargeOrReduce: 'Auto',
-      allowLargerFiles: true,
-      pngquantExecutablePath: '',
-      pngquantQuality: '65-80',
-      ffmpegExecutablePath: '/usr/bin/ffmpeg',
-      ffmpegCrf: 30,
-      ffmpegPreset: 'medium',
-      detectedEncoder: 'libaom-av1'
-    };
 
     tab.presetUIState.conversion.editingPreset = plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF change') ?? null;
     const page = openPresetPage(tab, 'conversion');
@@ -1974,7 +1948,6 @@ describe('Settings encoder UI and cache invalidation (11.13, 11.14)', () => {
 
     expect(plugin.settings.conversionPresets.find(preset => preset.name === 'AVIF change')?.detectedEncoder).toBeUndefined();
     expect(plugin.settings.detectedEncoder).toBeUndefined();
-    expect(plugin.settings.singleImageModalSettings?.detectedEncoder).toBeUndefined();
 
     const encoderSetting = page.containerEl.querySelector('.image-converter-encoder-detection') as HTMLElement;
     expect(encoderSetting.classList.contains('image-converter-encoder-detected')).toBe(false);

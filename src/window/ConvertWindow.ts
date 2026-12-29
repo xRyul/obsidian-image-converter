@@ -5,6 +5,7 @@ import { PreviewModule } from "../modules/PreviewModule";
 import { ScopeModule } from "../modules/ScopeModule";
 import { SkipModule } from "../modules/SkipModule";
 import { ConversionWindowKey } from "../settings/types";
+import { describeSmallSaving } from "../utils/keepOriginal";
 import { ConversionSection } from "./ConversionSection";
 import { ImageWindow, WindowFooter, WindowModule } from "./ImageWindow";
 import { PresetChoice, PresetChoices, getPresetChoices, getStartingChoice, rememberLastUsed, resolvePreset } from "./presetChoices";
@@ -227,8 +228,7 @@ export class ConvertWindow extends ImageWindow {
 
             plugin.showSizeComparisonNotification(result.originalSize, result.convertedSize);
             if (result.outcome === "smallSaving") {
-                const { minSavingsKB } = plugin.batchImageProcessor.getRevertPolicy(options);
-                const reason = minSavingsKB > 0 ? `size reduction was less than ${minSavingsKB} KB` : "the converted file was larger";
+                const reason = describeSmallSaving(plugin.batchImageProcessor.getRevertPolicy(options));
                 new Notice(`Using original image for "${result.name}" because ${reason}.`);
             }
             this.close();

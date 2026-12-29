@@ -28,11 +28,10 @@ Important: “Revert to original if larger”
   - Revert to original if larger: When enabled, if the processed result is larger than the original, the plugin keeps the original file instead.
   - Minimum compression savings (KB): the processed result must be smaller by at least this much, or the original is kept.
   - The original keeps its own extension. A PNG is saved as .png, even when the preset converts to WebP, so the file name matches its content.
-  - Drop and paste use the setting of the selected conversion preset.
-  - The “Process image” window and the batch windows (note or canvas, folder, vault) each have their own “Revert to original if larger” and “Minimum compression savings”, which they remember with their other options. The note, canvas and folder windows share theirs; the vault window has its own. None of them reads a conversion preset.
-  - Settings saved by an older version give each window, once, the value of the conversion preset that was selected, which these windows used before they had their own.
+  - Every window that converts images shows both settings under Conversion, as the picked preset has them. Changing them there applies to that image or run, not to the preset.
+  - Drop and paste without a window use the selected conversion preset.
   - Default: OFF
-  - Where to find it: Settings → Image Converter → Drop/paste → Preset → Conversion, and in each processing window
+  - Where to find it: Settings → Image Converter → Drop/paste → Preset → Conversion, and under Conversion in each window
 
 When a conversion does not work
 - If an image cannot be converted (for example, a file that the browser cannot decode), the plugin keeps the original file with its own name and extension. It does not save the original under the extension of the new format.

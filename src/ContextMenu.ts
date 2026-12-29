@@ -2138,17 +2138,17 @@ export class ContextMenu extends Component {
 		return dotIndex > -1 ? name.substring(dotIndex + 1).toLowerCase() : "";
 	}
 
-	/** FFmpeg's path and AVIF settings kept for the image window. */
+	/** FFmpeg's path and AVIF settings for cropping. */
 	private ffmpegSettings() {
 		const { settings } = this.plugin;
-		const fromWindow = settings.lastUsedConversions?.image
+		const options = settings.lastUsedConversions?.image
 			? resolvePreset(settings, "image", "last").options
-			: settings.singleImageModalSettings ?? {};
+			: settings;
 		return {
-			ffmpegExecutablePath: fromWindow.ffmpegExecutablePath || settings.ffmpegExecutablePath || "",
-			ffmpegCrf: fromWindow.ffmpegCrf ?? settings.ffmpegCrf ?? 23,
-			ffmpegPreset: fromWindow.ffmpegPreset || settings.ffmpegPreset || "medium",
-			detectedEncoder: fromWindow.detectedEncoder ?? settings.detectedEncoder,
+			ffmpegExecutablePath: options.ffmpegExecutablePath || settings.ffmpegExecutablePath || "",
+			ffmpegCrf: options.ffmpegCrf ?? settings.ffmpegCrf ?? 23,
+			ffmpegPreset: options.ffmpegPreset || settings.ffmpegPreset || "medium",
+			detectedEncoder: options.detectedEncoder ?? settings.detectedEncoder,
 		};
 	}
 

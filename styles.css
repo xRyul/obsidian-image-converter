@@ -1250,108 +1250,6 @@ button.image-converter-encoder-detected:hover,
 }
 /* ----------------------------------------------------------------------- */
 
-/* MODAL WINDOW - each drop */
-
-.image-converter-main-container {
-	display: flex;
-	height: 100%;
-	gap: 20px;
-}
-
-.image-converter-settings-column {
-	flex: 3;
-	padding: 0px;
-	/* overflow-y: auto; */
-	max-height: 80vh;
-}
-
-.image-converter-preview-column {
-	flex: 2;
-	background: var(--background-secondary);
-	padding: 20px;
-	border-left: 1px solid var(--background-modifier-border);
-	position: sticky;
-	top: 0;
-	max-height: 80vh;
-	overflow-y: auto;
-}
-
-.image-converter-section-header {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	margin-bottom: 7px;
-}
-
-.image-converter-section-header h3 {
-	margin: 0;
-}
-
-.image-converter-help-button {
-	color: var(--text-muted);
-	padding: 4px;
-	height: 24px;
-	width: 24px;
-}
-
-.image-converter-preset-section {
-	margin-bottom: 6px;
-	padding: 15px;
-	background: var(--background-primary);
-	border-radius: 8px;
-	border: 1px solid var(--background-modifier-border);
-}
-
-.image-converter-preset-section h3 {
-	margin-top: 0;
-	margin-bottom: 15px;
-	font-size: 1.1em;
-	color: var(--text-normal);
-}
-
-.image-converter-input-group {
-	margin-bottom: 5px;
-	/* padding: 15px; */
-	background: var(--background-primary);
-	border-radius: 6px;
-}
-
-.image-converter-preview-header {
-	margin-bottom: 5px;
-	margin-top: 15px;
-}
-
-.image-converter-modal-preview-container {
-	font-family: var(--font-monospace);
-	font-size: 0.9em;
-	padding: 15px;
-	background: var(--background-primary);
-	border-radius: 6px;
-	border: 1px solid var(--background-modifier-border);
-}
-
-.image-converter-conversion-container {
-	padding: 15px;
-	background: var(--background-secondary);
-	border-radius: 6px;
-}
-
-/* Action buttons */
-.image-converter-action-section {
-	margin-top: 32px;
-	padding-top: 20px;
-	border-top: 1px solid var(--background-modifier-border);
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-}
-
-.image-converter-action-section .setting-item {
-	padding: 0;
-	margin: 0;
-	border-top: none;
-}
-
 /* Preview components */
 .image-converter-preview-path {
 	display: flex;
@@ -1359,38 +1257,10 @@ button.image-converter-encoder-detected:hover,
 	gap: 10px;
 }
 
-.image-converter-preview-component {
-	padding: 8px;
-	background: var(--background-secondary);
-	border-radius: 4px;
-}
-
 .image-converter-preview-label {
 	color: var(--text-muted);
 	font-size: 0.9em;
 	margin-bottom: 4px;
-}
-
-.image-converter-preview-value {
-	word-break: break-all;
-	color: var(--text-normal);
-}
-
-.image-converter-title-group {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.image-converter-title-group h3 {
-	margin: 0;
-}
-
-.image-converter-section-description {
-	margin: 0 0 20px 0;
-	color: var(--text-muted);
-	font-size: 12px;
-	line-height: 1.4;
 }
 
 /* ------------------------------- */
@@ -1409,7 +1279,6 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Updated input styles */
-.image-converter-contextmenu-dimensions-input,
 .image-converter-contextmenu-name-input,
 .image-converter-contextmenu-path-input,
 .image-converter-contextmenu-caption-input {
@@ -1424,7 +1293,6 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Add hover state for inputs */
-.image-converter-contextmenu-dimensions-input:hover,
 .image-converter-contextmenu-name-input:hover,
 .image-converter-contextmenu-path-input:hover,
 .image-converter-contextmenu-caption-input:hover {
@@ -1432,18 +1300,12 @@ button.image-converter-encoder-detected:hover,
 }
 
 /* Add focus state for inputs */
-.image-converter-contextmenu-dimensions-input:focus,
 .image-converter-contextmenu-name-input:focus,
 .image-converter-contextmenu-path-input:focus,
 .image-converter-contextmenu-caption-input:focus {
 	border-color: var(--interactive-accent);
 	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
 	outline: none;
-}
-
-.image-converter-contextmenu-input-group
-	.image-converter-contextmenu-dimensions-input {
-	max-width: 85px;
 }
 /* Updated container style */
 .image-converter-contextmenu-info-container {
@@ -3759,12 +3621,4 @@ button.image-converter-module-header:hover .image-converter-module-title {
 	display: flex;
 	gap: var(--size-4-2);
 	margin-inline-start: auto;
-}
-
-/* Legacy styles - keeping for backward compatibility */
-.image-converter-compact-processing {
-	background: var(--background-secondary);
-	border-radius: 8px;
-	padding: 20px;
-	border: 1px solid var(--background-modifier-border);
 }

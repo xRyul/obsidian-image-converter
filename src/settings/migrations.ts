@@ -11,9 +11,8 @@ import { rememberLastUsed } from "../window/presetChoices";
 import { readLegacyBatchSettings, setLegacyRevertValues } from "./legacyBatchSettings";
 
 /**
- * The batch windows and the "Process image" window used "Revert to original if larger" of the
- * selected conversion preset before they had their own. Gives each of them that value.
- * Returns whether it changed the settings.
+ * Copies the selected preset's revert settings to windows that did not have their own.
+ * Returns whether the settings changed.
  */
 export function migrateRevertToOriginal(
     loaded: Partial<ImageConverterSettings>,
@@ -30,15 +29,15 @@ export function migrateRevertToOriginal(
 }
 
 /**
- * Until it read them from the plugin settings, the "Process image" window took the pngquant and
- * FFmpeg paths from the first preset of that format. Fills the plugin's empty ones from those
- * presets, with the encoder detected for that FFmpeg. Returns whether it changed the settings.
+ * Fills the plugin's empty pngquant path from a matching preset or the old image window,
+ * and its FFmpeg path from a matching preset. Also copies the detected FFmpeg encoder.
+ * Returns whether the settings changed.
  */
 export function migrateExecutablePaths(
     loaded: Partial<ImageConverterSettings>,
     settings: ImageConverterSettings
 ): boolean {
-    // Older versions had no plugin-wide pngquant path
+    // This migration only runs when the plugin had no pngquant path.
     if (loaded.pngquantExecutablePath !== undefined) return false;
 
     const pngquantPreset = settings.conversionPresets.find((preset) => preset.outputFormat === "PNGQUANT" && preset.pngquantExecutablePath);
@@ -56,7 +55,7 @@ export function migrateExecutablePaths(
     return true;
 }
 
-/** Moves each old window's values to "Last used", leaving the legacy settings in place. */
+/** Moves old window values to "Last used" and tool paths to the plugin, retaining the legacy settings. */
 export function migrateConversionWindows(
     loaded: Partial<ImageConverterSettings>,
     settings: ImageConverterSettings
@@ -72,6 +71,11 @@ export function migrateConversionWindows(
     };
 
     const image = settings.singleImageModalSettings;
+    settings.pngquantExecutablePath ||= image?.pngquantExecutablePath ?? "";
+    if (!settings.ffmpegExecutablePath && image?.ffmpegExecutablePath) {
+        settings.ffmpegExecutablePath = image.ffmpegExecutablePath;
+        settings.detectedEncoder = image.detectedEncoder;
+    }
     if (image?.outputFormat) {
         const { outputFormat, quality, colorDepth, resizeMode, desiredWidth, desiredHeight, desiredLongestEdge, enlargeOrReduce } = settings;
         const saved = { ...image };

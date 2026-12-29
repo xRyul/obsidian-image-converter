@@ -236,7 +236,7 @@ The test notes are in `IC Drop Paste`, and their images go to `IC Drop Paste Ima
 
 ## Batch windows, end to end
 
-`batch-windows/run.mjs` checks, in a real Obsidian, the windows that convert images already in the vault: **Process all images in current note** and **Process all images in vault**, run as the command palette does, and **Process all images in Folder**, from a folder's menu. It checks them on a desktop, a tablet and a phone. The windows' header once had a class of Obsidian's, which phones lay out as a row, so its parts stood side by side in narrow columns (#564). It also checks what the folder window counts when it takes the images linked from the folder's notes (#565), and what a run changes in notes and canvases. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`, and takes under a minute.
+`batch-windows/run.mjs` checks, in a real Obsidian, the windows that convert images already in the vault: **Process all images in current note** and **Process all vault images**, run as the command palette does, and **Process all images in Folder**, from a folder's menu. It checks them on a desktop, a tablet and a phone. The windows' header once had a class of Obsidian's, which phones lay out as a row, so its parts stood side by side in narrow columns (#564). It also checks what the folder window counts when it takes the images linked from the folder's notes (#565), and what a run changes in notes and canvases. It takes the same options as the image alignment checks, except `--themes` and `--perf-images`, and takes under a minute.
 
 ```bash
 npm run test:batch-windows

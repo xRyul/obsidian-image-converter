@@ -71,7 +71,7 @@
 
 	const electron = require("electron");
 	const { remote } = electron;
-	const { clipboard } = electron.clipboard ? electron : remote;
+	const clipboard = window.__icClipboard;
 	const nativeImage = electron.nativeImage || remote.nativeImage;
 	const mainWc = remote.getCurrentWebContents();
 
@@ -84,7 +84,7 @@
 	const waitFor = async (predicate, timeoutMs, intervalMs = 25) => {
 		const startedAt = performance.now();
 		while (performance.now() - startedAt < timeoutMs) {
-			const value = predicate();
+			const value = await predicate();
 			if (value) return value;
 			await wait(intervalMs);
 		}
@@ -371,17 +371,6 @@
 		return other.length ? `menus open after each right-click: ${counts.join(", ")}` : `1 after each of ${counts.length}`;
 	};
 
-	// The clipboard is put back as it was: text, HTML, RTF and image
-	const saveClipboard = () => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() });
-	const restoreClipboard = (saved) => {
-		const data = {};
-		if (saved.text) data.text = saved.text;
-		if (saved.html) data.html = saved.html;
-		if (saved.rtf) data.rtf = saved.rtf;
-		if (saved.image && !saved.image.isEmpty()) data.image = saved.image;
-		if (Object.keys(data).length) clipboard.write(data);
-		else clipboard.clear();
-	};
 	const sizeText = (image) => {
 		const { width, height } = image.getSize();
 		return `${width}×${height}`;
@@ -440,27 +429,33 @@
 		const doc = lf.view.containerEl.ownerDocument;
 		const want = `${size[0]}×${size[1]}`;
 		setStatus(`${label} · Copy image`);
-		clipboard.clear();
+		await clipboard.clear();
 		let whyNothing = watchWhy();
 		const copied = await chooseFromMenu(w, lf, "Copy image", imgOf);
 		if (copied !== true) rec(ctx, "Copy image copies the image", false, copied, want);
 		else {
-			const image = await waitFor(() => (clipboard.readImage().isEmpty() ? null : clipboard.readImage()), 3000, 50);
+			const image = await waitFor(async () => {
+				const copied = await clipboard.readImage();
+				return copied.isEmpty() ? null : copied;
+			}, 3000, 50);
 			rec(ctx, "Copy image copies the image", Boolean(image) && sizeText(image) === want, image ? `an image, ${sizeText(image)}` : `nothing on the clipboard${whyNothing()}`, `an image, ${want}`);
 		}
 		await closeMenus(w, doc);
 
 		setStatus(`${label} · Copy as Base64 encoded image`);
-		clipboard.clear();
+		await clipboard.clear();
 		whyNothing = watchWhy();
 		const prefix = '<img src="data:image/png;base64,';
 		const copiedBase64 = await chooseFromMenu(w, lf, "Copy as Base64 encoded image", imgOf);
 		if (copiedBase64 !== true) rec(ctx, "Copy as Base64 copies an <img> with the image", false, copiedBase64, want);
 		else {
-			const text = await waitFor(() => (clipboard.readText().startsWith(prefix) ? clipboard.readText() : null), 3000, 50);
+			const text = await waitFor(async () => {
+				const copied = await clipboard.readText();
+				return copied.startsWith(prefix) ? copied : null;
+			}, 3000, 50);
 			const dataUrl = text ? /^<img src="([^"]+)"/.exec(text)?.[1] : null;
 			const image = dataUrl ? nativeImage.createFromDataURL(dataUrl) : null;
-			const got = !text ? `clipboard text: ${JSON.stringify(clipboard.readText().slice(0, 40))}${whyNothing()}` : image && !image.isEmpty() ? `an <img>, ${sizeText(image)}` : "an <img> with no image";
+			const got = !text ? `clipboard text: ${JSON.stringify((await clipboard.readText()).slice(0, 40))}${whyNothing()}` : image && !image.isEmpty() ? `an <img>, ${sizeText(image)}` : "an <img> with no image";
 			rec(ctx, "Copy as Base64 copies an <img> with the image", Boolean(image) && !image.isEmpty() && sizeText(image) === want, got, `an <img>, ${want}`);
 		}
 		await closeMenus(w, doc);
@@ -999,7 +994,7 @@
 		await closeMenus(mainWc, document);
 		const p = freePoint(imagesOf(testLeaf, mode, name)[0]);
 		if (!p) return rec(ctx, "the plugin's menu opens", false, "no point on the image is free of menus", "opens");
-		clipboard.clear();
+		await clipboard.clear();
 		await click(mainWc, p.x, p.y, "right");
 		const menu = await waitFor(() => menusIn(document)[0], 1500, 20);
 		if (!isPluginMenu(menu)) return rec(ctx, "the plugin's menu opens", false, menu ? `Obsidian's own menu (${menuTitles(menu)})` : "no menu", "opens");
@@ -1027,7 +1022,10 @@
 		const saved = await waitForSaved(path, want, 5000);
 		const shown = (text) => text.split("\n").slice(header.length, text.split("\n").length - trailer.length).join(" ⏎ ");
 		rec(ctx, "the note as saved", saved === want, shown(saved), shown(want));
-		if (c.clipboard) rec(ctx, "the link is on the clipboard", clipboard.readText() === c.clipboard(name), clipboard.readText(), c.clipboard(name));
+		if (c.clipboard) {
+			const copied = await clipboard.readText();
+			rec(ctx, "the link is on the clipboard", copied === c.clipboard(name), copied, c.clipboard(name));
+		}
 		if (c.trashed) rec(ctx, "the image is moved to the trash", !app.vault.getAbstractFileByPath(imgPath), app.vault.getAbstractFileByPath(imgPath) ? "still there" : "gone", "gone");
 		// a link that is still in the note is still drawn: no need to wait for it to go
 		const drawn = (await waitFor(() => imagesOf(testLeaf, mode, name).length === 0, saved === want ? 3000 : 300, 50)) ? 0 : imagesOf(testLeaf, mode, name).length;
@@ -2116,7 +2114,7 @@
 			await useSettings(SETTINGS);
 			const runs = (suite) => !OPTS.suites || OPTS.suites.includes(suite);
 			const leavesClipboard = ["convert", "windows", "refresh", "phone"];
-			if (!OPTS.suites?.every((suite) => leavesClipboard.includes(suite))) savedClipboard = saveClipboard();
+			if (!OPTS.suites?.every((suite) => leavesClipboard.includes(suite))) savedClipboard = await clipboard.save();
 
 			const suites = [
 				["main", "main window", mainSuite],
@@ -2157,7 +2155,7 @@
 				REPORT.notes.push(`close tab: ${error}`);
 			}
 			testLeaf = null;
-			if (savedClipboard) restoreClipboard(savedClipboard);
+			if (savedClipboard) await clipboard.restore(savedClipboard);
 			try {
 				if (plugin()) {
 					await app.plugins.disablePlugin(ID);

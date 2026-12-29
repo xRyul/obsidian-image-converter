@@ -86,6 +86,11 @@ export function getRevertPolicy(
     };
 }
 
+/** Explains why the converted image was not kept. */
+export function describeSmallSaving({ minSavingsKB }: RevertPolicy): string {
+    return minSavingsKB > 0 ? `the conversion saved less than ${minSavingsKB} KB` : "the converted file was larger";
+}
+
 /**
  * Tells why the original image must be kept in place of the converted one.
  *

@@ -36,10 +36,6 @@ export const DEFAULT_SETTINGS: ImageConverterSettings = {
     desiredLongestEdge: 1000,
     enlargeOrReduce: "Auto",
     allowLargerFiles: false,
-    showPresetModal: {
-        folder: false,
-        filename: false,
-    },
     subfolderTemplate: "",
     conversionPresets: [
         {

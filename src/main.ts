@@ -24,7 +24,7 @@ import { BatchImageProcessor } from "./BatchImageProcessor";
 import { ConvertTarget, ConvertWindow } from "./window/ConvertWindow";
 import { ImageCaptionManager } from "./ImageCaptionManager"
 import { transferMetadata } from "./metadata/transferMetadata";
-import { getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { describeSmallSaving, getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { migrateConversionWindows, migrateExecutablePaths, migrateRevertToOriginal } from "./settings/migrations";
 import { loadOsAndPath } from "./utils/nodeModules";
 import { isInMarkdownTable } from "./utils/markdownTables";
@@ -74,8 +74,6 @@ export default class ImageConverterPlugin extends Plugin {
     // captions
     captionManager?: ImageCaptionManager;
     
-    private processedImage: ArrayBuffer | null = null;
-    private temporaryBuffers: (ArrayBuffer | Blob | null)[] = [];
     /** "Skip conversion for next drop/paste", armed until the next drop or paste uses it. */
     private conversionSkip = new ConversionSkip();
 
@@ -841,523 +839,174 @@ export default class ImageConverterPlugin extends Plugin {
         };
     }
 
-    /** @param skipConversion - Whether "Skip conversion for next drop/paste" skips this drop. */
-    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, evt: DragEvent, cursor: EditorPosition, skipConversion = false) {
+    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, _evt: DragEvent, cursor: EditorPosition, skipConversion = false) {
+        const images = fileData
+            .filter(({ type, name }) => this.supportedImageFormats.isSupported(type, name))
+            .map(({ file }) => file)
+            .filter((file) => this.isNotEmpty(file, "drop"));
+        await this.addImages(images, editor, cursor, skipConversion);
+    }
 
-        // Step 1: Filter Supported Files
-        // - Filter the incoming `fileData` to keep only the files that are supported by the plugin (using `isSupported`).
-        const supportedFiles = fileData
-            .filter(data => {
-                // console.log(`Dropped file: ${data.name}, file.type: ${data.type}`);
-                return this.supportedImageFormats.isSupported(data.type, data.name)
-            })
-            .map(data => data.file)
-            .filter(file => this.isNotEmpty(file, "drop"));
+    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false) {
+        const images = itemData
+            .flatMap(({ kind, type, file }) => (kind === "file" && file && this.supportedImageFormats.isSupported(type, file.name) ? [file] : []))
+            .filter((file) => this.isNotEmpty(file, "paste"));
+        await this.addImages(images, editor, cursor, skipConversion);
+    }
 
-        // Step 2: Check for Active File
-        // - Return early if no supported files are found or if there's no active file in the Obsidian workspace.
-        if (supportedFiles.length === 0) return;
-
+    /** Saves and links each image; a failure does not stop the others. */
+    private async addImages(images: File[], editor: Editor, cursor: EditorPosition, skipConversion: boolean): Promise<void> {
+        if (images.length === 0) return;
         const activeFile = this.app.workspace.getActiveFile();
         if (!activeFile) {
             new Notice('No active file detected');
             return;
         }
 
-        // Step 3: Map Files to Processing Promises
-        // - Create an array of promises, each responsible for processing one file.
-        // - This allows for sequential processing, avoiding concurrency issues.
-        const filePromises = supportedFiles.map(async (file) => {
-            // The name {counter:N} reserves for this image, freed as soon as it is saved or has
-            // failed, not once the whole drop is done
-            let counterName: string | undefined;
+        await Promise.all(images.map(async (image) => {
             try {
-                // A cancelled question or window skips this image.
-                const presets = await this.choosePresets(file, !this.settings.enableDropPasteConversion || skipConversion);
-                if (!presets) return;
-                const {
-                    selectedConversionPreset,
-                    selectedFilenamePreset,
-                    selectedFolderPreset,
-                    selectedLinkFormatPreset,
-                    selectedResizePreset,
-                    caption,
-                } = presets;
-                const convert = this.convertsImage(file, selectedConversionPreset, skipConversion);
-
-                // Step 3.2: Determine Destination and Filename
-                // - Use the `determineDestination` function to calculate the destination path and new filename for the current file.
-                let destinationPath: string;
-                let newFilename: string;
-
-                try {
-                    ({ destinationPath, newFilename, counterName } = await this.folderAndFilenameManagement.determineDestination(
-                        file,
-                        activeFile,
-                        selectedConversionPreset,
-                        selectedFilenamePreset,
-                        selectedFolderPreset,
-                        convert
-                    ));
-                } catch (error) {
-                    const errorMessage = error instanceof Error ? error.message : String(error);
-                    console.error("Error determining destination and filename:", errorMessage);
-                    new Notice(`Failed to determine destination or filename for "${file.name}". Check console for details.`);
-                    return; // Resolve this promise (no further processing for this file)
-                }
-
-                // Step 3.3: Handle Filename Conflicts
-                // - Check if a file with the same name already exists at the destination.
-                // - Apply conflict resolution rules based on the selected filename preset (e.g., increment, reuse, or skip).
-                const fullPath = `${destinationPath}/${newFilename}`;
-                let existingFile = this.app.vault.getAbstractFileByPath(fullPath);
-                let skipFurtherProcessing = false;
-
-                if (selectedFilenamePreset && this.folderAndFilenameManagement.shouldSkipRename(file.name, selectedFilenamePreset)) {
-                    new Notice(
-                        `Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`
-                    );
-                    skipFurtherProcessing = true;
-                } else if (selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "increment") {
-                    try {
-                        newFilename = await this.folderAndFilenameManagement.handleNameConflicts(
-                            destinationPath,
-                            newFilename,
-                            "increment"
-                        );
-                        existingFile = this.app.vault.getAbstractFileByPath(
-                            `${destinationPath}/${newFilename}`
-                        );
-                    } catch (error) {
-                        const errorMessage = error instanceof Error ? error.message : String(error);
-                        console.error("Error handling filename conflicts:", errorMessage);
-                        new Notice(`Error incrementing filename for "${file.name}". Check console for details.`);
-                        return; // Resolve this promise
-                    }
-                }
-
-                const newFullPath = this.folderAndFilenameManagement.combinePath(destinationPath, newFilename);
-
-                // Step 3.4: Reject unsafe paths before creating folders or writing the image.
-                if (!this.validateAttachmentPath(newFullPath)) {
-                    return;
-                }
-
-                try {
-                    await this.folderAndFilenameManagement.ensureFolderExists(destinationPath);
-                } catch (error) {
-                    // Ignore "Folder already exists" error, but handle other errors.
-                    const errorMessage = error instanceof Error ? error.message : String(error);
-                    if (!errorMessage.startsWith('Folder already exists')) {
-                        console.error("Error creating folder:", errorMessage);
-                        new Notice(`Failed to create folder "${destinationPath}". Check console for details.`);
-                        return; // Resolve this promise
-                    }
-                }
-
-                // Step 3.5: Process, Reuse, or Skip
-                if (!skipFurtherProcessing) {
-
-                    // Step 3.5.1: Reuse Existing File (if applicable)
-                    // - If a file exists and the preset is set to "reuse," insert a link to the existing file and skip processing.
-                    if (existingFile && selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "reuse") {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for reused file:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
-                        return; // Resolve this promise
-                    }
-
-
-                    // Step 3.5.2: Save the image as it is when it is not converted: conversion is off,
-                    // "Skip conversion for next drop/paste" skips this drop, or a skip pattern of the
-                    // conversion preset names the image.
-                    if (!convert) {
-                        if (this.settings.enableDropPasteConversion && !skipConversion) {
-                            new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
-                        }
-
-                        // Save the original file directly to the vault without any processing.
-                        // const originalSize = file.size;
-                        const fileBuffer = await file.arrayBuffer();
-                        const tfile = await this.createImageFile(newFullPath, fileBuffer);
-                        if (!tfile) return; // Resolve this promise
-
-                        // Insert a link to the newly created (but unprocessed) file.
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, tfile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped conversion:", errorMessage);
-                            new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                        }
-
-                    } else {
-                        // Step 3.5.3: Process the Image (ONLY if not skipped)
-                        // - Call the `processImage` function to perform image conversion based on the selected preset or default settings.
-                        try {
-                            const originalSize = file.size;  // Store original size
-                            this.processedImage = await convertImage(this.imageProcessor, file, selectedConversionPreset ?? this.settings, this.settings);
-
-                            let linkPath: string;
-
-                            // Step 3.5.4: Create the Image File in Vault
-                            // - Create the new image file in the Obsidian vault using `createBinary`.
-                            // Keep the original when the image was not converted, or when the
-                            // conversion saves less than the minimum savings.
-                            const outputFormat = selectedConversionPreset
-                                ? selectedConversionPreset.outputFormat
-                                : this.settings.outputFormat;
-                            const revertPolicy = getRevertPolicy(this.settings, selectedConversionPreset);
-                            const keepReason = reasonToKeepOriginal(originalSize, this.processedImage, outputFormat, revertPolicy);
-
-                            // "Show size change" in the Drop/paste settings turns this notice off
-                            if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
-                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
-                            }
-                            if (keepReason) {
-                                if (keepReason === "notConverted") {
-                                    new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
-                                } else {
-                                    new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
-                                }
-
-                                // The original is saved with its own extension, not that of the converted image.
-                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, selectedFilenamePreset);
-                                if (originalPath === null) {
-                                    return; // Resolve this promise
-                                }
-                                linkPath = originalPath;
-                            } else {
-                                // The converted image is used
-                                const tfile = await this.createImageFile(newFullPath, this.processedImage);
-                                if (!tfile) return; // Resolve this promise
-                                linkPath = tfile.path;
-                            }
-
-                            // Step 3.5.5: Insert Link into Editor
-                            // - Insert the Markdown link to the newly created image file into the editor at the current cursor position.
-                            try {
-                                await this.insertLinkAtCursorPosition(editor, linkPath, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                            } catch (error) {
-                                const errorMessage = error instanceof Error ? error.message : String(error);
-                                console.error("Failed to insert link after processing:", errorMessage);
-                                new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                            }
-                        } catch (error) {
-                            // Step 3.5.6: Handle Image Processing Errors
-                            // - Catch and display errors that occur during image processing.
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Image processing failed:", errorMessage);
-                            if (error instanceof Error) {
-                                if (error.message.includes("File already exists")) {
-                                    new Notice(`Failed to process image: File "${newFilename}" already exists.`);
-                                } else if (error.message.includes("Invalid input file type")) {
-                                    new Notice(`Failed to process image: Invalid input file type for "${file.name}".`);
-                                } else {
-                                    new Notice(`Failed to process image "${file.name}": ${error.message}. Check console for details.`);
-                                }
-                            } else {
-                                new Notice(`Failed to process image "${file.name}". Check console for details.`);
-                            }
-                            return; // Resolve this promise
-                        } finally {
-                            // Clear memory after processing
-                            this.clearMemory();
-                        }
-                    }
-                } else {
-                    // Step 3.6: Handle Skipped Processing
-                    // - If further processing is skipped due to filename conflict resolution, insert a link to an existing file (if applicable).
-                    if (existingFile) {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped processing:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
-                    }
-                }
+                await this.addImage(image, activeFile, editor, cursor, skipConversion);
             } catch (error) {
-                // Step 3.7: Handle Unexpected Errors
-                // - Catch and display any other unexpected errors that might occur.
-                const errorMessage = error instanceof Error ? error.message : String(error);
-                console.error("An unexpected error occurred:", errorMessage);
+                console.error("An unexpected error occurred:", this.getErrorMessage(error));
                 new Notice('An unexpected error occurred. Check console for details.');
-            } finally {
-                if (counterName) this.folderAndFilenameManagement.releaseCounterName(counterName);
             }
-        });
+        }));
 
-        // Step 4: Wait for All Promises to Complete
-        // - Use `Promise.all` to wait for all the file processing promises to settle (either fulfilled or rejected).
-        await Promise.all(filePromises);
-        
         if (this.settings.enableImageCaptions) {
             this.captionManager?.refresh();
         }
     }
 
-    /** @param skipConversion - Whether "Skip conversion for next drop/paste" skips this paste. */
-    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false) {
-        // Step 1: Filter Supported Image Files
-        // - Filter the pasted `itemData` to keep only supported image files.
-        const supportedFiles = itemData
-            .filter(data => data.kind === "file" && data.file &&
-                this.supportedImageFormats.isSupported(data.type, data.file.name))
-            .map(data => data.file!)
-            .filter((file): file is File => file !== null)
-            .filter(file => this.isNotEmpty(file, "paste"));
+    private async addImage(file: File, activeFile: TFile, editor: Editor, cursor: EditorPosition, skipConversion: boolean): Promise<void> {
+        // Closing the question or window cancels this image.
+        const presets = await this.choosePresets(file, !this.settings.enableDropPasteConversion || skipConversion);
+        if (!presets) return;
+        const convert = this.convertsImage(file, presets.selectedConversionPreset, skipConversion);
 
-        // Step 2: Check for Active File
-        // - Return early if no supported files are found or if there's no active file.
-        if (supportedFiles.length === 0) return;
-
-        const activeFile = this.app.workspace.getActiveFile();
-        if (!activeFile) {
-            new Notice('No active file detected');
+        let destination: Awaited<ReturnType<FolderAndFilenameManagement["determineDestination"]>>;
+        try {
+            destination = await this.folderAndFilenameManagement.determineDestination(
+                file,
+                activeFile,
+                presets.selectedConversionPreset,
+                presets.selectedFilenamePreset,
+                presets.selectedFolderPreset,
+                convert
+            );
+        } catch (error) {
+            console.error("Error determining destination and filename:", this.getErrorMessage(error));
+            new Notice(`Failed to determine destination or filename for "${file.name}". Check console for details.`);
             return;
         }
 
-        // Step 3: Map Files to Processing Promises
-        // - Create an array of promises, each responsible for processing one pasted file.
-        const filePromises = supportedFiles.map(async (file) => {
-            // The name {counter:N} reserves for this image, freed as soon as it is saved or has
-            // failed, not once the whole paste is done
-            let counterName: string | undefined;
-            // A cancelled question or window skips this image.
-            const presets = await this.choosePresets(file, !this.settings.enableDropPasteConversion || skipConversion);
-            if (!presets) return;
-            const {
-                selectedConversionPreset,
-                selectedFilenamePreset,
-                selectedFolderPreset,
-                selectedLinkFormatPreset,
-                selectedResizePreset,
-                caption,
-            } = presets;
-            const convert = this.convertsImage(file, selectedConversionPreset, skipConversion);
-            // Step 3.2: Determine Destination and Filename
-            // - Calculate the destination path and new filename for the current file.
-            try {
-                let destinationPath: string;
-                let newFilename: string;
-
-                try {
-                    ({ destinationPath, newFilename, counterName } = await this.folderAndFilenameManagement.determineDestination(
-                        file,
-                        activeFile,
-                        selectedConversionPreset,
-                        selectedFilenamePreset,
-                        selectedFolderPreset,
-                        convert
-                    ));
-                } catch (error) {
-                    const errorMessage = error instanceof Error ? error.message : String(error);
-                    console.error("Error determining destination and filename:", errorMessage);
-                    new Notice(`Failed to determine destination or filename for "${file.name}". Check console for details.`);
-                    return; // Resolve this promise
-                }
-
-                // Step 3.3: Handle Filename Conflicts
-                // - Check for filename conflicts and apply conflict resolution rules.
-                const fullPath = `${destinationPath}/${newFilename}`;
-                let existingFile = this.app.vault.getAbstractFileByPath(fullPath);
-                let skipFurtherProcessing = false;
-
-                if (
-                    selectedFilenamePreset &&
-                    this.folderAndFilenameManagement.shouldSkipRename(
-                        file.name,
-                        selectedFilenamePreset
-                    )
-                ) {
-                    new Notice(
-                        `Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`
-                    );
-                    skipFurtherProcessing = true;
-                } else if (
-                    selectedFilenamePreset &&
-                    selectedFilenamePreset.conflictResolution === "increment"
-                ) {
-                    try {
-                        newFilename = await this.folderAndFilenameManagement.handleNameConflicts(
-                            destinationPath,
-                            newFilename,
-                            "increment"
-                        );
-                        existingFile = this.app.vault.getAbstractFileByPath(
-                            `${destinationPath}/${newFilename}`
-                        );
-                    } catch (error) {
-                        const errorMessage = error instanceof Error ? error.message : String(error);
-                        console.error("Error handling filename conflicts:", errorMessage);
-                        new Notice(`Error incrementing filename for "${file.name}". Check console for details.`);
-                        return; // Resolve this promise
-                    }
-                }
-
-                const newFullPath = this.folderAndFilenameManagement.combinePath(destinationPath, newFilename);
-
-                // Step 3.4: Reject unsafe paths before creating folders or writing the image.
-                if (!this.validateAttachmentPath(newFullPath)) {
-                    return;
-                }
-
-                try {
-                    await this.folderAndFilenameManagement.ensureFolderExists(destinationPath);
-                } catch (error) {
-                    const errorMessage = error instanceof Error ? error.message : String(error);
-                    if (!errorMessage.startsWith('Folder already exists')) {
-                        console.error("Error creating folder:", errorMessage);
-                        new Notice(`Failed to create folder "${destinationPath}". Check console for details.`);
-                        return; // Resolve this promise
-                    }
-                }
-
-                // Step 3.5: Process, Reuse, or Skip
-                if (!skipFurtherProcessing) {
-                    // Step 3.5.1: Reuse Existing File (if applicable)
-                    // - If the file exists and the preset is set to "reuse," insert a link to the existing file.
-                    if (existingFile && selectedFilenamePreset && selectedFilenamePreset.conflictResolution === "reuse") {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for reused file:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
-                        return;
-                    }
-
-                    // Step 3.5.2: Save the image as it is when it is not converted: conversion is off,
-                    // "Skip conversion for next drop/paste" skips this paste, or a skip pattern of the
-                    // conversion preset names the image.
-                    if (!convert) {
-                        if (this.settings.enableDropPasteConversion && !skipConversion) {
-                            new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
-                        }
-
-                        // Save the original file directly to the vault without any processing.
-                        // const originalSize = file.size;
-                        const fileBuffer = await file.arrayBuffer();
-                        const tfile = await this.createImageFile(newFullPath, fileBuffer);
-                        if (!tfile) return; // Resolve this promise
-
-                        // Insert a link to the newly created (unprocessed) file.
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, tfile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped conversion:", errorMessage);
-                            new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                        }
-                    } else {
-                        // Step 3.5.3: Process the Image (ONLY if not skipped)
-                        // - Process the image using the selected or default settings.
-                        try {
-                            const originalSize = file.size;
-                            this.processedImage = await convertImage(this.imageProcessor, file, selectedConversionPreset ?? this.settings, this.settings);
-
-                            let linkPath: string;
-                            // Step 3.5.4: Create the Image File in Vault
-                            // - Create the new image file in the Obsidian vault using `createBinary`.
-                            // Keep the original when the image was not converted, or when the
-                            // conversion saves less than the minimum savings.
-                            const outputFormat = selectedConversionPreset
-                                ? selectedConversionPreset.outputFormat
-                                : this.settings.outputFormat;
-                            const revertPolicy = getRevertPolicy(this.settings, selectedConversionPreset);
-                            const keepReason = reasonToKeepOriginal(originalSize, this.processedImage, outputFormat, revertPolicy);
-
-                            // "Show size change" in the Drop/paste settings turns this notice off
-                            if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
-                                this.showSizeComparisonNotification(originalSize, this.processedImage.byteLength);
-                            }
-                            if (keepReason) {
-                                if (keepReason === "notConverted") {
-                                    new Notice(`"${file.name}" could not be converted to ${outputFormat}. The original image is used.`);
-                                } else {
-                                    new Notice(`Using original image for "${file.name}" because size reduction was less than ${revertPolicy.minSavingsKB} KB.`);
-                                }
-
-                                // The original is saved with its own extension, not that of the converted image.
-                                const originalPath = await this.saveOriginalImage(file, destinationPath, newFilename, selectedFilenamePreset);
-                                if (originalPath === null) {
-                                    return; // Resolve this promise
-                                }
-                                linkPath = originalPath;
-                            } else {
-                                // The converted image is used
-                                const tfile = await this.createImageFile(newFullPath, this.processedImage);
-                                if (!tfile) return; // Resolve this promise
-                                linkPath = tfile.path;
-                            }
-
-                            // Step 3.5.5: Insert Link into Editor
-                            // - Insert the link to the new image into the editor.
-                            try {
-                                await this.insertLinkAtCursorPosition(editor, linkPath, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                            } catch (error) {
-                                const errorMessage = error instanceof Error ? error.message : String(error);
-                                console.error("Failed to insert link after processing:", errorMessage);
-                                new Notice(`Failed to insert link for "${file.name}". Check console for details.`);
-                            }
-                        } catch (error) {
-                            // Step 3.5.6: Handle Image Processing Errors
-                            // - Handle errors during image processing.
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Image processing failed:", errorMessage);
-                            if (error instanceof Error) {
-                                if (error.message.includes("File already exists")) {
-                                    new Notice(`Failed to process image: File "${newFilename}" already exists.`);
-                                } else if (error.message.includes("Invalid input file type")) {
-                                    new Notice(`Failed to process image: Invalid input file type for "${file.name}".`);
-                                } else {
-                                    new Notice(`Failed to process image "${file.name}": ${error.message}. Check console for details.`);
-                                }
-                            } else {
-                                new Notice(`Failed to process image "${file.name}". Check console for details.`);
-                            }
-                            return; // Resolve this promise
-                        }
-                    }
-                } else {
-                    // Step 3.6: Handle Skipped Processing
-                    // - If skipping, insert a link to an existing file or do nothing.
-                    if (existingFile) {
-                        try {
-                            await this.insertLinkAtCursorPosition(editor, existingFile.path, cursor, selectedLinkFormatPreset, selectedResizePreset, caption);
-                        } catch (error) {
-                            const errorMessage = error instanceof Error ? error.message : String(error);
-                            console.error("Failed to insert link for skipped processing:", errorMessage);
-                            new Notice(`Failed to insert link for "${existingFile.name}". Check console for details.`);
-                        }
-                    }
-                }
-            } catch (error) {
-                // Step 3.7: Handle Unexpected Errors
-                const errorMessage = error instanceof Error ? error.message : String(error);
-                console.error("An unexpected error occurred:", errorMessage);
-                new Notice('An unexpected error occurred. Check console for details.');
-            } finally {
-                if (counterName) this.folderAndFilenameManagement.releaseCounterName(counterName);
-                // Clear memory after processing
-                this.clearMemory();
-            }
-        });
-
-        // Step 4: Wait for All Promises to Complete
-        // - Wait for all file processing promises to settle.
-        await Promise.all(filePromises);
-
-        if (this.settings.enableImageCaptions) {
-            this.captionManager?.refresh();
+        try {
+            const linkPath = await this.saveImage(file, presets, destination, convert, skipConversion);
+            if (linkPath === null) return;
+            await this.insertLinkAtCursorPosition(editor, linkPath, cursor, presets.selectedLinkFormatPreset, presets.selectedResizePreset, presets.caption);
+        } finally {
+            // Release the reserved counter name whether saving or linking succeeded.
+            if (destination.counterName) this.folderAndFilenameManagement.releaseCounterName(destination.counterName);
         }
+    }
+
+    /** Returns the path to link to, or null when there is nothing to add. */
+    private async saveImage(
+        file: File,
+        { selectedConversionPreset, selectedFilenamePreset }: ChosenPresets,
+        { destinationPath, newFilename: chosenFilename }: { destinationPath: string; newFilename: string },
+        convert: boolean,
+        skipConversion: boolean
+    ): Promise<string | null> {
+        const management = this.folderAndFilenameManagement;
+        const { conflictResolution } = selectedFilenamePreset;
+        const isRenameSkipped = management.shouldSkipRename(file.name, selectedFilenamePreset);
+        let filename = chosenFilename;
+
+        if (isRenameSkipped) {
+            new Notice(`Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`);
+        } else if (conflictResolution === "increment") {
+            try {
+                filename = await management.handleNameConflicts(destinationPath, filename, "increment");
+            } catch (error) {
+                console.error("Error handling filename conflicts:", this.getErrorMessage(error));
+                new Notice(`Error incrementing filename for "${file.name}". Check console for details.`);
+                return null;
+            }
+        }
+
+        // Reject an overlong path before creating its folder.
+        const path = management.combinePath(destinationPath, filename);
+        if (!this.validateAttachmentPath(path)) return null;
+        try {
+            await management.ensureFolderExists(destinationPath);
+        } catch (error) {
+            const message = this.getErrorMessage(error);
+            if (!message.startsWith('Folder already exists')) {
+                console.error("Error creating folder:", message);
+                new Notice(`Failed to create folder "${destinationPath}". Check console for details.`);
+                return null;
+            }
+        }
+
+        const existingFile = this.app.vault.getAbstractFileByPath(path);
+        if (isRenameSkipped) return existingFile?.path ?? null;
+        if (existingFile && conflictResolution === "reuse") return existingFile.path;
+
+        if (!convert) {
+            if (this.settings.enableDropPasteConversion && !skipConversion) {
+                new Notice(`Skipped conversion of image "${file.name}" due to skip pattern match in the conversion preset.`);
+            }
+            return (await this.createImageFile(path, await file.arrayBuffer()))?.path ?? null;
+        }
+
+        try {
+            return await this.saveConvertedImage(file, destinationPath, filename, selectedConversionPreset, selectedFilenamePreset);
+        } catch (error) {
+            const message = this.getErrorMessage(error);
+            console.error("Image processing failed:", message);
+            if (message.includes("File already exists")) {
+                new Notice(`Failed to process image: File "${filename}" already exists.`);
+            } else if (message.includes("Invalid input file type")) {
+                new Notice(`Failed to process image: Invalid input file type for "${file.name}".`);
+            } else {
+                new Notice(`Failed to process image "${file.name}": ${message}. Check console for details.`);
+            }
+            return null;
+        }
+    }
+
+    /** Saves the converted image, or the original when conversion fails or saves too little. */
+    private async saveConvertedImage(
+        file: File,
+        destinationPath: string,
+        filename: string,
+        conversionPreset: ConversionPreset | undefined,
+        filenamePreset: FilenamePreset
+    ): Promise<string | null> {
+        const options = conversionPreset ?? this.settings;
+        const converted = await convertImage(this.imageProcessor, file, options, this.settings);
+        const revertPolicy = getRevertPolicy(this.settings, conversionPreset);
+        const keepReason = reasonToKeepOriginal(file.size, converted, options.outputFormat, revertPolicy);
+
+        // "Show size change" controls this notice for drop and paste.
+        if (keepReason !== "notConverted" && this.settings.showSpaceSavedNotification) {
+            this.showSizeComparisonNotification(file.size, converted.byteLength);
+        }
+        if (!keepReason) {
+            const path = this.folderAndFilenameManagement.combinePath(destinationPath, filename);
+            return (await this.createImageFile(path, converted))?.path ?? null;
+        }
+
+        if (keepReason === "notConverted") {
+            new Notice(`"${file.name}" could not be converted to ${options.outputFormat}. The original image is used.`);
+        } else {
+            new Notice(`Using original image for "${file.name}" because ${describeSmallSaving(revertPolicy)}.`);
+        }
+        return this.saveOriginalImage(file, destinationPath, filename, filenamePreset);
+    }
+
+    private getErrorMessage(error: unknown): string {
+        return error instanceof Error ? error.message : String(error);
     }
 
     // Helper function to insert link at the specified cursor position
@@ -1486,20 +1135,5 @@ export default class ImageConverterPlugin extends Plugin {
             return presetArray[0];
         }
         return preset;
-    }
-
-    private clearMemory() {
-        // Clear the processed image buffer
-        if (this.processedImage) {
-            this.processedImage = null;
-        }
-
-        // Following might be pointless, but lets do it still  - clear any ArrayBuffers or Blobs in memory
-        if (this.temporaryBuffers) {
-            for (let i = 0; i < this.temporaryBuffers.length; i++) {
-                this.temporaryBuffers[i] = null;
-            }
-            this.temporaryBuffers = [];
-        }
     }
 }

@@ -832,8 +832,7 @@ if (format === 'ORIGINAL') {
             case 'PNGQUANT': {// Add case for PNGQUANT
                 // Retrieve PNGQUANT settings from preset if available, otherwise from global settings.
                 const pngquantExecutablePath = this.preset?.pngquantExecutablePath
-                    || this.settings.pngquantExecutablePath
-                    || this.settings.singleImageModalSettings?.pngquantExecutablePath;
+                    || this.settings.pngquantExecutablePath;
                 const pngquantQuality = this.preset?.pngquantQuality || this.settings.pngquantQuality;
                 // Check if executable path is set
                 if (!pngquantExecutablePath) {
@@ -853,9 +852,9 @@ if (format === 'ORIGINAL') {
                 );
             }
             case 'AVIF': {
-                // Retrieve AVIF settings from preset if available, or from SingleImageModal
-                const ffmpegExecutablePath = this.preset?.ffmpegExecutablePath || this.settings.singleImageModalSettings?.ffmpegExecutablePath;
-                const ffmpegCrf = this.preset?.ffmpegCrf || this.settings.ffmpegCrf;
+                // Retrieve AVIF settings from preset if available, otherwise from global settings.
+                const ffmpegExecutablePath = this.preset?.ffmpegExecutablePath || this.settings.ffmpegExecutablePath;
+                const ffmpegCrf = this.preset?.ffmpegCrf ?? this.settings.ffmpegCrf;
                 const ffmpegPreset = this.preset?.ffmpegPreset || this.settings.ffmpegPreset;
 
                 // Check if executable path is set

@@ -78,7 +78,7 @@
 
 	const electron = require("electron");
 	const { remote } = electron;
-	const { clipboard } = electron.clipboard ? electron : remote;
+	const clipboard = window.__icClipboard;
 	const nativeImage = electron.nativeImage || remote.nativeImage;
 	const { Buffer } = require("buffer");
 	const mainWc = remote.getCurrentWebContents();
@@ -209,41 +209,6 @@
 		return { created, notices, stop: () => app.vault.offref(ref) };
 	}
 
-	// Newer Electron versions use ClipboardItems; older versions have readHTML and writeImage.
-	async function saveClipboard() {
-		if (typeof clipboard.readHTML === "function") {
-			return { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
-		}
-		const items = [];
-		for (const item of await clipboard.read()) {
-			const data = {};
-			for (const type of item.types) data[type] = await item.getType(type);
-			items.push({ data, ClipboardItem: item.constructor });
-		}
-		return { items };
-	}
-
-	async function writeClipboardImage(image) {
-		if (typeof clipboard.writeImage === "function") {
-			await clipboard.writeImage(image);
-			return;
-		}
-		const Item = electron.ClipboardItem || remote?.ClipboardItem || globalThis.ClipboardItem;
-		const png = new Blob([image.toPNG()], { type: "image/png" });
-		await clipboard.write([new Item({ "image/png": png })]);
-	}
-
-	async function restoreClipboard(saved) {
-		await clipboard.clear();
-		if (saved.items) {
-			if (saved.items.length) await clipboard.write(saved.items.map(({ data, ClipboardItem }) => new ClipboardItem(data)));
-		} else if (!saved.image.isEmpty()) {
-			await writeClipboardImage(saved.image);
-		} else {
-			await clipboard.write({ text: saved.text, html: saved.html, rtf: saved.rtf });
-		}
-	}
-
 	// Puts the image on the system clipboard and pastes into the note at its end, the way Ctrl+V does:
 	// Electron's Edit menu calls webContents.paste(), which fires the editor's paste event
 	async function startPaste(notePath, png) {
@@ -252,7 +217,7 @@
 		editor.focus();
 		const last = editor.lastLine();
 		editor.setCursor({ line: last, ch: editor.getLine(last).length });
-		await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(png)));
+		await clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
 		await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 		const saves = watchSaves();
 		mainWc.paste();
@@ -607,7 +572,7 @@
 			const { editor } = leaf.view;
 			editor.focus();
 			editor.setCursor({ line: 3, ch: 5 });
-			await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(OPTS.png)));
+			await clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(OPTS.png)));
 			await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 			const saves = watchSaves();
 			mainWc.paste();
@@ -773,7 +738,7 @@
 				await click(...centreOf(cell));
 				await wait(400);
 			}
-			await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(png)));
+			await clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
 			await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 			const saves = watchSaves();
 			mainWc.paste();
@@ -948,7 +913,7 @@
 			setStatus("setting up");
 			// A dialog left open, by a run that was stopped or by hand, would take the first paste
 			for (let i = 0; i < 4 && openModals().length; i++) await pressEscape();
-			savedClipboard = await saveClipboard();
+			savedClipboard = await clipboard.save();
 			await deleteMade();
 			await makeNotes();
 			OPTS.png = await drawPng(320, 200);
@@ -975,7 +940,7 @@
 				REPORT.notes.push(`close tab: ${error}`);
 			}
 			leaf = null;
-			if (savedClipboard) await restoreClipboard(savedClipboard);
+			if (savedClipboard) await clipboard.restore(savedClipboard);
 			try {
 				if (plugin()) {
 					await app.plugins.disablePlugin(ID);

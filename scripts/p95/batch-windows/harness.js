@@ -5,7 +5,7 @@
 // writes to <options.dir>/report.json. It is plain JavaScript because Obsidian evaluates it as it is.
 //
 // It opens the windows that convert the images of a note, a folder and the vault as people do: "Process
-// all images in current note" and "Process all images in vault" from the command palette, and "Process
+// all images in current note" and "Process all vault images" from the command palette, and "Process
 // all images in Folder" from a folder's menu. The notes and folders have the name of #564 (未命名 2), a
 // long Chinese name and a long name with no spaces. For each window it checks that a preset is picked,
 // every module starts folded and opens, and the main button says how many images it converts. As the
@@ -92,7 +92,7 @@
 	const PROCESS_CASES = [
 		{ key: "process note", window: "note", what: '"Process all images in current note"' },
 		{ key: "process linked", window: "linked", what: '"Process all images in Folder", the images its notes link to' },
-		{ key: "process vault", window: "vault", what: '"Process all images in vault"' },
+		{ key: "process vault", window: "vault", what: '"Process all vault images"' },
 		{ key: "process canvas", window: "canvas", what: '"Process all images in current note", in a canvas' },
 		{ key: "process note, do not update", window: "note", answer: "Do not update", what: '"Process all images in current note", with automatic link updates off, and Do not update' },
 	];
@@ -247,7 +247,7 @@
 	}
 	async function openVaultWindow() {
 		const ok = app.commands.executeCommandById(`${ID}:process-all-vault-images`);
-		if (!ok) throw new Error('"Process all images in vault" did not run');
+		if (!ok) throw new Error('"Process all vault images" did not run');
 	}
 
 	// ---------- measuring
@@ -696,7 +696,7 @@
 				}
 			}
 			if (windows.includes("vault")) {
-				const ctx = { suite, case: "vault", what: '"Process all images in vault"' };
+				const ctx = { suite, case: "vault", what: '"Process all vault images"' };
 				await runCase(ctx, () => checkWindow(ctx, openVaultWindow, app.vault.getName(), "vault"));
 			}
 			// What the window counts is the same in every mode

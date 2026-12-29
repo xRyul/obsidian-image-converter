@@ -175,19 +175,14 @@ export class ConversionToolSettings {
         const { settings } = this.plugin;
         Object.assign(settings, values);
         if (this.savedPreset) Object.assign(this.savedPreset, values);
-        if (settings.singleImageModalSettings) {
-            Object.assign(settings.singleImageModalSettings, values);
-        }
         void this.plugin.saveSettings();
     }
 
     /** Updates the encoder in settings objects that use this FFmpeg path. */
     private shareEncoder(encoder: string, path: string): void {
         const { settings } = this.plugin;
-        const { singleImageModalSettings } = settings;
         if (settings.ffmpegExecutablePath === path) settings.detectedEncoder = encoder;
         if (this.savedPreset?.ffmpegExecutablePath === path) this.savedPreset.detectedEncoder = encoder;
-        if (singleImageModalSettings?.ffmpegExecutablePath === path) singleImageModalSettings.detectedEncoder = encoder;
         void this.plugin.saveSettings();
     }
 }

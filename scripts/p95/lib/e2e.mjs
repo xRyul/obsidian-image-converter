@@ -7,7 +7,7 @@
 // A harness is plain JavaScript that runs inside Obsidian. It sets window[<global>].start(options) and
 // window[<global>].status ("running …", then "done" or "error …"), and writes report.json next to itself.
 // Obsidian's CLI drops code longer than a few thousand characters, so the harness is copied into the
-// vault and loaded from there by a one-line eval.
+// vault and loaded with short eval calls. clipboard.js supplies shared harness helpers.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -304,7 +304,7 @@ export async function prepareVault(args, ready = { code: `Boolean(app.plugins.pl
 
 // ---------- running a harness
 
-// Copies the harness into <dir> in the vault, starts it with options and waits for its report.
+// Copies the harness and clipboard helper into <dir> in the vault, starts the harness and waits for its report.
 // Returns { report, previous, reportFile }: previous is the report of the run before, if any.
 export async function runHarness(vault, { dir, harnessFile, global, options, timeoutMin, what }) {
 	const inVault = (...parts) => path.join(vault.dir, ...dir.split("/"), ...parts);
@@ -315,10 +315,11 @@ export async function runHarness(vault, { dir, harnessFile, global, options, tim
 	await fs.mkdir(inVault(), { recursive: true });
 	if (existsSync(reportFile)) await fs.rename(reportFile, previousFile);
 	await fs.copyFile(harnessFile, inVault("harness.js"));
+	await fs.copyFile(path.join(REPO, "scripts", "p95", "lib", "clipboard.js"), inVault("clipboard.js"));
 	await fs.writeFile(inVault("options.json"), JSON.stringify(options, null, 2));
 
 	console.log(`Running ${what} in "${vault.name}". Keep the Obsidian window open.`);
-	const started = await evalIn(vault.name, `await 0; eval(await app.vault.adapter.read('${dir}/harness.js')); return window.${global}.start(JSON.parse(await app.vault.adapter.read('${dir}/options.json')))`);
+	const started = await evalIn(vault.name, `await 0; eval(await app.vault.adapter.read('${dir}/clipboard.js')); eval(await app.vault.adapter.read('${dir}/harness.js')); return window.${global}.start(JSON.parse(await app.vault.adapter.read('${dir}/options.json')))`);
 	if (/^"?busy/.test(started.trim())) {
 		throw new Error(`Another run is still going in "${vault.name}" (${started.trim().replace(/^"|"$/g, "")}). Wait for it to finish, or reload that window (Ctrl+R) to stop it, then run this again.`);
 	}

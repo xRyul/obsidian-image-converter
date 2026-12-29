@@ -128,7 +128,7 @@ export interface ImageConverterSettings extends Partial<LegacyBatchSettings> {
     colorDepth: number;
 
     pngquantQuality: string;
-    /** Where pngquant is on this computer. The pngquant presets and the "Process image" window keep it in step. */
+    /** Where pngquant is on this computer. */
     pngquantExecutablePath: string;
 
     ffmpegExecutablePath: string;  // For AVIF
@@ -142,10 +142,6 @@ export interface ImageConverterSettings extends Partial<LegacyBatchSettings> {
     desiredLongestEdge: number;
     enlargeOrReduce: EnlargeReduce;
     allowLargerFiles: boolean;
-    showPresetModal: {
-        folder: boolean;
-        filename: boolean;
-    };
     subfolderTemplate: string;
     linkFormatSettings: LinkFormatSettings;
     nonDestructiveResizeSettings: NonDestructiveResizeSettings;
@@ -166,7 +162,7 @@ export interface ImageConverterSettings extends Partial<LegacyBatchSettings> {
 
     lastUsedConversions: Partial<Record<ConversionWindowKey, LastUsedConversion>>;
     batchSkipOptions: Record<Exclude<ConversionWindowKey, "image">, BatchSkipOptions>;
-    /** Read by the migration, and for the tool paths it kept */
+    /** Legacy "Process image" settings, read during migration and retained for older versions. */
     singleImageModalSettings?: Partial<SingleImageModalSettings>;
 
     annotationPresets: {
