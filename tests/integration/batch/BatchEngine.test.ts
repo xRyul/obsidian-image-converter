@@ -70,7 +70,7 @@ describe('batch runs', () => {
     expect(env.binaryContents.get('images/a-1.webp')?.byteLength).toBe(20);
   });
 
-  it.each(runNames)('%s writes and renames each image before it starts the next', async (name) => {
+  it.each(runNames)('%s renames, then writes each image before it starts the next', async (name) => {
     const env = setup(['images/a.png', 'images/b.png'], TO_WEBP);
     const steps: string[] = [];
     const record = (target: any, method: string, describe: (...args: any[]) => string) => {
@@ -87,8 +87,8 @@ describe('batch runs', () => {
     await runs[name](env);
 
     expect(steps).toEqual([
-      'read images/a.png', 'write images/a.png', 'rename to images/a.webp',
-      'read images/b.png', 'write images/b.png', 'rename to images/b.webp'
+      'read images/a.png', 'rename to images/a.webp', 'write images/a.webp',
+      'read images/b.png', 'rename to images/b.webp', 'write images/b.webp'
     ]);
   });
 
@@ -116,8 +116,58 @@ describe('batch runs', () => {
 
     await runs.vault(env);
 
+    expect(env.app.fileManager.renameFile.mock.calls.map((args: any[]) => args[1])).toEqual(['images/a.webp', 'images/a.png', 'images/b.webp']);
     expect(env.paths()).toEqual(['images/a.png', 'images/b.webp']);
     expect(notices().some((message) => message.includes('a.png') && message.includes('disk full'))).toBe(true);
+  });
+
+  it.each(runNames)('%s leaves an image that cannot be renamed as it was, and continues', async (name) => {
+    const env = setup(['images/a.png', 'images/b.png'], TO_WEBP);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    env.app.fileManager.renameFile.mockRejectedValueOnce(new Error('in use'));
+
+    await runs[name](env);
+
+    expect(env.paths()).toEqual(['images/a.png', 'images/b.webp']);
+    expect(env.binaryContents.get('images/a.png')).toEqual(makeImageBytesOfSize('PNG', 100));
+    expect(notices()).toEqual(['Error processing image "a.png": in use']);
+  });
+
+  it('restores the old name when the links of a renamed image cannot be updated', async () => {
+    const env = setup(['images/a.png'], TO_WEBP);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    env.app.fileManager.renameFile.mockImplementationOnce(async (file: TFile, newPath: string) => {
+      await env.vault.rename(file, newPath);
+      throw new Error('links not updated');
+    });
+
+    await runs.note(env);
+
+    expect(env.paths()).toEqual(['images/a.png']);
+    expect(env.vault.modifyBinary).not.toHaveBeenCalled();
+  });
+
+  it('does not write an image whose rename had no effect', async () => {
+    const env = setup(['images/a.png'], TO_WEBP);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    env.app.fileManager.renameFile.mockResolvedValueOnce(undefined);
+
+    await runs.note(env);
+
+    expect(env.paths()).toEqual(['images/a.png']);
+    expect(env.vault.modifyBinary).not.toHaveBeenCalled();
+  });
+
+  it('names the file that holds the original when its old name cannot be restored', async () => {
+    const env = setup(['images/a.png'], TO_WEBP);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    env.vault.modifyBinary.mockRejectedValueOnce(new Error('disk full'));
+    const rename = env.app.fileManager.renameFile.getMockImplementation();
+    env.app.fileManager.renameFile.mockImplementationOnce(rename).mockRejectedValueOnce(new Error('in use'));
+
+    await runs.note(env);
+
+    expect(notices()).toEqual(['Error processing image "a.png": disk full. It is now named "images/a.webp", and could not be renamed back to "images/a.png"']);
   });
 });
 

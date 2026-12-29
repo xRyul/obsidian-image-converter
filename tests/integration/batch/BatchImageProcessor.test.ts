@@ -380,9 +380,8 @@ describe('BatchImageProcessor — Progress, scope, and error behaviors', () => {
     // Act
     await runNote(bip, note1);
 
-    expect(app.vault.modifyBinary).toHaveBeenCalledTimes(2);
-
-    // The failed image keeps its original path.
+    // The failed image keeps its original content and path.
+    expect(app.vault.modifyBinary).toHaveBeenCalledTimes(1);
     expect(app.vault.getAbstractFileByPath('images/a.png')).toBeTruthy();
     expect(app.vault.getAbstractFileByPath('images/a.webp')).toBeNull();
     expect(app.vault.getAbstractFileByPath('images/b.webp')).toBeTruthy();

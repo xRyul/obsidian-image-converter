@@ -268,7 +268,8 @@ describe('the image window', () => {
     const close = vi.spyOn(modal, 'close');
 
     action().click();
-    await vi.waitFor(() => expect(notices()).toContain('Failed to process image "a.png": It was converted to WEBP, but could not be renamed to "a.webp": in use'));
+    await vi.waitFor(() => expect(notices()).toContain('Failed to process image "a.png": in use'));
+    expect(env.vault.modifyBinary).not.toHaveBeenCalled();
 
     expect(close).not.toHaveBeenCalled();
     expect(action().disabled).toBe(false);

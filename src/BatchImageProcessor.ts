@@ -79,25 +79,16 @@ export class BatchImageProcessor {
     }
 
     /**
-     * Converts one image in the vault, then renames it and updates its links.
-     * Each image is finished before the next, so an interrupted run affects at most one.
+     * Converts one image in the vault. The image is converted in memory first, then the file is renamed
+     * and only then written, so a failed conversion or rename leaves the original as it was.
      */
     async convertImageFile(file: TFile, options: ConversionOptions): Promise<ImageResult> {
-        const result = await this.convertBytes(file, options);
-        if (result.outcome === "converted") {
-            await this.renameConverted(result, options);
-            this.refreshInView(file);
-        }
-        return result;
-    }
-
-    private async convertBytes(file: TFile, options: ConversionOptions): Promise<ImageResult> {
         const result: ImageResult = { file, name: file.name, outcome: "failed", originalSize: 0, convertedSize: 0 };
         try {
             const original = await this.app.vault.readBinary(file);
             result.originalSize = original.byteLength;
-            // A failed rename or an interrupted run can leave converted bytes under the old file extension.
             const newName = processedImageName(file.name, file.extension, options.outputFormat);
+            // The content can already be in the output format under another format's extension.
             const isAlreadyConverted = newName !== file.name
                 && isInOutputFormat(original, options.outputFormat);
 
@@ -109,33 +100,74 @@ export class BatchImageProcessor {
             if (keepReason === "smallSaving" && isAlreadyConverted) {
                 // Keep the bytes, but give the image the name that matches them.
                 result.convertedSize = original.byteLength;
-                result.outcome = "converted";
+                await this.replaceImage(file, newName, original, null);
             } else if (keepReason) {
                 result.outcome = keepReason;
+                return result;
             } else {
-                await this.app.vault.modifyBinary(file, converted);
-                result.outcome = "converted";
+                await this.replaceImage(file, newName, original, converted);
             }
+            result.outcome = "converted";
         } catch (error) {
-            console.error(`Error processing image "${file.name}":`, error);
+            console.error(`Error processing image "${result.name}":`, error);
             result.error = error instanceof Error ? error : new Error(String(error));
+            return result;
         }
+        this.refreshInView(file);
         return result;
     }
 
-    private async renameConverted(result: ImageResult, { outputFormat }: ConversionOptions): Promise<void> {
-        const { file } = result;
-        const newName = processedImageName(file.name, file.extension, outputFormat);
-        if (newName === file.name) return;
-
+    /** Renames an image, then writes its converted content, if any. Puts back its content and name when either fails. */
+    private async replaceImage(file: TFile, newName: string, original: ArrayBuffer, converted: ArrayBuffer | null): Promise<void> {
+        const oldPath = file.path;
+        let isWriteStarted = false;
         try {
-            const folder = file.path.slice(0, -file.name.length);
-            const freeName = await this.folderAndFilenameManagement.handleNameConflicts(folder, newName, "increment");
-            await this.app.fileManager.renameFile(file, folder + freeName);
+            if (newName !== file.name) await this.renameImage(file, newName);
+            if (converted) {
+                isWriteStarted = true;
+                await this.app.vault.modifyBinary(file, converted);
+            }
         } catch (error) {
-            console.error(`Error renaming image "${result.name}":`, error);
-            result.error = new Error(`It was converted to ${outputFormat}, but could not be renamed to "${newName}": ${this.getErrorMessage(error)}`);
+            const problems = [this.getErrorMessage(error)];
+            // The content goes first: until it is back, the original is only in memory, and a rename can wait
+            // for the user to answer whether to update the links.
+            if (isWriteStarted && !await this.restoreContent(file, original)) {
+                problems.push("Its original content could not be written back, so the file may be damaged");
+            }
+            // The name can have changed after a failed rename too: when only updating the links failed.
+            if (file.path !== oldPath && !await this.restoreName(file, oldPath)) {
+                problems.push(`It is now named "${file.path}", and could not be renamed back to "${oldPath}"`);
+            }
+            throw problems.length > 1 ? new Error(problems.join(". ")) : error;
         }
+    }
+
+    /** Obsidian updates the links to the image once the file has its new name. */
+    private async renameImage(file: TFile, newName: string): Promise<void> {
+        const folder = file.path.slice(0, -file.name.length);
+        const newPath = folder + await this.folderAndFilenameManagement.handleNameConflicts(folder, newName, "increment");
+        await this.app.fileManager.renameFile(file, newPath);
+        if (file.path !== newPath) throw new Error(`It could not be renamed to "${newPath}"`);
+    }
+
+    /** A write that failed partway, as on a full disk, can leave the file cut short. */
+    private async restoreContent(file: TFile, original: ArrayBuffer): Promise<boolean> {
+        try {
+            await this.app.vault.modifyBinary(file, original);
+            return true;
+        } catch (error) {
+            console.error(`Could not restore the content of "${file.path}":`, error);
+            return false;
+        }
+    }
+
+    private async restoreName(file: TFile, oldPath: string): Promise<boolean> {
+        try {
+            await this.app.fileManager.renameFile(file, oldPath);
+        } catch (error) {
+            console.error(`Could not rename "${file.path}" back to "${oldPath}":`, error);
+        }
+        return file.path === oldPath;
     }
 
     private refreshInView(file: TFile): void {
