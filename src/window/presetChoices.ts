@@ -48,9 +48,14 @@ function getLastUsedName(settings: ImageConverterSettings, window: ConversionWin
 /** The preset for new images: the selected global preset, or its conversion preset if the selections differ. */
 export function getDefaultPreset(settings: ImageConverterSettings): PresetReference {
     const selected = settings.globalPresets.find((preset) => preset.name === settings.selectedGlobalPreset);
-    return selected && selected.conversionPreset === settings.selectedConversionPreset
+    return getExistingPreset(settings, selected && selected.conversionPreset === settings.selectedConversionPreset
         ? `preset:${selected.name}`
-        : `conversion:${settings.selectedConversionPreset}`;
+        : `conversion:${settings.selectedConversionPreset}`);
+}
+
+/** The preset, or the conversion preset used in its place when its conversion preset is gone. */
+export function getExistingPreset(settings: ImageConverterSettings, reference: PresetReference): PresetReference {
+    return findConversion(settings, reference) ? reference : `conversion:${settings.conversionPresets[0].name}`;
 }
 
 /** Batch windows open on what they did last. The image window opens on the default preset. */

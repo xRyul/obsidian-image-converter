@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from "../defaults";
 import { ActivePresetSetting, GlobalPreset, ImageConverterSettings } from "../types";
 import { PRESET_CATEGORIES, PresetCategory, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
 
@@ -61,6 +62,29 @@ export function renamePresetReferences(settings: ImageConverterSettings, activeP
     if (activePresetSetting !== "selectedConversionPreset") return;
     for (const last of Object.values(settings.lastUsedConversions)) {
         if (last.preset === `conversion:${oldName}`) last.preset = `conversion:${newName}`;
+    }
+}
+
+/** The global presets that use a preset of one category. */
+export function getGlobalPresetsUsing(settings: ImageConverterSettings, activePresetSetting: ActivePresetSetting, name: string): GlobalPreset[] {
+    return settings.globalPresets.filter((preset) => getGlobalPresetChoice(preset, activePresetSetting) === name);
+}
+
+/** Switches the selection and global presets from a deleted preset to the category's built-in default. */
+export function replaceDeletedPreset(settings: ImageConverterSettings, activePresetSetting: ActivePresetSetting, name: string): void {
+    const defaultName = getSelectedPresetName(DEFAULT_SETTINGS, activePresetSetting);
+    if (defaultName === undefined) return;
+    if (getSelectedPresetName(settings, activePresetSetting) === name) {
+        setSelectedPresetName(settings, activePresetSetting, defaultName);
+    }
+    const changed = getGlobalPresetsUsing(settings, activePresetSetting, name);
+    for (const globalPreset of changed) globalPreset[GLOBAL_PRESET_FIELDS[activePresetSetting]] = defaultName;
+
+    if (activePresetSetting !== "selectedConversionPreset") return;
+    // "Last used" keeps the options it ran with.
+    const references = [`conversion:${name}`, ...changed.map((preset) => `preset:${preset.name}`)];
+    for (const last of Object.values(settings.lastUsedConversions)) {
+        if (last.preset && references.includes(last.preset)) delete last.preset;
     }
 }
 

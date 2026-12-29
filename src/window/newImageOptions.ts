@@ -3,6 +3,7 @@ import type { NonDestructiveResizePreset } from "../settings/NonDestructiveResiz
 import { getChangedCategories, getGlobalPresetChoice, getSelectedGlobalPreset } from "../settings/presets/globalPresets";
 import { getSelectedPresetName } from "../settings/presets/presetCategories";
 import type { ActivePresetSetting, ConversionPreset, FilenamePreset, FolderPreset, ImageConverterSettings, PresetReference } from "../settings/types";
+import { getExistingPreset } from "./presetChoices";
 
 /** The presets a dropped or pasted image is saved with, and its caption. */
 export interface ChosenPresets {
@@ -36,9 +37,9 @@ const byName = <T extends { name: string }>(presets: T[], name: string | undefin
  */
 export function getNewImagePreset(settings: ImageConverterSettings): PresetReference {
     const selected = getSelectedGlobalPreset(settings);
-    return selected && getChangedCategories(settings, selected).length === 0
+    return getExistingPreset(settings, selected && getChangedCategories(settings, selected).length === 0
         ? `preset:${selected.name}`
-        : `conversion:${settings.selectedConversionPreset}`;
+        : `conversion:${settings.selectedConversionPreset}`);
 }
 
 /** The options of a new image, compared with those of the picked preset. */

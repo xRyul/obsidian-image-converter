@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
-import { renamePresetReferences } from '../../../src/settings/presets/globalPresets';
-import type { ImageConverterSettings } from '../../../src/settings/types';
+import { applyGlobalPreset, renamePresetReferences, replaceDeletedPreset } from '../../../src/settings/presets/globalPresets';
+import type { ActivePresetSetting, GlobalPreset, ImageConverterSettings } from '../../../src/settings/types';
+import { getNewImagePreset } from '../../../src/window/newImageOptions';
 import { getDefaultPreset, getPresetChoices, getStartingChoice, rememberLastUsed, resolvePreset } from '../../../src/window/presetChoices';
 
 const WEBP = 'WEBP (75, no resizing)';
@@ -103,5 +104,52 @@ describe('resolvePreset', () => {
     const settings = makeSettings({ ffmpegExecutablePath: '/bin/ffmpeg', detectedEncoder: 'av1_nvenc' });
 
     expect(resolvePreset(settings, 'image', 'conversion:Small').options).toMatchObject({ detectedEncoder: 'av1_nvenc', ffmpegPreset: 'p4' });
+  });
+});
+
+describe('a deleted preset', () => {
+  const blog: GlobalPreset = { name: 'Blog', folderPreset: 'Gone', filenamePreset: 'Gone', conversionPreset: 'Gone', linkFormatPreset: 'Gone', resizePreset: 'Gone' };
+  const withBlog = (changes: Partial<GlobalPreset> = {}) => makeSettings({ globalPresets: [{ ...DEFAULT_SETTINGS.globalPresets[0] }, { ...blog, ...changes }] });
+
+  it.each<[ActivePresetSetting, keyof GlobalPreset, string]>([
+    ['selectedFolderPreset', 'folderPreset', 'Default (Obsidian setting)'],
+    ['selectedFilenamePreset', 'filenamePreset', DEFAULT_SETTINGS.selectedFilenamePreset],
+    ['selectedConversionPreset', 'conversionPreset', DEFAULT_SETTINGS.selectedConversionPreset],
+    ['selectedLinkFormatPreset', 'linkFormatPreset', DEFAULT_SETTINGS.linkFormatSettings.selectedLinkFormatPreset],
+    ['selectedResizePreset', 'resizePreset', DEFAULT_SETTINGS.nonDestructiveResizeSettings.selectedResizePreset]
+  ])('of %s is replaced by the default in the global presets that use it, and only there', (setting, field, expected) => {
+    const settings = withBlog();
+    const [webp] = settings.globalPresets;
+    const before = { ...webp };
+
+    replaceDeletedPreset(settings, setting, 'Gone');
+
+    expect(settings.globalPresets[1]).toEqual({ ...blog, [field]: expected });
+    expect(webp).toEqual(before);
+  });
+
+  it.each(['preset:Blog', 'conversion:Small'] as const)('leaves a "Last used" that ran %s with the options it ran with', (choice) => {
+    const settings = withBlog({ conversionPreset: 'Small' });
+    rememberLastUsed(settings, 'vault', choice, resolvePreset(settings, 'vault', choice), false);
+
+    replaceDeletedPreset(settings, 'selectedConversionPreset', 'Small');
+    settings.conversionPresets.pop();
+
+    expect(getPresetChoices(settings, 'vault').last).toBe('Last used');
+    expect(resolvePreset(settings, 'vault', 'last')).toMatchObject({ options: { quality: 40 }, patterns: '*.gif' });
+  });
+
+  it('that a selected preset still names from an older version opens the windows on a preset in their list', () => {
+    const settings = withBlog();
+    settings.linkFormatSettings = { ...settings.linkFormatSettings };
+    settings.nonDestructiveResizeSettings = { ...settings.nonDestructiveResizeSettings };
+    settings.selectedGlobalPreset = 'Blog';
+    applyGlobalPreset(settings, settings.globalPresets[1]);
+
+    for (const choice of [getDefaultPreset(settings), getNewImagePreset(settings)]) {
+      const { presets, conversions } = getPresetChoices(settings, 'image');
+      expect([...presets, ...conversions].map(({ value }) => value)).toContain(choice);
+      expect(resolvePreset(settings, 'image', choice).options.outputFormat).toBe(settings.conversionPresets[0].outputFormat);
+    }
   });
 });

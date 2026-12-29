@@ -736,6 +736,28 @@ describe('Settings defaults, global preset application, and field constraints (1
     expect(activeCardTitle(page)).toBe(defaultName);
   });
 
+  it('deleting a preset that global presets use names them first, then switches them to the default', async () => {
+    vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+    plugin.settings.conversionPresets.push({ ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Small' });
+    plugin.settings.globalPresets = [
+      { ...DEFAULT_SETTINGS.globalPresets[0] },
+      { ...DEFAULT_SETTINGS.globalPresets[0], name: 'Blog', conversionPreset: 'Small' }
+    ];
+    let dialog: ConfirmDialog | undefined;
+    vi.spyOn(ConfirmDialog.prototype, 'open').mockImplementation(function (this: ConfirmDialog) {
+      dialog = this;
+    });
+    const page = openPresetPage(tab, 'conversion');
+
+    click(findCard(page, 'Small').querySelector('.image-converter-preset-card-actions button.danger'));
+    expect(dialog!.message).toBe('Are you sure you want to delete the conversion preset "Small"? The preset "Blog" uses it, and will switch to the conversion preset "None".');
+    expect(plugin.settings.globalPresets[1].conversionPreset).toBe('Small');
+    dialog!.callback();
+
+    expect(plugin.settings.globalPresets.map(({ conversionPreset }) => conversionPreset))
+      .toEqual([DEFAULT_SETTINGS.globalPresets[0].conversionPreset, DEFAULT_SETTINGS.selectedConversionPreset]);
+  });
+
   it('switching from adding to editing keeps a single edit form after a redraw', () => {
     plugin.settings.filenamePresets.push({ name: 'Card A', customTemplate: '{imagename}', skipRenamePatterns: '' });
     const page = openPresetPage(tab, 'filename');

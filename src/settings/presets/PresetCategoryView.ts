@@ -12,7 +12,7 @@ import { FolderPresetForm } from "./FolderPresetForm";
 import { LinkFormatPresetForm } from "./LinkFormatPresetForm";
 import { PresetSummaries } from "./PresetSummaries";
 import { ResizePresetForm } from "./ResizePresetForm";
-import { getGlobalPresetChoice, getSelectedGlobalPreset, renamePresetReferences } from "./globalPresets";
+import { getGlobalPresetChoice, getGlobalPresetsUsing, getSelectedGlobalPreset, renamePresetReferences, replaceDeletedPreset } from "./globalPresets";
 import { AnyPreset, PresetCategory, getPresets, getSelectedPresetName, setSelectedPresetName } from "./presetCategories";
 import { makeDragReorderable } from "./dragReorder";
 import { addSkipPatternsSetting } from "./skipPatternsSetting";
@@ -217,22 +217,22 @@ export class PresetCategoryView {
                 .setClass("danger")
                 .setTooltip("Delete")
                 .onClick(() => {
+                    const users = getGlobalPresetsUsing(this.plugin.settings, activePresetSetting, preset.name).map(({ name }) => `"${name}"`);
+                    const type = this.category.name.toLowerCase();
+                    const effect = users.length > 0
+                        ? ` ${users.length === 1 ? "The preset" : "The presets"} ${users.join(", ")} ${users.length === 1 ? "uses" : "use"} it, and will switch to the ${type} preset "${getSelectedPresetName(DEFAULT_SETTINGS, activePresetSetting) ?? ""}".`
+                        : "";
                     new ConfirmDialog(
                         this.app,
                         "Confirm Delete",
-                        `Are you sure you want to delete the preset "${preset.name}"?`,
+                        `Are you sure you want to delete the ${type} preset "${preset.name}"?${effect}`,
                         "Delete",
                         () => {
                             const { settings } = this.plugin;
                             const presets = getPresets(settings, activePresetSetting);
                             const index = presets.findIndex(presetItem => presetItem.name === preset.name);
                             if (index !== -1) presets.splice(index, 1);
-                            // Only the selected preset's deletion changes the selection: to the
-                            // category's built-in default, which can't be deleted
-                            if (getSelectedPresetName(settings, activePresetSetting) === preset.name) {
-                                const defaultName = getSelectedPresetName(DEFAULT_SETTINGS, activePresetSetting);
-                                if (defaultName !== undefined) setSelectedPresetName(settings, activePresetSetting, defaultName);
-                            }
+                            replaceDeletedPreset(settings, activePresetSetting, preset.name);
 
                             this.onSelectionChange();
                             void this.plugin.saveSettings().then(() => this.display());
