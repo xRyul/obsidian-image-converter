@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import ImageConverterPlugin from '../../../src/main';
 import { ConfirmDialog } from '../../../src/settings/modals/ConfirmDialog';
-import { PresetSelectionModal } from '../../../src/PresetSelectionModal';
+import { AddImageWindow } from '../../../src/window/AddImageWindow';
 import { fakeApp, fakeVault, fakeTFile, fakePluginManifest } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
 
@@ -66,8 +66,9 @@ describe('{counter:N} reservations in a drop or paste', () => {
       if (asked === 1) this.onClose();
       else this.callback();
     });
-    vi.spyOn(PresetSelectionModal.prototype, 'open').mockImplementation(function (this: any) {
-      this.onApply(this.selectedConversionPreset, this.selectedFilenamePreset, this.selectedFolderPreset, this.selectedLinkFormatPreset, this.selectedResizePreset);
+    vi.spyOn(AddImageWindow.prototype, 'open').mockImplementation(function (this: any) {
+      this.submit();
+      this.onClose();
     });
 
     // The cancelled image doesn't keep the drop or paste from finishing
@@ -78,15 +79,15 @@ describe('{counter:N} reservations in a drop or paste', () => {
     expect(await nextNumber(plugin, note)).toBe(1);
   });
 
-  it.each([['drop', drop], ['paste', paste]])('a %s finishes when an image\'s preset window is closed without Apply, and saves the others', async (_how, handle) => {
+  it.each([['drop', drop], ['paste', paste]])('a %s finishes when an image\'s window is closed without adding it, and saves the others', async (_how, handle) => {
     const { app, plugin } = await makePlugin('never');
     (plugin as any).settings.modalBehavior = 'always';
-    // The first image's preset window is closed without Apply, the second's applied
+    // The first image's window is closed, and the second's adds its image
     let shown = 0;
-    vi.spyOn(PresetSelectionModal.prototype, 'open').mockImplementation(function (this: any) {
+    vi.spyOn(AddImageWindow.prototype, 'open').mockImplementation(function (this: any) {
       shown += 1;
-      if (shown === 1) this.onClose();
-      else this.onApply(this.selectedConversionPreset, this.selectedFilenamePreset, this.selectedFolderPreset, this.selectedLinkFormatPreset, this.selectedResizePreset);
+      if (shown === 2) this.submit();
+      this.onClose();
     });
     await handle(plugin);
     expect((app.vault.createBinary as any).mock.calls.map((call: any[]) => call[0])).toEqual(['Images/Note-001.webp']);

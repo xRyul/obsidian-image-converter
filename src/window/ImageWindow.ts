@@ -10,6 +10,8 @@ export interface WindowModule {
     changes?: () => number;
     render: (containerEl: HTMLElement) => void;
     unload?: () => void;
+    /** Disables the section and keeps its body closed. */
+    isLocked?: boolean;
 }
 
 export interface WindowFooter {
@@ -26,6 +28,9 @@ interface DrawnModule {
     changesEl: HTMLElement;
     bodyEl: HTMLElement;
 }
+
+// Several image windows can be open at once, so preset list ids must be unique.
+let lastSelectId = 0;
 
 const countChanges = (count: number) => `${count} ${count === 1 ? "change" : "changes"}`;
 
@@ -53,6 +58,8 @@ export abstract class ImageWindow extends Modal {
     protected abstract pickPreset(choice: PresetChoice): void;
     protected abstract resetToPreset(): void;
     protected abstract renderSubject(containerEl: HTMLElement): void;
+    protected renderFields?(containerEl: HTMLElement): void;
+    protected countFieldChanges?(): number;
     protected abstract getFooter(): WindowFooter;
     protected abstract submit(): void | Promise<void>;
 
@@ -65,6 +72,7 @@ export abstract class ImageWindow extends Modal {
         this.presetEl = contentEl.createDiv("image-converter-window-preset");
         this.renderPreset();
         this.renderSubject(contentEl.createDiv("image-converter-window-subject"));
+        this.renderFields?.(contentEl);
         this.drawnModules = this.modules.map((module) => this.drawModule(contentEl, module));
         this.renderFooter(contentEl.createDiv("image-converter-window-footer"));
         this.refresh();
@@ -78,7 +86,7 @@ export abstract class ImageWindow extends Modal {
 
     private renderPreset(): void {
         const labelRow = this.presetEl.createDiv("image-converter-window-preset-label");
-        const selectId = "image-converter-window-preset";
+        const selectId = `image-converter-preset-list-${++lastSelectId}`;
         labelRow.createEl("label", { text: "Preset", attr: { for: selectId } });
         this.totalEl = labelRow.createSpan("image-converter-changes");
         this.resetAllButton = new ButtonComponent(labelRow)
@@ -119,6 +127,7 @@ export abstract class ImageWindow extends Modal {
             cls: "image-converter-module-header",
             attr: { type: "button", "aria-expanded": "false" },
         });
+        headerEl.disabled = module.isLocked ?? false;
         const textEl = headerEl.createDiv("image-converter-module-text");
         const titleEl = textEl.createDiv("image-converter-module-title");
         titleEl.createSpan({ text: module.title });
@@ -146,7 +155,7 @@ export abstract class ImageWindow extends Modal {
 
     protected openModule(module: WindowModule): void {
         const drawn = this.drawnModules.find((candidate) => candidate.module === module);
-        if (drawn && !this.isModuleOpen(drawn)) this.setModuleOpen(drawn, true);
+        if (drawn && !module.isLocked && !this.isModuleOpen(drawn)) this.setModuleOpen(drawn, true);
     }
 
     /** Draws the open modules again after their options were replaced. */
@@ -168,6 +177,10 @@ export abstract class ImageWindow extends Modal {
             .onClick(() => void this.submitOnce());
     }
 
+    protected clickAction(): void {
+        this.actionButton.buttonEl.click();
+    }
+
     /** Ignores further clicks until the first one is dealt with. */
     private async submitOnce(): Promise<void> {
         if (this.isSubmitting) return;
@@ -181,7 +194,7 @@ export abstract class ImageWindow extends Modal {
 
     protected refresh(): void {
         if (this.drawnModules.length === 0) return;
-        let total = 0;
+        let total = this.countFieldChanges?.() ?? 0;
         for (const { module, summaryEl, changesEl } of this.drawnModules) {
             summaryEl.setText(module.summary());
             const changes = module.changes?.() ?? 0;

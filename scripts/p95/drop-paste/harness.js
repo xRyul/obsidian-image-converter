@@ -15,8 +15,8 @@
 //             links it. The command turns it on again
 //   skip      "Skip conversion for next drop/paste" says so; both images of the next drop are saved as
 //             they are, the drop says it was skipped, and the paste after it is converted
-//   window    "Show window" with conversion off: the preset window greys out its format and
-//             quality, not its link, and says conversion is off; Apply saves the image as it is. A name
+//   window    "Show window" with conversion off: the window locks Conversion but not In the note,
+//             and says conversion is off; Add image saves the image as it is. A name
 //             typed in its filename field, then Enter, saves the image under that name (#324, #450)
 //   caption   the "Show window" window shows a picture of its image and its name, and its preview uses that
 //             name; with captions on, a caption typed after Tab from the filename field, then Enter, goes in the
@@ -209,6 +209,41 @@
 		return { created, notices, stop: () => app.vault.offref(ref) };
 	}
 
+	// Newer Electron versions use ClipboardItems; older versions have readHTML and writeImage.
+	async function saveClipboard() {
+		if (typeof clipboard.readHTML === "function") {
+			return { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
+		}
+		const items = [];
+		for (const item of await clipboard.read()) {
+			const data = {};
+			for (const type of item.types) data[type] = await item.getType(type);
+			items.push({ data, ClipboardItem: item.constructor });
+		}
+		return { items };
+	}
+
+	async function writeClipboardImage(image) {
+		if (typeof clipboard.writeImage === "function") {
+			await clipboard.writeImage(image);
+			return;
+		}
+		const Item = electron.ClipboardItem || remote?.ClipboardItem || globalThis.ClipboardItem;
+		const png = new Blob([image.toPNG()], { type: "image/png" });
+		await clipboard.write([new Item({ "image/png": png })]);
+	}
+
+	async function restoreClipboard(saved) {
+		await clipboard.clear();
+		if (saved.items) {
+			if (saved.items.length) await clipboard.write(saved.items.map(({ data, ClipboardItem }) => new ClipboardItem(data)));
+		} else if (!saved.image.isEmpty()) {
+			await writeClipboardImage(saved.image);
+		} else {
+			await clipboard.write({ text: saved.text, html: saved.html, rtf: saved.rtf });
+		}
+	}
+
 	// Puts the image on the system clipboard and pastes into the note at its end, the way Ctrl+V does:
 	// Electron's Edit menu calls webContents.paste(), which fires the editor's paste event
 	async function startPaste(notePath, png) {
@@ -217,7 +252,7 @@
 		editor.focus();
 		const last = editor.lastLine();
 		editor.setCursor({ line: last, ch: editor.getLine(last).length });
-		clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
+		await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(png)));
 		await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 		const saves = watchSaves();
 		mainWc.paste();
@@ -314,7 +349,7 @@
 	}
 
 	const openModals = () => [...document.querySelectorAll(".modal-container .modal")];
-	const presetWindows = () => openModals().filter((m) => m.querySelector(".image-converter-preset-selection-modal"));
+	const presetWindows = () => openModals().filter((m) => m.querySelector(".image-converter-window"));
 	const buttonIn = (modal, text) => [...(modal?.querySelectorAll("button") || [])].find((b) => b.textContent.trim() === text) || null;
 	async function pressEscape() {
 		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -409,28 +444,25 @@
 
 	async function windowSuite() {
 		const suite = "window";
-		const ctx = { suite, case: '"Show window" with conversion off: format and quality greyed out, then Apply', what: note("Window") };
+		const ctx = { suite, case: '"Show window" with conversion off: its conversion is locked, then Add image', what: note("Window") };
 		await runCase(ctx, async () => {
 			plugin().settings.enableDropPasteConversion = false;
 			plugin().settings.modalBehavior = "always";
 			const saves = await startPaste(ctx.what, OPTS.png);
 			try {
 				const shown = await waitFor(() => presetWindows().length === 1, 4000);
-				rec(ctx, "shows the preset window", shown, `${presetWindows().length} window(s)`, "1 window");
+				rec(ctx, "shows the add-image window", shown, `${presetWindows().length} window(s)`, "1 window");
 				const modal = presetWindows()[0];
 				if (!modal) return;
-				const headers = [...modal.querySelectorAll(".image-converter-grid-header")].map((h) => h.textContent.trim());
-				const greyed = {
-					header: headers.includes("Format (conversion is off)"),
-					format: Boolean(modal.querySelector("select.image-converter-format-dropdown")?.disabled),
-					quality: Boolean(modal.querySelector("input.image-converter-quality-slider")?.disabled),
-					link: Boolean(modal.querySelector("select.image-converter-link-dropdown")?.disabled),
-					summary: modal.querySelector(".image-converter-processing-preview-text")?.textContent.trim() || "",
+				const locked = {
+					conversion: Boolean(moduleOf(modal, "Conversion")?.disabled),
+					link: Boolean(moduleOf(modal, "In the note")?.disabled),
+					summary: summaryOf(modal, "Conversion"),
 				};
-				rec(ctx, "format and quality greyed out, link not", greyed.header && greyed.format && greyed.quality && !greyed.link && greyed.summary.startsWith("Conversion is off"), JSON.stringify(greyed), 'Format (conversion is off), format and quality disabled, link enabled, summary starting "Conversion is off"');
-				const apply = buttonIn(modal, "Apply");
-				if (!apply) throw new Error("No Apply button on the preset window");
-				apply.click();
+				rec(ctx, "its conversion is locked, its link options are not", locked.conversion && !locked.link && locked.summary.startsWith("Off:"), JSON.stringify(locked), 'conversion locked, link options not, summary starting "Off:"');
+				const add = buttonIn(modal, "Add image");
+				if (!add) throw new Error("No Add image button on the window");
+				add.click();
 				await waitFor(() => saves.created.length, 5000);
 				await wait(900);
 			} finally {
@@ -445,7 +477,7 @@
 			const saves = await startPaste(enterCtx.what, OPTS.png);
 			try {
 				// the window focuses its filename field and selects the text in it, a moment after it opens
-				const field = () => presetWindows()[0]?.querySelector('input[placeholder^="e.g., {imagename}"]');
+				const field = () => filenameField(presetWindows()[0]);
 				const ready = await waitFor(() => field() && document.activeElement === field(), 4000);
 				rec(enterCtx, "the filename field has the focus", Boolean(ready), ready ? "focused" : "not focused", "focused");
 				if (!ready) return;
@@ -466,12 +498,20 @@
 
 	// ---------- the caption typed in the "Show window" window (#516)
 
-	const filenameField = (modal) => modal?.querySelector('input[placeholder^="e.g., {imagename}"]') || null;
-	const captionField = (modal) => modal?.querySelector(".image-converter-modal-caption") || null;
+	const fieldOf = (modal, name) => {
+		const label = [...(modal?.querySelectorAll(".image-converter-window-field label") || [])].find((l) => l.textContent === name);
+		return label ? modal.querySelector(`#${label.htmlFor}`) : null;
+	};
+	const filenameField = (modal) => fieldOf(modal, "Filename");
+	const captionField = (modal) => fieldOf(modal, "Caption");
+	const moduleOf = (modal, title) => [...modal.querySelectorAll(".image-converter-module-header")].find((h) => h.textContent.startsWith(title));
+	const summaryOf = (modal, title) => moduleOf(modal, title)?.querySelector(".image-converter-module-summary")?.textContent || "";
+	// The saved path, or "" while the preview is pending
+	const pathOf = (modal) => (/^…?$/.test(summaryOf(modal, "Save to")) ? "" : summaryOf(modal, "Save to"));
 	const topWindow = () => presetWindows().at(-1) || null;
 	const imageRow = (modal) => ({
-		name: modal.querySelector(".image-converter-modal-image-name")?.textContent || "",
-		pictureWidth: modal.querySelector(".image-converter-modal-image-picture")?.naturalWidth || 0,
+		name: modal.querySelector(".image-converter-window-subject-name")?.textContent || "",
+		pictureWidth: modal.querySelector(".image-converter-window-picture img")?.naturalWidth || 0,
 	});
 	// Captions on or off as after a restart, which their setting needs, and the window for each image
 	async function useCaptions(on) {
@@ -485,7 +525,7 @@
 	// Which part of which window, or of the note, the keys go to
 	const focusedPart = () => {
 		const el = document.activeElement;
-		const image = el?.closest(".modal")?.querySelector(".image-converter-modal-image-name")?.textContent;
+		const image = el?.closest(".modal")?.querySelector(".image-converter-window-subject-name")?.textContent;
 		return `focus on ${el?.placeholder || el?.className || el?.tagName}${image ? ` in the window of ${image}` : ""}`;
 	};
 	// The top window's filename field, once it has the focus and its text is selected
@@ -538,8 +578,8 @@
 				const saves = await startPaste(ctx.what, OPTS.png);
 				try {
 					const modal = await waitFor(() => topWindow(), 4000);
-					if (!modal) throw new Error("No preset window");
-					await waitFor(() => imageRow(modal).pictureWidth && modal.querySelector(".image-converter-preview-path-compact"), 3000);
+					if (!modal) throw new Error("No add-image window");
+					await waitFor(() => imageRow(modal).pictureWidth && pathOf(modal), 3000);
 					const shown = imageRow(modal);
 					rec(ctx, "the window shows its image and its name", shown.name === "image.png" && shown.pictureWidth === 320, JSON.stringify(shown), "image.png, 320 px wide");
 					if (!(await typeCaption(ctx, typed, name))) return;
@@ -567,7 +607,7 @@
 			const { editor } = leaf.view;
 			editor.focus();
 			editor.setCursor({ line: 3, ch: 5 });
-			clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(OPTS.png)));
+			await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(OPTS.png)));
 			await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 			const saves = watchSaves();
 			mainWc.paste();
@@ -594,12 +634,12 @@
 			for (let i = 0; i < 2; i++) {
 				const modal = await waitFor(() => presetWindows().length === 2 - i && topWindow(), 4000);
 				if (!modal) throw new Error(`Window ${i + 1} of 2 is not there`);
-				await waitFor(() => imageRow(modal).pictureWidth && modal.querySelector(".image-converter-preview-path-compact"), 3000);
+				await waitFor(() => imageRow(modal).pictureWidth && pathOf(modal), 3000);
 				const { name, pictureWidth } = imageRow(modal);
-				seen.push(`${name} ${pictureWidth}: ${modal.querySelector(".image-converter-preview-path-compact")?.textContent}`);
+				seen.push(`${name} ${pictureWidth}: ${pathOf(modal)}`);
 				if (!(await typeCaption({ ...dropCtx, case: `${dropCtx.case} · window ${i + 1}` }, `About ${name}`))) return;
 			}
-			const want = [`small.png 160: ${IMAGES}/Caption drop-small`, `wide.png 320: ${IMAGES}/Caption drop-wide`];
+			const want = [`small.png 160: ${IMAGES}/Caption drop-small.webp`, `wide.png 320: ${IMAGES}/Caption drop-wide.webp`];
 			rec(dropCtx, "each window shows its own image, its name and the name it is saved under", seen.sort().join(" | ") === want.join(" | "), seen.join(" | "), want.join(" | "));
 			const { text } = await dropped;
 			const links = (text.match(/!\[\[[^\]]*\]\]/g) || []).sort();
@@ -733,7 +773,7 @@
 				await click(...centreOf(cell));
 				await wait(400);
 			}
-			clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
+			await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(png)));
 			await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 			const saves = watchSaves();
 			mainWc.paste();
@@ -908,7 +948,7 @@
 			setStatus("setting up");
 			// A dialog left open, by a run that was stopped or by hand, would take the first paste
 			for (let i = 0; i < 4 && openModals().length; i++) await pressEscape();
-			savedClipboard = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
+			savedClipboard = await saveClipboard();
 			await deleteMade();
 			await makeNotes();
 			OPTS.png = await drawPng(320, 200);
@@ -935,11 +975,7 @@
 				REPORT.notes.push(`close tab: ${error}`);
 			}
 			leaf = null;
-			if (savedClipboard) {
-				clipboard.clear();
-				if (!savedClipboard.image.isEmpty()) clipboard.writeImage(savedClipboard.image);
-				else clipboard.write({ text: savedClipboard.text, html: savedClipboard.html, rtf: savedClipboard.rtf });
-			}
+			if (savedClipboard) await restoreClipboard(savedClipboard);
 			try {
 				if (plugin()) {
 					await app.plugins.disablePlugin(ID);

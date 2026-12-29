@@ -1,14 +1,11 @@
 import { App, Notice, TFile, setIcon } from "obsidian";
 import { BatchScope, BatchSkipOptions, conversionWouldChangeNothing, findBatchImages, selectBatchImages } from "../batch/batchImages";
 import ImageConverterPlugin from "../main";
-import { ConversionModule } from "../modules/ConversionModule";
-import { getChangedRows, summarizeConversion, useSupportedSpeed } from "../modules/conversionOptions";
 import { PreviewModule } from "../modules/PreviewModule";
 import { ScopeModule } from "../modules/ScopeModule";
 import { SkipModule } from "../modules/SkipModule";
-import { ConversionToolSettings } from "../settings/presets/ConversionToolSettings";
-import { ConversionOptions, ConversionWindowKey } from "../settings/types";
-import { getMissingTool } from "../utils/convertImage";
+import { ConversionWindowKey } from "../settings/types";
+import { ConversionSection } from "./ConversionSection";
 import { ImageWindow, WindowFooter, WindowModule } from "./ImageWindow";
 import { PresetChoice, PresetChoices, getPresetChoices, getStartingChoice, rememberLastUsed, resolvePreset } from "./presetChoices";
 
@@ -31,12 +28,8 @@ export class ConvertWindow extends ImageWindow {
     private readonly target: ConvertTarget;
     private readonly windowKey: ConversionWindowKey;
     private readonly skip: BatchSkipOptions;
-    private readonly conversionModule: WindowModule;
+    private readonly conversion: ConversionSection;
     private readonly preview: PreviewModule | null;
-
-    private options!: ConversionOptions;
-    private baseline!: ConversionOptions;
-    private patterns = "";
 
     /** Null while the images are being counted */
     private found: TFile[] | null = null;
@@ -53,21 +46,18 @@ export class ConvertWindow extends ImageWindow {
 
         const { settings } = plugin;
         this.skip = { ...settings.batchSkipOptions[this.windowKey === "vault" ? "vault" : "noteOrFolder"] };
-        this.preview = target.type === "image" ? new PreviewModule(app, plugin, target.file, () => this.options) : null;
-        this.conversionModule = {
-            title: "Conversion",
-            summary: () => summarizeConversion(this.options),
-            changes: () => this.countChanges(),
-            render: (containerEl) => this.renderConversion(containerEl),
-        };
+        this.preview = target.type === "image" ? new PreviewModule(app, plugin, target.file, () => this.conversion.options) : null;
+        this.choice = getStartingChoice(settings, this.windowKey);
+        this.conversion = new ConversionSection(app, plugin, resolvePreset(settings, this.windowKey, this.choice), () => {
+            this.preview?.refresh();
+            this.refresh();
+        });
         this.modules = [
             ...(this.preview ? [this.preview] : []),
             ...(this.target.type === "folder" ? [new ScopeModule(this.target, () => void this.findImages())] : []),
-            this.conversionModule,
-            ...(target.type === "image" ? [] : [new SkipModule(app, this.skip, () => this.patterns, () => this.refresh())]),
+            this.conversion,
+            ...(target.type === "image" ? [] : [new SkipModule(app, this.skip, () => this.conversion.patterns, () => this.refresh())]),
         ];
-        this.choice = getStartingChoice(settings, this.windowKey);
-        this.pickPreset(this.choice);
     }
 
     onOpen(): void {
@@ -87,50 +77,18 @@ export class ConvertWindow extends ImageWindow {
 
     protected pickPreset(choice: PresetChoice): void {
         this.choice = choice;
-        const { options, patterns } = resolvePreset(this.plugin.settings, this.windowKey, choice);
-        this.baseline = options;
-        this.options = { ...options };
-        this.patterns = patterns;
+        this.conversion.usePreset(resolvePreset(this.plugin.settings, this.windowKey, choice));
         this.showMissingTool();
         this.preview?.refresh();
     }
 
     protected resetToPreset(): void {
-        this.options = { ...this.baseline };
+        this.conversion.reset();
         this.preview?.refresh();
     }
 
-    private countChanges(): number {
-        return getChangedRows(this.options, this.baseline).length;
-    }
-
-    /** Opens Conversion when the selected format needs a tool path. */
     private showMissingTool(): void {
-        if (this.getMissingTool()) this.openModule(this.conversionModule);
-    }
-
-    private getMissingTool(): string | null {
-        return getMissingTool(this.options, this.plugin.settings);
-    }
-
-    private renderConversion(containerEl: HTMLElement): void {
-        const { options, baseline } = this;
-        const tools = new ConversionToolSettings(this.app, this.plugin, options, null, () => {
-            baseline.detectedEncoder = options.detectedEncoder;
-            useSupportedSpeed(baseline);
-            conversion.refreshFormatOptions();
-            this.refresh();
-        });
-        const conversion = new ConversionModule(options, {
-            baseline,
-            revertDefaults: this.plugin.settings,
-            renderTools: (toolsEl) => { if (this.getMissingTool()) tools.render(toolsEl); },
-            onChange: () => {
-                this.preview?.refresh();
-                this.refresh();
-            },
-        });
-        conversion.render(containerEl);
+        if (this.conversion.getMissingTool()) this.openModule(this.conversion);
     }
 
     protected renderSubject(containerEl: HTMLElement): void {
@@ -185,10 +143,11 @@ export class ConvertWindow extends ImageWindow {
 
     private getSelected(): TFile[] {
         if (!this.found) return [];
+        const { options, patterns } = this.conversion;
         if (this.target.type === "image") {
-            return this.found.filter((image) => !conversionWouldChangeNothing(image, this.options));
+            return this.found.filter((image) => !conversionWouldChangeNothing(image, options));
         }
-        return selectBatchImages(this.found, this.options, { ...this.skip, patterns: this.patterns }, this.plugin.folderAndFilenameManagement);
+        return selectBatchImages(this.found, options, { ...this.skip, patterns }, this.plugin.folderAndFilenameManagement);
     }
 
     protected refresh(): void {
@@ -212,7 +171,7 @@ export class ConvertWindow extends ImageWindow {
             : `Convert ${count.toLocaleString()} ${count === 1 ? "image" : "images"}`;
 
         if (this.isConverting) return { status: "Converting…", action, disabled: true };
-        const missingTool = this.getMissingTool();
+        const missingTool = this.conversion.getMissingTool();
         if (missingTool) return { status: `Set the path to ${missingTool} under Conversion.`, action, disabled: true };
         if (count > 0) {
             const status = target.type === "image" ? "Replaces the original." : "Replaces the originals. Back up first.";
@@ -224,14 +183,15 @@ export class ConvertWindow extends ImageWindow {
     private getNothingToDo(found: TFile[] | null): string {
         if (!found) return "";
         if (found.length === 0) return "No images found.";
-        return found.every((image) => conversionWouldChangeNothing(image, this.options))
+        return found.every((image) => conversionWouldChangeNothing(image, this.conversion.options))
             ? "This preset changes nothing here. Pick another."
             : "Every image is skipped.";
     }
 
     protected async submit(): Promise<void> {
-        const { target, options, patterns } = this;
-        rememberLastUsed(this.plugin.settings, this.windowKey, this.choice, { options, patterns }, this.countChanges() > 0);
+        const { target, conversion } = this;
+        const { options, patterns } = conversion;
+        rememberLastUsed(this.plugin.settings, this.windowKey, this.choice, { options, patterns }, conversion.changes() > 0);
         if (target.type !== "image") {
             this.plugin.settings.batchSkipOptions = {
                 ...this.plugin.settings.batchSkipOptions,
@@ -250,7 +210,8 @@ export class ConvertWindow extends ImageWindow {
 
     /** Converts one image and keeps the window open when the conversion fails. */
     private async convertOne(file: TFile): Promise<void> {
-        const { options, plugin } = this;
+        const { plugin, conversion } = this;
+        const { options } = conversion;
         this.isConverting = true;
         this.refresh();
         try {

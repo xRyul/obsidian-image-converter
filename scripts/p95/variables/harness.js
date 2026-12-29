@@ -21,8 +21,8 @@
 //             number instead of a name an image already has (with each "If an output file already
 //             exists" choice, and with none chosen); each note numbers its own images (#211); two
 //             images dropped at once take two numbers
-//   dialogs   "Show window": Escape on "Ask each time"'s question, and the preset window closed
-//             without Apply, end the paste with nothing saved; of two images dropped with "Always
+//   dialogs   "Show window": Escape on "Ask each time"'s question, and the window closed
+//             without Add image, end the paste with nothing saved; of two images dropped with "Always
 //             show", the one whose window is closed is not saved, the other is, and the drop ends
 //   hidden    an image whose name starts with a dot, as Google Photos names a photo in its trash
 //             (".trashed-…", #395), dropped with each of the plugin's link formats: it is saved without
@@ -244,6 +244,41 @@
 		return { created, notices, stop: () => app.vault.offref(ref) };
 	}
 
+	// Newer Electron versions use ClipboardItems; older versions have readHTML and writeImage.
+	async function saveClipboard() {
+		if (typeof clipboard.readHTML === "function") {
+			return { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
+		}
+		const items = [];
+		for (const item of await clipboard.read()) {
+			const data = {};
+			for (const type of item.types) data[type] = await item.getType(type);
+			items.push({ data, ClipboardItem: item.constructor });
+		}
+		return { items };
+	}
+
+	async function writeClipboardImage(image) {
+		if (typeof clipboard.writeImage === "function") {
+			await clipboard.writeImage(image);
+			return;
+		}
+		const Item = electron.ClipboardItem || remote?.ClipboardItem || globalThis.ClipboardItem;
+		const png = new Blob([image.toPNG()], { type: "image/png" });
+		await clipboard.write([new Item({ "image/png": png })]);
+	}
+
+	async function restoreClipboard(saved) {
+		await clipboard.clear();
+		if (saved.items) {
+			if (saved.items.length) await clipboard.write(saved.items.map(({ data, ClipboardItem }) => new ClipboardItem(data)));
+		} else if (!saved.image.isEmpty()) {
+			await writeClipboardImage(saved.image);
+		} else {
+			await clipboard.write({ text: saved.text, html: saved.html, rtf: saved.rtf });
+		}
+	}
+
 	// Puts the image on the system clipboard and pastes into the note at its end, the way Ctrl+V does:
 	// Electron's Edit menu calls webContents.paste(), which fires the editor's paste event
 	async function startPaste(notePath, png) {
@@ -252,7 +287,7 @@
 		editor.focus();
 		const last = editor.lastLine();
 		editor.setCursor({ line: last, ch: editor.getLine(last).length });
-		clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
+		await writeClipboardImage(nativeImage.createFromBuffer(Buffer.from(png)));
 		await cdp(mainWc, "Runtime.evaluate", { expression: "0" });
 		const saves = watchSaves();
 		mainWc.paste();
@@ -726,9 +761,9 @@
 	// ---------- the preset dialogs on drop and paste
 
 	const openModals = () => [...document.querySelectorAll(".modal-container .modal")];
-	// "Ask each time"'s question, and the preset window
+	// "Ask each time"'s question, and the add-image window
 	const questions = () => openModals().filter((m) => m.querySelector(".image-converter-confirm-modal-buttons"));
-	const presetWindows = () => openModals().filter((m) => m.querySelector(".image-converter-preset-selection-modal"));
+	const presetWindows = () => openModals().filter((m) => m.querySelector(".image-converter-window"));
 	const buttonIn = (modal, text) => [...(modal?.querySelectorAll("button") || [])].find((b) => b.textContent.trim() === text) || null;
 	async function pressEscape() {
 		await cdp(mainWc, "Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -789,7 +824,7 @@
 		});
 
 		const windowNote = counterNote("Window");
-		const windowCtx = { suite, case: "Ask each time: Yes, then the preset window closed with Escape", what: windowNote };
+		const windowCtx = { suite, case: "Ask each time: Yes, then the add-image window closed with Escape", what: windowNote };
 		await dialogCase(windowCtx, "ask", async (finished) => {
 			const saves = await startPaste(windowNote, OPTS.png);
 			await waitFor(() => questions().length === 1, 4000);
@@ -797,7 +832,7 @@
 			if (!yes) throw new Error("No Yes button on the question");
 			yes.click();
 			const shown = await waitFor(() => presetWindows().length === 1, 4000);
-			rec(windowCtx, "shows the preset window", shown, `${presetWindows().length} window(s)`, "1 window");
+			rec(windowCtx, "shows the add-image window", shown, `${presetWindows().length} window(s)`, "1 window");
 			await pressEscape();
 			await waitFor(() => finished.paste === 1, 3000);
 			await wait(500);
@@ -815,8 +850,8 @@
 				rec(twoCtx, "shows a window for each image", shown, `${presetWindows().length} window(s)`, "2 windows");
 				await pressEscape();
 				await waitFor(() => presetWindows().length === 1, 2000);
-				const apply = buttonIn(presetWindows()[0], "Apply");
-				if (!apply) throw new Error("No Apply button on the preset window");
+				const apply = buttonIn(presetWindows()[0], "Add image");
+				if (!apply) throw new Error("No Add image button on the window");
 				apply.click();
 				await waitFor(() => saves.created.length >= 1 && finished.drop === 1, 5000);
 				await wait(900);
@@ -922,7 +957,7 @@
 			mainWc.setBackgroundThrottling(false);
 
 			setStatus("setting up");
-			savedClipboard = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
+			savedClipboard = await saveClipboard();
 			await deleteMade();
 			for (const note of [ROOT_NOTE, ONE_DEEP, TWO_DEEP, THREE_DEEP, CATEGORY_NOTE, PROJECT_NOTE, ROOM_NOTE, SECRET_NOTE, ...COUNTER_NOTES]) await makeNote(note);
 			OPTS.png = await drawPng(320, 200);
@@ -951,11 +986,7 @@
 				REPORT.notes.push(`close tab: ${error}`);
 			}
 			leaf = null;
-			if (savedClipboard) {
-				clipboard.clear();
-				if (!savedClipboard.image.isEmpty()) clipboard.writeImage(savedClipboard.image);
-				else clipboard.write({ text: savedClipboard.text, html: savedClipboard.html, rtf: savedClipboard.rtf });
-			}
+			if (savedClipboard) await restoreClipboard(savedClipboard);
 			try {
 				if (plugin()) {
 					await app.plugins.disablePlugin(ID);

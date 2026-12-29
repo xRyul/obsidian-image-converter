@@ -149,34 +149,31 @@ export class FolderAndFilenameManagement {
         selectedFilenamePreset: FilenamePreset,
         selectedFolderPreset: FolderPreset
     ): void {
+        const [problem] = this.findTemplateErrors(file, activeFile, selectedFilenamePreset, selectedFolderPreset);
+        if (!problem) return;
+        const message = `${problem.template} template validation failed: ${problem.errors.join(', ')}`;
+        new Notice(message);
+        throw new Error(message);
+    }
+
+    /** Template errors for a folder and a filename preset. */
+    findTemplateErrors(
+        file: File,
+        activeFile: TFile,
+        filenamePreset: FilenamePreset | undefined,
+        folderPreset: FolderPreset | undefined
+    ): { template: "Folder" | "Subfolder" | "Filename"; errors: string[] }[] {
         const context = { file, activeFile };
-        
-        // Validate folder template if it's a custom template
-        if (selectedFolderPreset?.type === "CUSTOM" && selectedFolderPreset.customTemplate) {
-            const folderValidation = this.validateFolderTemplate(selectedFolderPreset.customTemplate, context, "vault");
-            if (!folderValidation.valid) {
-                new Notice(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
-                throw new Error(`Folder template validation failed: ${folderValidation.errors.join(', ')}`);
-            }
+        const problems: { template: "Folder" | "Subfolder" | "Filename"; errors: string[] }[] = [];
+        if (folderPreset?.type === "CUSTOM" && folderPreset.customTemplate) {
+            problems.push({ template: "Folder", errors: this.validateFolderTemplate(folderPreset.customTemplate, context, "vault").errors });
+        } else if (folderPreset?.type === "SUBFOLDER" && this.settings.subfolderTemplate) {
+            problems.push({ template: "Subfolder", errors: this.validateFolderTemplate(this.settings.subfolderTemplate, context, "note").errors });
         }
-
-        // Validate subfolder template if using SUBFOLDER type
-        if (selectedFolderPreset?.type === "SUBFOLDER" && this.settings.subfolderTemplate) {
-            const subfolderValidation = this.validateFolderTemplate(this.settings.subfolderTemplate, context, "note");
-            if (!subfolderValidation.valid) {
-                new Notice(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
-                throw new Error(`Subfolder template validation failed: ${subfolderValidation.errors.join(', ')}`);
-            }
+        if (filenamePreset?.customTemplate) {
+            problems.push({ template: "Filename", errors: this.variableProcessor.validateTemplate(filenamePreset.customTemplate, context).errors });
         }
-
-        // Validate filename template if it's a custom template
-        if (selectedFilenamePreset?.customTemplate) {
-            const filenameValidation = this.variableProcessor.validateTemplate(selectedFilenamePreset.customTemplate, context);
-            if (!filenameValidation.valid) {
-                new Notice(`Filename template validation failed: ${filenameValidation.errors.join(', ')}`);
-                throw new Error(`Filename template validation failed: ${filenameValidation.errors.join(', ')}`);
-            }
-        }
+        return problems.filter(({ errors }) => errors.length > 0);
     }
 
     /** A folder template's errors: those of its variables, and any "." or ".." folder in it. */
@@ -499,17 +496,18 @@ export class FolderAndFilenameManagement {
     }
 
     /**
-     * The name a filename preset gives an image, for the preset's card in the settings: the name
-     * as {@link determineDestination} makes it before checking for a file that already has it, in
-     * pieces that say which came from a variable, and the extension the conversion preset gives it.
+     * The name a filename preset gives an image, in pieces, or why it has none.
+     * `folderPreset` supplies the folder for {counter:N}; `convert` keeps the original extension when false.
      */
     async previewFilename(
         preset: FilenamePreset,
         file: File | TFile,
         activeFile: TFile,
-        conversionPreset?: ConversionPreset
+        conversionPreset?: ConversionPreset,
+        folderPreset?: FolderPreset,
+        convert = true
     ): Promise<FilenamePresetPreview> {
-        const extension = this.addCorrectExtension("", file, conversionPreset);
+        const extension = this.addCorrectExtension("", file, conversionPreset, convert);
         const originalName = this.originalName(file);
 
         if (this.shouldSkipRename(file.name, preset)) {
@@ -521,8 +519,8 @@ export class FolderAndFilenameManagement {
         const validation = this.variableProcessor.validateTemplate(template, { file, activeFile });
         if (!validation.valid) return { error: validation.errors.join(" ") };
 
-        // {counter:N} shows the number the next image saved with the selected folder preset gets
-        const context: VariableContext = { file, activeFile, counter: await this.previewCounter(template, { file, activeFile }) };
+        // Count in the folder the image will use, not always the selected folder preset.
+        const context: VariableContext = { file, activeFile, counter: await this.previewCounter(template, { file, activeFile }, folderPreset) };
         const pieces = (await this.variableProcessor.resolveTemplatePieces(template, context))
             .filter(piece => piece.text !== "");
         const resolved = pieces.map(piece => piece.text).join("");
@@ -535,6 +533,23 @@ export class FolderAndFilenameManagement {
             parts: pieces.map(piece => (piece.variable ? { text: piece.text, source: piece.variable } : { text: piece.text })),
             extension,
         };
+    }
+
+    /** The path an image is saved to, before checking for a file that already has it. */
+    async previewPath(
+        file: File,
+        activeFile: TFile,
+        conversionPreset: ConversionPreset,
+        filenamePreset: FilenamePreset,
+        folderPreset: FolderPreset,
+        convert = true
+    ): Promise<{ path: string } | { error: string }> {
+        const folder = await this.previewDestinationDirectory(folderPreset, file, activeFile);
+        if ("error" in folder) return folder;
+        const filename = await this.previewFilename(filenamePreset, file, activeFile, conversionPreset, folderPreset, convert);
+        if ("error" in filename) return filename;
+        const name = filename.parts.map(({ text }) => text).join("") + filename.extension;
+        return { path: [...folder.parts.map(({ text }) => text), name].join("/") };
     }
 
     /**

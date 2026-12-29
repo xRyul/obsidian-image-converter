@@ -35,27 +35,17 @@ import { forgetSavedImageAddresses } from "./utils/refreshImageInView";
 import {
     ImageConverterSettings,
     ConversionPreset,
-    FilenamePreset,
-    FolderPreset
+    FilenamePreset
 } from "./settings/types";
 import { DEFAULT_SETTINGS } from "./settings/defaults";
 import { ImageConverterSettingTab } from "./settings/ImageConverterSettingTab";
 import { ConfirmDialog } from "./settings/modals/ConfirmDialog";
 
-import { PresetSelectionModal } from "./PresetSelectionModal";
+import { AddImageWindow } from "./window/AddImageWindow";
+import type { ChosenPresets } from "./window/newImageOptions";
+import { convertImage } from "./utils/convertImage";
 import { ConversionSkip } from "./ConversionSkip";
 import { toggleBodyClass } from './utils/windowBodies';
-
-/** The presets a dropped or pasted image is saved with, and its caption. */
-interface ChosenPresets {
-    selectedConversionPreset: ConversionPreset;
-    selectedFilenamePreset: FilenamePreset;
-    selectedFolderPreset: FolderPreset;
-    selectedLinkFormatPreset: LinkFormatPreset;
-    selectedResizePreset: NonDestructiveResizePreset;
-    /** The caption typed in the preset window, or "" for none. */
-    caption: string;
-}
 
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
@@ -791,14 +781,10 @@ export default class ImageConverterPlugin extends Plugin {
     }
 
     /**
-     * The presets one dropped or pasted image is saved with: those picked in the preset window
-     * when "Show window" shows it, else the selected ones. Null when the image's question or preset
-     * window closes without going on (Cancel, Escape, or the window closed without Apply): the
-     * image is then not saved, and its drop or paste goes on with its other images.
+     * The presets for one dropped or pasted image, or null when its question or window is cancelled.
+     * The window supplies them when enabled; otherwise the current settings do.
      *
-     * @param image - The dropped or pasted image, which the preset window shows.
-     * @param conversionOff - Whether the image is saved without conversion, so the preset window
-     * shows its conversion choices greyed out.
+     * @param conversionOff - Whether the image is saved without conversion, so the window locks its conversion options.
      */
     private async choosePresets(image: File, conversionOff = false): Promise<ChosenPresets | null> {
         const { modalBehavior } = this.settings;
@@ -820,25 +806,7 @@ export default class ImageConverterPlugin extends Plugin {
 
         if (showModal) {
             return new Promise<ChosenPresets | null>((resolve) => {
-                new PresetSelectionModal(
-                    this.app,
-                    this.settings,
-                    image,
-                    (conversionPreset, filenamePreset, folderPreset, linkFormatPreset, resizePreset, caption) => {
-                        resolve({
-                            selectedConversionPreset: conversionPreset,
-                            selectedFilenamePreset: filenamePreset,
-                            selectedFolderPreset: folderPreset,
-                            selectedLinkFormatPreset: linkFormatPreset,
-                            selectedResizePreset: resizePreset,
-                            caption,
-                        });
-                    },
-                    this,
-                    this.variableProcessor,
-                    () => resolve(null),
-                    conversionOff
-                ).open();
+                new AddImageWindow(this.app, this, image, conversionOff, resolve).open();
             });
         }
 
@@ -904,8 +872,7 @@ export default class ImageConverterPlugin extends Plugin {
             // failed, not once the whole drop is done
             let counterName: string | undefined;
             try {
-                // The presets this image is saved with. Without any, its question or preset window was
-                // closed without going on, and the image is not saved.
+                // A cancelled question or window skips this image.
                 const presets = await this.choosePresets(file, !this.settings.enableDropPasteConversion || skipConversion);
                 if (!presets) return;
                 const {
@@ -1033,39 +1000,7 @@ export default class ImageConverterPlugin extends Plugin {
                         // - Call the `processImage` function to perform image conversion based on the selected preset or default settings.
                         try {
                             const originalSize = file.size;  // Store original size
-                            this.processedImage = await this.imageProcessor.processImage(
-                                file,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.outputFormat
-                                    : this.settings.outputFormat,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.quality / 100
-                                    : this.settings.quality / 100,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.colorDepth
-                                    : this.settings.colorDepth,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.resizeMode
-                                    : this.settings.resizeMode,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.desiredWidth
-                                    : this.settings.desiredWidth,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.desiredHeight
-                                    : this.settings.desiredHeight,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.desiredLongestEdge
-                                    : this.settings.desiredLongestEdge,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.enlargeOrReduce
-                                    : this.settings.enlargeOrReduce,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.allowLargerFiles
-                                    : this.settings.allowLargerFiles,
-                                selectedConversionPreset, // Pass preset to ImageProcessor
-                                this.settings
-                            );
-
+                            this.processedImage = await convertImage(this.imageProcessor, file, selectedConversionPreset ?? this.settings, this.settings);
 
                             let linkPath: string;
 
@@ -1194,8 +1129,7 @@ export default class ImageConverterPlugin extends Plugin {
             // The name {counter:N} reserves for this image, freed as soon as it is saved or has
             // failed, not once the whole paste is done
             let counterName: string | undefined;
-            // The presets this image is saved with. Without any, its question or preset window was
-            // closed without going on, and the image is not saved.
+            // A cancelled question or window skips this image.
             const presets = await this.choosePresets(file, !this.settings.enableDropPasteConversion || skipConversion);
             if (!presets) return;
             const {
@@ -1327,38 +1261,7 @@ export default class ImageConverterPlugin extends Plugin {
                         // - Process the image using the selected or default settings.
                         try {
                             const originalSize = file.size;
-                            this.processedImage = await this.imageProcessor.processImage(
-                                file,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.outputFormat
-                                    : this.settings.outputFormat,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.quality / 100
-                                    : this.settings.quality / 100,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.colorDepth
-                                    : this.settings.colorDepth,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.resizeMode
-                                    : this.settings.resizeMode,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.desiredWidth
-                                    : this.settings.desiredWidth,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.desiredHeight
-                                    : this.settings.desiredHeight,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.desiredLongestEdge
-                                    : this.settings.desiredLongestEdge,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.enlargeOrReduce
-                                    : this.settings.enlargeOrReduce,
-                                selectedConversionPreset
-                                    ? selectedConversionPreset.allowLargerFiles
-                                    : this.settings.allowLargerFiles,
-                                selectedConversionPreset, // Pass preset to ImageProcessor
-                                this.settings
-                            );
+                            this.processedImage = await convertImage(this.imageProcessor, file, selectedConversionPreset ?? this.settings, this.settings);
 
                             let linkPath: string;
                             // Step 3.5.4: Create the Image File in Vault

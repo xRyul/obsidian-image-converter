@@ -118,11 +118,10 @@ export interface ImageConverterSettings extends Partial<LegacyBatchSettings> {
     selectedConversionPreset: string;
     globalPresets: GlobalPreset[];
     selectedGlobalPreset: string; // Currently selected global preset (if any)
+    /** Filename and folder text kept between drop/paste windows. */
     modalSessionState?: {
         customFolderOverride?: string;
         customFilenameOverride?: string;
-        lastUsedFolderPreset?: string;
-        lastUsedFilenamePreset?: string;
     };
     outputFormat: OutputFormat;
     quality: number;

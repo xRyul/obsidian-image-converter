@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Notice, Platform } from 'obsidian';
 import ImageConverterPlugin from '../../../src/main';
-import { PresetSelectionModal } from '../../../src/PresetSelectionModal';
+import { AddImageWindow } from '../../../src/window/AddImageWindow';
 import { fakeApp, fakeVault, fakeTFile, fakePluginManifest } from '../../factories/obsidian';
 import { makeImageBytesOfSize } from '../../factories/image';
 
@@ -143,14 +143,15 @@ describe('Saving a dropped or pasted image without conversion', () => {
     expect(saved(app).map(({ path }) => path)).toEqual(['Images/Note-skip-me.png', 'Images/Note-skip-me-1.png']);
   });
 
-  it('Given "Show window" is on and conversion is off, When an image is pasted, Then the window greys out its conversion and what it picks there is not applied', async () => {
+  it('Given "Show window" is on and conversion is off, When an image is pasted, Then the window locks its conversion and what it picks there is not applied', async () => {
     const { app, plugin, imageProcessor } = await makePlugin();
     (plugin as any).settings.modalBehavior = 'always';
     (plugin as any).settings.enableDropPasteConversion = false;
     const conversionOff: boolean[] = [];
-    vi.spyOn(PresetSelectionModal.prototype, 'open').mockImplementation(function (this: any) {
+    vi.spyOn(AddImageWindow.prototype, 'open').mockImplementation(function (this: any) {
       conversionOff.push(this.conversionOff);
-      this.onApply(this.selectedConversionPreset, this.selectedFilenamePreset, this.selectedFolderPreset, this.selectedLinkFormatPreset, this.selectedResizePreset);
+      this.submit();
+      this.onClose();
     });
 
     await paste(plugin, [png()]);
@@ -164,9 +165,10 @@ describe('Saving a dropped or pasted image without conversion', () => {
     const { plugin } = await makePlugin();
     (plugin as any).settings.modalBehavior = 'always';
     const conversionOff: boolean[] = [];
-    vi.spyOn(PresetSelectionModal.prototype, 'open').mockImplementation(function (this: any) {
+    vi.spyOn(AddImageWindow.prototype, 'open').mockImplementation(function (this: any) {
       conversionOff.push(this.conversionOff);
-      this.onApply(this.selectedConversionPreset, this.selectedFilenamePreset, this.selectedFolderPreset, this.selectedLinkFormatPreset, this.selectedResizePreset);
+      this.submit();
+      this.onClose();
     });
 
     await paste(plugin, [png()]);
@@ -178,8 +180,10 @@ describe('Saving a dropped or pasted image without conversion', () => {
   describe('the caption typed in the window goes in the image\'s link (#516)', () => {
     // The window for each image, applied with the caption `About <the image's name>`
     function applyWithCaption() {
-      vi.spyOn(PresetSelectionModal.prototype, 'open').mockImplementation(function (this: any) {
-        this.onApply(this.selectedConversionPreset, this.selectedFilenamePreset, this.selectedFolderPreset, this.selectedLinkFormatPreset, this.selectedResizePreset, `About ${this.image.name}`);
+      vi.spyOn(AddImageWindow.prototype, 'open').mockImplementation(function (this: any) {
+        this.caption = `About ${this.image.name}`;
+        this.submit();
+        this.onClose();
       });
     }
     /** The path and caption each link was made with, by path. */

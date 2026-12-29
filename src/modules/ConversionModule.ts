@@ -12,6 +12,7 @@ import {
     getEncoder,
     useSupportedSpeed,
 } from "./conversionOptions";
+import { ResettableRows } from "./ResettableRows";
 
 const SCALES: Record<EnlargeReduce, string> = {
     Auto: "Reduce and enlarge",
@@ -44,12 +45,17 @@ export class ConversionModule {
     private formatOptionsEl!: HTMLElement;
     private resizeEl!: HTMLElement;
     private revertEl!: HTMLElement;
-    private readonly rows = new Map<ConversionRow, { setting: Setting; resetEl: HTMLElement }>();
+    private readonly rows: ResettableRows<ConversionRow> | null;
 
     constructor(
         private readonly options: ConversionOptions,
         private readonly config: ConversionModuleConfig
-    ) {}
+    ) {
+        const { baseline } = config;
+        this.rows = baseline
+            ? new ResettableRows(() => getChangedRows(options, baseline), (row) => this.reset(row, baseline))
+            : null;
+    }
 
     render(containerEl: HTMLElement): void {
         this.rootEl = containerEl.createDiv("image-converter-row-group");
@@ -59,7 +65,7 @@ export class ConversionModule {
     private draw(): void {
         const { rootEl, options } = this;
         rootEl.empty();
-        this.rows.clear();
+        this.rows?.clear();
 
         this.addRow(rootEl, "format", "Output format")
             .addDropdown((dropdown) => dropdown
@@ -80,26 +86,14 @@ export class ConversionModule {
         this.refreshFormatOptions();
         this.refreshResize();
         this.refreshRevert();
-        this.markChanges();
+        this.rows?.update();
     }
 
     private addRow(containerEl: HTMLElement, row: ConversionRow, name: string): Setting {
-        const setting = new Setting(containerEl).setName(name);
-        if (this.config.baseline) {
-            setting.addButton((button) => {
-                button.setButtonText("Reset")
-                    .setClass("image-converter-reset")
-                    .onClick(() => this.reset(row));
-                button.buttonEl.setAttr("aria-label", `Reset ${name.toLowerCase()}`);
-                this.rows.set(row, { setting, resetEl: button.buttonEl });
-            });
-        }
-        return setting;
+        return this.rows?.add(containerEl, row, name) ?? new Setting(containerEl).setName(name);
     }
 
-    private reset(row: ConversionRow): void {
-        const { baseline } = this.config;
-        if (!baseline) return;
+    private reset(row: ConversionRow, baseline: ConversionOptions): void {
         const keys = getConversionRows(this.options)[row] ?? [];
         // Include fields hidden by the current or baseline options, such as resize sizes.
         const baselineKeys = getConversionRows(baseline)[row] ?? [];
@@ -111,19 +105,8 @@ export class ConversionModule {
     }
 
     private changed(): void {
-        this.markChanges();
+        this.rows?.update();
         this.config.onChange?.();
-    }
-
-    private markChanges(): void {
-        const { baseline } = this.config;
-        if (!baseline) return;
-        const changedRows = getChangedRows(this.options, baseline);
-        for (const [row, { setting, resetEl }] of this.rows) {
-            const isChanged = changedRows.includes(row);
-            setting.settingEl.classList.toggle("image-converter-changed", isChanged);
-            resetEl.classList.toggle("image-converter-hidden", !isChanged);
-        }
     }
 
     /** Rebuilds the format-specific controls after a format or encoder change. */
@@ -172,7 +155,7 @@ export class ConversionModule {
             case "NONE":
                 break;
         }
-        this.markChanges();
+        this.rows?.update();
     }
 
     private renderAvifOptions(): void {
