@@ -1396,7 +1396,7 @@
 		const modifyBinary = vault.modifyBinary;
 		if (c.failWrite) {
 			vault.modifyBinary = function (file, ...rest) {
-				if (file?.path === imgPath) return Promise.reject(new Error("ENOSPC: no space left on device (made by the e2e check)"));
+				if (file?.path === newPath) return Promise.reject(new Error("ENOSPC: no space left on device (made by the e2e check)"));
 				return modifyBinary.call(this, file, ...rest);
 			};
 		}
