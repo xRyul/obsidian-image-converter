@@ -345,15 +345,25 @@ describe('when conversion would otherwise leave an image unchanged', () => {
     selectedConversionPreset: 'Full',
   });
 
-  it.each([
-    ['keep-all', true],
-    ['strip-location', false],
-  ] as const)('with %s metadata, disabled=%s', async (metadataMode, disabled) => {
-    const env = setup(changes(metadataMode));
+  it('still converts a single image, whose content may not match its extension', async () => {
+    const env = setup(changes('keep-all'));
+    const webpWithPngData = env.images[2];
+    const { action } = await open(env, { type: 'image', file: webpWithPngData });
 
-    const { action } = await open(env, { type: 'image', file: env.images[2] });
+    action().click();
 
-    expect(action().disabled).toBe(disabled);
+    await vi.waitFor(() => expect(env.vault.modifyBinary).toHaveBeenCalledWith(webpWithPngData, makeImageBytesOfSize('WEBP', 20)));
+    expect(webpWithPngData.path).toBe('images/c.webp');
+  });
+
+  it('refuses a single image without a conversion or a resize', async () => {
+    const env = setup();
+    const { pick, status, action } = await open(env, { type: 'image', file: env.images[2] });
+
+    pick('conversion:None');
+
+    expect(status()).toBe('This preset changes nothing here. Pick another.');
+    expect(action().disabled).toBe(true);
   });
 
   it.each([['keep-all', 0], ['strip-location', 1], ['strip-all', 1]])('with metadata set to %s, is converted by a batch run %s times, as the window counts', async (mode, count) => {

@@ -147,7 +147,7 @@ export class ConvertWindow extends ImageWindow {
         const { options, patterns } = this.conversion;
         const { metadataMode } = this.plugin.settings;
         if (this.target.type === "image") {
-            return this.found.filter((image) => !conversionWouldChangeNothing(image, options, metadataMode));
+            return options.outputFormat === "NONE" && options.resizeMode === "None" ? [] : this.found;
         }
         return selectBatchImages(this.found, options, { ...this.skip, patterns }, this.plugin.folderAndFilenameManagement, metadataMode);
     }
