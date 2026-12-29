@@ -146,7 +146,9 @@ export class ConvertWindow extends ImageWindow {
         if (!this.found) return [];
         const { options, patterns } = this.conversion;
         if (this.target.type === "image") {
-            return this.found.filter((image) => !conversionWouldChangeNothing(image, options));
+            // Metadata removal is a change even when conversion would otherwise be a no-op.
+            const removesMetadata = options.outputFormat !== "NONE" && this.plugin.settings.metadataMode !== "keep-all";
+            return this.found.filter((image) => removesMetadata || !conversionWouldChangeNothing(image, options));
         }
         return selectBatchImages(this.found, options, { ...this.skip, patterns }, this.plugin.folderAndFilenameManagement);
     }

@@ -6,7 +6,7 @@ import ImageConverterPlugin from "./main";
 import { ConversionOptions } from "./settings/types";
 import { convertImage, getMissingTool } from "./utils/convertImage";
 import { processedImageName } from "./utils/imageExtension";
-import { KeepOriginalReason, RevertPolicy, describeSmallSaving, getRevertPolicy, reasonToKeepOriginal } from "./utils/keepOriginal";
+import { KeepOriginalReason, RevertPolicy, describeSmallSaving, getRevertPolicy, isInOutputFormat, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { refreshImageInView } from "./utils/refreshImageInView";
 import { renameTogether } from "./utils/renameTogether";
 
@@ -87,13 +87,29 @@ export class BatchImageProcessor {
         const result: ImageResult = { file, name: file.name, outcome: "failed", originalSize: 0, convertedSize: 0 };
         try {
             const original = await this.app.vault.readBinary(file);
+            result.originalSize = original.byteLength;
+            // A failed rename can leave converted bytes under the old file extension.
+            const newName = processedImageName(file.name, file.extension, options.outputFormat);
+            const isAlreadyConverted = newName !== file.name
+                && isInOutputFormat(original, options.outputFormat);
+            const canSkipConversion = options.resizeMode === "None"
+                && options.outputFormat !== "PNGQUANT"
+                && this.plugin.settings.metadataMode === "keep-all";
+            if (isAlreadyConverted && canSkipConversion) {
+                result.convertedSize = original.byteLength;
+                result.outcome = "converted";
+                return result;
+            }
+
             const image = new File([original], file.name, { type: `image/${file.extension}` });
             const converted = await convertImage(this.imageProcessor, image, options, this.plugin.settings);
-            result.originalSize = original.byteLength;
             result.convertedSize = converted.byteLength;
 
             const keepReason = reasonToKeepOriginal(original.byteLength, converted, options.outputFormat, this.getRevertPolicy(options));
-            if (keepReason) {
+            if (keepReason === "smallSaving" && isAlreadyConverted) {
+                result.convertedSize = original.byteLength;
+                result.outcome = "converted";
+            } else if (keepReason) {
                 result.outcome = keepReason;
             } else {
                 await this.app.vault.modifyBinary(file, converted);

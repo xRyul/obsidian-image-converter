@@ -300,3 +300,70 @@ describe('the image window', () => {
     expect(contentEl.querySelector('.image-converter-window-preview')).toBeNull();
   });
 });
+
+describe('when an image already has the output format but needs a new name', () => {
+  const webp = DEFAULT_SETTINGS.conversionPresets[1];
+
+  async function setupUnrenamed(changes: Partial<ImageConverterSettings> = {}) {
+    const env = setup(changes);
+    await env.vault.modifyBinary(env.images[0], makeImageBytesOfSize('WEBP', 20));
+    env.vault.modifyBinary.mockClear();
+    return env;
+  }
+
+  it('renames the image without converting it again', async () => {
+    const env = await setupUnrenamed();
+
+    await env.plugin.batchImageProcessor.convert([env.images[0]], webp);
+
+    expect(env.images[0].path).toBe('images/a.webp');
+    expect(env.imageProcessor.processImage).not.toHaveBeenCalled();
+    expect(env.vault.modifyBinary).not.toHaveBeenCalled();
+  });
+
+  it('renames the image when the resized result is larger', async () => {
+    const env = await setupUnrenamed();
+    env.imageProcessor.processImage.mockResolvedValue(makeImageBytesOfSize('WEBP', 30));
+
+    await env.plugin.batchImageProcessor.convert([env.images[0]], {
+      ...webp,
+      resizeMode: 'LongestEdge',
+      revertToOriginalIfLarger: true,
+      minimumCompressionSavingsInKB: 0,
+      desiredLongestEdge: 10,
+    });
+
+    expect(env.images[0].path).toBe('images/a.webp');
+    expect(env.imageProcessor.processImage).toHaveBeenCalledOnce();
+    expect(env.vault.modifyBinary).not.toHaveBeenCalled();
+  });
+
+  it('converts the image when metadata must be removed', async () => {
+    const env = await setupUnrenamed({ metadataMode: 'strip-location' });
+
+    await env.plugin.batchImageProcessor.convert([env.images[0]], webp);
+
+    expect(env.imageProcessor.processImage).toHaveBeenCalledOnce();
+    expect(env.images[0].path).toBe('images/a.webp');
+  });
+});
+
+describe('when conversion would otherwise leave an image unchanged', () => {
+  const changes = (metadataMode: ImageConverterSettings['metadataMode']) => ({
+    metadataMode,
+    conversionPresets: [{ ...DEFAULT_SETTINGS.conversionPresets[1], name: 'Full', quality: 100 }],
+    globalPresets: [],
+    selectedConversionPreset: 'Full',
+  });
+
+  it.each([
+    ['keep-all', true],
+    ['strip-location', false],
+  ] as const)('with %s metadata, disabled=%s', async (metadataMode, disabled) => {
+    const env = setup(changes(metadataMode));
+
+    const { action } = await open(env, { type: 'image', file: env.images[2] });
+
+    expect(action().disabled).toBe(disabled);
+  });
+});
