@@ -15,6 +15,13 @@ export interface WindowModule {
     getMissingTool?: () => string | null;
 }
 
+/** What the window is for: one image, or a group of them. */
+export interface WindowSubject {
+    name: string;
+    /** The address of the image to show. Without one, an icon for several images is shown. */
+    imageUrl?: string;
+}
+
 export interface WindowFooter {
     status: string;
     isWarning?: boolean;
@@ -49,6 +56,7 @@ const countChanges = (count: number) => `${count} ${count === 1 ? "change" : "ch
 export abstract class ImageWindow extends Modal {
     private presetEl!: HTMLElement;
     private presetSelectEl!: HTMLSelectElement;
+    private detailEl!: HTMLElement;
     private drawnModules: DrawnModule[] = [];
     private statusEl!: HTMLElement;
     private actionButton!: ButtonComponent;
@@ -68,7 +76,10 @@ export abstract class ImageWindow extends Modal {
     protected abstract resetToPreset(): void;
     /** Reads the picked preset again after the presets were edited, keeping what was changed in this window. */
     protected abstract updatePreset(): void;
-    protected abstract renderSubject(containerEl: HTMLElement): void;
+    protected abstract getSubject(): WindowSubject;
+    /** The line under the subject's name */
+    protected abstract getDetail(): string;
+    protected onImageLoad?(imageEl: HTMLImageElement): void;
     protected renderFields?(containerEl: HTMLElement): void;
     protected countFieldChanges?(): number;
     protected abstract getFooter(): WindowFooter;
@@ -156,6 +167,33 @@ export abstract class ImageWindow extends Modal {
         return [...presets, ...conversions].some(({ value }) => value === this.choice);
     }
 
+    private renderSubject(containerEl: HTMLElement): void {
+        const { name, imageUrl } = this.getSubject();
+        const pictureEl = containerEl.createDiv("image-converter-window-picture");
+        if (imageUrl) {
+            const imageEl = pictureEl.createEl("img", { attr: { src: imageUrl, alt: "" } });
+            imageEl.onload = () => {
+                this.onImageLoad?.(imageEl);
+                this.showDetail();
+            };
+            // Obsidian cannot draw HEIC or TIFF
+            imageEl.onerror = () => {
+                pictureEl.empty();
+                setIcon(pictureEl, "image");
+            };
+        } else {
+            setIcon(pictureEl, "images");
+        }
+
+        const textEl = containerEl.createDiv("image-converter-window-subject-text");
+        textEl.createDiv({ text: name, cls: "image-converter-window-subject-name" });
+        this.detailEl = textEl.createDiv("image-converter-window-subject-detail");
+    }
+
+    private showDetail(): void {
+        this.detailEl.setText(this.getDetail());
+    }
+
     private drawModule(containerEl: HTMLElement, module: WindowModule): DrawnModule {
         const sectionEl = containerEl.createDiv("image-converter-module");
         const headerEl = sectionEl.createEl("button", {
@@ -240,6 +278,7 @@ export abstract class ImageWindow extends Modal {
 
     protected refresh(): void {
         if (this.drawnModules.length === 0) return;
+        this.showDetail();
         let total = this.countFieldChanges?.() ?? 0;
         for (const { module, summaryEl, changesEl } of this.drawnModules) {
             summaryEl.setText(module.summary());

@@ -1,10 +1,10 @@
-import { App, ButtonComponent, Platform, setIcon } from "obsidian";
+import { App, ButtonComponent, Platform } from "obsidian";
 import type ImageConverterPlugin from "../main";
 import { NewImageModule } from "../modules/NewImageModule";
 import { AvailableVariablesModal } from "../settings/modals/AvailableVariablesModal";
 import type { ConversionPreset, PresetReference } from "../settings/types";
 import { ConversionSection } from "./ConversionSection";
-import { ImageWindow, WindowFooter, WindowModule } from "./ImageWindow";
+import { ImageWindow, WindowFooter, WindowModule, WindowSubject } from "./ImageWindow";
 import { ChosenPresets, NewImageState, getNewImagePreset } from "./newImageOptions";
 import { PresetChoice, PresetChoices, getPresetChoices, resolvePreset } from "./presetChoices";
 
@@ -26,6 +26,7 @@ export class AddImageWindow extends ImageWindow {
     private caption = "";
 
     private imageUrl: string | null = null;
+    private dimensions = "";
     private filenameEl!: HTMLInputElement;
     private openedFilename = "";
     private filenameFieldEl!: HTMLElement;
@@ -92,6 +93,7 @@ export class AddImageWindow extends ImageWindow {
     }
 
     onOpen(): void {
+        this.imageUrl = URL.createObjectURL(this.image);
         super.onOpen();
         this.scope.register([], "Enter", (event: KeyboardEvent) => {
             // Don't submit while an IME composition is in progress.
@@ -154,22 +156,17 @@ export class AddImageWindow extends ImageWindow {
         return `${linkPreset} · ${sizePreset}`;
     }
 
-    protected renderSubject(containerEl: HTMLElement): void {
-        const { image } = this;
-        this.imageUrl = URL.createObjectURL(image);
-        const pictureEl = containerEl.createDiv("image-converter-window-picture");
-        const imageEl = pictureEl.createEl("img", { attr: { src: this.imageUrl, alt: "" } });
-        const textEl = containerEl.createDiv("image-converter-window-subject-text");
-        textEl.createDiv({ text: image.name, cls: "image-converter-window-subject-name" });
-        const size = this.plugin.formatFileSize(image.size);
-        const detailEl = textEl.createDiv({ text: size, cls: "image-converter-window-subject-detail" });
+    protected getSubject(): WindowSubject {
+        return { name: this.image.name, imageUrl: this.imageUrl ?? undefined };
+    }
 
-        imageEl.onload = () => detailEl.setText(`${imageEl.naturalWidth} × ${imageEl.naturalHeight} · ${size}`);
-        // Obsidian cannot draw HEIC or TIFF
-        imageEl.onerror = () => {
-            pictureEl.empty();
-            setIcon(pictureEl, "image");
-        };
+    protected onImageLoad({ naturalWidth, naturalHeight }: HTMLImageElement): void {
+        this.dimensions = `${naturalWidth} × ${naturalHeight}`;
+    }
+
+    protected getDetail(): string {
+        const size = this.plugin.formatFileSize(this.image.size);
+        return this.dimensions ? `${this.dimensions} · ${size}` : size;
     }
 
     protected renderFields(containerEl: HTMLElement): void {

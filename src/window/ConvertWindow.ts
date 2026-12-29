@@ -1,4 +1,4 @@
-import { App, Notice, TFile, setIcon } from "obsidian";
+import { App, Notice, TFile } from "obsidian";
 import { BatchScope, BatchSkipOptions, conversionWouldChangeNothing, findBatchImages, selectBatchImages } from "../batch/batchImages";
 import ImageConverterPlugin from "../main";
 import { PreviewModule } from "../modules/PreviewModule";
@@ -7,7 +7,7 @@ import { SkipModule } from "../modules/SkipModule";
 import { ConversionWindowKey } from "../settings/types";
 import { describeSmallSaving } from "../utils/keepOriginal";
 import { ConversionSection } from "./ConversionSection";
-import { ImageWindow, WindowFooter, WindowModule } from "./ImageWindow";
+import { ImageWindow, WindowFooter, WindowModule, WindowSubject } from "./ImageWindow";
 import { PresetChoice, PresetChoices, getPresetChoices, getStartingChoice, rememberLastUsed, resolvePreset } from "./presetChoices";
 
 /** The images the window converts: one, or those of a batch run */
@@ -36,7 +36,6 @@ export class ConvertWindow extends ImageWindow {
     private found: TFile[] | null = null;
     private latestSearch = 0;
     private isConverting = false;
-    private detailEl!: HTMLElement;
 
     constructor(app: App, plugin: ImageConverterPlugin, target: ConvertTarget) {
         super(app, plugin);
@@ -92,23 +91,12 @@ export class ConvertWindow extends ImageWindow {
         this.conversion.updatePreset(resolvePreset(settings, this.windowKey, this.choice));
     }
 
-    protected renderSubject(containerEl: HTMLElement): void {
+    protected getSubject(): WindowSubject {
         const { target } = this;
-        const pictureEl = containerEl.createDiv("image-converter-window-picture");
-        if (target.type === "image") {
-            const imageEl = pictureEl.createEl("img", { attr: { src: this.app.vault.getResourcePath(target.file), alt: "" } });
-            // Obsidian cannot draw HEIC or TIFF
-            imageEl.onerror = () => {
-                pictureEl.empty();
-                setIcon(pictureEl, "image");
-            };
-        } else {
-            setIcon(pictureEl, "images");
-        }
-
-        const textEl = containerEl.createDiv("image-converter-window-subject-text");
-        textEl.createDiv({ text: this.getSubjectName(), cls: "image-converter-window-subject-name" });
-        this.detailEl = textEl.createDiv("image-converter-window-subject-detail");
+        return {
+            name: this.getSubjectName(),
+            imageUrl: target.type === "image" ? this.app.vault.getResourcePath(target.file) : undefined,
+        };
     }
 
     private getSubjectName(): string {
@@ -152,12 +140,7 @@ export class ConvertWindow extends ImageWindow {
         return selectBatchImages(this.found, options, { ...this.skip, patterns }, this.plugin.folderAndFilenameManagement, metadataMode);
     }
 
-    protected refresh(): void {
-        super.refresh();
-        this.detailEl?.setText(this.getDetail());
-    }
-
-    private getDetail(): string {
+    protected getDetail(): string {
         const { target, found } = this;
         if (target.type === "image") return this.plugin.formatFileSize(target.file.stat.size);
         if (!found) return "Counting images…";
