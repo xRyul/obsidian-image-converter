@@ -119,7 +119,7 @@ export class AddImageWindow extends ImageWindow {
     protected pickPreset(choice: PresetChoice): void {
         if (choice === "last") return;
         this.choice = choice;
-        this.state.usePreset(choice);
+        if (choice.startsWith("preset:")) this.state.usePreset(choice);
         this.conversion.usePreset(resolvePreset(this.plugin.settings, "image", choice));
         this.showMissingTool();
     }

@@ -151,7 +151,7 @@ describe('the add image window', () => {
     await vi.waitFor(() => expect(summary('Save to')).toBe('zoo/Fox/Fox-shot.webp'));
 
     pick('conversion:Small');
-    await vi.waitFor(() => expect(summary('Save to')).toBe('attachments/image.jpg'));
+    await vi.waitFor(() => expect(summary('Save to')).toBe('zoo/Fox/Fox-shot.jpg'));
   });
 
   it('ignores a path preview that finishes after the options change', async () => {
@@ -231,6 +231,29 @@ describe('changes in the add image window', () => {
     next.pick('preset:Blog');
     expect(next.field('Filename')?.value).toBe('{imagename}');
     expect(next.total()).toBeNull();
+  });
+
+  it('stay when only the conversion is picked, along with the rest of the preset picked before it', () => {
+    const { pick, field, type, header, row, total, button, onDone } = openWindow(setup());
+    pick('preset:Blog');
+    type(field('Filename')!, 'invoice-march');
+    header('In the note').click();
+    const size = row('Display size').querySelector('select')!;
+    size.value = 'Default (No Resize)';
+    size.dispatchEvent(new Event('change'));
+
+    pick('conversion:WEBP (75, no resizing)');
+
+    expect(field('Filename')?.value).toBe('invoice-march');
+    expect(total()).toBe('2 changes');
+    button('Add image').click();
+    expect(onDone.mock.calls[0][0]).toMatchObject({
+      selectedConversionPreset: { outputFormat: 'WEBP', quality: 75 },
+      selectedFilenamePreset: { customTemplate: 'invoice-march' },
+      selectedFolderPreset: { type: 'CUSTOM', customTemplate: 'assets' },
+      selectedLinkFormatPreset: { name: 'Markdown, Relative' },
+      selectedResizePreset: { name: 'Default (No Resize)' }
+    });
   });
 });
 
