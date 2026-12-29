@@ -29,7 +29,7 @@
 // vault's root, from each window. The links to it get its new name, and nothing else that has "icbw.png" in it
 // changes: the link to old-icbw.png, to another folder's icbw.png, a web address and the note's text. A canvas
 // with a card for the image gets the new name there, and one without is not written. With automatic link
-// updates off, a run that renames several images asks about their links once.
+// updates off, a run that renames several images asks about the links of each.
 //
 // options.windows runs only some of them: note, folder, vault, linked, process. The checks' suite is the mode.
 // Screenshots of each window go next to the report unless options.screenshots is false.
@@ -537,8 +537,8 @@
 		}
 	}
 
-	// With automatic link updates off, a run that renames several images asks about their links once
-	async function checkAsksOnce(ctx) {
+	// With automatic link updates off, a run that renames several images asks about the links of each
+	async function checkAsksPerImage(ctx) {
 		await closeModals();
 		app.vault.setConfig("alwaysUpdateLinks", false);
 		const images = LINKED_IMAGES.map((image) => `${LINKED}/img/${image.file}`);
@@ -546,7 +546,7 @@
 		if (!(await waitFor(() => images.every((p) => resolved().includes(p)), 8000))) throw new Error("Obsidian did not find the images the test note links to");
 		startWindowsWith({ revertToOriginalIfLarger: false });
 		const asked = await runFrom({ window: "linked", folder: LINKED, answer: "Just once", images });
-		rec(ctx, "Obsidian asks about the links once", asked === 1, `${asked} times, for ${images.length} images`, "once");
+		rec(ctx, "Obsidian asks about the links of each image", asked === images.length, `${asked} times`, `${images.length} times`);
 		const renamed = images.map((p) => p.replace(/png$/, "webp"));
 		const missing = renamed.filter((p) => !app.vault.getAbstractFileByPath(p));
 		rec(ctx, "every image is converted", missing.length === 0, missing.length ? `no ${missing.join(", ")}` : "all", "all");
@@ -622,8 +622,8 @@
 				const ctx = { suite, case: c.key, what: c.what };
 				await runCase(ctx, () => checkProcess(ctx, c));
 			}
-			const ctx = { suite, case: "asks once", what: '"Process all images in Folder", with automatic link updates off' };
-			await runCase(ctx, () => checkAsksOnce(ctx));
+			const ctx = { suite, case: "asks per image", what: '"Process all images in Folder", with automatic link updates off' };
+			await runCase(ctx, () => checkAsksPerImage(ctx));
 		} finally {
 			await closeModals();
 			app.vault.setConfig("alwaysUpdateLinks", updateLinks);

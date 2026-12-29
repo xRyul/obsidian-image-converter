@@ -70,6 +70,28 @@ describe('batch runs', () => {
     expect(env.binaryContents.get('images/a-1.webp')?.byteLength).toBe(20);
   });
 
+  it.each(runNames)('%s writes and renames each image before it starts the next', async (name) => {
+    const env = setup(['images/a.png', 'images/b.png'], TO_WEBP);
+    const steps: string[] = [];
+    const record = (target: any, method: string, describe: (...args: any[]) => string) => {
+      const original = target[method];
+      target[method] = vi.fn(async (...args: any[]) => {
+        steps.push(describe(...args));
+        return original.apply(target, args);
+      });
+    };
+    record(env.vault, 'readBinary', (file) => `read ${file.path}`);
+    record(env.vault, 'modifyBinary', (file) => `write ${file.path}`);
+    record(env.app.fileManager, 'renameFile', (_file, path) => `rename to ${path}`);
+
+    await runs[name](env);
+
+    expect(steps).toEqual([
+      'read images/a.png', 'write images/a.png', 'rename to images/a.webp',
+      'read images/b.png', 'write images/b.png', 'rename to images/b.webp'
+    ]);
+  });
+
   it('leaves link updates to Obsidian', async () => {
     const env = setup(['images/a.png'], TO_WEBP);
 

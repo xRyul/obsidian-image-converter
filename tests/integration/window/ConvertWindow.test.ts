@@ -261,14 +261,14 @@ describe('the image window', () => {
     expect(env.app.fileManager.renameFile).not.toHaveBeenCalled();
   });
 
-  it('stays usable when the grouped rename fails', async () => {
+  it('stays usable when the rename fails', async () => {
     const env = setup();
-    env.app.fileManager.runAsyncLinkUpdate = vi.fn(async () => { throw new Error('link update failed'); });
+    env.app.fileManager.renameFile.mockRejectedValueOnce(new Error('in use'));
     const { modal, action, status } = await open(env, { type: 'image', file: env.images[0] });
     const close = vi.spyOn(modal, 'close');
 
     action().click();
-    await vi.waitFor(() => expect(notices()).toContain('Failed to process image "a.png": link update failed'));
+    await vi.waitFor(() => expect(notices()).toContain('Failed to process image "a.png": It was converted to WEBP, but could not be renamed to "a.webp": in use'));
 
     expect(close).not.toHaveBeenCalled();
     expect(action().disabled).toBe(false);
@@ -314,7 +314,7 @@ describe('when an image already has the output format but needs a new name', () 
   it('converts the image with the chosen quality, and renames it', async () => {
     const env = await setupUnrenamed();
 
-    await env.plugin.batchImageProcessor.convert([env.images[0]], { ...webp, quality: 40 });
+    await env.plugin.batchImageProcessor.convertImageFile(env.images[0], { ...webp, quality: 40 });
 
     expect(env.imageProcessor.processImage.mock.calls[0].slice(1, 3)).toEqual(['WEBP', 0.4]);
     expect(env.vault.modifyBinary).toHaveBeenCalledOnce();
@@ -325,7 +325,7 @@ describe('when an image already has the output format but needs a new name', () 
     const env = await setupUnrenamed();
     env.imageProcessor.processImage.mockResolvedValue(makeImageBytesOfSize('WEBP', 30));
 
-    await env.plugin.batchImageProcessor.convert([env.images[0]], {
+    await env.plugin.batchImageProcessor.convertImageFile(env.images[0], {
       ...webp,
       revertToOriginalIfLarger: true,
       minimumCompressionSavingsInKB: 0,

@@ -217,7 +217,7 @@ export class ConvertWindow extends ImageWindow {
         this.isConverting = true;
         this.refresh();
         try {
-            const [result] = await plugin.batchImageProcessor.convert([file], options);
+            const result = await plugin.batchImageProcessor.convertImageFile(file, options);
             if (result.error) {
                 new Notice(`Failed to process image "${result.name}": ${result.error.message}`);
                 return;

@@ -8,7 +8,6 @@ import { convertImage, getMissingTool } from "./utils/convertImage";
 import { processedImageName } from "./utils/imageExtension";
 import { KeepOriginalReason, RevertPolicy, describeSmallSaving, getRevertPolicy, isInOutputFormat, reasonToKeepOriginal } from "./utils/keepOriginal";
 import { refreshImageInView } from "./utils/refreshImageInView";
-import { renameTogether } from "./utils/renameTogether";
 
 export interface ImageResult {
     file: TFile;
@@ -55,7 +54,7 @@ export class BatchImageProcessor {
             const startTime = Date.now();
             const elapsed = () => ((Date.now() - startTime) / 1000).toFixed(2);
             try {
-                const results = await this.convert(images, options, (done) => {
+                const results = await this.convertAll(images, options, (done) => {
                     statusBarItemEl.setText(`Processing image ${done} of ${images.length}, elapsed time: ${elapsed()} seconds`);
                 });
                 this.notifyResults(results, options);
@@ -69,26 +68,35 @@ export class BatchImageProcessor {
         }
     }
 
-    /** Converts sequentially, continuing after failures, then renames the converted files together. */
-    async convert(images: TFile[], options: ConversionOptions, onProgress?: (done: number) => void): Promise<ImageResult[]> {
+    /** Converts images one after another, continuing after failures. */
+    private async convertAll(images: TFile[], options: ConversionOptions, onProgress: (done: number) => void): Promise<ImageResult[]> {
         const results: ImageResult[] = [];
         for (const image of images) {
-            results.push(await this.convertFile(image, options));
-            onProgress?.(results.length);
+            results.push(await this.convertImageFile(image, options));
+            onProgress(results.length);
         }
-
-        const converted = results.filter(({ outcome }) => outcome === "converted");
-        await this.renameConverted(converted, options);
-        for (const { file } of converted) this.refreshInView(file);
         return results;
     }
 
-    private async convertFile(file: TFile, options: ConversionOptions): Promise<ImageResult> {
+    /**
+     * Converts one image in the vault, then renames it and updates its links.
+     * Each image is finished before the next, so an interrupted run affects at most one.
+     */
+    async convertImageFile(file: TFile, options: ConversionOptions): Promise<ImageResult> {
+        const result = await this.convertBytes(file, options);
+        if (result.outcome === "converted") {
+            await this.renameConverted(result, options);
+            this.refreshInView(file);
+        }
+        return result;
+    }
+
+    private async convertBytes(file: TFile, options: ConversionOptions): Promise<ImageResult> {
         const result: ImageResult = { file, name: file.name, outcome: "failed", originalSize: 0, convertedSize: 0 };
         try {
             const original = await this.app.vault.readBinary(file);
             result.originalSize = original.byteLength;
-            // A failed rename can leave converted bytes under the old file extension.
+            // A failed rename or an interrupted run can leave converted bytes under the old file extension.
             const newName = processedImageName(file.name, file.extension, options.outputFormat);
             const isAlreadyConverted = newName !== file.name
                 && isInOutputFormat(original, options.outputFormat);
@@ -115,25 +123,19 @@ export class BatchImageProcessor {
         return result;
     }
 
-    private async renameConverted(converted: ImageResult[], { outputFormat }: ConversionOptions): Promise<void> {
-        const toRename = converted
-            .map((result) => ({ result, newName: processedImageName(result.file.name, result.file.extension, outputFormat) }))
-            .filter(({ result, newName }) => newName !== result.file.name);
-        if (toRename.length === 0) return;
+    private async renameConverted(result: ImageResult, { outputFormat }: ConversionOptions): Promise<void> {
+        const { file } = result;
+        const newName = processedImageName(file.name, file.extension, outputFormat);
+        if (newName === file.name) return;
 
-        await renameTogether(this.app, async (rename) => {
-            for (const { result, newName } of toRename) {
-                const { file } = result;
-                try {
-                    const folder = file.path.slice(0, -file.name.length);
-                    const freeName = await this.folderAndFilenameManagement.handleNameConflicts(folder, newName, "increment");
-                    await rename(file, folder + freeName);
-                } catch (error) {
-                    console.error(`Error renaming image "${result.name}":`, error);
-                    result.error = new Error(`It was converted to ${outputFormat}, but could not be renamed to "${newName}": ${this.getErrorMessage(error)}`);
-                }
-            }
-        });
+        try {
+            const folder = file.path.slice(0, -file.name.length);
+            const freeName = await this.folderAndFilenameManagement.handleNameConflicts(folder, newName, "increment");
+            await this.app.fileManager.renameFile(file, folder + freeName);
+        } catch (error) {
+            console.error(`Error renaming image "${result.name}":`, error);
+            result.error = new Error(`It was converted to ${outputFormat}, but could not be renamed to "${newName}": ${this.getErrorMessage(error)}`);
+        }
     }
 
     private refreshInView(file: TFile): void {

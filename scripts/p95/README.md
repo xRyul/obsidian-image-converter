@@ -266,7 +266,7 @@ Also as a desktop only (`process`), what a run changes. From each window, and fr
 - a canvas's card for the image gets the new name, and its other card and its text stay
 - a canvas with no card for the image is not written
 - with **Automatically update internal links** off and **Do not update** clicked, the note stays as it is, as after any rename in Obsidian
-- with it off, a run that renames four images asks about their links once
+- with it off, a run that renames four linked images asks about the links of each
 
 The plugin once replaced the image's old path in the notes' text itself, after Obsidian had updated the links: 22 of these checks failed. `![[old-icbw.png]]` became `![[old-icbw.webp]]`, which no file has, and the vault window wrote every canvas again for each image it renamed.
 

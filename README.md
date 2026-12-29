@@ -32,7 +32,7 @@ Supported image formats: WEBP, JPG, PNG, HEIC, TIF
 
 
 ## Other
-- 🔄 **Batch Processing**: Convert, compress, and resize all images in a note, a canvas, a folder or the entire vault. Links to the images are updated by Obsidian, which asks at most once per run.
+- 🔄 **Batch Processing**: Convert, compress, and resize all images in a note, a canvas, a folder or the entire vault. Links to the images are updated by Obsidian.
 - 🎛️ **Presets**: Save how images are converted, named, stored and linked, and pick a preset wherever you convert an image: on drop and paste, for one image, or for many. Change any option for one run without changing the preset.
 - 🔗 **Compatibility with other markdown editors:** Ability to have **Markdown links for images**, and **Wiki links** for all other links.
 - 🖱️**Custom right click context menus:**
