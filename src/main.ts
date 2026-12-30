@@ -6,6 +6,7 @@ import {
     TFile,
     TFolder,
     EditorPosition,
+    MarkdownFileInfo,
     MarkdownView
 } from "obsidian";
 import { SupportedImageFormats } from "./SupportedImageFormats";
@@ -30,6 +31,7 @@ import { loadOsAndPath } from "./utils/nodeModules";
 import { isInMarkdownTable } from "./utils/markdownTables";
 import { escapeUnescapedPipes } from "./utils/markdownPipes";
 import { forgetSavedImageAddresses } from "./utils/refreshImageInView";
+import { insertBeforeCursor, isInView, replaceRangeWithoutScrolling, viewOf } from "./utils/editorWithoutScrolling";
 
 // Settings tab and all DEFAULTS
 import {
@@ -45,10 +47,29 @@ import { AddImageWindow } from "./window/AddImageWindow";
 import type { ChosenPresets } from "./window/newImageOptions";
 import { convertImage } from "./utils/convertImage";
 import { ConversionSkip } from "./ConversionSkip";
+import { PastePlace, PastePlaces } from "./PastePlaces";
 import { toggleBodyClass } from './utils/windowBodies';
+
+/** A saved image's link, before it is put in the note. */
+interface ImageLink {
+    path: string;
+    linkFormatPreset?: LinkFormatPreset;
+    resizePreset?: NonDestructiveResizePreset;
+    caption?: string;
+}
+
+/** Where the links of dropped or pasted images go. */
+interface LinkTarget {
+    place: PastePlace;
+    /** Whether the editor is that of the note's tab, and not of a canvas card, say. */
+    inTab: boolean;
+}
 
 export default class ImageConverterPlugin extends Plugin {
     declare settings: ImageConverterSettings;
+    private readonly pastePlaces = new PastePlaces();
+    /** The last links being put in a note. The next ones wait for them. */
+    private linksInserted: Promise<void> = Promise.resolve();
 
     // Check supported image formats
     supportedImageFormats!: SupportedImageFormats;
@@ -545,12 +566,14 @@ export default class ImageConverterPlugin extends Plugin {
      * the extension of the original, so that its name matches its content.
      *
      * @param convertedFilename - The name that the converted image would get.
+     * @param ownPaths - The paths the images of the same drop or paste are saved to.
      * @returns The vault path to link to, or null when the path is not safe to write.
      */
     private async saveOriginalImage(
         file: File,
         destinationPath: string,
         convertedFilename: string,
+        ownPaths: Set<string>,
         selectedFilenamePreset?: FilenamePreset
     ): Promise<string | null> {
         let filename = this.folderAndFilenameManagement.getFilenameForOriginal(convertedFilename, file);
@@ -558,8 +581,8 @@ export default class ImageConverterPlugin extends Plugin {
         // The conflict rule was applied to the converted name. A name with
         // another extension is a new name, so apply the rule to it too.
         const isNewName = filename !== convertedFilename;
-        if (isNewName && selectedFilenamePreset?.conflictResolution === "increment") {
-            filename = await this.folderAndFilenameManagement.handleNameConflicts(destinationPath, filename, "increment");
+        if (isNewName && selectedFilenamePreset) {
+            filename = await this.folderAndFilenameManagement.handleNameConflicts(destinationPath, filename, selectedFilenamePreset.conflictResolution, ownPaths);
         }
 
         const fullPath = this.folderAndFilenameManagement.combinePath(destinationPath, filename);
@@ -675,9 +698,11 @@ export default class ImageConverterPlugin extends Plugin {
         // On mobile DROP events are not supported, but lets still check as a precaution
         if (Platform.isMobile) return;
 
+        this.registerEditorExtension(this.pastePlaces.extension);
+
         // Drop event (Obsidian editor - primary handlers)
         this.registerEvent(
-            this.app.workspace.on("editor-drop", async (evt: DragEvent, editor: Editor) => {
+            this.app.workspace.on("editor-drop", async (evt: DragEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
                 // Read on each drop, so turning drop/paste off or on needs no reload
                 if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
@@ -708,14 +733,14 @@ export default class ImageConverterPlugin extends Plugin {
 
                     // We don't need setTimeout anymore since we're using the drop position
                     const skipConversion = this.takeConversionSkip(fileData);
-                    await this.handleDrop(fileData, editor, evt, pos, skipConversion);
+                    await this.handleDrop(fileData, editor, evt, pos, skipConversion, info?.file);
                 }
             })
         );
 
         // --- Paste event handler ---
         this.registerEvent(
-            this.app.workspace.on("editor-paste", async (evt: ClipboardEvent, editor: Editor) => {
+            this.app.workspace.on("editor-paste", async (evt: ClipboardEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo) => {
                 if (evt.defaultPrevented || !this.settings.enableDropPaste) return;
 
                 if (!evt.clipboardData) {
@@ -753,7 +778,7 @@ export default class ImageConverterPlugin extends Plugin {
                         const skipConversion = this.takeConversionSkip(
                             itemData.flatMap(({ kind, type, file }) => (kind === "file" && file ? [{ type, file }] : []))
                         );
-                        await this.handlePaste(itemData, editor, cursor, skipConversion);
+                        await this.handlePaste(itemData, editor, cursor, skipConversion, info?.file);
                     }
                 }
             })
@@ -839,55 +864,70 @@ export default class ImageConverterPlugin extends Plugin {
         };
     }
 
-    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, _evt: DragEvent, cursor: EditorPosition, skipConversion = false) {
+    /** @param note - The note the editor shows. A drop can be on a pane that is not the active one. */
+    private async handleDrop(fileData: { name: string; type: string; file: File }[], editor: Editor, _evt: DragEvent, cursor: EditorPosition, skipConversion = false, note?: TFile | null) {
         const images = fileData
             .filter(({ type, name }) => this.supportedImageFormats.isSupported(type, name))
             .map(({ file }) => file)
             .filter((file) => this.isNotEmpty(file, "drop"));
-        await this.addImages(images, editor, cursor, skipConversion);
+        await this.addImages(images, editor, cursor, skipConversion, note);
     }
 
-    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false) {
+    private async handlePaste(itemData: { kind: string; type: string; file: File | null }[], editor: Editor, cursor: EditorPosition, skipConversion = false, note?: TFile | null) {
         const images = itemData
             .flatMap(({ kind, type, file }) => (kind === "file" && file && this.supportedImageFormats.isSupported(type, file.name) ? [file] : []))
             .filter((file) => this.isNotEmpty(file, "paste"));
-        await this.addImages(images, editor, cursor, skipConversion);
+        await this.addImages(images, editor, cursor, skipConversion, note);
     }
 
-    /** Saves and links each image; a failure does not stop the others. */
-    private async addImages(images: File[], editor: Editor, cursor: EditorPosition, skipConversion: boolean): Promise<void> {
+    /** Saves the images at the same time, then links them in their order. A failure does not stop the others. */
+    private async addImages(images: File[], editor: Editor, cursor: EditorPosition, skipConversion: boolean, note?: TFile | null): Promise<void> {
         if (images.length === 0) return;
-        const activeFile = this.app.workspace.getActiveFile();
-        if (!activeFile) {
+        const targetNote = note ?? this.app.workspace.getActiveFile();
+        if (!targetNote) {
             new Notice('No active file detected');
             return;
         }
 
-        await Promise.all(images.map(async (image) => {
+        // Where the links go, also when another note is shown before all images are saved
+        const target = this.linkTarget(editor, cursor, targetNote);
+        // The paths these images are saved to, so that no two images take the same one
+        const ownPaths = new Set<string>();
+        const links = await Promise.all(images.map(async (image) => {
             try {
-                await this.addImage(image, activeFile, editor, cursor, skipConversion);
+                return await this.addImage(image, targetNote, ownPaths, skipConversion);
             } catch (error) {
                 console.error("An unexpected error occurred:", this.getErrorMessage(error));
                 new Notice('An unexpected error occurred. Check console for details.');
+                return null;
             }
         }));
+        this.folderAndFilenameManagement.releasePaths(ownPaths);
+
+        // Only now, so that they are in the order of the images, however long each one took
+        await this.insertLinks(links.filter((link): link is ImageLink => link !== null), target);
 
         if (this.settings.enableImageCaptions) {
             this.captionManager?.refresh();
         }
     }
 
-    private async addImage(file: File, activeFile: TFile, editor: Editor, cursor: EditorPosition, skipConversion: boolean): Promise<void> {
+    /**
+     * Saves an image and returns its link, or null when there is nothing to link.
+     *
+     * @param ownPaths - The paths the images of the same drop or paste are saved to.
+     */
+    private async addImage(file: File, note: TFile, ownPaths: Set<string>, skipConversion: boolean): Promise<ImageLink | null> {
         // Closing the question or window cancels this image.
         const presets = await this.choosePresets(file, !this.settings.enableDropPasteConversion || skipConversion);
-        if (!presets) return;
+        if (!presets) return null;
         const convert = this.convertsImage(file, presets.selectedConversionPreset, skipConversion);
 
         let destination: Awaited<ReturnType<FolderAndFilenameManagement["determineDestination"]>>;
         try {
             destination = await this.folderAndFilenameManagement.determineDestination(
                 file,
-                activeFile,
+                note,
                 presets.selectedConversionPreset,
                 presets.selectedFilenamePreset,
                 presets.selectedFolderPreset,
@@ -896,15 +936,20 @@ export default class ImageConverterPlugin extends Plugin {
         } catch (error) {
             console.error("Error determining destination and filename:", this.getErrorMessage(error));
             new Notice(`Failed to determine destination or filename for "${file.name}". Check console for details.`);
-            return;
+            return null;
         }
 
         try {
-            const linkPath = await this.saveImage(file, presets, destination, convert, skipConversion);
-            if (linkPath === null) return;
-            await this.insertLinkAtCursorPosition(editor, linkPath, cursor, presets.selectedLinkFormatPreset, presets.selectedResizePreset, presets.caption);
+            const path = await this.saveImage(file, presets, destination, ownPaths, convert, skipConversion);
+            if (path === null) return null;
+            return {
+                path,
+                linkFormatPreset: presets.selectedLinkFormatPreset,
+                resizePreset: presets.selectedResizePreset,
+                caption: presets.caption,
+            };
         } finally {
-            // Release the reserved counter name whether saving or linking succeeded.
+            // Release the reserved counter name as soon as the image is saved or has failed.
             if (destination.counterName) this.folderAndFilenameManagement.releaseCounterName(destination.counterName);
         }
     }
@@ -914,6 +959,7 @@ export default class ImageConverterPlugin extends Plugin {
         file: File,
         { selectedConversionPreset, selectedFilenamePreset }: ChosenPresets,
         { destinationPath, newFilename: chosenFilename }: { destinationPath: string; newFilename: string },
+        ownPaths: Set<string>,
         convert: boolean,
         skipConversion: boolean
     ): Promise<string | null> {
@@ -924,9 +970,9 @@ export default class ImageConverterPlugin extends Plugin {
 
         if (isRenameSkipped) {
             new Notice(`Skipped renaming/conversion of image "${file.name}" due to skip pattern match.`);
-        } else if (conflictResolution === "increment") {
+        } else {
             try {
-                filename = await management.handleNameConflicts(destinationPath, filename, "increment");
+                filename = await management.handleNameConflicts(destinationPath, filename, conflictResolution, ownPaths);
             } catch (error) {
                 console.error("Error handling filename conflicts:", this.getErrorMessage(error));
                 new Notice(`Error incrementing filename for "${file.name}". Check console for details.`);
@@ -960,7 +1006,7 @@ export default class ImageConverterPlugin extends Plugin {
         }
 
         try {
-            return await this.saveConvertedImage(file, destinationPath, filename, selectedConversionPreset, selectedFilenamePreset);
+            return await this.saveConvertedImage(file, destinationPath, filename, ownPaths, selectedConversionPreset, selectedFilenamePreset);
         } catch (error) {
             const message = this.getErrorMessage(error);
             console.error("Image processing failed:", message);
@@ -980,6 +1026,7 @@ export default class ImageConverterPlugin extends Plugin {
         file: File,
         destinationPath: string,
         filename: string,
+        ownPaths: Set<string>,
         conversionPreset: ConversionPreset | undefined,
         filenamePreset: FilenamePreset
     ): Promise<string | null> {
@@ -1002,78 +1049,155 @@ export default class ImageConverterPlugin extends Plugin {
         } else {
             new Notice(`Using original image for "${file.name}" because ${describeSmallSaving(revertPolicy)}.`);
         }
-        return this.saveOriginalImage(file, destinationPath, filename, filenamePreset);
+        return this.saveOriginalImage(file, destinationPath, filename, ownPaths, filenamePreset);
     }
 
     private getErrorMessage(error: unknown): string {
         return error instanceof Error ? error.message : String(error);
     }
 
-    // Helper function to insert link at the specified cursor position
-    private async insertLinkAtCursorPosition(
-        editor: Editor,
-        linkPath: string,
-        cursor: EditorPosition,
-        selectedLinkFormatPreset?: LinkFormatPreset,
-        selectedResizePreset?: NonDestructiveResizePreset,
-        caption = ""
-    ) {
-        const activeFile = this.app.workspace.getActiveFile();
+    /** The editor of a tab that shows the note for editing: `preferred` if it does, or else another's, or null. */
+    private editorShowing(note: TFile, preferred: Editor): Editor | null {
+        const editors = this.app.workspace.getLeavesOfType("markdown")
+            .map(({ view }) => view)
+            .filter((view) => view instanceof MarkdownView && view.file === note && view.getMode() === "source")
+            .map((view) => (view as MarkdownView).editor);
+        return editors.includes(preferred) ? preferred : editors[0] ?? null;
+    }
 
-        // Use the passed presets or fall back to the plugin settings
-        const linkFormatPresetToUse = selectedLinkFormatPreset || this.settings.linkFormatSettings.linkFormatPresets.find(
-            (preset) => preset.name === this.settings.linkFormatSettings.selectedLinkFormatPreset
-        );
+    private linkTarget(editor: Editor, cursor: EditorPosition, note: TFile): LinkTarget {
+        const inTab = this.editorShowing(note, editor) === editor;
+        const place = this.pastePlaces.add(editor, note, cursor, () => !inTab || this.editorShowing(note, editor) === editor);
+        return { place, inTab };
+    }
 
-        const resizePresetToUse = selectedResizePreset || this.settings.nonDestructiveResizeSettings.resizePresets.find(
-            (preset) => preset.name === this.settings.nonDestructiveResizeSettings.selectedResizePreset
-        );
+    /** Inserts the links of a drop or paste, after those of any other that are going in. */
+    private insertLinks(links: ImageLink[], target: LinkTarget): Promise<void> {
+        const inserted = this.linksInserted
+            .then(() => this.insertLinksNow(links, target))
+            .finally(() => this.pastePlaces.delete(target.place));
+        this.linksInserted = inserted.catch(() => undefined);
+        return inserted;
+    }
 
-        let formattedLink: string;
+    /**
+     * Inserts the links one after the other, in their order, where the images were dropped or pasted, in one change:
+     * the cell of an open Live Preview table is drawn anew after each, and takes no other.
+     */
+    private async insertLinksNow(links: ImageLink[], { place, inTab }: LinkTarget) {
+        const { editor, note } = place;
+        // All links are ready before they go in, so that nothing typed meanwhile gets between them
+        const formattedLinks = await Promise.all(links.map((link) => this.formatImageLink(link, note)));
+        const inserted = links.filter((_, index) => formattedLinks[index] !== null);
+        if (!inserted.length) return;
+        const text = formattedLinks.join("");
+
         try {
-            // Await the result of formatLink
-            formattedLink = await this.linkFormatter.formatLink(
-                linkPath, // Pass the original linkPath
-                linkFormatPresetToUse?.linkFormat || "wikilink",
-                linkFormatPresetToUse?.pathFormat || "shortest",
-                activeFile,
-                resizePresetToUse, // Now using the selected resize preset
-                caption
-            );
-
-            // In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads
-            // "\|" there. Live Preview's table editor escapes what goes in while its cell is open, but the link
-            // goes in once the image is saved, and the cell may have closed by then.
-            if (formattedLink.includes("|") && isInMarkdownTable((line) => editor.getLine(line), editor.lineCount(), cursor.line)) {
-                formattedLink = escapeUnescapedPipes(formattedLink);
-            }
-
-            // ----- FRONT or BACK ---------
-            // Insert the link at the saved cursor position
-            // - FRONT:Keeps the cursor at the front by default (by doing nothing) when cursorLocation is "front"
-            editor.replaceRange(formattedLink, cursor);
-
-            // Use positive check for "back"
-            // - We have to be carefull not to place it to the back 2 times.
-            if (this.settings.dropPasteCursorLocation === "back") {
-                editor.setCursor({
-                    line: cursor.line,
-                    ch: cursor.ch + formattedLink.length,
+            // The tab may show another note by now, and its editor would put the links in that one
+            const shownIn = inTab ? this.editorShowing(note, editor) : editor;
+            const together = this.pastePlaces.togetherWith(place);
+            if (shownIn) {
+                const written = await this.insertInEditor(shownIn, text, place);
+                this.pastePlaces.keepOrder(place, together, written, (line) => shownIn.getLine(line));
+            } else {
+                await this.app.vault.process(note, (content) => {
+                    const lines = content.split("\n");
+                    // Without the end of a Windows line ending
+                    const getLine = (line: number) => (lines[line] ?? "").replace(/\r$/, "");
+                    // At the end of a line or a note that got shorter meanwhile
+                    const line = Math.min(place.at.line, lines.length - 1);
+                    const ch = Math.min(line === place.at.line ? place.at.ch : Infinity, getLine(line).length);
+                    const written = this.escapedForTable(text, { getLine, lineCount: () => lines.length }, line);
+                    lines[line] = lines[line].slice(0, ch) + written + lines[line].slice(ch);
+                    this.pastePlaces.keepOrder(place, together, written, getLine);
+                    return lines.join("\n");
                 });
             }
         } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            console.error('Failed to insert image link:', errorMessage);
-            new Notice('Failed to insert image link. Check console for details.');
+            this.reportLinkFailure(error);
             return;
         }
 
+        for (const { path } of inserted) {
+            await this.applyDefaultAlignment(path, note);
+        }
+    }
+
+    /** In a table a "|" ends the cell, and a size's "|" would cut the link in two (#568): Obsidian reads "\|" there. */
+    private escapedForTable(text: string, note: Pick<Editor, "getLine" | "lineCount">, line: number): string {
+        return text.includes("|") && isInMarkdownTable((at) => note.getLine(at), note.lineCount(), line) ? escapeUnescapedPipes(text) : text;
+    }
+
+    /**
+     * Puts the links in the note an editor shows, and gives them as the note has them. The text cursor goes after
+     * them if it is set to, unless it was moved meanwhile, and the note is not scrolled if it was scrolled away.
+     */
+    private async insertInEditor(editor: Editor, text: string, place: PastePlace): Promise<string> {
+        const { at } = place;
+        const written = this.escapedForTable(text, editor, at.line);
+        const moveCursor = this.settings.dropPasteCursorLocation === "back" && editor === place.editor && place.hasCursorStayed();
+        // Not in Obsidian's API: whether a cell of a Live Preview table is open, which has an editor of its own
+        const isCellOpen = Boolean((editor as unknown as { inTableCell?: boolean }).inTableCell);
+        const view = viewOf(editor);
+        const before = view?.state.doc;
+
+        if (isCellOpen && moveCursor && place.isAtCursor()) {
+            // Into the cell's own editor, which moves the cursor and escapes each "|" itself
+            editor.replaceSelection(text);
+        } else if (moveCursor && !isCellOpen) {
+            insertBeforeCursor(editor, written, at, isInView(editor, at));
+        } else {
+            replaceRangeWithoutScrolling(editor, written, at);
+        }
+
+        if (isCellOpen) {
+            // The note has what goes in an open cell only a moment later, and the next links have to wait for it
+            for (let i = 0; i < 100 && view && view.state.doc === before; i++) await sleep(10);
+            if (view && view.state.doc === before) throw new Error("The table cell did not take the links.");
+        }
+        return written;
+    }
+
+    private reportLinkFailure(error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        console.error('Failed to insert image link:', errorMessage);
+        new Notice('Failed to insert image link. Check console for details.');
+    }
+
+    /** The link as it goes into the note, or null, with a notice, when it can't be made. */
+    private async formatImageLink(link: ImageLink, note: TFile): Promise<string | null> {
+        // Use the passed presets or fall back to the plugin settings
+        const linkFormatPresetToUse = link.linkFormatPreset || this.settings.linkFormatSettings.linkFormatPresets.find(
+            (preset) => preset.name === this.settings.linkFormatSettings.selectedLinkFormatPreset
+        );
+
+        const resizePresetToUse = link.resizePreset || this.settings.nonDestructiveResizeSettings.resizePresets.find(
+            (preset) => preset.name === this.settings.nonDestructiveResizeSettings.selectedResizePreset
+        );
+
+        try {
+            // Await the result of formatLink
+            return await this.linkFormatter.formatLink(
+                link.path, // Pass the original linkPath
+                linkFormatPresetToUse?.linkFormat || "wikilink",
+                linkFormatPresetToUse?.pathFormat || "shortest",
+                note,
+                resizePresetToUse, // Now using the selected resize preset
+                link.caption
+            );
+        } catch (error) {
+            this.reportLinkFailure(error);
+            return null;
+        }
+    }
+
+    private async applyDefaultAlignment(linkPath: string, note: TFile) {
         // Apply default alignment if enabled
         const defaultAlignment = this.ImageAlignmentManager?.getDefaultAlignment();
-        if (defaultAlignment && activeFile && this.ImageAlignmentManager) {
+        if (defaultAlignment && this.ImageAlignmentManager) {
             try {
                 const alignmentAdded = await this.ImageAlignmentManager.ensureDefaultAlignment(
-                    activeFile.path,
+                    note.path,
                     linkPath,
                     defaultAlignment.position,
                     defaultAlignment.wrap
@@ -1083,8 +1207,8 @@ export default class ImageConverterPlugin extends Plugin {
                 if (alignmentAdded) {
                     window.setTimeout(() => {
                         const currentFile = this.app.workspace.getActiveFile();
-                        if (currentFile?.path === activeFile.path) {
-                            this.ImageAlignmentManager?.applyAlignmentsToNote(activeFile.path)
+                        if (currentFile?.path === note.path) {
+                            this.ImageAlignmentManager?.applyAlignmentsToNote(note.path)
                                 .catch((err) => {
                                     const errorMessage = err instanceof Error ? err.message : String(err);
                                     console.error('Failed to apply alignments:', errorMessage);
