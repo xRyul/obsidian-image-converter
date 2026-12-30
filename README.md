@@ -3,7 +3,11 @@
 **Images in Obsidian should be as easy to work with as text, and stay just as much yours.**
 Edit them right in your notes, offline, and keep them as ordinary files and links in your vault.
 
-<video src="https://github.com/user-attachments/assets/6bc35aa2-a696-4c20-8ae1-cecbf378618d" controls width="740"></video>
+<!-- One video, two lines: GitHub plays the link and drops the video tag, Obsidian hides the link and plays the tag. GitHub blocks <video src> for signed-in visitors. -->
+
+<p hidden><a href="https://github.com/user-attachments/assets/6bc35aa2-a696-4c20-8ae1-cecbf378618d">https://github.com/user-attachments/assets/6bc35aa2-a696-4c20-8ae1-cecbf378618d</a></p>
+
+<video controls width="740"><source src="https://github.com/user-attachments/assets/6bc35aa2-a696-4c20-8ae1-cecbf378618d" type="video/mp4"></video>
 
 
 
