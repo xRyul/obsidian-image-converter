@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Contributors: read [CONTRIBUTING.md](CONTRIBUTING.md) before starting.
+
 **Obsidian Image Converter** is an Obsidian plugin that converts (WEBP, JPG, PNG, AVIF), compresses, resizes, aligns, captions and annotates the images in notes.
 
 Settings are built with Obsidian 1.13's declarative settings API (`getSettingDefinitions()` in `src/settings/`), so they appear in Obsidian's settings search. Add new settings the same way.
@@ -153,5 +155,5 @@ Obsidian's release scanner warns about every `!important` and `:has()` in `style
 
 ## Git
 - Always use `git --no-pager` to avoid interactive hangs.
-- Commit to `main`, without a branch or PR, unless asked.
+- Maintainer only: commit to `main`, without a branch or PR, unless asked.
 - Squash-merge contributors' PRs, with any fixes on top of their commits first.
