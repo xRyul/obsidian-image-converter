@@ -33,7 +33,7 @@ async function setup(skipRenamePatterns = '') {
   plugin.folderAndFilenameManagement = new FolderAndFilenameManagement(app, plugin.settings, plugin.supportedImageFormats, plugin.variableProcessor);
   plugin.imageProcessor = { processImage: vi.fn(async (_image: Blob, format: string) => makeImageBytesOfSize(format, 20)) };
   plugin.linkFormatter = { formatLink: vi.fn(async (path: string) => `![[${path}]]`) };
-  const editor = { replaceRange: vi.fn(), setCursor: vi.fn(), getLine: () => '', lineCount: () => 1 };
+  const editor = { getCursor: () => ({ line: 0, ch: 0 }), replaceRange: vi.fn(), setCursor: vi.fn(), getLine: () => '', lineCount: () => 1 };
   const links = () => editor.replaceRange.mock.calls.map(([text]) => text as string);
   return { plugin, vault, editor, links };
 }
