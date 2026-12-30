@@ -43,7 +43,7 @@ Supported image formats: WEBP, JPG, PNG, HEIC, TIF
     - **Delete image from vault** - removes image and its link from the vault
 
 
-## 📚 Documentation
+## Documentation
 - Settings overview
 - Basic usage examples
 - [Annotation tool](<docs/Annotation tool.md>)
@@ -60,19 +60,25 @@ Supported image formats: WEBP, JPG, PNG, HEIC, TIF
 3. Move downloaded files into `/obsidian-image-converter` folder. 
 4. Enable the plugin in ObsidianMD. 
 
-## 🐛 Issues & Support
+## Issues & Support
 
-Found a bug or need help? [Open an issue](https://github.com/xRyul/obsidian-image-converter/issues)
+- **Bugs:** [open an issue](https://github.com/xRyul/obsidian-image-converter/issues/new/choose)
+- **Feature requests:** [suggest an idea or vote for one](https://github.com/xRyul/obsidian-image-converter/discussions/categories/feature-requests)
+- **Questions and help:** [ask in Discussions](https://github.com/xRyul/obsidian-image-converter/discussions/categories/general)
 
 If you find this plugin useful, your support keeps this project alive and growing:
 
 [![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xryul)
 
-## 📜 License
+## Contributing
+
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. For anything larger than a small fix, start a [discussion](https://github.com/xRyul/obsidian-image-converter/discussions) first.
+
+## License
 
 MIT License - see [LICENSE](LICENSE)
 
-## 🙏 Credits
+## Credits
 
 - Original inspiration from [musug's plugin](https://github.com/musug/obsidian-paste-png-to-jpeg)
 - [FabricJS](https://fabricjs.com/) for annotation capabilities
