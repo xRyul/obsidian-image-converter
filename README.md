@@ -3,7 +3,7 @@
 **Images in Obsidian should be as easy to work with as text, and stay just as much yours.**
 Edit them right in your notes, offline, and keep them as ordinary files and links in your vault.
 
-<video src="https://github.com/xRyul/obsidian-image-converter/assets/47340038/63a0646b-29ec-4055-abfc-55d31e07b2f7" controls width="740"></video>
+<video src="https://github.com/user-attachments/assets/2526bd8e-43f5-4fb7-a779-110fc8e8f0e4" controls width="740"></video>
 
 
 
